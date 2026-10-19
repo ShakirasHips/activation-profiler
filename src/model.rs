@@ -894,6 +894,15 @@ impl Model {
         Ok(vars)
     }
 
+    /// Replaces the token embeddings `[vocab, hidden]`, and the output head when it is tied to them. The table
+    /// may be computed from other weights (see `tiny::HashEmbed`); gradients then flow through it.
+    pub fn set_embeddings(&mut self, table: Tensor) {
+        if self.cfg.tie_word_embeddings {
+            self.lm_head = Linear::new(table.clone(), None);
+        }
+        self.embed = Embedding::new(table, self.cfg.hidden_size);
+    }
+
     /// Writes every weight (Hugging Face names, f32) to a safetensors file that `Model::load` can read back.
     pub fn save(&self, path: &Path) -> Result<()> {
         let mut out = HashMap::new();

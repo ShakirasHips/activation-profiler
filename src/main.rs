@@ -164,9 +164,18 @@ struct TinyArgs {
     #[arg(long, default_value_t = 3e-3)]
     lr: f64,
     /// Students trained side by side: distillation weights (0 = plain next-token training), each optionally
-    /// followed by `/` and the share of each batch the student writes itself (on-policy), e.g. 0,1,1/0.25.
+    /// followed by `/` and the share of each batch the student writes itself (on-policy), e.g. 0,1,1/0.25. Options
+    /// after `:` change one student's shape: `hash` computes its embeddings from the tokens' spelling, `L<n>` gives
+    /// it n layers, e.g. 1,1:hash:L4.
     #[arg(long, default_value = "0, 1, 1/0.25")]
     students: String,
+    /// Shared rows of hashed embeddings (students given `:hash`): every token's vector is built from rows for
+    /// its hashed character n-grams, so the vocabulary can be large without the model growing.
+    #[arg(long, default_value_t = 4096)]
+    hash_buckets: usize,
+    /// The most frequent tokens (UNK included) also get a row of their own in hashed embeddings.
+    #[arg(long, default_value_t = 1024)]
+    hash_own: usize,
     #[arg(long, default_value_t = 250)]
     eval_every: usize,
     /// Where each student is saved (one folder per alpha), with the vocabulary and the results.
@@ -1392,6 +1401,8 @@ fn tiny(args: TinyArgs) -> Result<()> {
         batch: args.batch,
         lr: args.lr,
         students,
+        hash_buckets: args.hash_buckets,
+        hash_own: args.hash_own,
         eval_every: args.eval_every,
         out: args.out,
         words: args.words,

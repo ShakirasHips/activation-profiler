@@ -135,6 +135,8 @@ impl TinyUi {
             batch: self.batch,
             lr: self.lr,
             students: tiny::parse_students(&self.students),
+            hash_buckets: 4096,
+            hash_own: 1024,
             eval_every: (self.steps / 40).max(10),
             out: self.out.clone().into(),
             words: self.words,

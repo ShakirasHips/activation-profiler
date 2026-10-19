@@ -167,8 +167,17 @@ distillation loss only.
 The GUI's **Tiny** tab does the same with a live chart per student and the results table. It also lets you type
 text to see a student's next-word suggestions, including completions of a half-typed word.
 
-- **Vocabulary:** the student keeps the teacher's tokenizer but only the 8,191 most frequent tokens in the training
-  text (the first samples plus the starting-phrase text), plus UNK (student id 0) for everything else. Student id `i > 0` is teacher id `vocab.json:teacher_ids[i]`.
+- **Vocabulary:** the student keeps the teacher's tokenizer but only the `--vocab` − 1 most frequent tokens in the
+  training text (the first samples plus the starting-phrase text), plus UNK (student id 0) for everything else. If
+  that text has fewer distinct tokens, the rest of the vocabulary is filled with unseen teacher tokens in id order,
+  so later text needs fewer UNKs. Student id `i > 0` is teacher id `vocab.json:teacher_ids[i]`.
+- **Hashed embeddings** (`--students 1:hash`): instead of a stored row per token, a token's vector is the weighted
+  sum of shared learned rows for its hashed spelling: the whole token and the character trigrams, bigrams and
+  single characters of `<token>`, up to 24, hashed with FNV-1a into `--hash-buckets` rows and weighted 1/√count.
+  The `--hash-own` most frequent tokens (UNK included) also get a row of their own. The vocabulary can then grow
+  without the model growing. The student is saved with its table worked out, so everything loads it as usual,
+  plus `hash_embed.safetensors`/`.json` with the rows it's computed from; its reported size counts only those.
+  `L<n>` gives one student n layers (`1:hash:L10`).
 - **Loss:** `alpha × distillation + (1 − alpha) × plain next-token cross-entropy`. The distillation target is the
   teacher's next-token distribution over the kept tokens, with the probability of every other token moved onto UNK,
   so it is a proper distribution over the student's vocabulary. The teacher reads the real tokens while the
@@ -201,6 +210,23 @@ Distillation cuts perplexity by 42% against plain training on the same data and 
 improving on validation after about 1,250 steps and then overfits; the distilled students were still improving at
 3,000 steps. On whole words, the gain over the trigram baseline is real but modest: 16.6% vs 14.6% top-1 and 26.2%
 vs 23.0% top-3, with the teacher at 34.1% / 49.8% as the ceiling.
+
+Hashed embeddings (online corpus, 3,000 steps, distill only, `--hash-buckets 2048 --hash-own 512`; vocabulary built
+from the first 1,024 samples). At the default size the stored table is 85% of the student, so hashing it frees
+most of the model:
+
+| Variant | Vocabulary (test tokens covered) | Params | Size | Perplexity | Token top-1 | Word top-1 | Word top-3 |
+|---|---|---|---|---|---|---|---|
+| stored table, 2 layers | 7,266 (89.2%) | 0.56M | 605 KB | 135.5 | 18.1% | 15.1% | 25.1% |
+| hashed, 2 layers | 7,266 (89.2%) | 0.25M | 285 KB | 122.6 | 20.8% | 14.8% | 24.8% |
+| hashed, 10 layers | 7,266 (89.2%) | 0.62M | 671 KB | 91.4 | 24.1% | 14.2% | 26.0% |
+| hashed, 10 layers | 16,384 (93.8%) | 0.62M | 689 KB | - | 21.2% | **15.7%** | **26.0%** |
+
+At half the size, hashed embeddings predict tokens better than the stored table. Spending the freed parameters on
+8 more layers cuts perplexity by a third, but whole-word accuracy barely moves: token accuracy counts every position,
+including the easy ones inside words. A larger vocabulary cuts test UNKs from 10.8% to 6.2% at the same size
+(perplexity isn't comparable across vocabularies). The full 49,152-token vocabulary runs out of memory on a 24 GB
+GPU at batch 32, since the logits alone are 1.6 GB.
 
 ## Browser guesser and deployment
 

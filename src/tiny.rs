@@ -148,8 +148,10 @@ pub struct Vocab {
 }
 
 impl Vocab {
-    /// The `size - 1` most frequent teacher ids in `streams` (ties by id), plus UNK.
-    pub fn build(streams: &[Vec<u32>], size: usize) -> Self {
+    /// The `size - 1` most frequent teacher ids in `streams` (ties by id), plus UNK. If `streams` has fewer
+    /// distinct ids, the rest are filled with unseen ids below `teacher_vocab` in id order, so text the vocabulary
+    /// was not built from still needs fewer UNKs (hashed embeddings give such tokens a vector from their spelling).
+    pub fn build(streams: &[Vec<u32>], size: usize, teacher_vocab: usize) -> Self {
         let mut counts: HashMap<u32, usize> = HashMap::new();
         for &t in streams.iter().flatten() {
             *counts.entry(t).or_default() += 1;
@@ -158,6 +160,9 @@ impl Vocab {
         v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         let mut teacher_ids = vec![u32::MAX];
         teacher_ids.extend(v.into_iter().take(size.saturating_sub(1)).map(|x| x.0));
+        let seen: std::collections::HashSet<u32> = teacher_ids.iter().copied().collect();
+        let room = size.saturating_sub(teacher_ids.len());
+        teacher_ids.extend((0..teacher_vocab as u32).filter(|t| !seen.contains(t)).take(room));
         Self { teacher_ids, teacher: None }
     }
 
@@ -184,6 +189,105 @@ impl Vocab {
         let (hit, n) = streams.iter().flatten().fold((0usize, 0usize), |(h, n), &t| (h + (table[t as usize] != 0) as usize, n + 1));
         hit as f64 / n.max(1) as f64
     }
+}
+
+// ---------------------------------------------------------------------------------------------- hashed embeddings
+
+/// Most features a token's embedding is built from; long tokens keep the whole-token feature and their trigrams
+/// and bigrams first.
+pub const MAX_FEATURES: usize = 24;
+
+/// 32-bit FNV-1a of `s`'s UTF-8 bytes (simple to repeat in JavaScript).
+pub fn fnv1a(s: &str) -> u32 {
+    s.bytes().fold(0x811c_9dc5, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193))
+}
+
+/// The hash buckets a token's embedding sums, with their weights: the whole token, then the character
+/// trigrams, bigrams and single characters of `<token>`, hashed into `buckets`, each weighted `1/√count`
+/// (repeats add up).
+pub fn hash_features(token: &str, buckets: usize) -> Vec<(u32, f32)> {
+    let chars: Vec<char> = std::iter::once('<').chain(token.chars()).chain(std::iter::once('>')).collect();
+    let mut grams = vec![format!("#{token}")];
+    for n in [3, 2, 1] {
+        grams.extend(chars.windows(n).filter(|w| n > 1 || (w[0] != '<' && w[0] != '>')).map(|w| w.iter().collect::<String>()));
+    }
+    grams.truncate(MAX_FEATURES);
+    let w = 1.0 / (grams.len() as f32).sqrt();
+    let mut out: Vec<(u32, f32)> = Vec::new();
+    for g in &grams {
+        let b = fnv1a(g) % buckets as u32;
+        match out.iter_mut().find(|(o, _)| *o == b) {
+            Some(e) => e.1 += w,
+            None => out.push((b, w)),
+        }
+    }
+    out
+}
+
+/// Token embeddings computed from the tokens' spelling instead of stored, so the vocabulary can grow without the
+/// model growing. Each token's vector is the weighted sum of shared learned rows for its hashed character n-grams
+/// (`hash_features`), plus a learned row of its own for the `own` most frequent tokens (student ids below `own`,
+/// UNK included; student ids are in order of frequency).
+pub struct HashEmbed {
+    /// Bucket ids `[vocab · MAX_FEATURES]` (u32) and their weights `[vocab, MAX_FEATURES, 1]`, 0 for padding.
+    idx: Tensor,
+    w: Tensor,
+    vocab: usize,
+    pub grams: candle_core::Var,
+    pub own: candle_core::Var,
+}
+
+/// How a hashed embedding was built, saved next to the student as `hash_embed.json`.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug)]
+pub struct HashSpec {
+    pub buckets: usize,
+    pub own: usize,
+    pub max_features: usize,
+}
+
+impl HashEmbed {
+    /// `tokens[i]`: student id i's token as the tokenizer spells it, `None` for UNK (which gets no features).
+    pub fn new(tokens: &[Option<String>], spec: HashSpec, hidden: usize, dev: &Device) -> Result<Self> {
+        if spec.own == 0 || spec.buckets == 0 {
+            bail!("hashed embeddings need at least one bucket and one token of its own (UNK)");
+        }
+        let (vocab, k) = (tokens.len(), MAX_FEATURES);
+        let (mut idx, mut w) = (vec![0u32; vocab * k], vec![0f32; vocab * k]);
+        for (i, t) in tokens.iter().enumerate() {
+            for (j, (b, x)) in t.as_deref().map(|t| hash_features(t, spec.buckets)).unwrap_or_default().into_iter().enumerate() {
+                (idx[i * k + j], w[i * k + j]) = (b, x);
+            }
+        }
+        Ok(Self {
+            idx: Tensor::new(idx, dev)?,
+            w: Tensor::from_vec(w, (vocab, k, 1), dev)?,
+            vocab,
+            grams: candle_core::Var::randn(0f32, 0.02, (spec.buckets, hidden), dev)?,
+            own: candle_core::Var::zeros((spec.own.min(vocab), hidden), DType::F32, dev)?,
+        })
+    }
+
+    /// The full table `[vocab, hidden]`, differentiable with respect to `grams` and `own`.
+    pub fn table(&self) -> candle_core::Result<Tensor> {
+        let (g, own) = (self.grams.as_tensor(), self.own.as_tensor());
+        let h = g.dim(1)?;
+        let e = g.index_select(&self.idx, 0)?.reshape((self.vocab, MAX_FEATURES, h))?.broadcast_mul(&self.w)?.sum(1)?;
+        let rest = self.vocab - own.dim(0)?;
+        if rest == 0 { e + own } else { e + Tensor::cat(&[own, &Tensor::zeros((rest, h), DType::F32, own.device())?], 0)? }
+    }
+
+    /// Saves the learned rows (`grams`, `own`) and the spec into `dir`.
+    pub fn save(&self, spec: HashSpec, dir: &Path) -> Result<()> {
+        let rows = HashMap::from([("grams".to_string(), self.grams.as_tensor().clone()), ("own".to_string(), self.own.as_tensor().clone())]);
+        candle_core::safetensors::save(&rows, dir.join("hash_embed.safetensors"))?;
+        std::fs::write(dir.join("hash_embed.json"), serde_json::to_string_pretty(&spec)?)?;
+        Ok(())
+    }
+}
+
+/// Each student id's token as the teacher's tokenizer spells it (`None` for UNK), for `HashEmbed`.
+pub fn token_strings(tok: &Tokenizer, vocab: &Vocab) -> Vec<Option<String>> {
+    vocab.tokenizer_ids().into_iter().map(|t| t.and_then(|t| tok.id_to_token(t))).collect()
 }
 
 // ---------------------------------------------------------------------------------------------- evaluation
@@ -408,6 +512,15 @@ pub fn int8_bytes(cfg: &Config) -> usize {
     embed + cfg.num_hidden_layers * layer + 4 * h + 2 * cfg.vocab_size
 }
 
+/// (parameters, bytes at int8 as `int8_bytes`) of a student, with its embeddings hashed per `hash` (only the
+/// shared and own rows are stored; the token strings already ship with the tokenizer).
+pub fn student_size(cfg: &Config, hash: Option<HashSpec>) -> (usize, usize) {
+    let (h, v) = (cfg.hidden_size, cfg.vocab_size);
+    let Some(hs) = hash else { return (cfg.total_params(), int8_bytes(cfg)) };
+    let rows = hs.buckets + hs.own.min(v);
+    (cfg.total_params() - v * h + rows * h, int8_bytes(cfg) - (v * h + 4 * v) + rows * h + 4 * rows)
+}
+
 /// Milliseconds per generated token on the CPU, one token at a time with a KV cache, after 32 tokens of prompt.
 pub fn ms_per_token(model: &Model, n: usize) -> Result<f64> {
     let none = Masks::none(model.cfg.num_hidden_layers);
@@ -430,7 +543,8 @@ pub fn ms_per_token(model: &Model, n: usize) -> Result<f64> {
 
 // ---------------------------------------------------------------------------------------------- training
 
-/// One student to train: its distillation weight, and the share of each batch that is its own writing.
+/// One student to train: its distillation weight, the share of each batch that is its own writing, and how it
+/// differs in shape from the others.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct StudentSpec {
     /// Weight of the distillation loss on the teacher's text; the rest is plain next-token cross-entropy.
@@ -438,6 +552,12 @@ pub struct StudentSpec {
     /// Share of each batch the student writes itself (continuing starting phrases), learning only from the
     /// teacher's predictions on it ("on-policy" distillation). Only with `alpha > 0`.
     pub on_policy: f64,
+    /// Embeddings computed from the tokens' spelling (`HashEmbed`) instead of a stored table.
+    #[serde(default)]
+    pub hash: bool,
+    /// Layers, when not the shared setting.
+    #[serde(default)]
+    pub layers: Option<usize>,
 }
 
 impl StudentSpec {
@@ -447,26 +567,51 @@ impl StudentSpec {
             a if a == 1.0 => "distill".to_string(),
             a => format!("distill {a} + CE {}", 1.0 - a),
         };
-        if self.on_policy > 0.0 { format!("{base}, {:.0}% own text", 100.0 * self.on_policy) } else { base }
+        let mut name = if self.on_policy > 0.0 { format!("{base}, {:.0}% own text", 100.0 * self.on_policy) } else { base };
+        if self.hash {
+            name.push_str(", hashed emb.");
+        }
+        if let Some(l) = self.layers {
+            name.push_str(&format!(", {l} layers"));
+        }
+        name
     }
 
     /// Folder name for the saved student.
     pub fn dir_name(&self) -> String {
-        if self.on_policy > 0.0 { format!("alpha-{}-own-{}", self.alpha, self.on_policy) } else { format!("alpha-{}", self.alpha) }
+        let mut name = if self.on_policy > 0.0 { format!("alpha-{}-own-{}", self.alpha, self.on_policy) } else { format!("alpha-{}", self.alpha) };
+        if self.hash {
+            name.push_str("-hash");
+        }
+        if let Some(l) = self.layers {
+            name.push_str(&format!("-L{l}"));
+        }
+        name
     }
 }
 
-/// Parses `0, 1, 1/0.25`: each entry an alpha, optionally `/` the on-policy share. Bad entries are skipped,
-/// and on-policy is dropped for alpha 0 (plain training has no use for the teacher's predictions).
+/// Parses `0, 1, 1/0.25, 1:hash:L12`: each entry an alpha, optionally `/` the on-policy share, then options
+/// after `:` (`hash` for hashed embeddings, `L<n>` for n layers). Bad entries are skipped, and on-policy is
+/// dropped for alpha 0 (plain training has no use for the teacher's predictions).
 pub fn parse_students(s: &str) -> Vec<StudentSpec> {
     let mut out: Vec<StudentSpec> = Vec::new();
-    for part in s.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-        let (a, p) = part.split_once('/').unwrap_or((part, "0"));
+    'entries: for part in s.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let mut opts = part.split(':').map(str::trim);
+        let head = opts.next().unwrap_or("");
+        let (a, p) = head.split_once('/').unwrap_or((head, "0"));
         let (Ok(alpha), Ok(on_policy)) = (a.trim().parse::<f64>(), p.trim().parse::<f64>()) else { continue };
         if !(0.0..=1.0).contains(&alpha) || !(0.0..1.0).contains(&on_policy) {
             continue;
         }
-        let spec = StudentSpec { alpha, on_policy: if alpha == 0.0 { 0.0 } else { on_policy } };
+        let (mut hash, mut layers) = (false, None);
+        for o in opts {
+            match (o, o.strip_prefix('L').and_then(|n| n.parse::<usize>().ok())) {
+                ("hash", _) => hash = true,
+                (_, Some(n)) if n > 0 => layers = Some(n),
+                _ => continue 'entries,
+            }
+        }
+        let spec = StudentSpec { alpha, on_policy: if alpha == 0.0 { 0.0 } else { on_policy }, hash, layers };
         if !out.contains(&spec) {
             out.push(spec);
         }
@@ -501,6 +646,9 @@ pub struct Settings {
     pub lr: f64,
     /// Students trained side by side on the same batches.
     pub students: Vec<StudentSpec>,
+    /// Shared rows and own rows of hashed embeddings (students with `hash`).
+    pub hash_buckets: usize,
+    pub hash_own: usize,
     pub eval_every: usize,
     /// Directory for each student's weights, config and vocabulary.
     pub out: PathBuf,
@@ -638,6 +786,8 @@ impl Writer {
 /// A student in training.
 struct Student {
     spec: StudentSpec,
+    cfg: Config,
+    hash: Option<HashEmbed>,
     model: Model,
     vars: Vec<candle_core::Var>,
     opt: AdamW,
@@ -809,7 +959,7 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
     // Chosen from the training text, plus the real text the starting phrases come from.
     let mut streams: Vec<Vec<u32>> = buffer.iter().cloned().collect();
     streams.extend(writer.as_ref().map(|w| w.seed_ids.clone()));
-    let mut vocab = Vocab::build(&streams, s.vocab);
+    let mut vocab = Vocab::build(&streams, s.vocab, tv);
     vocab.teacher = Some(s.common.model.clone());
     let table = vocab.table(tv);
     let to_student = |w: &[u32]| w.iter().map(|&t| table[t as usize]).collect::<Vec<u32>>();
@@ -844,15 +994,29 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
     }
 
     let cfg = student_config(s, vocab.len());
-    let none_s = Masks::none(cfg.num_hidden_layers);
+    let hash_spec = HashSpec { buckets: s.hash_buckets, own: s.hash_own, max_features: MAX_FEATURES };
+    let tokens = if s.students.iter().any(|st| st.hash) { token_strings(&tok, &vocab) } else { Vec::new() };
     let copy = |vars: &[candle_core::Var]| vars.iter().map(|v| v.as_tensor().copy()).collect::<candle_core::Result<Vec<_>>>();
     let mut students = Vec::new();
     for &spec in &s.students {
+        let mut cfg = cfg.clone();
+        cfg.num_hidden_layers = spec.layers.unwrap_or(cfg.num_hidden_layers);
         let mut model = Model::random(&cfg, DType::F32, &dev)?;
-        let vars = model.make_trainable_all()?;
+        let mut vars = model.make_trainable_all()?;
+        let hash = if spec.hash {
+            // The stored table is replaced by one computed from the hashed rows, which train instead.
+            let stored = model.embeddings().id();
+            vars.retain(|v| v.as_tensor().id() != stored);
+            let h = HashEmbed::new(&tokens, hash_spec, cfg.hidden_size, &dev)?;
+            vars.extend([h.grams.clone(), h.own.clone()]);
+            model.set_embeddings(h.table()?);
+            Some(h)
+        } else {
+            None
+        };
         let opt = AdamW::new(vars.clone(), ParamsAdamW { lr: s.lr, weight_decay: 0.01, ..Default::default() })?;
         let snapshot = copy(&vars)?;
-        students.push(Student { spec, model, vars, opt, best: f64::INFINITY, snapshot, avg: None, own: Default::default() });
+        students.push(Student { spec, cfg, hash, model, vars, opt, best: f64::INFINITY, snapshot, avg: None, own: Default::default() });
     }
     on(Event::Started { students: s.students.clone(), params: cfg.total_params() });
 
@@ -905,6 +1069,7 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
             let student_ids: Vec<Vec<u32>> = rows.iter().map(|r| to_student(r)).collect();
             let sb = to_tensor(&student_ids.iter().collect::<Vec<_>>())?;
             let targets = sb.narrow(1, 1, seq - 1)?.flatten_all()?;
+            let none_s = Masks::none(st.cfg.num_hidden_layers);
             st.model.grad = true;
             let logits = st.model.forward(&sb.narrow(1, 0, seq - 1)?, &none_s, None)?.flatten_to(1)?;
             st.model.grad = false;
@@ -928,6 +1093,9 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
                 hard.mean_all()?
             };
             st.opt.backward_step(&loss)?;
+            if let Some(h) = &st.hash {
+                st.model.set_embeddings(h.table()?);
+            }
             // Report CE on the teacher's text only, so students are comparable.
             let h = hard.narrow(0, 0, n_tok_shared)?.mean_all()?.to_scalar::<f32>()?;
             let a = st.avg.map_or(h, |a| 0.95 * a + 0.05 * h);
@@ -991,8 +1159,15 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
         }
         let dir = s.out.join(st.spec.dir_name());
         std::fs::create_dir_all(&dir)?;
+        // A hashed student is saved with its table worked out, so it loads like any other, and with the rows it
+        // is computed from.
+        if let Some(h) = &st.hash {
+            st.model.set_embeddings(h.table()?.detach());
+            h.save(hash_spec, &dir)?;
+        }
+        let (cfg, none_s) = (&st.cfg, Masks::none(st.cfg.num_hidden_layers));
         st.model.save(&dir.join("model.safetensors"))?;
-        std::fs::write(dir.join("config.json"), serde_json::to_string_pretty(&cfg)?)?;
+        std::fs::write(dir.join("config.json"), serde_json::to_string_pretty(cfg)?)?;
         std::fs::copy(s.out.join("vocab.json"), dir.join("vocab.json"))?;
         let tokens = token_metrics(&st.model, &test_s)?;
         let model = &st.model;
@@ -1000,9 +1175,10 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
         let enc_s = |t: &str| Ok(to_student(&encode(&tok, t)?));
         let (w1, w3) = word_accuracy(&fwd_s, &dev, &enc_s, &wt_student, &cases, max_ctx)?;
         // Speed on the CPU, where a browser runtime would run it.
-        let cpu = Model::load(&cfg, unsafe { candle_nn::VarBuilder::from_mmaped_safetensors(&[dir.join("model.safetensors")], DType::F32, &Device::Cpu)? })?;
+        let cpu = Model::load(cfg, unsafe { candle_nn::VarBuilder::from_mmaped_safetensors(&[dir.join("model.safetensors")], DType::F32, &Device::Cpu)? })?;
         let ms = ms_per_token(&cpu, 64)?;
-        rows.push(Row { name: format!("student, {}", st.spec.name()), params: cfg.total_params(), bytes: budget, tokens: Some(tokens), word_top1: w1, word_top3: w3, ms_per_token: Some(ms) });
+        let (params, bytes) = student_size(cfg, st.spec.hash.then_some(hash_spec));
+        rows.push(Row { name: format!("student, {}", st.spec.name()), params, bytes, tokens: Some(tokens), word_top1: w1, word_top3: w3, ms_per_token: Some(ms) });
     }
     let students = students.iter().map(|st| st.spec).collect();
     Ok(Outcome { rows, students, vocab: vocab.len(), coverage, corpus_tokens: train_tokens, word_cases: cases.len(), seconds: started.elapsed().as_secs_f64() })
@@ -1064,11 +1240,14 @@ mod tests {
 
     #[test]
     fn vocab_keeps_the_most_frequent_and_maps_the_rest_to_unk() {
-        let v = Vocab::build(&[vec![5, 5, 5, 7, 7, 9, 3], vec![9, 9, 9, 1]], 3);
+        let v = Vocab::build(&[vec![5, 5, 5, 7, 7, 9, 3], vec![9, 9, 9, 1]], 3, 10);
         assert_eq!(v.teacher_ids, [u32::MAX, 9, 5]);
         let t = v.table(10);
         assert_eq!((t[9], t[5], t[7], t[1]), (1, 2, 0, 0));
         assert!((v.coverage(&[vec![9, 5, 7, 7]], &t) - 0.5).abs() < 1e-12);
+        // Room left after the seen ids goes to unseen ones, lowest first.
+        let big = Vocab::build(&[vec![5, 5, 3]], 5, 10);
+        assert_eq!(big.teacher_ids, [u32::MAX, 5, 3, 0, 1]);
     }
 
     #[test]
@@ -1079,6 +1258,44 @@ mod tests {
         assert_eq!(s[2].name(), "distill, 25% own text");
         assert_eq!(s[2].dir_name(), "alpha-1-own-0.25");
         assert_eq!(s[0].name(), "plain CE");
+        let h = parse_students("1:hash:L12, 1/0.25:hash, 1:bad, 1:L0");
+        assert_eq!(h.iter().map(|s| (s.hash, s.layers)).collect::<Vec<_>>(), [(true, Some(12)), (true, None)]);
+        assert_eq!(h[0].dir_name(), "alpha-1-hash-L12");
+        assert_eq!(h[1].name(), "distill, 25% own text, hashed emb.");
+    }
+
+    #[test]
+    fn hash_features_cover_the_spelling() {
+        let f = hash_features("Ġcat", 1 << 20);
+        // #Ġcat, then <Ġc Ġca cat at>, <Ġ Ġc ca at t>, Ġ c a t: 14 features, all distinct at this many buckets.
+        assert_eq!(f.len(), 14);
+        let total: f32 = f.iter().map(|(_, w)| w * w).sum();
+        assert!((total - 1.0).abs() < 1e-5);
+        // Repeats share a bucket and add their weights.
+        assert!(hash_features("aaaa", 1 << 20).len() < 1 + 4 + 5 + 4);
+        assert!(hash_features(&"x".repeat(100), 64).iter().all(|&(b, _)| b < 64));
+        assert_eq!(fnv1a("a"), 0xe40c292c);
+    }
+
+    #[test]
+    fn hashed_table_trains_through_the_model() {
+        let mut model = tiny_model();
+        let v = model.cfg.vocab_size;
+        let tokens: Vec<Option<String>> = (0..v).map(|i| (i > 0).then(|| format!("tok{i}"))).collect();
+        let h = HashEmbed::new(&tokens, HashSpec { buckets: 16, own: 4, max_features: MAX_FEATURES }, model.cfg.hidden_size, &Device::Cpu).unwrap();
+        // Own rows start at zero, so UNK (no features) starts at zero too.
+        let t = h.table().unwrap();
+        assert_eq!(t.dims(), [v, model.cfg.hidden_size]);
+        assert_eq!(t.get(0).unwrap().abs().unwrap().sum_all().unwrap().to_scalar::<f32>().unwrap(), 0.0);
+        model.set_embeddings(t);
+        model.grad = true;
+        let ids = Tensor::new(&[[1u32, 2, 3]], &Device::Cpu).unwrap();
+        let loss = model.forward(&ids, &Masks::none(model.cfg.num_hidden_layers), None).unwrap().sqr().unwrap().mean_all().unwrap();
+        let grads = loss.backward().unwrap();
+        for var in [&h.grams, &h.own] {
+            let g = grads.get(var.as_tensor()).expect("no gradient reached the hashed rows");
+            assert!(g.abs().unwrap().sum_all().unwrap().to_scalar::<f32>().unwrap() > 0.0);
+        }
     }
 
     #[test]
