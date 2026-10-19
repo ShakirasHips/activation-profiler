@@ -13,7 +13,7 @@ use candle_core::{D, DType, Tensor};
 use candle_nn::{AdamW, Optimizer, ParamsAdamW};
 
 use crate::metrics::{Comparison, compare};
-use crate::model::{AttnWeights, Masks, Model};
+use crate::model::{AttnWeights, Masks, MlpWeights, Model};
 use crate::{Common, Lcg, load_as, perplexity, windows};
 
 pub struct Settings {
@@ -68,6 +68,11 @@ fn masks_for(model: &Model, m: Masks) -> Result<Masks> {
             .attn
             .into_iter()
             .map(|a| a.map(|a| Ok::<_, candle_core::Error>(AttnWeights { q: conv(a.q)?, k: conv(a.k)?, v: conv(a.v)?, o: conv(a.o)? })).transpose())
+            .collect::<candle_core::Result<Vec<_>>>()?,
+        mlp: m
+            .mlp
+            .into_iter()
+            .map(|w| w.map(|w| Ok::<_, candle_core::Error>(MlpWeights { ln2: conv(w.ln2)?, gate: conv(w.gate)?, up: conv(w.up)?, down: conv(w.down)? })).transpose())
             .collect::<candle_core::Result<Vec<_>>>()?,
     })
 }

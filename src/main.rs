@@ -1,5 +1,6 @@
 mod attn;
 mod bench;
+mod depth;
 mod export;
 mod gui;
 mod heal;
@@ -57,6 +58,9 @@ enum Cmd {
     Linearize(LinearizeArgs),
     /// Compress attention: head pruning, head pruning with an o_proj refit, and low-rank q/k/v/o.
     Attn(AttnArgs),
+    /// Test whether the layers change smoothly with depth: swap FFNs between layers, match their neurons,
+    /// and replace each layer's FFN with the average of its neighbours.
+    Depth(DepthArgs),
     /// Try every combination of merge, linearize and attention compression; report the best models.
     Search(SearchArgs),
     /// Compare a model saved by `search --export` with its original: size, quality and speed.
@@ -313,6 +317,24 @@ struct AttnArgs {
 }
 
 #[derive(Args)]
+struct DepthArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Calibration text: neurons of adjacent layers are matched on the activations it produces.
+    #[arg(long)]
+    data: PathBuf,
+    /// Text file to measure errors and perplexity on (use different text than the calibration data).
+    #[arg(long)]
+    eval: PathBuf,
+    /// Where to write the full results.
+    #[arg(long, default_value = "depth.json")]
+    out: PathBuf,
+    /// Skip the perplexity runs (four per inner layer), keeping only the output errors.
+    #[arg(long)]
+    no_ppl: bool,
+}
+
+#[derive(Args)]
 struct SearchArgs {
     #[command(flatten)]
     common: Common,
@@ -464,6 +486,7 @@ fn main() -> Result<()> {
         Cmd::Merge(args) => merge(args),
         Cmd::Linearize(args) => linearize(args),
         Cmd::Attn(args) => attn(args),
+        Cmd::Depth(args) => depth(args),
         Cmd::Search(args) => search(args),
         Cmd::Bench(args) => bench(args),
         Cmd::TinyCorpus(args) => tiny_corpus(args),
@@ -1011,6 +1034,66 @@ fn linearize(args: LinearizeArgs) -> Result<()> {
             100.0 * r.top1,
             r.replaced
         );
+    }
+    Ok(())
+}
+
+fn depth(args: DepthArgs) -> Result<()> {
+    let s = depth::Settings { common: args.common, data: args.data, eval: args.eval, ppl: !args.no_ppl };
+    let r = depth::run(&s, &mut |m| eprintln!("{m}"))?;
+    std::fs::write(&args.out, serde_json::to_string_pretty(&r)?)?;
+    let nl = r.swap.len();
+    let mean3 = |c: [f64; 3]| c.iter().sum::<f64>() / 3.0;
+    let base = r.base_ppl.map_or(String::new(), |p| format!(" | baseline perplexity {p:.2}"));
+    println!("\n{} | {} held-out tokens{base} | full results in {}", r.model, r.tokens, args.out.display());
+
+    println!("\nSwap error: layer l's FFN output (row) computed by layer j's FFN (column) from layer l's input,");
+    println!("% of the output's energy. 0 = identical, 100 = no better than no FFN, + = over 999.\n");
+    print!("    ");
+    for j in 0..nl {
+        print!("{j:>4}");
+    }
+    println!();
+    for (l, row) in r.swap.iter().enumerate() {
+        print!("{l:>4}");
+        for &e in row {
+            if e > 999.0 { print!("   +") } else { print!("{e:>4.0}") }
+        }
+        println!();
+    }
+
+    println!("\nAdjacent layers. swap: error of the next layer's FFN standing in for this one, as is / with the best");
+    println!("single scale. |corr|: activation correlation of neurons matched one to one on the calibration text, of");
+    println!("neurons with the same index, and of each neuron's best partner. cos: gate/up/down weight similarity.\n");
+    println!("layers    swap as is / scaled    |corr| matched  same index  best   >0.5    cos matched      cos by index");
+    for p in &r.pairs {
+        let (l, c, u) = (p.layer, p.cos_aligned, p.cos_unaligned);
+        println!(
+            "{:>3}->{:<3} {:>8.0}% {:>8.0}%      {:>10.3} {:>11.3} {:>5.3} {:>5.0}%    {:.2}/{:.2}/{:.2}   {:.2}/{:.2}/{:.2}",
+            l, l + 1, r.swap[l][l + 1], r.swap_scaled[l][l + 1], p.corr_matched, p.corr_same_index, p.corr_best, 100.0 * p.strong,
+            c[0], c[1], c[2], u[0], u[1], u[2]
+        );
+    }
+
+    println!("\nInner layers: the FFN replaced by the previous layer's, the next layer's, or the mean of both");
+    println!("(neurons matched by index or by correlation). err: output error as above. cos: weight similarity to");
+    println!("the layer's own (mean of gate/up/down). Perplexity change and KL (nats/token) on the held-out text.\n");
+    print!("layer |        err: prev   next  mean idx  mean matched |  cos: prev  mean idx  mean matched");
+    if s.ppl {
+        print!(" | no FFN        prev          mean idx      mean matched");
+    }
+    println!();
+    for i in &r.inner {
+        let l = i.layer;
+        print!(
+            "{l:>5} | {:>14.0}% {:>5.0}% {:>8.0}% {:>12.0}% | {:>10.2} {:>9.2} {:>13.2}",
+            r.swap[l][l - 1], r.swap[l][l + 1], i.err_mean_naive, i.err_mean_aligned,
+            mean3(i.cos_prev), mean3(i.cos_mean_naive), mean3(i.cos_mean_aligned)
+        );
+        for c in [i.drop, i.prev, i.mean_naive, i.mean_aligned].into_iter().flatten() {
+            print!(" | {:>+6.1}% {:.3}", 100.0 * (c.ppl / c.base_ppl - 1.0), c.kl);
+        }
+        println!();
     }
     Ok(())
 }

@@ -125,6 +125,17 @@ pub struct Masks {
     pub ffn_linear: Vec<Option<Tensor>>,
     /// Replacement attention weights per layer, from `attn`.
     pub attn: Vec<Option<AttnWeights>>,
+    /// Replacement post-attention norm and FFN weights per layer, e.g. another layer's, from `depth`.
+    pub mlp: Vec<Option<MlpWeights>>,
+}
+
+/// Post-attention norm gain `[hidden]` and gate/up/down weights `[out, in]` as stored by Hugging Face.
+#[derive(Clone)]
+pub struct MlpWeights {
+    pub ln2: Tensor,
+    pub gate: Tensor,
+    pub up: Tensor,
+    pub down: Tensor,
 }
 
 /// q/k/v/o weights `[out, in]` as stored by Hugging Face.
@@ -138,7 +149,7 @@ pub struct AttnWeights {
 
 impl Masks {
     pub fn none(n_layers: usize) -> Self {
-        Self { ffn: vec![None; n_layers], heads: vec![None; n_layers], skip: vec![false; n_layers], added_off: Vec::new(), down: vec![None; n_layers], ffn_linear: vec![None; n_layers], attn: vec![None; n_layers] }
+        Self { ffn: vec![None; n_layers], heads: vec![None; n_layers], skip: vec![false; n_layers], added_off: Vec::new(), down: vec![None; n_layers], ffn_linear: vec![None; n_layers], attn: vec![None; n_layers], mlp: vec![None; n_layers] }
     }
 }
 
@@ -164,6 +175,10 @@ pub struct LayerStats {
     /// and Σ zzᵀ of the concatenated head outputs before o_proj `[heads·head_dim, heads·head_dim]`.
     pub attn: Option<(Tensor, Tensor)>,
     attn_on: bool,
+    /// The last window's FFN input before its norm, neuron activations and FFN output, each `[b, t, ·]`,
+    /// kept only after `with_capture` and replaced on every forward pass.
+    pub captured: Option<(Tensor, Tensor, Tensor)>,
+    capture_on: bool,
 }
 
 #[derive(Clone)]
@@ -185,7 +200,8 @@ struct LayerOut {
     act: Tensor,
     /// Attention input (after the norm).
     attn_in: Tensor,
-    /// FFN input (after the norm) and output.
+    /// FFN input before and after the norm, and output.
+    ffn_pre: Tensor,
     ffn_in: Tensor,
     ffn_out: Tensor,
 }
@@ -205,6 +221,8 @@ impl LayerStats {
             lin_on: false,
             attn: None,
             attn_on: false,
+            captured: None,
+            capture_on: false,
         }
     }
 
@@ -220,6 +238,12 @@ impl LayerStats {
         self
     }
 
+    /// Also keep the last window's FFN inputs, activations and outputs, used by `depth`.
+    pub fn with_capture(mut self) -> Self {
+        self.capture_on = true;
+        self
+    }
+
     /// Also accumulate the FFN activation Gram matrix (how every pair of neurons co-fires), used by `merge`.
     pub fn with_gram(mut self) -> Self {
         self.gram_on = true;
@@ -229,6 +253,9 @@ impl LayerStats {
     fn record(&mut self, h_in: &Tensor, out: &LayerOut) -> Result<()> {
         // act: [b, t, intermediate]; heads: [b, n_heads, t, head_dim]
         let (h_out, heads) = (&out.h, &out.heads);
+        if self.capture_on {
+            self.captured = Some((out.ffn_pre.clone(), out.act.clone(), out.ffn_out.clone()));
+        }
         let act = out.act.to_dtype(DType::F32)?.flatten_to(1)?;
         if self.attn_on {
             let x = out.attn_in.to_dtype(DType::F32)?.flatten_to(1)?;
@@ -585,7 +612,11 @@ impl Layer {
         let weights = masks.and_then(|(m, i)| m.attn[i].as_ref());
         let (a, heads) = self.attn.forward(&attn_in, cos, sin, mask, pick(|m| &m.heads), weights, cache, grad)?;
         let h1 = (h + a)?;
-        let x = norm(&self.ln2, &h1, self.eps, grad)?;
+        let swap = masks.and_then(|(m, i)| m.mlp[i].as_ref());
+        let x = match swap {
+            Some(w) => norm(&RmsNorm::new(w.ln2.clone(), self.eps), &h1, self.eps, grad)?,
+            None => norm(&self.ln2, &h1, self.eps, grad)?,
+        };
         let (m, act) = match pick(|m| &m.ffn_linear) {
             Some(w) => {
                 let hid = w.dim(0)?;
@@ -595,9 +626,15 @@ impl Layer {
                 // There are no neuron activations; the output stands in so statistics still have a tensor.
                 (m.clone(), m)
             }
-            None => self.mlp.forward(&x, pick(|m| &m.ffn), pick(|m| &m.down))?,
+            None => match swap {
+                Some(w) => {
+                    let mlp = Mlp { gate: Linear::new(w.gate.clone(), None), up: Linear::new(w.up.clone(), None), down: Linear::new(w.down.clone(), None) };
+                    mlp.forward(&x, pick(|m| &m.ffn), pick(|m| &m.down))?
+                }
+                None => self.mlp.forward(&x, pick(|m| &m.ffn), pick(|m| &m.down))?,
+            },
         };
-        Ok(LayerOut { h: (&h1 + &m)?, heads, act, attn_in, ffn_in: x, ffn_out: m })
+        Ok(LayerOut { h: (&h1 + &m)?, heads, act, attn_in, ffn_pre: h1, ffn_in: x, ffn_out: m })
     }
 }
 

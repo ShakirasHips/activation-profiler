@@ -73,6 +73,12 @@ $B search --gpu --data data/code_calib.txt --eval data/code_eval.txt --max-incre
 $B bench small/ --gpu --eval data/code_eval.txt --tasks hellaswag_val.jsonl --max-questions 500
 ```
 
+```sh
+# 12. Is depth smooth? Swap FFNs between layers, match neurons of adjacent layers, and replace each layer's FFN
+#     with the mean of its neighbours -> depth.json
+$B depth --gpu --data data/code_calib.txt --eval data/code_eval.txt --max-windows 40
+```
+
 `--export` writes `config.json`, `model.safetensors` (bf16) and `tokenizer.json`. Each layer keeps only its
 remaining FFN neurons and attention heads, so layers end up different sizes. Key/value heads that no remaining
 query head reads are dropped too. Low-rank attention and linear FFN stand-ins are stored as two factors, which is
@@ -235,6 +241,32 @@ Task specificity (40% of FFN neurons pruned):
 
 A code profile protects code ability and hurts prose much more. In other words, pruning by what a task actually
 uses does specialize the model.
+
+## Is depth smooth? (`depth`)
+
+A residual layer computes `h + f_l(h)`, one Euler step of `dh/dt = f(h, t)`. If `f_l` changed smoothly with `l`,
+the layers could be stored as a few functions of depth (and run for any number of steps). `depth` tests this for
+the FFNs (post-attention norm plus MLP), with position 0 left out of the statistics:
+
+- **Swap:** every layer's FFN run on every other layer's held-out inputs, against that layer's own output. The
+  error is % of the output's energy: 0 is identical, 100 is no better than having no FFN. It compares functions,
+  so it needs no alignment. A second version first scales the output by the best single factor.
+- **Matching:** FFN neurons have no fixed order. Permuting gate/up rows and down columns together, or flipping a
+  neuron's up row and down column, gives the same function. So neurons of adjacent layers are matched one to one
+  (Hungarian algorithm on |activation correlation| over the calibration text), and the weights are compared
+  before and after.
+- **Interpolation:** each inner layer's FFN replaced by the mean of its two neighbours (by index, and matched to
+  it), measured by output error and by perplexity/KL, next to removing the FFN or using the previous layer's.
+
+Results on SmolLM2-135M, code data, 40 windows each: **the FFNs are not smooth in depth**. A neighbour's FFN
+gives 87–450% error on a layer's inputs (mostly 150–300%), so it does more harm than no FFN. With the best scale
+it is still 82–100%: the outputs are nearly orthogonal. Matched neurons correlate at 0.25 on average (0.05 for the
+same index; each neuron's best partner, shared or not, only 0.30), and only 1–5% of matched pairs pass 0.5. After
+matching, weight cosines are 0.00–0.04. The mean of both neighbours gives 97–132% error and about the same
+perplexity hit as deleting the FFN (e.g. layer 14: +7.5–7.9% vs +6.5%); matching hardly changes that. A few
+layers are special: replacing layer 1's FFN with layer 0's took perplexity up by 1.4 million %, and removing
+layer 11's FFN costs +1085%. So a continuous-depth form can't be read off a pretrained model's weights. It needs
+shared weights with per-layer corrections and retraining, or training that way from scratch.
 
 ## Tests
 
