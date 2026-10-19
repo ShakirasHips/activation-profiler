@@ -81,8 +81,9 @@ impl TinyUi {
             train,
             eval: pick("general_eval.txt").or_else(|| pick("prose_eval.txt")).unwrap_or_default(),
             // The best 5MB next-word guesser's shape (deep and narrow, one KV head, pure distillation) with
-            // everything since: hashed embeddings, a 16,384-token vocabulary, the freed bytes spent on 14 layers,
-            // each run twice. The student sets its own layer count.
+            // everything since: hashed embeddings, a 16,384-token vocabulary, the freed bytes spent on 14 layers.
+            // Running each layer twice (`x2`) made suggestions twice as slow without being more accurate. The
+            // student sets its own layer count.
             vocab: 16384,
             layers: 10,
             hidden: 160,
@@ -92,8 +93,8 @@ impl TinyUi {
             steps: 50_000,
             batch: 32,
             lr: 2e-3,
-            students: "1:hash:L14:x2".into(),
-            out: "tiny-night".into(),
+            students: "1:hash:L14".into(),
+            out: "tiny-l14".into(),
             words: 1000,
             job: None,
             status: String::new(),
@@ -143,9 +144,10 @@ impl TinyUi {
             lexicon: 32768,
             word_weight: 1.0,
             prefix_buckets: 4096,
-            // The last tenth on 512-token windows, so the student can read about twice the context.
+            // No long-context finish: on the x2 student, 5,000 steps at 512 tokens never beat the checkpoint from
+            // before them (`tiny --long-steps` still has it).
             long_seq: 512,
-            long_steps: self.steps / 10,
+            long_steps: 0,
             // 40 checks per run: each one also measures next-word accuracy, about 25 s per student.
             eval_every: (self.steps / 40).max(10),
             select_words: 1000,

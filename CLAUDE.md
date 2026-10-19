@@ -198,7 +198,9 @@ text to see a student's next-word suggestions, including completions of a half-t
   batch shrunk to keep the tokens per step (so steps cost about the same), on a fresh buffer the teacher writes at
   the switch. The student's config records the window it last trained on (`train_context`), and `web-export` sets
   the page's context to 6 tokens less (250 for 256-token students). A model read past the length it trained on
-  gets worse, so this is what lets the page read more text. The GUI's Tiny tab does the last tenth at 512.
+  gets worse, so this is what lets the page read more text. The saved config records the window of the checkpoint
+  kept, which can be from before the switch. On `1:hash:L14:x2` (50,000 steps, the last 5,000 at 512) no check
+  in the finish beat the earlier best, so the GUI's Tiny tab no longer does it.
 - **Word head** (`words`, needs `hash`, e.g. `1:hash:L5:words`): a second output that scores whole words from a
   lexicon (the `--lexicon` commonest words in the real text and first samples, default 32,768) in one step, instead
   of assembling them from tokens by beam search, and takes the half-typed word as input. A word's output vector is
@@ -288,6 +290,16 @@ the deployed student's 12,288) and `--hash-buckets 4096 --hash-own 1024`, on hel
 
 Both were still improving at the last check, so training length is the gap; the 2.3 MB student is within 4 points
 of the deployed one at under half its size. (Perplexities aren't comparable across vocabularies.)
+
+The overnight `1:hash:L14:x2` student (50,000 steps, mixed seeds) didn't beat the deployed one, and each layer
+running twice made it twice as slow (second half of `general_eval.txt`, `web/compare.mjs` for keystrokes):
+
+| Student | Size | Keystrokes saved | Word top-1 / top-3 (int8) | ms/suggestion (Node) |
+|---|---|---|---|---|
+| deployed (10 layers, stored table) | 5.3 MB | **49.4%** | **25.8% / 37.3%** | **26.5** |
+| `1:hash:L14:x2` | 5.5 MB | 48.6% | 24.7% / 36.2% | 50.9 |
+
+So the GUI's Tiny tab now trains `1:hash:L14` (no repeat) for 50,000 steps into `tiny-l14/`.
 
 ## Browser guesser and deployment
 
