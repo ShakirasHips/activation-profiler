@@ -183,7 +183,10 @@ text to see a student's next-word suggestions, including completions of a half-t
   so it is a proper distribution over the student's vocabulary. The teacher reads the real tokens while the
   student reads the UNK'd version. `alpha 0` trains without the teacher, for comparison.
 - **Evaluation** uses `data/prose_eval.txt`, split like `search`: each student keeps its best checkpoint on the
-  first half, and the second half is reported. Perplexity and next-token top-1/top-3 are over the student
+  first half, and the second half is reported. A checkpoint is chosen on next-word accuracy at `--select-words`
+  places (default 1,000) in the first half: the best top-3, then top-1, then perplexity, since perplexity and
+  word accuracy can disagree. `--select-words 0` chooses by perplexity alone. Each check costs about 25 s per
+  student on an RTX 4090. Perplexity and next-token top-1/top-3 are over the student
   vocabulary (UNK counts as a token). Next-word top-1/top-3 is measured at places where a space is followed by a
   letter: the model proposes whole words (runs of letters) by beam search over tokens, and a word scores by the
   probability of its tokens times the probability that it ends there. The teacher is scored the same way, as a

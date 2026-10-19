@@ -178,6 +178,10 @@ struct TinyArgs {
     hash_own: usize,
     #[arg(long, default_value_t = 250)]
     eval_every: usize,
+    /// Next-word places in the validation half that each student's checkpoint is chosen on: the best top-3, then
+    /// top-1, then perplexity. 0 chooses by validation perplexity alone.
+    #[arg(long, default_value_t = 1000)]
+    select_words: usize,
     /// Where each student is saved (one folder per alpha), with the vocabulary and the results.
     #[arg(long, default_value = "tiny")]
     out: PathBuf,
@@ -1404,6 +1408,7 @@ fn tiny(args: TinyArgs) -> Result<()> {
         hash_buckets: args.hash_buckets,
         hash_own: args.hash_own,
         eval_every: args.eval_every,
+        select_words: args.select_words,
         out: args.out,
         words: args.words,
     };
@@ -1422,8 +1427,9 @@ fn tiny(args: TinyArgs) -> Result<()> {
                 eprintln!("  [{i}] {}", s.name());
             }
         }
-        tiny::Event::Eval { student, step, ppl, saved } => {
-            eprintln!("  [{student}] step {step}: validation perplexity {ppl:.2}{}", if saved { " (best, kept)" } else { "" })
+        tiny::Event::Eval { student, step, ppl, words, saved } => {
+            let w = words.map_or(String::new(), |(t1, t3)| format!(", next word top-1 {:.1}% top-3 {:.1}%", 100.0 * t1, 100.0 * t3));
+            eprintln!("  [{student}] step {step}: validation perplexity {ppl:.2}{w}{}", if saved { " (best, kept)" } else { "" })
         }
         tiny::Event::Step { .. } => {}
     })?;

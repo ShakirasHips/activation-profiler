@@ -138,6 +138,7 @@ impl TinyUi {
             hash_buckets: 4096,
             hash_own: 1024,
             eval_every: (self.steps / 40).max(10),
+            select_words: 1000,
             out: self.out.clone().into(),
             words: self.words,
         }
@@ -187,7 +188,7 @@ impl App {
                             run.steps = run.steps.max(step);
                         }
                     }
-                    JobMsg::Event(tiny::Event::Eval { student, step, ppl, saved }) => {
+                    JobMsg::Event(tiny::Event::Eval { student, step, ppl, saved, .. }) => {
                         if let Some((_, run)) = t.runs.get_mut(student) {
                             run.evals.push((step, ppl, saved));
                         }

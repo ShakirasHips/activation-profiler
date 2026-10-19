@@ -650,6 +650,9 @@ pub struct Settings {
     pub hash_buckets: usize,
     pub hash_own: usize,
     pub eval_every: usize,
+    /// Next-word places in the validation half that checkpoints are chosen on (best top-3, then top-1, then
+    /// perplexity); 0 chooses by perplexity alone.
+    pub select_words: usize,
     /// Directory for each student's weights, config and vocabulary.
     pub out: PathBuf,
     /// Next-word cases to evaluate on.
@@ -661,8 +664,9 @@ pub enum Event {
     /// The students are about to train (in this order; `student` in later events indexes it).
     Started { students: Vec<StudentSpec>, params: usize },
     Step { student: usize, step: usize, loss: f32 },
-    /// Validation perplexity at a check; `saved` when it is the best so far.
-    Eval { student: usize, step: usize, ppl: f64, saved: bool },
+    /// Validation perplexity at a check, and next-word top-1/top-3 when checkpoints are chosen by them; `saved`
+    /// when it is the best so far.
+    Eval { student: usize, step: usize, ppl: f64, words: Option<(f64, f64)>, saved: bool },
 }
 
 /// One row of the results table.
@@ -791,7 +795,8 @@ struct Student {
     model: Model,
     vars: Vec<candle_core::Var>,
     opt: AdamW,
-    best: f64,
+    /// The best check so far, compared in order: (top-3, top-1, −perplexity), or (−perplexity, 0, 0).
+    best: [f64; 3],
     snapshot: Vec<Tensor>,
     avg: Option<f32>,
     /// Its own recent writing (teacher ids), for on-policy rows.
@@ -1016,9 +1021,15 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
         };
         let opt = AdamW::new(vars.clone(), ParamsAdamW { lr: s.lr, weight_decay: 0.01, ..Default::default() })?;
         let snapshot = copy(&vars)?;
-        students.push(Student { spec, cfg, hash, model, vars, opt, best: f64::INFINITY, snapshot, avg: None, own: Default::default() });
+        students.push(Student { spec, cfg, hash, model, vars, opt, best: [f64::NEG_INFINITY; 3], snapshot, avg: None, own: Default::default() });
     }
     on(Event::Started { students: s.students.clone(), params: cfg.total_params() });
+
+    // Checkpoints are chosen on next-word accuracy in the validation half (the test half is reported).
+    let val_cases = word_cases(val_text, s.select_words);
+    let wt_student = WordTokens::new(&tok, vocab.len(), |i| (i > 0).then(|| vocab.teacher_ids[i]));
+    let enc_s = |t: &str| Ok(to_student(&encode(&tok, t)?));
+    let max_ctx = seq - 5;
 
     let mut rng = Lcg(99);
     for step in 1..=s.steps {
@@ -1103,12 +1114,20 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
             on(Event::Step { student: si, step, loss: a });
             if step % s.eval_every == 0 || step == s.steps {
                 let ppl = perplexity(&st.model, &val_s, &none_s, None, false)?;
-                let saved = ppl < st.best;
+                let words = if val_cases.is_empty() {
+                    None
+                } else {
+                    let model = &st.model;
+                    let fwd = |ids: &Tensor| model.forward(ids, &none_s, None);
+                    Some(word_accuracy(&fwd, &dev, &enc_s, &wt_student, &val_cases, max_ctx)?)
+                };
+                let key = words.map_or([-ppl, 0.0, 0.0], |(t1, t3)| [t3, t1, -ppl]);
+                let saved = key > st.best;
                 if saved {
-                    st.best = ppl;
+                    st.best = key;
                     st.snapshot = copy(&st.vars)?;
                 }
-                on(Event::Eval { student: si, step, ppl, saved });
+                on(Event::Eval { student: si, step, ppl, words, saved });
             }
         }
         if step % 20 == 0 {
@@ -1132,8 +1151,6 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
     let coverage = (vocab.coverage(&all_written_or(&buffer, &all_written), &table), vocab.coverage(std::slice::from_ref(&test_t), &table));
     let cases = word_cases(test_text, s.words);
     let wt_teacher = WordTokens::new(&tok, tv, |i| Some(i as u32));
-    let wt_student = WordTokens::new(&tok, vocab.len(), |i| (i > 0).then(|| vocab.teacher_ids[i]));
-    let max_ctx = seq - 5;
     let mut rows = Vec::new();
 
     on(Event::Status(format!("Teacher: predicting {} next words", cases.len()), 0.87));
@@ -1172,7 +1189,6 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
         let tokens = token_metrics(&st.model, &test_s)?;
         let model = &st.model;
         let fwd_s = |ids: &Tensor| model.forward(ids, &none_s, None);
-        let enc_s = |t: &str| Ok(to_student(&encode(&tok, t)?));
         let (w1, w3) = word_accuracy(&fwd_s, &dev, &enc_s, &wt_student, &cases, max_ctx)?;
         // Speed on the CPU, where a browser runtime would run it.
         let cpu = Model::load(cfg, unsafe { candle_nn::VarBuilder::from_mmaped_safetensors(&[dir.join("model.safetensors")], DType::F32, &Device::Cpu)? })?;
