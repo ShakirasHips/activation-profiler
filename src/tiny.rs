@@ -1112,6 +1112,9 @@ struct Student {
     /// The best check so far, compared in order: (top-3, top-1, −perplexity), or (−perplexity, 0, 0).
     best: [f64; 3],
     snapshot: Vec<Tensor>,
+    /// The window length the snapshot had trained on: a checkpoint from before a long-context finish only
+    /// knows the shorter one.
+    snapshot_seq: usize,
     avg: Option<f32>,
     /// Its own recent writing (teacher ids), for on-policy rows.
     own: std::collections::VecDeque<Vec<u32>>,
@@ -1360,7 +1363,7 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
         };
         let opt = AdamW::new(vars.clone(), ParamsAdamW { lr: s.lr, weight_decay: 0.01, ..Default::default() })?;
         let snapshot = copy(&vars)?;
-        students.push(Student { spec, cfg, hash, word, model, vars, opt, best: [f64::NEG_INFINITY; 3], snapshot, avg: None, own: Default::default() });
+        students.push(Student { spec, cfg, hash, word, model, vars, opt, best: [f64::NEG_INFINITY; 3], snapshot, snapshot_seq: seq, avg: None, own: Default::default() });
     }
     on(Event::Started { students: s.students.clone(), params: cfg.total_params() });
 
@@ -1566,6 +1569,7 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
                 if saved {
                     st.best = key;
                     st.snapshot = copy(&st.vars)?;
+                    st.snapshot_seq = seq;
                 }
                 on(Event::Eval { student: si, step, ppl, words, saved });
                 prof.mark("checks")?;
@@ -1629,8 +1633,9 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
         if let Some(w) = &st.word {
             w.save(&dir)?;
         }
-        // The page reads as much context as the student last trained on.
-        st.cfg.train_context = Some(seq);
+        // The page reads as much context as the kept checkpoint trained on, and it's scored that way.
+        st.cfg.train_context = Some(st.snapshot_seq);
+        let max_ctx = st.snapshot_seq - 5;
         let (cfg, none_s) = (&st.cfg, Masks::none(st.cfg.num_hidden_layers));
         st.model.save(&dir.join("model.safetensors"))?;
         std::fs::write(dir.join("config.json"), serde_json::to_string_pretty(cfg)?)?;
