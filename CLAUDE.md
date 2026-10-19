@@ -236,6 +236,30 @@ logits, suggestions, greedy writing). `web/README.md` describes the page; `sh we
 WebAssembly kernel. `deploy/` (local only, not in git) puts the page on S3 + CloudFront at tiny-ai.duckii.dev:
 `sh deploy/deploy.sh`, or `--delete` to remove it. `scripts/` rebuilds the downloaded training text.
 
+`web-export` also writes `web/trigram.bin`, a word trigram as big as the student (from `--trigram-text`), which the
+page can show next to the model's suggestions, with both scores from `web/results.json`.
+
+`node web/compare.mjs <node_modules>` compares the page's guesser and trigram with two published JavaScript word
+predictors, [ppmpredictor](https://www.npmjs.com/package/@willwade/ppmpredictor) (PPM, aimed at AAC) and
+[predictionary](https://www.npmjs.com/package/predictionary) (dictionary with bigrams), installed anywhere with
+`npm install --prefix <dir> @willwade/ppmpredictor@0.0.13 predictionary@1.6.0`. A simulated typist accepts a
+suggestion (one key, which also types the space) as soon as the word is among the three shown, else types it.
+Words are compared ignoring case, since ppmpredictor lower-cases everything. The libraries learn from the first
+2M characters of each file the trigram is built from, with default settings. On 1,000 words of the second half of
+`data/general_eval.txt`, with the shipped 5 MB student:
+
+| Predictor | Keystrokes saved | Word top-1 | Word top-3 | ms/suggestion (Node, CPU) |
+|---|---|---|---|---|
+| student (`guesser.bin`, 5.3 MB) | **49.4%** | **22.2%** | **34.0%** | 59 |
+| trigram (`trigram.bin`, 4.9 MB) | 39.3% | 14.4% | 23.8% | 0.1 |
+| predictionary 1.6.0 | 33.6% | 10.1% | 16.8% | 10 |
+| ppmpredictor 0.0.13 | 22.8% | 10.5% | 16.8% | 133 |
+
+Their code is small (8 KB and 21 KB minified), but what they learned here is as big as the student: predictionary's
+dictionary is 7.3 MB (2.1 MB gzipped), ppmpredictor's word list and bigrams 7.6 MB (2.7 MB), and its character model
+can't be saved, so it retrains from the text on every load. Most of the student's time goes on the word search (up
+to 4 steps of 8 candidate words).
+
 ## What gets measured
 
 | Unit | Score |

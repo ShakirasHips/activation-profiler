@@ -10,7 +10,9 @@ plain JavaScript, with one WebAssembly SIMD kernel for the matrix products. No l
 | `guesser.js` | The guesser: the teacher's BPE tokenizer, the student (int8, KV cache) and the word search. |
 | `matvec.c`, `matvec-wasm.js` | The SIMD kernel and its compiled form (`sh build-matvec.sh` rebuilds it). |
 | `guesser.bin` | The student at int8 and its tokenizer tables, written by `web-export`. |
+| `trigram.bin`, `trigram.js`, `results.json` | A word trigram of the same size, shown next to the model when comparing, and both models' scores. |
 | `selftest.json`, `selftest.mjs` | Cases from the Rust implementation, and the check against them. Not needed to serve the page. |
+| `compare.mjs` | Compares the guesser and trigram with published JavaScript word predictors by simulated typing (see the file). |
 
 ## Use
 
