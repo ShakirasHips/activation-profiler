@@ -13,7 +13,7 @@ export async function loadGuesser(url) {
   return new Guesser(await res.arrayBuffer());
 }
 
-import { MATVEC_WASM } from './matvec-wasm.js?v=5';
+import { MATVEC_WASM } from './matvec-wasm.js?v=6';
 
 const TYPES = { i8: Int8Array, u8: Uint8Array, u16: Uint16Array, u32: Uint32Array, f32: Float32Array };
 const MISSING = 0xffff;

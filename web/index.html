@@ -139,7 +139,7 @@
   <b>Continue</b> (<kbd>Ctrl</kbd>+<kbd>Enter</kbd>) writes on from the cursor. Heat sets how bold it is: low picks the likeliest words, high takes chances. It changes what's written much more than the suggestions, which are always the likeliest few.</p>
 </main>
 <script type="module">
-import { splitTyped } from './guesser.js?v=5';
+import { splitTyped } from './guesser.js?v=6';
 
 const text = document.getElementById('text');
 const buttons = [...document.querySelectorAll('#bar button')];
@@ -150,7 +150,7 @@ const heatValue = document.getElementById('heat-value');
 const words = document.getElementById('words');
 const continueButton = document.getElementById('continue');
 // The ?v= changes when the scripts do, so browsers holding old copies fetch them again.
-const worker = new Worker('worker.js?v=5', { type: 'module' });
+const worker = new Worker('worker.js?v=6', { type: 'module' });
 
 // Settings are remembered in this browser (where storage is allowed).
 try {
@@ -311,7 +311,7 @@ function setCompare(on) {
     scores.textContent = 'Loading the trigram…';
     const pct = (x) => `${(100 * x).toFixed(1)}%`;
     trigramLoading = Promise.all([
-      import('./trigram.js?v=5').then((m) => m.loadTrigram('trigram.bin')),
+      import('./trigram.js?v=6').then((m) => m.loadTrigram('trigram.bin')),
       fetch('results.json').then((r) => (r.ok ? r.json() : null)).catch(() => null),
     ]).then(([t, res]) => {
       trigram = t;
