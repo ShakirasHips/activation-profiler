@@ -236,6 +236,11 @@ logits, suggestions, greedy writing). `web/README.md` describes the page; `sh we
 WebAssembly kernel. `deploy/` (local only, not in git) puts the page on S3 + CloudFront at tiny-ai.duckii.dev:
 `sh deploy/deploy.sh`, or `--delete` to remove it. `scripts/` rebuilds the downloaded training text.
 
+A student with hashed embeddings is packed with only the rows its table is computed from and each token's
+spelling; `guesser.js` works the table out when the page loads (in f32, in the same order as Rust, then at int8),
+so the self-test still matches bit for bit. The hashed 0.62M student with a 16,384-token vocabulary is a 1.36 MB
+`guesser.bin` (0.69 MB of model, 0.67 MB of tokenizer tables) and loads in about 0.2 s.
+
 `web-export` also writes `web/trigram.bin`, a word trigram as big as the student (from `--trigram-text`), which the
 page can show next to the model's suggestions, with both scores from `web/results.json`.
 

@@ -3,11 +3,11 @@
 // {kind: 'continue', text, temperature, words} with {kind, text, ms} (what it wrote). With `inspect`, a
 // suggestion also brings the model view (see Guesser.view); {kind: 'neuron', layer, index} gets what a neuron
 // pushes towards.
-import { loadGuesser } from './guesser.js?v=3';
+import { loadGuesser } from './guesser.js?v=4';
 
 const ready = loadGuesser('guesser.bin');
 ready.then(
-  (g) => postMessage({ ready: true, bytes: g.bytes, simd: g.simd, params: params(g.meta.config), teacher: g.meta.teacher }),
+  (g) => postMessage({ ready: true, bytes: g.bytes, simd: g.simd, params: params(g.meta.config, g.meta.hash), teacher: g.meta.teacher }),
   (e) => postMessage({ error: String(e) }),
 );
 
@@ -23,9 +23,11 @@ onmessage = async ({ data }) => {
   }
 };
 
-function params(c) {
+// A hashed student stores only the rows its embedding table is computed from.
+function params(c, hash) {
   const hd = c.head_dim ?? c.hidden_size / c.num_attention_heads;
   const kv = (c.num_key_value_heads ?? c.num_attention_heads) * hd;
   const layer = 2 * c.hidden_size * (c.num_attention_heads * hd + kv) + 3 * c.hidden_size * c.intermediate_size + 2 * c.hidden_size;
-  return c.vocab_size * c.hidden_size + c.num_hidden_layers * layer + c.hidden_size;
+  const embed = hash ? hash.buckets + Math.min(hash.own, c.vocab_size) : c.vocab_size;
+  return embed * c.hidden_size + c.num_hidden_layers * layer + c.hidden_size;
 }

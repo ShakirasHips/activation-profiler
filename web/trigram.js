@@ -6,7 +6,7 @@
 //   const t = await loadTrigram('trigram.bin');
 //   t.suggest("I'll see you at the ")   // → { words: [...], ms }
 
-import { splitTyped } from './guesser.js?v=3';
+import { splitTyped } from './guesser.js?v=4';
 
 export async function loadTrigram(url) {
   const res = await fetch(url);

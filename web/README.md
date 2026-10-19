@@ -25,5 +25,8 @@ node web/selftest.mjs
 python3 -m http.server -d web 8000
 ```
 
+A student trained with hashed embeddings (`tiny --students 1:hash`) ships only the rows its embedding table is
+computed from, plus each token's spelling; `guesser.js` works the table out when it loads.
+
 To put it on a website, copy `index.html`, `worker.js`, `guesser.js`, `matvec-wasm.js` and `guesser.bin`
 (5.3 MB; serve it compressed if you can).

@@ -18,7 +18,10 @@ import { MATVEC_WASM } from './matvec-wasm.js';
 const TYPES = { i8: Int8Array, u8: Uint8Array, u16: Uint16Array, u32: Uint32Array, f32: Float32Array };
 const MISSING = 0xffff;
 
-/** The blobs of guesser.bin (at byte `at` of `buffer`) as typed arrays over it, and the header's metadata. */
+/**
+ * The blobs of guesser.bin (at byte `at` of `buffer`) as typed arrays over it, the header's metadata, and each blob
+ * as it is listed with its bytes (`entries`, for `writeFile`).
+ */
 function readFile(buffer, at = 0) {
   const bytes = new Uint8Array(buffer, at);
   if (String.fromCharCode(...bytes.subarray(0, 4)) !== 'TNYG') throw new Error('not a guesser file');
@@ -30,7 +33,93 @@ function readFile(buffer, at = 0) {
     const n = b.shape.reduce((a, x) => a * x, 1);
     blobs[b.name] = new TYPES[b.dtype](buffer, base + b.offset, n);
   }
-  return { meta: header.meta, blobs };
+  const entries = header.blobs.map((b) => ({ ...b, bytes: new Uint8Array(buffer, base + b.offset, b.bytes) }));
+  return { meta: header.meta, blobs, entries };
+}
+
+/** guesser.bin from its blobs: [{ name, dtype, shape, bytes (Uint8Array) }] and the header's metadata. */
+function writeFile(meta, entries) {
+  let offset = 0;
+  const list = entries.map((e) => {
+    offset = Math.ceil(offset / 8) * 8;
+    const b = { name: e.name, dtype: e.dtype, shape: e.shape, offset, bytes: e.bytes.length };
+    offset += e.bytes.length;
+    return b;
+  });
+  const header = new TextEncoder().encode(JSON.stringify({ meta, blobs: list }));
+  const base = Math.ceil((8 + header.length) / 8) * 8;
+  const out = new Uint8Array(base + offset).fill(0x20, 8 + header.length, base);
+  out.set(new TextEncoder().encode('TNYG'));
+  new DataView(out.buffer).setUint32(4, header.length, true);
+  out.set(header, 8);
+  entries.forEach((e, i) => out.set(e.bytes, base + list[i].offset));
+  return out.buffer;
+}
+
+/** 32-bit FNV-1a of a string's UTF-8 bytes, as `tiny::fnv1a`. */
+function fnv1a(s) {
+  let h = 0x811c9dc5;
+  for (const b of new TextEncoder().encode(s)) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+  return h;
+}
+
+/**
+ * The hash buckets and weights a token's embedding sums, as `tiny::hash_features`: the whole token, then the
+ * character trigrams, bigrams and single characters of `<token>`, at most `max`, each weighted 1/√count in f32.
+ */
+function hashFeatures(token, buckets, max) {
+  const chars = ['<', ...token, '>'];
+  const grams = [`#${token}`];
+  for (const n of [3, 2, 1]) {
+    for (let i = 0; i + n <= chars.length; i++) {
+      if (n === 1 && (chars[i] === '<' || chars[i] === '>')) continue;
+      grams.push(chars.slice(i, i + n).join(''));
+    }
+  }
+  grams.length = Math.min(grams.length, max);
+  const w = Math.fround(1 / Math.fround(Math.sqrt(grams.length)));
+  const out = [];
+  for (const g of grams) {
+    const b = fnv1a(g) % buckets;
+    const e = out.find((o) => o[0] === b);
+    if (e) e[1] = Math.fround(e[1] + w);
+    else out.push([b, w]);
+  }
+  return out;
+}
+
+/**
+ * For a student with hashed embeddings (`meta.hash`), the same file with its embedding table worked out and the
+ * rows it came from left out; any other file as it is. The table is computed as `page_table` in src/web.rs does,
+ * in f32 and in the same order, then kept at int8 like the other matrices, so the page matches the Rust model.
+ */
+function withTable(buffer) {
+  const { meta, blobs, entries } = readFile(buffer);
+  if (!meta.hash || blobs['model.embed_tokens.weight']) return buffer;
+  const { hidden_size: h, vocab_size: vocab } = meta.config;
+  const [gq, gs, oq, os] = [blobs['hash.grams'], blobs['hash.grams.scale'], blobs['hash.own'], blobs['hash.own.scale']];
+  const spell = blobs['tok.spell'], ends = blobs['tok.spell_ends'], dec = new TextDecoder();
+  const q = new Int8Array(vocab * h), scales = new Float32Array(vocab), acc = new Float32Array(h);
+  for (let i = 0; i < vocab; i++) {
+    acc.fill(0);
+    const token = dec.decode(spell.subarray(i ? ends[i - 1] : 0, ends[i]));
+    for (const [b, w] of token ? hashFeatures(token, meta.hash.buckets, meta.hash.max_features) : []) {
+      for (let j = 0; j < h; j++) acc[j] += Math.fround(w * Math.fround(gq[b * h + j] * gs[b]));
+    }
+    if (i < os.length) for (let j = 0; j < h; j++) acc[j] += Math.fround(oq[i * h + j] * os[i]);
+    let m = 0;
+    for (let j = 0; j < h; j++) m = Math.max(m, Math.abs(acc[j]));
+    const s = Math.fround(m / 127) || 1;
+    scales[i] = s;
+    for (let j = 0; j < h; j++) {
+      const v = Math.fround(acc[j] / s);
+      q[i * h + j] = Math.max(-127, Math.min(127, Math.sign(v) * Math.round(Math.abs(v))));
+    }
+  }
+  const kept = entries.filter((e) => !e.name.startsWith('hash.') && !e.name.startsWith('tok.spell'));
+  kept.push({ name: 'model.embed_tokens.weight', dtype: 'i8', shape: [vocab, h], bytes: new Uint8Array(q.buffer) });
+  kept.push({ name: 'model.embed_tokens.weight.scale', dtype: 'f32', shape: [vocab], bytes: new Uint8Array(scales.buffer) });
+  return writeFile(meta, kept);
 }
 
 // ------------------------------------------------------------------------------------------- tokenizer
@@ -433,6 +522,9 @@ function pick(logits, temperature, minP, banned) {
 export class Guesser {
   /** `buffer`: guesser.bin. `simd: false` keeps to plain JavaScript (for checking the WebAssembly kernel). */
   constructor(buffer, { simd = true } = {}) {
+    // What was downloaded, before a hashed student's table is worked out.
+    this.bytes = buffer.byteLength;
+    buffer = withTable(buffer);
     let { meta, blobs } = readFile(buffer);
     const floats = scratchFloats(meta.config);
     const kernel = simd ? wasmKernel(buffer, floats) : null;
@@ -450,7 +542,6 @@ export class Guesser {
     this.search = meta.search;
     // Writing stays on the line it's on.
     this.lineBreaks = Uint8Array.from(this.text, (t) => (t.includes('\n') ? 1 : 0));
-    this.bytes = buffer.byteLength;
     this.reset();
   }
 

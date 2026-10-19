@@ -16,6 +16,11 @@
 //!   space), concatenated, and where each ends;
 //! - `tok.word` (u8 `[vocab]`): bit 0 if the token can start a word (a space then letters), bit 1 if it can
 //!   continue one (letters only), as in `tiny::WordTokens`.
+//!
+//! A student with hashed embeddings (`meta.hash`) has no `model.embed_tokens.weight`. It has the rows the table is
+//! computed from instead, `hash.grams` and `hash.own` (int8 like the other matrices), and `tok.spell` (u8) and
+//! `tok.spell_ends` (u32 `[vocab]`): each token as the tokenizer spells it, which its features are hashed from
+//! (empty for UNK). The page works the table out when it loads, as `page_table` does.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -26,7 +31,7 @@ use serde_json::{Value, json};
 use tokenizers::Tokenizer;
 
 use crate::model::{Config, Masks, Model};
-use crate::tiny::{self, WordTokens};
+use crate::tiny::{self, HashSpec, WordTokens};
 use crate::trigram::Trigram;
 
 /// What the page keeps of the text before the cursor, in tokens (as the GUI's "try a student").
@@ -71,6 +76,46 @@ impl Quantized {
         }
         Ok(out)
     }
+}
+
+impl Quantized {
+    /// Matrix `name` as (int8 values, per-row scales, columns).
+    fn matrix(&self, name: &str) -> Result<(&[i8], &[f32], usize)> {
+        let (_, [_, cols], q, s) = self.matrices.iter().find(|m| m.0 == name).with_context(|| format!("no {name}"))?;
+        Ok((q, s, *cols))
+    }
+}
+
+/// Rows `[rows, cols]` at int8 with one scale per row, as `quantize` does it.
+fn quantize_rows(w: &[f32], cols: usize) -> (Vec<i8>, Vec<f32>) {
+    let scales: Vec<f32> = w.chunks(cols).map(|r| r.iter().fold(0f32, |m, x| m.max(x.abs())) / 127.0).map(|s| if s > 0.0 { s } else { 1.0 }).collect();
+    let q = w.chunks(cols).zip(&scales).flat_map(|(r, &s)| r.iter().map(move |x| (x / s).round().clamp(-127.0, 127.0) as i8)).collect();
+    (q, scales)
+}
+
+/// The embedding table the page works out for a hashed student, at int8 as it keeps it: per token, its features
+/// (`tiny::hash_features` of its spelling) over the int8 `hash.grams` rows, plus its `hash.own` row if it has
+/// one, summed in f32 in that order, then quantized per row. `guesser.js` does the same arithmetic in the same
+/// order, so both get the same bits.
+fn page_table(q: &Quantized, spell: &[Option<String>], spec: HashSpec) -> Result<(Vec<i8>, Vec<f32>)> {
+    let (gq, gs, h) = q.matrix("hash.grams")?;
+    let (oq, os, _) = q.matrix("hash.own")?;
+    let mut table = vec![0f32; spell.len() * h];
+    for (i, t) in spell.iter().enumerate() {
+        let acc = &mut table[i * h..(i + 1) * h];
+        for (b, w) in t.as_deref().map(|t| tiny::hash_features(t, spec.buckets)).unwrap_or_default() {
+            let b = b as usize;
+            for (j, a) in acc.iter_mut().enumerate() {
+                *a += w * (gq[b * h + j] as f32 * gs[b]);
+            }
+        }
+        if i < os.len() {
+            for (j, a) in acc.iter_mut().enumerate() {
+                *a += oq[i * h + j] as f32 * os[i];
+            }
+        }
+    }
+    Ok(quantize_rows(&table, h))
 }
 
 /// GPT-2's byte-level alphabet: the character each byte is spelled with in the tokenizer's vocabulary.
@@ -188,7 +233,21 @@ pub fn export(dir: &Path, out: &Path, eval: Option<&Path>, words: usize, trigram
     let wt = WordTokens::new(&tok, vocab.len(), |i| (i > 0).then(|| vocab.teacher_ids[i]));
 
     let weights = candle_core::safetensors::load(dir.join("model.safetensors"), &Device::Cpu)?;
-    let q = quantize(&weights)?;
+    // A hashed student ships the rows its table is computed from instead of the table.
+    let hash: Option<HashSpec> = match std::fs::read(dir.join("hash_embed.json")) {
+        Ok(j) => Some(serde_json::from_slice(&j)?),
+        Err(_) => None,
+    };
+    let mut packed = weights.clone();
+    let spell = tiny::token_strings(&tok, &vocab);
+    if hash.is_some() {
+        packed.remove("model.embed_tokens.weight");
+        for (k, v) in candle_core::safetensors::load(dir.join("hash_embed.safetensors"), &Device::Cpu)? {
+            packed.insert(format!("hash.{k}"), v);
+        }
+    }
+    let q = quantize(&packed)?;
+    let embed = hash.map(|spec| page_table(&q, &spell, spec)).transpose()?;
     let mut p = Packer { header: Vec::new(), data: Vec::new() };
     for (name, [rows, cols], w, scales) in &q.matrices {
         p.add(name, "i8", &[*rows, *cols], &w.iter().map(|&x| x as u8).collect::<Vec<_>>());
@@ -209,7 +268,18 @@ pub fn export(dir: &Path, out: &Path, eval: Option<&Path>, words: usize, trigram
     p.add("tok.text", "u8", &[text.len()], &text);
     p.u32("tok.text_ends", &[ends.len()], &ends);
     p.add("tok.word", "u8", &[vocab.len()], &wt.start.iter().zip(&wt.cont).map(|(&s, &c)| s as u8 | (c as u8) << 1).collect::<Vec<_>>());
+    if hash.is_some() {
+        let (mut spelled, mut ends) = (Vec::new(), Vec::new());
+        for s in &spell {
+            spelled.extend_from_slice(s.as_deref().unwrap_or("").as_bytes());
+            ends.push(spelled.len() as u32);
+        }
+        p.add("tok.spell", "u8", &[spelled.len()], &spelled);
+        p.u32("tok.spell_ends", &[ends.len()], &ends);
+    }
+    let (_, model_bytes) = tiny::student_size(&cfg, hash);
     let meta = json!({
+        "hash": hash,
         "config": cfg,
         "teacher": teacher,
         "teacher_vocab": tv,
@@ -220,17 +290,24 @@ pub fn export(dir: &Path, out: &Path, eval: Option<&Path>, words: usize, trigram
     std::fs::create_dir_all(out)?;
     let bin = out.join("guesser.bin");
     std::fs::write(&bin, &bytes)?;
-    println!("Wrote {} ({:.2} MB: the student {:.2} MB at int8, the tokenizer {:.2} MB)", bin.display(), bytes.len() as f64 / 1e6, tiny::int8_bytes(&cfg) as f64 / 1e6, (bytes.len() - tiny::int8_bytes(&cfg)) as f64 / 1e6);
+    let kind = if hash.is_some() { ", hashed embeddings" } else { "" };
+    println!("Wrote {} ({:.2} MB: the student {:.2} MB at int8{kind}, the tokenizer {:.2} MB)", bin.display(), bytes.len() as f64 / 1e6, model_bytes as f64 / 1e6, (bytes.len() - model_bytes) as f64 / 1e6);
 
     let texts = trigram_text.iter().map(|p| std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))).collect::<Result<Vec<_>>>()?;
-    let tri = Trigram::build(&texts.iter().map(String::as_str).collect::<Vec<_>>(), tiny::int8_bytes(&cfg));
+    let tri = Trigram::build(&texts.iter().map(String::as_str).collect::<Vec<_>>(), model_bytes);
     let tri_bytes = tri.to_bytes();
     std::fs::write(out.join("trigram.bin"), &tri_bytes)?;
     let (nb, nt) = tri.contexts();
     println!("Wrote {} ({:.2} MB: {} words, {nb} + {nt} contexts, from {})", out.join("trigram.bin").display(), tri_bytes.len() as f64 / 1e6, tri.vocab(), trigram_text.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
 
     let dev = Device::cuda_if_available(0)?;
-    let int8 = Model::load(&cfg, candle_nn::VarBuilder::from_tensors(q.dequantized(&dev)?, DType::F32, &dev))?;
+    let mut deq = q.dequantized(&dev)?;
+    if let Some((eq, es)) = &embed {
+        let h = cfg.hidden_size;
+        let w: Vec<f32> = eq.chunks(h).zip(es).flat_map(|(r, &s)| r.iter().map(move |&x| x as f32 * s)).collect();
+        deq.insert("model.embed_tokens.weight".into(), Tensor::from_vec(w, (vocab.len(), h), &dev)?);
+    }
+    let int8 = Model::load(&cfg, candle_nn::VarBuilder::from_tensors(deq, DType::F32, &dev))?;
     let f32 = Model::load(&cfg, candle_nn::VarBuilder::from_tensors(weights.into_iter().map(|(k, v)| Ok((k, v.to_device(&dev)?))).collect::<Result<_>>()?, DType::F32, &dev))?;
 
     // Cases for the JavaScript: the tokenizer on assorted text, the int8 model's logits, and whole suggestions.
