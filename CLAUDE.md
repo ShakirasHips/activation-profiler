@@ -1,0 +1,250 @@
+# activation-profiler: working notes
+
+The full reference for this project: every command, how each method works, and results so far. README.md is the
+short public description.
+
+Run text through an LLM with [Candle](https://github.com/huggingface/candle), record how much every FFN neuron,
+attention head and layer contributes, then prune the weakest parts and measure the damage.
+
+Works with Llama-architecture models (SmolLM2, Llama, TinyLlama, …). Default: `HuggingFaceTB/SmolLM2-135M`.
+
+## Usage
+
+```sh
+cargo build --release
+B=./target/release/activation-profiler
+
+# 1. Profile on calibration text for your task -> profile.json
+$B profile --data data/code_calib.txt --out code.json --max-windows 40
+
+# 2. Prune using the profile and compare perplexity on *different* text
+$B ablate --profile code.json --eval data/code_eval.txt --ffn-prune 0.4
+$B ablate --profile code.json --eval data/code_eval.txt --head-prune 40
+$B ablate --profile code.json --eval data/code_eval.txt --drop-auto 4      # or --drop-layers 13,14
+$B ablate --profile code.json --eval data/code_eval.txt --ffn-prune 0.4 --random   # control
+```
+
+```sh
+# 3. Interactive heatmap of one or more profiles -> report.html (open in a browser)
+$B report prose.json code.json --out report.html
+```
+
+```sh
+# 4. Desktop explorer: layer stack, raw weight matrices, and how units connect through the weights
+$B gui code.json prose.json
+$B gui --gpu                                          # no profiles: opens --model (default SmolLM2-135M)
+$B gui --gpu --model HuggingFaceTB/SmolLM2-360M      # any Llama-architecture model on Hugging Face
+```
+
+The GUI's sidebar has a model picker: choose a model from the list (the SmolLM2 and TinyLlama families, base and
+chat-tuned) or type any Hugging Face id, and press **Load**. It downloads the model the first time, reuses saved
+profiles for it from this folder, or profiles it on a text file in `data/` and saves `<model>-<data>.json` for
+next time. Only Llama-architecture models (`model_type: "llama"`) are supported; others are refused with a message.
+
+```sh
+# 5. Add new layers and train only them on your text (original weights stay frozen) -> added.safetensors
+$B train --gpu --data data/code_calib.txt --eval data/code_eval.txt --add 2     # or --after 9,19
+$B gui code.json --gpu --added added.safetensors
+```
+
+```sh
+# 6. Merge groups of 4 co-firing FFN neurons into 1 (least-squares refit of the kept neuron's down_proj),
+#    compared with Wanda pruning and with deleting the same groups without the refit
+$B merge --gpu --data data/code_calib.txt --eval data/code_eval.txt --groups 16,32,64,128,256
+
+# 7. Replace whole FFNs with linear maps fitted to their behaviour (full or low rank), least damaging first
+$B linearize --gpu --data data/code_calib.txt --eval data/code_eval.txt --ranks full,256,128,64 --layers 1,2,4,8
+
+# 8. Compress attention at matched parameter cost: head prune, head prune + least-squares o_proj refit,
+#    and activation-aware low-rank q/k/v/o
+$B attn --gpu --data data/code_calib.txt --eval data/code_eval.txt --heads 1,2,3,4
+
+# 9. Try every combination of the three, keep the Pareto-optimal models and pick the smallest within a budget.
+#    The eval text is split: candidates are chosen on the first half and reported on the second.
+$B search --gpu --data data/code_calib.txt --eval data/code_eval.txt --groups 0,32,64,128 \
+    --lin-rank 64 --lin-layers 0,1,2,4 --heads 0,1,2,3 --max-increase 10
+
+# 10. ...then heal the picked model: fine-tune its remaining weights to match the original's predictions
+$B search --gpu --data data/code_calib.txt --eval data/code_eval.txt --max-increase 30 --heal 200
+
+# 11. ...and save it with the removed parts physically taken out, then compare it with the original:
+#     size, prefill and decode speed, perplexity, KL divergence, top-1 agreement and (optionally) task accuracy
+$B search --gpu --data data/code_calib.txt --eval data/code_eval.txt --max-increase 30 --heal 200 --export small/
+$B bench small/ --gpu --eval data/code_eval.txt --tasks hellaswag_val.jsonl --max-questions 500
+```
+
+`--export` writes `config.json`, `model.safetensors` (bf16) and `tokenizer.json`. Each layer keeps only its
+remaining FFN neurons and attention heads, so layers end up different sizes. Key/value heads that no remaining
+query head reads are dropped too. Low-rank attention and linear FFN stand-ins are stored as two factors, which is
+where their saving comes from. Skipped layers are left out, and trained `--added` layers become ordinary layers.
+Because layers differ in size, Hugging Face transformers can't load the result; `bench` runs it. On the code
+data, the healed 128-groups model is 114.6M params (from 134.5M) and 229 MB.
+
+`bench` reports the original and the compressed model side by side. Next to perplexity, it shows the KL divergence
+from the original's next-token distribution and how often both models pick the same top token. These catch
+damage that perplexity can hide, and `search`, `heal` and `ablate` print them too. `--tasks` takes multiple-choice
+questions as JSONL, `{"context", "choices", "answer"}`. HellaSwag's own `hellaswag_val.jsonl` (`ctx`, `endings`,
+`label`) works unchanged. Each choice is scored by its log-probability after the context, and both raw and
+length-normalised accuracy are reported, as lm-evaluation-harness does. Speed: on an RTX 4090 a 135M model is
+limited by kernel launches, not arithmetic, so removing 15% of the weights gains about 5% in prefill and nothing in
+decoding. Low-rank factors even cost decode speed there, since each one adds a second, smaller matmul. On the CPU,
+the same model gains about 11%. Bigger models should benefit more.
+
+Generation (the GUI's Continuation and `bench`) uses a KV cache, so each new token only runs itself through the
+model. On the GPU, decoding 512 tokens went from 189 to 363 tokens/s. On CPUs with many cores, candle's default of
+one thread per core made single-token steps very slow (8 tokens/s on 32 threads, 63 on 8). The tool now uses at
+most 8 threads unless `RAYON_NUM_THREADS` is set.
+
+Healing (distillation) keeps removed neurons and heads at zero with masks and leaves linear and low-rank parts
+frozen, so the model stays as small as it was compressed. On the code data, merging 128 groups/layer (14.8% fewer
+parameters) went from +23.5% to +10.0% test perplexity after 200 steps (about 40 s on an RTX 4090).
+
+`linearize` leaves position 0 out of the fit and stores a fixed output for it instead: several layers' FFNs write
+a huge "attention sink" vector there (norm ~19,000 against ~30 for other tokens), and fitting it ruins the map for
+every other token. Layers are ranked by measured damage when replaced alone, because a small average error can still
+hide blowups on a few tokens.
+
+`train` inserts copies of existing layers whose output weights start at zero, so the model is unchanged until
+training teaches them something (block expansion, as in LLaMA Pro). It checks perplexity on the `--eval` text
+every `--eval-every` steps and saves the layers from the best check: past that point they only memorise the
+training text. On SmolLM2-135M with the code data above, two added layers (7.1M params) took held-out
+perplexity from 10.13 to 9.58 in 40 steps. In the GUI the trained layers appear as green lines between layers
+and can be switched on and off; the Predict tab compares them against the original model. The GUI's **Train** tab
+runs the same training with sliders for the settings, a live perplexity chart and a Stop button, and loads the
+result straight into the Predict tab. The **Compress** tab runs `merge`, `linearize`, `attn` or `search` with results tables and charts (search also
+shows each Pareto-optimal model's KL divergence and top-1 agreement, and has an **export** button per model and an
+**Export healed model** button after healing). Its **Benchmark** section runs `bench` on an exported folder, or on the
+model loaded into Predict (built in memory exactly as Export would save it, with layers switched off and the FFN
+prune slider included; nothing is written to disk), and shows the comparison table; **apply** on any
+result loads those compressed weights into the Predict tab next to the original model. Search mode can also
+**Heal** the picked model, with a live chart, and loads the healed model into Predict. The Predict tab's
+**Continuation** writes on from your text (up to 20000 tokens per Continue) with both models side by side, token by token; with auto-continue on
+it starts again whenever the text or settings change.
+
+In the **Network** tab each layer is one band: attention heads (bracketed by shared KV group) above the FFN
+neurons, with the residual stream on the left and block influence on the right. Click a head or neuron to draw
+its strongest direct weight paths to later units (orange, "writes into") and from earlier units (purple, "reads
+from"). Strength is the norm of `W_read(B) · W_write(A)` with the RMSNorm gain folded in, optionally scaled by
+A's measured activation or normalised by the other unit's weight size. The **Weights** tab shows any
+q/k/v/o/gate/up/down matrix of any layer, with head boundaries and the selected unit's rows or columns marked.
+
+Options can be combined. `--score mean-abs` ranks neurons by activation alone instead of the Wanda-style score.
+GPU: CUDA is built by default (needs the CUDA toolkit / `nvcc`); pass `--gpu` to use it (`gui --gpu` runs the Predict tab on the GPU). CPU-only build: `cargo build --release --no-default-features`.
+
+## Tiny next-word predictor (distillation)
+
+Distills SmolLM2-135M into a ~1MB (at int8) Llama-architecture next-word predictor. The student is an ordinary
+`model::Model` built from a small config (default 2 layers, hidden 64, 4 heads / 2 KV heads, FFN 172, tied
+embeddings), so everything else in the tool works on it too.
+
+```sh
+# Train students side by side while the teacher writes their training text, and compare them with the
+# teacher and a trigram model of the same size
+$B tiny --gpu --students 0,1,1/0.25 --steps 3000           # -> tiny/<student>/ and tiny/results.json
+
+# Optional: write a fixed corpus first (repeatable runs), then train on it instead
+$B tiny-corpus --gpu --tokens 1500000                      # -> data/tiny_corpus.txt
+$B tiny --gpu --train data/tiny_corpus.txt,data/prose_calib.txt
+```
+
+No training text is needed, only starting phrases (`--seeds`, default `data/prose_calib.txt`; never the held-out
+text). The teacher continues random 8–32-token snippets of it at temperatures between 0.6 and 1.0 (min-p 0.05). It
+writes 1,024 samples before training starts, then 128 fresh ones every 16 steps into a buffer of the latest 8,192,
+so the students keep seeing new text instead of memorising a fixed corpus. All students train in the same loop on
+the same batches, and the teacher's predictions on each batch are computed once and shared.
+
+`--students` lists distillation weights (0 is plain next-token training). `/share` adds on-policy distillation: the
+student also writes that share of each batch itself, continuing starting phrases, and learns from the teacher's
+predictions on its own text. That way it is corrected where it actually goes wrong. Its own rows use the
+distillation loss only.
+
+The GUI's **Tiny** tab does the same with a live chart per student and the results table. It also lets you type
+text to see a student's next-word suggestions, including completions of a half-typed word.
+
+- **Vocabulary:** the student keeps the teacher's tokenizer but only the 8,191 most frequent tokens in the training
+  text (the first samples plus the starting-phrase text), plus UNK (student id 0) for everything else. Student id `i > 0` is teacher id `vocab.json:teacher_ids[i]`.
+- **Loss:** `alpha × distillation + (1 − alpha) × plain next-token cross-entropy`. The distillation target is the
+  teacher's next-token distribution over the kept tokens, with the probability of every other token moved onto UNK,
+  so it is a proper distribution over the student's vocabulary. The teacher reads the real tokens while the
+  student reads the UNK'd version. `alpha 0` trains without the teacher, for comparison.
+- **Evaluation** uses `data/prose_eval.txt`, split like `search`: each student keeps its best checkpoint on the
+  first half, and the second half is reported. Perplexity and next-token top-1/top-3 are over the student
+  vocabulary (UNK counts as a token). Next-word top-1/top-3 is measured at places where a space is followed by a
+  letter: the model proposes whole words (runs of letters) by beam search over tokens, and a word scores by the
+  probability of its tokens times the probability that it ends there. The teacher is scored the same way, as a
+  ceiling.
+- **Baseline:** a word trigram model pruned to the same byte budget. It stores only the top three next words per
+  context, which is all a three-suggestion predictor needs, and backs off from trigram to bigram to most-frequent
+  words.
+- **ms/token:** the f32 student on the CPU, one token at a time with the KV cache.
+
+First results, with a fixed corpus (an earlier version that trained students one at a time): 5.1 MB of generated
+text plus the calibration prose (1.53M tokens), default student
+(0.62M params, 670 KB at int8), 3,000 steps of batch 32 × 256 tokens each, on an RTX 4090. The vocabulary covers
+99.2% of training tokens and 91.7% of test tokens. Next-word accuracy is on 1,000 places in the test half.
+
+| Variant | Params | Size | Perplexity | Token top-1 | Token top-3 | Word top-1 | Word top-3 | ms/token (CPU) |
+|---|---|---|---|---|---|---|---|---|
+| teacher (SmolLM2-135M) | 134.5M | 269 MB | - | - | - | 34.1% | 49.8% | - |
+| trigram (same size) | - | 670 KB | - | - | - | 14.6% | 23.0% | - |
+| student, plain CE | 0.62M | 670 KB | 195.3 | 14.9% | 27.2% | 14.6% | 24.4% | 0.09 |
+| student, distill 0.5 + CE 0.5 | 0.62M | 670 KB | 135.6 | 17.2% | 30.7% | 15.7% | 24.8% | 0.09 |
+| student, distill only | 0.62M | 670 KB | **113.2** | **18.5%** | **33.1%** | **16.6%** | **26.2%** | 0.09 |
+
+Distillation cuts perplexity by 42% against plain training on the same data and model. Plain training stops
+improving on validation after about 1,250 steps and then overfits; the distilled students were still improving at
+3,000 steps. On whole words, the gain over the trigram baseline is real but modest: 16.6% vs 14.6% top-1 and 26.2%
+vs 23.0% top-3, with the teacher at 34.1% / 49.8% as the ceiling.
+
+## Browser guesser and deployment
+
+`web-export` packs a student (int8 weights and tokenizer tables) into `web/guesser.bin` and writes
+`web/selftest.json`; `node web/selftest.mjs` checks the JavaScript in `web/` against the Rust model (tokenizer,
+logits, suggestions, greedy writing). `web/README.md` describes the page; `sh web/build-matvec.sh` rebuilds the
+WebAssembly kernel. `sh deploy/deploy.sh` puts the page on S3 + CloudFront (certificate stack in us-east-1, site
+stack in ap-southeast-2) at tiny-ai.duckii.dev; `--delete` removes it. `scripts/` rebuilds the downloaded training
+text.
+
+## What gets measured
+
+| Unit | Score |
+|---|---|
+| FFN neuron | RMS of its activation (input to `down_proj`) × L2 norm of its `down_proj` column, as in Wanda |
+| Attention head | RMS of the head's output × norm of its `o_proj` slice, ranked relative to its layer's mean |
+| Layer | Block Influence: mean of `1 - cos(h_in, h_out)` over tokens, as in ShortGPT |
+
+Pruning is done with masks (multiplying by zero), so it measures quality loss only. To get a model that is
+actually smaller, use `search --export` (see above).
+
+## First results (SmolLM2-135M, 40 × 256-token calibration windows, 20 eval windows)
+
+Profile-guided vs random selection (prose profile, prose eval, baseline perplexity 18.9):
+
+| Pruned | Params removed | Guided | Random |
+|---|---|---|---|
+| 30% FFN neurons per layer | 17.7% | +70% | +6684% |
+| 40 heads | 2.2% | +50% | +86% |
+| 80 heads | 4.4% | +116% | +763% |
+| 4 layers (lowest BI) | 10.5% | +55% | +196% |
+
+Task specificity (40% of FFN neurons pruned):
+
+| Profiled on ↓ / evaluated on → | prose | code |
+|---|---|---|
+| prose | +131% | +138% |
+| code | +313% | **+87%** |
+
+A code profile protects code ability and hurts prose much more. In other words, pruning by what a task actually
+uses does specialize the model.
+
+## Tests
+
+`cargo test --release` runs the unit tests on a tiny random model (no download needed). They check that cached
+generation matches the full forward pass, that an exported model gives the same outputs as the masked one and
+survives a save/load round trip, and that the KL, top-1 and task metrics behave as expected.
+
+## Ideas for next steps
+- Recover quality after pruning with a short fine-tune or distillation.
+- Visualize the profile as a heatmap per layer.
+- Try bigger models such as SmolLM2-1.7B or TinyLlama-1.1B, where there is more redundancy. Qwen2 models need q/k/v bias
+  support added first.
