@@ -1,0 +1,352 @@
+//! Export a tiny student for the browser: one file (`guesser.bin`) holding its weights at int8 and everything
+//! the page needs to tokenize text and spell words, read by `web/guesser.js`. Also writes `selftest.json`, cases
+//! the JavaScript is checked against (`web/selftest.mjs`): its tokenizer, logits, suggestions and greedy writing.
+//! Also reports what int8 costs in next-word accuracy.
+//!
+//! `guesser.bin`: the bytes `TNYG`, a little-endian u32 header length, the JSON header, spaces up to a multiple of
+//! 8 bytes, then the blobs the header lists, each at an `offset` from there that's a multiple of 8. A blob is a
+//! flat little-endian array:
+//! - every weight matrix `name` `[rows, cols]` as int8 `name` with an f32 scale per row in `name.scale`
+//!   (weight = int8 × scale, the scale being the row's largest magnitude / 127), and every vector as f32;
+//! - `tok.byte_ids` (u16 `[256]`): the teacher token for each byte, as the byte-level BPE alphabet spells it
+//!   (65535 for a byte the vocabulary lacks, which the tokenizer drops);
+//! - `tok.merges` (u16 `[n, 3]`): the teacher's BPE merges in rank order, as (left, right, merged) token ids;
+//! - `tok.teacher_ids` (u16 `[vocab]`): the teacher token of each student token (65535 for UNK, student id 0);
+//! - `tok.text` (u8) and `tok.text_ends` (u32 `[vocab]`): each student token's text (UTF-8, with its leading
+//!   space), concatenated, and where each ends;
+//! - `tok.word` (u8 `[vocab]`): bit 0 if the token can start a word (a space then letters), bit 1 if it can
+//!   continue one (letters only), as in `tiny::WordTokens`.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use anyhow::{Context, Result, bail};
+use candle_core::{DType, Device, Tensor};
+use serde_json::{Value, json};
+use tokenizers::Tokenizer;
+
+use crate::model::{Config, Masks, Model};
+use crate::tiny::{self, WordTokens};
+
+/// What the page keeps of the text before the cursor, in tokens (as the GUI's "try a student").
+pub const CONTEXT: usize = 250;
+
+/// The student's weights at int8: (name, int8 values, per-row scales) for matrices, (name, values) for vectors.
+struct Quantized {
+    matrices: Vec<(String, [usize; 2], Vec<i8>, Vec<f32>)>,
+    vectors: Vec<(String, Vec<f32>)>,
+}
+
+fn quantize(weights: &HashMap<String, Tensor>) -> Result<Quantized> {
+    let mut names: Vec<&String> = weights.keys().collect();
+    names.sort();
+    let (mut matrices, mut vectors) = (Vec::new(), Vec::new());
+    for name in names {
+        let t = weights[name].to_dtype(DType::F32)?;
+        match t.dims() {
+            &[rows, cols] => {
+                let w = t.to_vec2::<f32>()?;
+                let scales: Vec<f32> = w.iter().map(|r| r.iter().fold(0f32, |m, x| m.max(x.abs())) / 127.0).map(|s| if s > 0.0 { s } else { 1.0 }).collect();
+                let q = w.iter().zip(&scales).flat_map(|(r, &s)| r.iter().map(move |x| (x / s).round().clamp(-127.0, 127.0) as i8)).collect();
+                matrices.push((name.clone(), [rows, cols], q, scales));
+            }
+            &[_] => vectors.push((name.clone(), t.to_vec1::<f32>()?)),
+            d => bail!("{name} has shape {d:?}: expected a matrix or a vector"),
+        }
+    }
+    Ok(Quantized { matrices, vectors })
+}
+
+impl Quantized {
+    /// The weights the page computes with, back in f32, for checking against.
+    fn dequantized(&self, dev: &Device) -> Result<HashMap<String, Tensor>> {
+        let mut out = HashMap::new();
+        for (name, [rows, cols], q, scales) in &self.matrices {
+            let w: Vec<f32> = q.chunks(*cols).zip(scales).flat_map(|(r, &s)| r.iter().map(move |&x| x as f32 * s)).collect();
+            out.insert(name.clone(), Tensor::from_vec(w, (*rows, *cols), dev)?);
+        }
+        for (name, v) in &self.vectors {
+            out.insert(name.clone(), Tensor::new(v.as_slice(), dev)?);
+        }
+        Ok(out)
+    }
+}
+
+/// GPT-2's byte-level alphabet: the character each byte is spelled with in the tokenizer's vocabulary.
+fn byte_chars() -> Vec<char> {
+    let mut bs: Vec<u32> = (b'!' as u32..=b'~' as u32).chain(0xA1..=0xAC).chain(0xAE..=0xFF).collect();
+    let mut cs = bs.clone();
+    let mut n = 0;
+    for b in 0..256 {
+        if !bs.contains(&b) {
+            bs.push(b);
+            cs.push(256 + n);
+            n += 1;
+        }
+    }
+    let mut out = vec!['\0'; 256];
+    for (b, c) in bs.iter().zip(cs) {
+        out[*b as usize] = char::from_u32(c).unwrap();
+    }
+    out
+}
+
+/// The teacher's byte ids and merges (left, right, merged) in rank order, from its `tokenizer.json`.
+fn bpe_tables(tokenizer_json: &Value) -> Result<(Vec<u16>, Vec<[u16; 3]>)> {
+    let model = &tokenizer_json["model"];
+    if model["type"] != "BPE" {
+        bail!("the teacher's tokenizer is {}, not byte-level BPE; only BPE tokenizers run in the browser", model["type"]);
+    }
+    let pre = tokenizer_json["pre_tokenizer"].to_string();
+    if !pre.contains("ByteLevel") {
+        bail!("the teacher's tokenizer isn't byte-level ({pre}); only GPT-2-style tokenizers run in the browser");
+    }
+    let vocab: HashMap<String, u32> = serde_json::from_value(model["vocab"].clone()).context("reading the vocabulary")?;
+    if vocab.len() > u16::MAX as usize {
+        bail!("the teacher's vocabulary has {} tokens, more than fit in 16 bits", vocab.len());
+    }
+    let id = |s: &str| vocab.get(s).map(|&i| i as u16).with_context(|| format!("{s:?} isn't in the vocabulary"));
+    // Some tokenizers leave rare control bytes out; they're dropped from the text, as the tokenizer does.
+    let bytes = byte_chars().iter().map(|c| vocab.get(&c.to_string()).map_or(u16::MAX, |&i| i as u16)).collect();
+    let merges = model["merges"].as_array().context("no merges")?;
+    let merges = merges
+        .iter()
+        .map(|m| {
+            let (a, b) = match m {
+                Value::String(s) => s.split_once(' ').context("a merge without a space")?,
+                Value::Array(p) if p.len() == 2 => (p[0].as_str().context("merge")?, p[1].as_str().context("merge")?),
+                _ => bail!("can't read merge {m}"),
+            };
+            Ok([id(a)?, id(b)?, id(&format!("{a}{b}"))?])
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok((bytes, merges))
+}
+
+/// Builds `guesser.bin` from its blobs.
+struct Packer {
+    header: Vec<Value>,
+    data: Vec<u8>,
+}
+
+impl Packer {
+    fn add(&mut self, name: &str, dtype: &str, shape: &[usize], bytes: &[u8]) {
+        while self.data.len() % 8 != 0 {
+            self.data.push(0);
+        }
+        self.header.push(json!({ "name": name, "dtype": dtype, "shape": shape, "offset": self.data.len(), "bytes": bytes.len() }));
+        self.data.extend_from_slice(bytes);
+    }
+
+    fn f32(&mut self, name: &str, shape: &[usize], v: &[f32]) {
+        self.add(name, "f32", shape, &v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>());
+    }
+
+    fn u16(&mut self, name: &str, shape: &[usize], v: &[u16]) {
+        self.add(name, "u16", shape, &v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>());
+    }
+
+    fn u32(&mut self, name: &str, shape: &[usize], v: &[u32]) {
+        self.add(name, "u32", shape, &v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>());
+    }
+
+    /// The whole file: the header, padded with spaces to a multiple of 8 bytes, then the blobs.
+    fn finish(mut self, meta: Value) -> Vec<u8> {
+        let header = serde_json::to_vec(&json!({ "meta": meta, "blobs": self.header })).unwrap();
+        let mut out = b"TNYG".to_vec();
+        out.extend((header.len() as u32).to_le_bytes());
+        out.extend(header);
+        out.resize(out.len().div_ceil(8) * 8, b' ');
+        out.append(&mut self.data);
+        out
+    }
+}
+
+/// The page's words for `text` (typed so far), as `web/guesser.js` finds them: the text before the half-typed
+/// last word, as student tokens (the last `CONTEXT`), then the word search.
+fn page_words(model: &Model, dev: &Device, tok: &Tokenizer, table: &[u32], wt: &WordTokens, text: &str) -> Result<Vec<String>> {
+    let (context, prefix) = tiny::split_typed(text);
+    let ids: Vec<u32> = tok.encode(context, false).map_err(anyhow::Error::msg)?.get_ids().iter().map(|&t| table.get(t as usize).copied().unwrap_or(0)).collect();
+    let ids = if ids.is_empty() { vec![0] } else { ids };
+    let none = Masks::none(model.cfg.num_hidden_layers);
+    let fwd = |x: &Tensor| model.forward(x, &none, None);
+    tiny::predict_words(&fwd, dev, &ids[ids.len().saturating_sub(CONTEXT)..], wt, prefix, 3, 8, 4)
+}
+
+/// Exports the student in `dir` to `out` (`guesser.bin`, `selftest.json`). With `eval`, compares next-word
+/// accuracy at f32 and int8 on `words` places in its second half, as `tiny` reports it.
+pub fn export(dir: &Path, out: &Path, eval: Option<&Path>, words: usize) -> Result<()> {
+    let cfg: Config = serde_json::from_slice(&std::fs::read(dir.join("config.json")).with_context(|| format!("{} isn't a tiny student", dir.display()))?)?;
+    let vocab: tiny::Vocab = serde_json::from_slice(&std::fs::read(dir.join("vocab.json"))?)?;
+    let (teacher, tok) = crate::student_teacher(dir, &vocab)?;
+    let tokenizer_json: Value = serde_json::from_slice(&std::fs::read(crate::model_file(&teacher, "tokenizer.json")?)?)?;
+    let (byte_ids, merges) = bpe_tables(&tokenizer_json)?;
+    let tv = tok.get_vocab_size(true);
+    let table = vocab.table(tv);
+    let wt = WordTokens::new(&tok, vocab.len(), |i| (i > 0).then(|| vocab.teacher_ids[i]));
+
+    let weights = candle_core::safetensors::load(dir.join("model.safetensors"), &Device::Cpu)?;
+    let q = quantize(&weights)?;
+    let mut p = Packer { header: Vec::new(), data: Vec::new() };
+    for (name, [rows, cols], w, scales) in &q.matrices {
+        p.add(name, "i8", &[*rows, *cols], &w.iter().map(|&x| x as u8).collect::<Vec<_>>());
+        p.f32(&format!("{name}.scale"), &[*rows], scales);
+    }
+    for (name, v) in &q.vectors {
+        p.f32(name, &[v.len()], v);
+    }
+    p.u16("tok.byte_ids", &[256], &byte_ids);
+    p.u16("tok.merges", &[merges.len(), 3], &merges.concat());
+    p.u16("tok.teacher_ids", &[vocab.len()], &vocab.teacher_ids.iter().map(|&t| t.min(u16::MAX as u32) as u16).collect::<Vec<_>>());
+    let mut ends = Vec::new();
+    let mut text = Vec::new();
+    for s in &wt.text {
+        text.extend_from_slice(s.as_bytes());
+        ends.push(text.len() as u32);
+    }
+    p.add("tok.text", "u8", &[text.len()], &text);
+    p.u32("tok.text_ends", &[ends.len()], &ends);
+    p.add("tok.word", "u8", &[vocab.len()], &wt.start.iter().zip(&wt.cont).map(|(&s, &c)| s as u8 | (c as u8) << 1).collect::<Vec<_>>());
+    let meta = json!({
+        "config": cfg,
+        "teacher": teacher,
+        "teacher_vocab": tv,
+        "context": CONTEXT,
+        "search": { "words": 3, "beam": 8, "max_tokens": 4 },
+    });
+    let bytes = p.finish(meta);
+    std::fs::create_dir_all(out)?;
+    let bin = out.join("guesser.bin");
+    std::fs::write(&bin, &bytes)?;
+    println!("Wrote {} ({:.2} MB: the student {:.2} MB at int8, the tokenizer {:.2} MB)", bin.display(), bytes.len() as f64 / 1e6, tiny::int8_bytes(&cfg) as f64 / 1e6, (bytes.len() - tiny::int8_bytes(&cfg)) as f64 / 1e6);
+
+    let dev = Device::cuda_if_available(0)?;
+    let int8 = Model::load(&cfg, candle_nn::VarBuilder::from_tensors(q.dequantized(&dev)?, DType::F32, &dev))?;
+    let f32 = Model::load(&cfg, candle_nn::VarBuilder::from_tensors(weights.into_iter().map(|(k, v)| Ok((k, v.to_device(&dev)?))).collect::<Result<_>>()?, DType::F32, &dev))?;
+
+    // Cases for the JavaScript: the tokenizer on assorted text, the int8 model's logits, and whole suggestions.
+    let sample = match eval {
+        Some(e) => std::fs::read_to_string(e).with_context(|| format!("reading {}", e.display()))?,
+        None => crate::SAMPLE_TEXT.repeat(4),
+    };
+    let mut rng = crate::Lcg(5);
+    let mut pieces: Vec<String> = [
+        "", " ", "Hello, world!", "I'm   here\n\nok", "It's 2024: costs $1,234.56 (approx.)", "naïve café — “quotes” …", "tabs\tand\r\nlines",
+        "emoji 🙂 ok", "don't won't they'll we've I'd", "x  ", "日本語のテキスト", "a1b2c3 007",
+    ]
+    .map(String::from)
+    .to_vec();
+    let chars: Vec<(usize, char)> = sample.char_indices().collect();
+    for _ in 0..400 {
+        let a = (rng.next() * chars.len() as f32) as usize % chars.len();
+        let len = 1 + (rng.next() * 300.0) as usize;
+        let b = (a + len).min(chars.len());
+        let end = chars.get(b).map_or(sample.len(), |c| c.0);
+        pieces.push(sample[chars[a].0..end].to_string());
+    }
+    let tokenizer_cases: Vec<Value> = pieces
+        .iter()
+        .map(|s| Ok(json!({ "text": s, "ids": tok.encode(s.as_str(), false).map_err(anyhow::Error::msg)?.get_ids() })))
+        .collect::<Result<_>>()?;
+
+    let mut mid = sample.len() / 2;
+    while !sample.is_char_boundary(mid) {
+        mid += 1;
+    }
+    let cases = tiny::word_cases(&sample[mid..], words);
+    let none = Masks::none(cfg.num_hidden_layers);
+    let mut logit_cases = Vec::new();
+    let mut typed_cases = Vec::new();
+    let mut greedy_cases = Vec::new();
+    // The page's "continue" never writes UNK.
+    let mut forbid = vec![0f32; vocab.len()];
+    forbid[0] = f32::NEG_INFINITY;
+    let forbid = Tensor::new(forbid, &dev)?;
+    for (i, c) in cases.iter().enumerate().step_by((cases.len() / 40).max(1)) {
+        // The last few hundred bytes are plenty for 250 tokens of context, and keep the file small.
+        let mut from = c.context.len().saturating_sub(1200);
+        while !c.context.is_char_boundary(from) {
+            from += 1;
+        }
+        let context = &c.context[from..];
+        let ids: Vec<u32> = tok.encode(context, false).map_err(anyhow::Error::msg)?.get_ids().iter().map(|&t| table[t as usize]).collect();
+        let ids = &ids[ids.len().saturating_sub(CONTEXT)..];
+        if greedy_cases.len() < 8 {
+            // Writing at (nearly) zero temperature: always the likeliest token.
+            let ids = &ids[ids.len().saturating_sub(CONTEXT - 16)..];
+            let cold = Tensor::full(1e-4f32, (1, 1), &dev)?;
+            let out = tiny::continue_batch(&int8, &Tensor::new(ids, &dev)?.unsqueeze(0)?, 16, &cold, 0.05, Some(&forbid), &mut |_| Ok(()))?;
+            greedy_cases.push(json!({ "ids": ids, "out": &out.squeeze(0)?.to_vec1::<u32>()?[ids.len()..] }));
+        }
+        if logit_cases.len() < 12 {
+            let logits = int8.forward(&Tensor::new(ids, &dev)?.unsqueeze(0)?, &none, None)?.squeeze(0)?;
+            let last = logits.get(ids.len() - 1)?.to_vec1::<f32>()?;
+            logit_cases.push(json!({ "ids": ids, "logits": last }));
+        }
+        // Next word, and completing it from its first letter or two.
+        let mut texts = vec![format!("{context} ")];
+        let first: String = c.word.chars().take(1 + i % 2).collect();
+        texts.push(format!("{context} {first}"));
+        for text in texts {
+            let w = page_words(&int8, &dev, &tok, &table, &wt, &text)?;
+            typed_cases.push(json!({ "text": text, "words": w }));
+        }
+    }
+    for text in ["", "I", "I'll see you at the ", "Thank you for your h", "The"] {
+        typed_cases.push(json!({ "text": text, "words": page_words(&int8, &dev, &tok, &table, &wt, text)? }));
+    }
+    let test = json!({ "tokenizer": tokenizer_cases, "logits": logit_cases, "typed": typed_cases, "greedy": greedy_cases });
+    std::fs::write(out.join("selftest.json"), serde_json::to_string(&test)?)?;
+    println!("Wrote {} ({} tokenizer, {} logit and {} suggestion cases)", out.join("selftest.json").display(), pieces.len(), logit_cases.len(), typed_cases.len());
+
+    if eval.is_some() {
+        println!("Next-word accuracy on {} places in the second half of the held-out text:", cases.len());
+        let wt_ref = &wt;
+        let enc = |t: &str| Ok(tok.encode(t, false).map_err(anyhow::Error::msg)?.get_ids().iter().map(|&t| table[t as usize]).collect());
+        for (name, m) in [("f32 (as trained)", &f32), ("int8 (the page)", &int8)] {
+            let fwd = |x: &Tensor| m.forward(x, &none, None);
+            let (t1, t3) = tiny::word_accuracy(&fwd, &dev, &enc, wt_ref, &cases, CONTEXT + 1)?;
+            println!("  {name:17} top-1 {:.1}%  top-3 {:.1}%", 100.0 * t1, 100.0 * t3);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn byte_alphabet_matches_gpt2() {
+        let c = byte_chars();
+        assert_eq!((c[b' ' as usize], c[b'\n' as usize], c[b'a' as usize], c[0xAD]), ('Ġ', 'Ċ', 'a', 'Ń'));
+        assert_eq!(c.iter().collect::<std::collections::HashSet<_>>().len(), 256);
+    }
+
+    #[test]
+    fn int8_rows_round_trip_within_half_a_step() {
+        let w = Tensor::new(&[[0.5f32, -1.0, 0.25], [0.0, 0.0, 0.0]], &Device::Cpu).unwrap();
+        let q = quantize(&HashMap::from([("m".to_string(), w.clone()), ("v".to_string(), Tensor::new(&[1f32, 2.0], &Device::Cpu).unwrap())])).unwrap();
+        let (_, _, ints, scales) = &q.matrices[0];
+        assert_eq!(ints, &[64, -127, 32, 0, 0, 0]);
+        assert_eq!(scales[1], 1.0);
+        let back = q.dequantized(&Device::Cpu).unwrap()["m"].to_vec2::<f32>().unwrap();
+        let w = w.to_vec2::<f32>().unwrap();
+        assert!(back.iter().flatten().zip(w.iter().flatten()).all(|(a, b)| (a - b).abs() <= 0.5 / 127.0));
+        assert_eq!(q.vectors[0].1, [1.0, 2.0]);
+    }
+
+    #[test]
+    fn reads_merges_in_both_formats() {
+        let mut vocab: serde_json::Map<String, Value> = byte_chars().iter().enumerate().map(|(i, c)| (c.to_string(), json!(i))).collect();
+        vocab.insert("Ġt".into(), json!(256));
+        vocab.insert("Ġth".into(), json!(257));
+        for merges in [json!(["Ġ t", "Ġt h"]), json!([["Ġ", "t"], ["Ġt", "h"]])] {
+            let t = json!({ "model": { "type": "BPE", "vocab": vocab, "merges": merges }, "pre_tokenizer": { "type": "ByteLevel" } });
+            let (bytes, merges) = bpe_tables(&t).unwrap();
+            let id = |c: char| byte_chars().iter().position(|&x| x == c).unwrap() as u16;
+            assert_eq!(bytes[b' ' as usize], id('Ġ'));
+            assert_eq!(merges, [[id('Ġ'), id('t'), 256], [256, id('h'), 257]]);
+        }
+    }
+}

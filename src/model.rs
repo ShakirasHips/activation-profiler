@@ -1,0 +1,1193 @@
+//! A minimal Llama-architecture transformer (Llama, SmolLM, Qwen2-style without biases)
+//! written so every FFN neuron, attention head and layer can be both observed and masked.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use candle_core::{D, DType, Device, Module, Result, Tensor, Var};
+use candle_nn::{Embedding, Linear, RmsNorm, VarBuilder, embedding, linear_no_bias, rms_norm};
+use serde::{Deserialize, Serialize};
+
+#[derive(Deserialize, Serialize, Clone, Debug)]
+pub struct Config {
+    pub hidden_size: usize,
+    pub intermediate_size: usize,
+    pub num_hidden_layers: usize,
+    pub num_attention_heads: usize,
+    pub num_key_value_heads: Option<usize>,
+    pub head_dim: Option<usize>,
+    pub vocab_size: usize,
+    pub rms_norm_eps: f64,
+    #[serde(default = "default_rope_theta")]
+    pub rope_theta: f64,
+    #[serde(default = "default_max_pos")]
+    pub max_position_embeddings: usize,
+    #[serde(default)]
+    pub tie_word_embeddings: bool,
+    /// How rotary frequencies are stretched for long contexts (Llama 3.1 and later).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rope_scaling: Option<RopeScaling>,
+}
+
+/// `rope_scaling` from a Hugging Face config: "linear" divides every frequency by `factor`; "llama3" divides
+/// only the low ones, blending in between. Other kinds are refused when the config is loaded.
+#[derive(Deserialize, Serialize, Clone, Debug)]
+pub struct RopeScaling {
+    #[serde(alias = "type")]
+    pub rope_type: String,
+    pub factor: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub low_freq_factor: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub high_freq_factor: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_max_position_embeddings: Option<usize>,
+}
+
+impl RopeScaling {
+    pub const SUPPORTED: [&str; 3] = ["default", "linear", "llama3"];
+
+    fn apply(&self, freq: f64) -> f64 {
+        match self.rope_type.as_str() {
+            "linear" => freq / self.factor,
+            "llama3" => {
+                let (low, high) = (self.low_freq_factor.unwrap_or(1.0), self.high_freq_factor.unwrap_or(4.0));
+                let old = self.original_max_position_embeddings.unwrap_or(8192) as f64;
+                let wavelen = 2.0 * std::f64::consts::PI / freq;
+                if wavelen < old / high {
+                    freq
+                } else if wavelen > old / low {
+                    freq / self.factor
+                } else {
+                    let smooth = (old / wavelen - low) / (high - low);
+                    (1.0 - smooth) * freq / self.factor + smooth * freq
+                }
+            }
+            _ => freq,
+        }
+    }
+}
+
+fn default_rope_theta() -> f64 {
+    10_000.0
+}
+
+fn default_max_pos() -> usize {
+    4096
+}
+
+impl Config {
+    pub fn n_kv_heads(&self) -> usize {
+        self.num_key_value_heads.unwrap_or(self.num_attention_heads)
+    }
+
+    pub fn head_dim(&self) -> usize {
+        self.head_dim.unwrap_or(self.hidden_size / self.num_attention_heads)
+    }
+
+    /// Parameters in one FFN neuron (one row of gate & up, one column of down).
+    pub fn params_per_neuron(&self) -> usize {
+        3 * self.hidden_size
+    }
+
+    /// Parameters removed with one query head (its q rows and o columns; k/v are shared under GQA).
+    pub fn params_per_head(&self) -> usize {
+        2 * self.head_dim() * self.hidden_size
+    }
+
+    pub fn params_per_layer(&self) -> usize {
+        let (h, hd) = (self.hidden_size, self.head_dim());
+        let attn = 2 * h * self.num_attention_heads * hd + 2 * h * self.n_kv_heads() * hd;
+        attn + 3 * h * self.intermediate_size + 2 * h
+    }
+
+    pub fn total_params(&self) -> usize {
+        let embed = self.vocab_size * self.hidden_size;
+        let head = if self.tie_word_embeddings { 0 } else { embed };
+        embed + head + self.num_hidden_layers * self.params_per_layer() + self.hidden_size
+    }
+}
+
+/// Per-layer masks applied during the forward pass. `None` means "keep everything".
+#[derive(Clone)]
+pub struct Masks {
+    pub ffn: Vec<Option<Tensor>>,
+    pub heads: Vec<Option<Tensor>>,
+    pub skip: Vec<bool>,
+    /// Added layers switched off, indexed like `Model::added`; missing entries count as on.
+    pub added_off: Vec<bool>,
+    /// Replacement down_proj weights `[hidden, intermediate]` per layer, e.g. from `merge`.
+    pub down: Vec<Option<Tensor>>,
+    /// Linear stand-ins `[hidden, hidden + 2]` that replace a layer's whole FFN, from `linearize`: the
+    /// first `hidden` columns map the FFN's normed input, then a bias column, then a fixed output for the
+    /// first position. Many layers write a huge, nearly constant vector at position 0 (an "attention sink")
+    /// that no linear map of the input reproduces, so it is stored as is.
+    pub ffn_linear: Vec<Option<Tensor>>,
+    /// Replacement attention weights per layer, from `attn`.
+    pub attn: Vec<Option<AttnWeights>>,
+}
+
+/// q/k/v/o weights `[out, in]` as stored by Hugging Face.
+#[derive(Clone)]
+pub struct AttnWeights {
+    pub q: Tensor,
+    pub k: Tensor,
+    pub v: Tensor,
+    pub o: Tensor,
+}
+
+impl Masks {
+    pub fn none(n_layers: usize) -> Self {
+        Self { ffn: vec![None; n_layers], heads: vec![None; n_layers], skip: vec![false; n_layers], added_off: Vec::new(), down: vec![None; n_layers], ffn_linear: vec![None; n_layers], attn: vec![None; n_layers] }
+    }
+}
+
+/// Running sums of activation statistics for one layer, accumulated over all calibration tokens.
+#[derive(Clone)]
+pub struct LayerStats {
+    pub ffn_abs_sum: Vec<f64>,
+    pub ffn_sq_sum: Vec<f64>,
+    pub ffn_max: Vec<f32>,
+    pub head_sq_sum: Vec<f64>,
+    /// Sum over tokens of 1 - cos(h_in, h_out): the "Block Influence" metric from ShortGPT.
+    pub bi_sum: f64,
+    pub tokens: usize,
+    /// Sum over tokens of `actᵀ·act` `[intermediate, intermediate]`, kept only after `with_gram`.
+    pub gram: Option<Tensor>,
+    gram_on: bool,
+    /// FFN input/output moments for fitting a linear stand-in, kept only after `with_linear`. Positions
+    /// after the first: with x the normed FFN input plus a constant 1 and y the FFN output, Σ xᵀx
+    /// `[hidden+1, hidden+1]`, Σ yᵀx `[hidden, hidden+1]` and Σ |y|². Then Σ y at position 0, and its count.
+    pub lin: Option<LinMoments>,
+    lin_on: bool,
+    /// Attention moments, kept only after `with_attn`: Σ xxᵀ of the normed attention input `[hidden, hidden]`
+    /// and Σ zzᵀ of the concatenated head outputs before o_proj `[heads·head_dim, heads·head_dim]`.
+    pub attn: Option<(Tensor, Tensor)>,
+    attn_on: bool,
+}
+
+#[derive(Clone)]
+pub struct LinMoments {
+    pub xx: Tensor,
+    pub yx: Tensor,
+    pub yy: f64,
+    pub first_sum: Tensor,
+    pub first_n: usize,
+}
+
+/// What one layer's forward pass produced.
+struct LayerOut {
+    /// Residual stream after the layer.
+    h: Tensor,
+    /// Per-head outputs before o_proj.
+    heads: Tensor,
+    /// FFN activations fed into down_proj.
+    act: Tensor,
+    /// Attention input (after the norm).
+    attn_in: Tensor,
+    /// FFN input (after the norm) and output.
+    ffn_in: Tensor,
+    ffn_out: Tensor,
+}
+
+impl LayerStats {
+    pub fn new(cfg: &Config) -> Self {
+        Self {
+            ffn_abs_sum: vec![0.0; cfg.intermediate_size],
+            ffn_sq_sum: vec![0.0; cfg.intermediate_size],
+            ffn_max: vec![0.0; cfg.intermediate_size],
+            head_sq_sum: vec![0.0; cfg.num_attention_heads],
+            bi_sum: 0.0,
+            tokens: 0,
+            gram: None,
+            gram_on: false,
+            lin: None,
+            lin_on: false,
+            attn: None,
+            attn_on: false,
+        }
+    }
+
+    /// Also accumulate the attention input and head-output moments, used by `attn`.
+    pub fn with_attn(mut self) -> Self {
+        self.attn_on = true;
+        self
+    }
+
+    /// Also accumulate the FFN's input/output moments, used by `linearize`.
+    pub fn with_linear(mut self) -> Self {
+        self.lin_on = true;
+        self
+    }
+
+    /// Also accumulate the FFN activation Gram matrix (how every pair of neurons co-fires), used by `merge`.
+    pub fn with_gram(mut self) -> Self {
+        self.gram_on = true;
+        self
+    }
+
+    fn record(&mut self, h_in: &Tensor, out: &LayerOut) -> Result<()> {
+        // act: [b, t, intermediate]; heads: [b, n_heads, t, head_dim]
+        let (h_out, heads) = (&out.h, &out.heads);
+        let act = out.act.to_dtype(DType::F32)?.flatten_to(1)?;
+        if self.attn_on {
+            let x = out.attn_in.to_dtype(DType::F32)?.flatten_to(1)?;
+            let (b, nh, t, hd) = out.heads.dims4()?;
+            let z = out.heads.to_dtype(DType::F32)?.transpose(1, 2)?.reshape((b * t, nh * hd))?;
+            let (xx, zz) = (x.t()?.contiguous()?.matmul(&x)?, z.t()?.contiguous()?.matmul(&z)?);
+            self.attn = Some(match self.attn.take() {
+                Some((a, c)) => ((a + xx)?, (c + zz)?),
+                None => (xx, zz),
+            });
+        }
+        let t = out.ffn_in.dim(1)?;
+        if self.lin_on && t > 1 {
+            let (x_all, y_all) = (out.ffn_in.to_dtype(DType::F32)?, out.ffn_out.to_dtype(DType::F32)?);
+            let first = y_all.narrow(1, 0, 1)?.flatten_to(1)?;
+            let x = x_all.narrow(1, 1, t - 1)?.flatten_to(1)?;
+            let y = y_all.narrow(1, 1, t - 1)?.flatten_to(1)?;
+            let x = Tensor::cat(&[&x, &Tensor::ones((x.dim(0)?, 1), DType::F32, x.device())?], 1)?;
+            let m = LinMoments {
+                xx: x.t()?.contiguous()?.matmul(&x)?,
+                yx: y.t()?.contiguous()?.matmul(&x)?,
+                yy: y.sqr()?.sum_all()?.to_scalar::<f32>()? as f64,
+                first_sum: first.sum(0)?,
+                first_n: first.dim(0)?,
+            };
+            self.lin = Some(match self.lin.take() {
+                Some(a) => LinMoments {
+                    xx: (a.xx + m.xx)?,
+                    yx: (a.yx + m.yx)?,
+                    yy: a.yy + m.yy,
+                    first_sum: (a.first_sum + m.first_sum)?,
+                    first_n: a.first_n + m.first_n,
+                },
+                None => m,
+            });
+        }
+        if self.gram_on {
+            let g = act.t()?.contiguous()?.matmul(&act)?;
+            self.gram = Some(match self.gram.take() {
+                Some(acc) => (acc + g)?,
+                None => g,
+            });
+        }
+        let abs = act.abs()?;
+        add_into(&mut self.ffn_abs_sum, &abs.sum(0)?.to_vec1::<f32>()?);
+        add_into(&mut self.ffn_sq_sum, &act.sqr()?.sum(0)?.to_vec1::<f32>()?);
+        for (m, v) in self.ffn_max.iter_mut().zip(abs.max(0)?.to_vec1::<f32>()?) {
+            *m = m.max(v);
+        }
+        let heads = heads.to_dtype(DType::F32)?;
+        add_into(&mut self.head_sq_sum, &heads.sqr()?.sum((0, 2, 3))?.to_vec1::<f32>()?);
+
+        let (h_in, h_out) = (h_in.to_dtype(DType::F32)?, h_out.to_dtype(DType::F32)?);
+        let dot = (&h_in * &h_out)?.sum(D::Minus1)?;
+        let norms = (h_in.sqr()?.sum(D::Minus1)?.sqrt()? * h_out.sqr()?.sum(D::Minus1)?.sqrt()?)?;
+        let cos = (dot / norms)?;
+        self.bi_sum += cos.affine(-1.0, 1.0)?.sum_all()?.to_scalar::<f32>()? as f64;
+        self.tokens += act.dim(0)?;
+        Ok(())
+    }
+}
+
+fn add_into(acc: &mut [f64], v: &[f32]) {
+    for (a, x) in acc.iter_mut().zip(v) {
+        *a += *x as f64;
+    }
+}
+
+struct Attention {
+    q: Linear,
+    k: Linear,
+    v: Linear,
+    o: Linear,
+    n_heads: usize,
+    n_kv: usize,
+    hd: usize,
+}
+
+impl Attention {
+    fn load(cfg: &Config, vb: VarBuilder) -> Result<Self> {
+        let (h, hd, nh, nkv) = (cfg.hidden_size, cfg.head_dim(), cfg.num_attention_heads, cfg.n_kv_heads());
+        Ok(Self {
+            q: linear_no_bias(h, nh * hd, vb.pp("q_proj"))?,
+            k: linear_no_bias(h, nkv * hd, vb.pp("k_proj"))?,
+            v: linear_no_bias(h, nkv * hd, vb.pp("v_proj"))?,
+            o: linear_no_bias(nh * hd, h, vb.pp("o_proj"))?,
+            n_heads: nh,
+            n_kv: nkv,
+            hd,
+        })
+    }
+
+    /// Returns (attention output, per-head outputs before o_proj).
+    /// `grad` swaps the fused kernels for plain tensor ops that support backprop.
+    #[allow(clippy::too_many_arguments)]
+    fn forward(
+        &self,
+        x: &Tensor,
+        cos: &Tensor,
+        sin: &Tensor,
+        mask: Option<&Tensor>,
+        head_mask: Option<&Tensor>,
+        weights: Option<&AttnWeights>,
+        cache: Option<&mut KvSlot>,
+        grad: bool,
+    ) -> Result<(Tensor, Tensor)> {
+        let (b, t, _) = x.dims3()?;
+        let swap = |w: fn(&AttnWeights) -> &Tensor| weights.map(|a| Linear::new(w(a).clone(), None));
+        let (sq, sk, sv, so) = (swap(|a| &a.q), swap(|a| &a.k), swap(|a| &a.v), swap(|a| &a.o));
+        let (q_proj, k_proj, v_proj, o_proj) =
+            (sq.as_ref().unwrap_or(&self.q), sk.as_ref().unwrap_or(&self.k), sv.as_ref().unwrap_or(&self.v), so.as_ref().unwrap_or(&self.o));
+        let split = |y: Tensor, n: usize| y.reshape((b, t, n, self.hd))?.transpose(1, 2)?.contiguous();
+        let q = rope(&split(q_proj.forward(x)?, self.n_heads)?, cos, sin, grad)?;
+        let k = rope(&split(k_proj.forward(x)?, self.n_kv)?, cos, sin, grad)?;
+        let v = split(v_proj.forward(x)?, self.n_kv)?;
+        let mut y = attend(&q, k, v, None, mask, cache, grad)?;
+        if let Some(m) = head_mask {
+            y = y.broadcast_mul(&m.reshape((1, self.n_heads, 1, 1))?)?;
+        }
+        let out = y.transpose(1, 2)?.reshape((b, t, self.n_heads * self.hd))?;
+        Ok((o_proj.forward(&out)?, y))
+    }
+}
+
+/// Keys and values (after rotation, before sharing out to query heads) of the positions seen so far in one layer.
+pub type KvSlot = Option<KvBuf>;
+
+/// Preallocated key and value buffers `[b, kv_heads, capacity, head_dim]`, of which the first `len` positions are
+/// filled. New positions are written in place, and capacity doubles when it runs out, so a step costs the same
+/// however long the text is.
+#[derive(Clone)]
+pub struct KvBuf {
+    k: Tensor,
+    v: Tensor,
+    len: usize,
+}
+
+impl KvBuf {
+    /// Adds `k`/`v` `[b, kv_heads, t, head_dim]` and returns views of everything so far.
+    fn append(slot: &mut KvSlot, k: &Tensor, v: &Tensor) -> Result<(Tensor, Tensor)> {
+        let (b, h, t, d) = k.dims4()?;
+        let need = slot.as_ref().map_or(0, |s| s.len) + t;
+        let cap = slot.as_ref().map_or(0, |s| s.k.dim(2).unwrap_or(0));
+        if need > cap {
+            let new_cap = need.max(2 * cap).max(64);
+            let (nk, nv) = (Tensor::zeros((b, h, new_cap, d), k.dtype(), k.device())?, Tensor::zeros((b, h, new_cap, d), v.dtype(), v.device())?);
+            if let Some(old) = slot.as_ref().filter(|s| s.len > 0) {
+                nk.slice_set(&old.k.narrow(2, 0, old.len)?.contiguous()?, 2, 0)?;
+                nv.slice_set(&old.v.narrow(2, 0, old.len)?.contiguous()?, 2, 0)?;
+            }
+            let len = slot.as_ref().map_or(0, |s| s.len);
+            *slot = Some(KvBuf { k: nk, v: nv, len });
+        }
+        let buf = slot.as_mut().unwrap();
+        buf.k.slice_set(&k.contiguous()?, 2, buf.len)?;
+        buf.v.slice_set(&v.contiguous()?, 2, buf.len)?;
+        buf.len += t;
+        Ok((buf.k.narrow(2, 0, buf.len)?, buf.v.narrow(2, 0, buf.len)?))
+    }
+}
+
+/// Keys and values of earlier positions for every layer, so generation only has to run each new token.
+#[derive(Default)]
+pub struct KvCache {
+    slots: Vec<KvSlot>,
+    /// Positions already processed.
+    pub len: usize,
+}
+
+impl KvCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Slot `i`, counting layers in the order they run (inserted layers included).
+    pub fn slot(&mut self, i: usize) -> &mut KvSlot {
+        if self.slots.len() <= i {
+            self.slots.resize(i + 1, None);
+        }
+        &mut self.slots[i]
+    }
+}
+
+/// Rotary position embedding of `y` `[b, heads, t, hd]` with the `cos`/`sin` rows of its positions.
+pub fn rope(y: &Tensor, cos: &Tensor, sin: &Tensor, grad: bool) -> Result<Tensor> {
+    if grad { candle_nn::rotary_emb::rope_slow(y, cos, sin) } else { candle_nn::rotary_emb::rope(y, cos, sin) }
+}
+
+/// Scaled dot-product attention of `q` `[b, heads, t, hd]` over `k`/`v` `[b, kv_heads, t, hd]` (already
+/// rotated), returning the per-head outputs `[b, heads, t, hd]`. With a cache, the cached earlier positions
+/// are attended to as well and the new keys and values are added to it. `kv_map` gives each query head's
+/// key/value head; without it, query heads share kv heads in equal consecutive groups (GQA).
+pub fn attend(
+    q: &Tensor,
+    k: Tensor,
+    v: Tensor,
+    kv_map: Option<&Tensor>,
+    mask: Option<&Tensor>,
+    cache: Option<&mut KvSlot>,
+    grad: bool,
+) -> Result<Tensor> {
+    let (k, v) = match cache {
+        Some(slot) => KvBuf::append(slot, &k, &v)?,
+        None => (k, v),
+    };
+    let (b, n_heads, t, hd) = q.dims4()?;
+    let (n_kv, len) = (k.dim(1)?, k.dim(2)?);
+    let scale = 1.0 / (hd as f64).sqrt();
+    let softmax = |att: &Tensor| if grad { candle_nn::ops::softmax(att, D::Minus1) } else { candle_nn::ops::softmax_last_dim(att) };
+    match kv_map {
+        Some(m) => {
+            let (k, v) = (k.contiguous()?.index_select(m, 1)?, v.contiguous()?.index_select(m, 1)?);
+            let mut att = (q.matmul(&k.t()?.contiguous()?)? * scale)?;
+            if let Some(m) = mask {
+                att = att.broadcast_add(m)?;
+            }
+            softmax(&att)?.matmul(&v)
+        }
+        None => {
+            // Query heads sharing a kv head are consecutive, so grouping them as rows of one matrix per kv head
+            // attends without copying the keys and values out to every query head.
+            let rep = n_heads / n_kv;
+            let qg = q.reshape((b, n_kv, rep * t, hd))?;
+            let mut att = (qg.matmul(&k.t()?)? * scale)?;
+            if let Some(m) = mask {
+                att = att.reshape((b, n_kv, rep, t, len))?.broadcast_add(m)?.reshape((b, n_kv, rep * t, len))?;
+            }
+            softmax(&att)?.matmul(&v)?.reshape((b, n_heads, t, hd))
+        }
+    }
+}
+
+struct Mlp {
+    gate: Linear,
+    up: Linear,
+    down: Linear,
+}
+
+impl Mlp {
+    fn load(cfg: &Config, vb: VarBuilder) -> Result<Self> {
+        let (h, i) = (cfg.hidden_size, cfg.intermediate_size);
+        Ok(Self {
+            gate: linear_no_bias(h, i, vb.pp("gate_proj"))?,
+            up: linear_no_bias(h, i, vb.pp("up_proj"))?,
+            down: linear_no_bias(i, h, vb.pp("down_proj"))?,
+        })
+    }
+
+    /// Returns (mlp output, neuron activations fed into down_proj). `down` replaces the down_proj weight.
+    fn forward(&self, x: &Tensor, mask: Option<&Tensor>, down: Option<&Tensor>) -> Result<(Tensor, Tensor)> {
+        let mut act = (self.gate.forward(x)?.silu()? * self.up.forward(x)?)?;
+        if let Some(m) = mask {
+            act = act.broadcast_mul(m)?;
+        }
+        let out = match down {
+            Some(w) => Linear::new(w.clone(), None).forward(&act)?,
+            None => self.down.forward(&act)?,
+        };
+        Ok((out, act))
+    }
+}
+
+pub struct LayerWeights {
+    pub ln1: Tensor,
+    pub q: Tensor,
+    pub k: Tensor,
+    pub v: Tensor,
+    pub o: Tensor,
+    pub ln2: Tensor,
+    pub gate: Tensor,
+    pub up: Tensor,
+    pub down: Tensor,
+}
+
+impl LayerWeights {
+    /// Each tensor with its name under `model.layers.N.` in a Hugging Face checkpoint.
+    fn named(&self) -> [(&'static str, &Tensor); 9] {
+        [
+            ("input_layernorm.weight", &self.ln1),
+            ("self_attn.q_proj.weight", &self.q),
+            ("self_attn.k_proj.weight", &self.k),
+            ("self_attn.v_proj.weight", &self.v),
+            ("self_attn.o_proj.weight", &self.o),
+            ("post_attention_layernorm.weight", &self.ln2),
+            ("mlp.gate_proj.weight", &self.gate),
+            ("mlp.up_proj.weight", &self.up),
+            ("mlp.down_proj.weight", &self.down),
+        ]
+    }
+
+    fn map(&self, mut f: impl FnMut(&str, &Tensor) -> Result<Tensor>) -> Result<Self> {
+        let [ln1, q, k, v, o, ln2, gate, up, down] = self.named().map(|(n, t)| f(n, t));
+        Ok(Self { ln1: ln1?, q: q?, k: k?, v: v?, o: o?, ln2: ln2?, gate: gate?, up: up?, down: down? })
+    }
+}
+
+struct Layer {
+    attn: Attention,
+    mlp: Mlp,
+    ln1: RmsNorm,
+    ln2: RmsNorm,
+    eps: f64,
+}
+
+impl Layer {
+    fn from_weights(cfg: &Config, w: LayerWeights) -> Self {
+        Self {
+            attn: Attention {
+                q: Linear::new(w.q, None),
+                k: Linear::new(w.k, None),
+                v: Linear::new(w.v, None),
+                o: Linear::new(w.o, None),
+                n_heads: cfg.num_attention_heads,
+                n_kv: cfg.n_kv_heads(),
+                hd: cfg.head_dim(),
+            },
+            mlp: Mlp { gate: Linear::new(w.gate, None), up: Linear::new(w.up, None), down: Linear::new(w.down, None) },
+            ln1: RmsNorm::new(w.ln1, cfg.rms_norm_eps),
+            ln2: RmsNorm::new(w.ln2, cfg.rms_norm_eps),
+            eps: cfg.rms_norm_eps,
+        }
+    }
+
+    fn weights(&self) -> LayerWeights {
+        LayerWeights {
+            ln1: self.ln1.weight().clone(),
+            q: self.attn.q.weight().clone(),
+            k: self.attn.k.weight().clone(),
+            v: self.attn.v.weight().clone(),
+            o: self.attn.o.weight().clone(),
+            ln2: self.ln2.weight().clone(),
+            gate: self.mlp.gate.weight().clone(),
+            up: self.mlp.up.weight().clone(),
+            down: self.mlp.down.weight().clone(),
+        }
+    }
+
+    /// One layer with the masks and replacements in `masks` for layer `i` applied. `offset` is the position
+    /// of the first token in `h` (non-zero only when earlier positions are in `cache`).
+    #[allow(clippy::too_many_arguments)]
+    fn forward(
+        &self,
+        h: &Tensor,
+        cos: &Tensor,
+        sin: &Tensor,
+        mask: Option<&Tensor>,
+        masks: Option<(&Masks, usize)>,
+        offset: usize,
+        cache: Option<&mut KvSlot>,
+        grad: bool,
+    ) -> Result<LayerOut> {
+        let pick = |v: fn(&Masks) -> &Vec<Option<Tensor>>| masks.and_then(|(m, i)| v(m)[i].as_ref());
+        let attn_in = norm(&self.ln1, h, self.eps, grad)?;
+        let weights = masks.and_then(|(m, i)| m.attn[i].as_ref());
+        let (a, heads) = self.attn.forward(&attn_in, cos, sin, mask, pick(|m| &m.heads), weights, cache, grad)?;
+        let h1 = (h + a)?;
+        let x = norm(&self.ln2, &h1, self.eps, grad)?;
+        let (m, act) = match pick(|m| &m.ffn_linear) {
+            Some(w) => {
+                let hid = w.dim(0)?;
+                let lin = Linear::new(w.narrow(1, 0, hid)?.contiguous()?, Some(w.narrow(1, hid, 1)?.squeeze(1)?.contiguous()?));
+                let first = w.narrow(1, hid + 1, 1)?.squeeze(1)?;
+                let m = linear_ffn(&x, offset, |x| lin.forward(x), &first)?;
+                // There are no neuron activations; the output stands in so statistics still have a tensor.
+                (m.clone(), m)
+            }
+            None => self.mlp.forward(&x, pick(|m| &m.ffn), pick(|m| &m.down))?,
+        };
+        Ok(LayerOut { h: (&h1 + &m)?, heads, act, attn_in, ffn_in: x, ffn_out: m })
+    }
+}
+
+/// A linear FFN stand-in applied to `x` `[b, t, hidden]` whose first token is at position `offset`: position 0
+/// gets the stored output `first` `[hidden]`, every other position `lin(x)`.
+pub fn linear_ffn(x: &Tensor, offset: usize, lin: impl Fn(&Tensor) -> Result<Tensor>, first: &Tensor) -> Result<Tensor> {
+    if offset > 0 {
+        return lin(x);
+    }
+    let (b, t, hid) = x.dims3()?;
+    let first = first.reshape((1, 1, hid))?.broadcast_as((b, 1, hid))?.contiguous()?;
+    if t > 1 { Tensor::cat(&[&first, &lin(&x.narrow(1, 1, t - 1)?)?], 1) } else { Ok(first) }
+}
+
+/// RMSNorm through the fused kernel, or through plain tensor ops when gradients are needed.
+fn norm(n: &RmsNorm, x: &Tensor, eps: f64, grad: bool) -> Result<Tensor> {
+    if grad { candle_nn::ops::rms_norm_slow(x, n.weight(), eps as f32) } else { n.forward(x) }
+}
+
+/// A layer inserted into the pretrained model, run right after original layer `after`.
+pub struct AddedLayer {
+    pub after: usize,
+    layer: Layer,
+}
+
+/// For a model whose vocabulary is a subset of its tokenizer's (a tiny student): maps the tokenizer's ids to
+/// the model's own on the way in, and the model's logits back onto the tokenizer's ids on the way out.
+#[derive(Clone)]
+pub struct VocabMap {
+    /// Tokenizer id → model id `[tokenizer vocab]`; tokens the model lacks map to its id 0 (UNK).
+    to_model: Tensor,
+    /// Added to the mapped logits so the tokens the model lacks share UNK's probability evenly.
+    bias: Tensor,
+    /// Model id → tokenizer id (`None` for UNK).
+    pub tokenizer_ids: Vec<Option<u32>>,
+}
+
+pub struct Model {
+    embed: Embedding,
+    layers: Vec<Layer>,
+    norm: RmsNorm,
+    lm_head: Linear,
+    cos: Tensor,
+    sin: Tensor,
+    pub cfg: Config,
+    pub device: Device,
+    /// Layers inserted after loading (see `insert_layer`), in the order they were added.
+    pub added: Vec<AddedLayer>,
+    /// Use plain tensor ops that support backprop instead of the fused kernels. Needed for training.
+    pub grad: bool,
+    /// Set for a model with its own smaller vocabulary: then `forward` takes and returns tokenizer ids.
+    pub vocab_map: Option<VocabMap>,
+}
+
+impl Model {
+    pub fn load(cfg: &Config, vb: VarBuilder) -> Result<Self> {
+        let device = vb.device().clone();
+        let embed = embedding(cfg.vocab_size, cfg.hidden_size, vb.pp("model.embed_tokens"))?;
+        let layers = (0..cfg.num_hidden_layers)
+            .map(|i| {
+                let vb = vb.pp(format!("model.layers.{i}"));
+                Ok(Layer {
+                    attn: Attention::load(cfg, vb.pp("self_attn"))?,
+                    mlp: Mlp::load(cfg, vb.pp("mlp"))?,
+                    ln1: rms_norm(cfg.hidden_size, cfg.rms_norm_eps, vb.pp("input_layernorm"))?,
+                    ln2: rms_norm(cfg.hidden_size, cfg.rms_norm_eps, vb.pp("post_attention_layernorm"))?,
+                    eps: cfg.rms_norm_eps,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let norm = rms_norm(cfg.hidden_size, cfg.rms_norm_eps, vb.pp("model.norm"))?;
+        let lm_head = if cfg.tie_word_embeddings {
+            Linear::new(embed.embeddings().clone(), None)
+        } else {
+            linear_no_bias(cfg.hidden_size, cfg.vocab_size, vb.pp("lm_head"))?
+        };
+
+        let (cos, sin) = rope_tables(cfg, vb.dtype(), &device)?;
+        Ok(Self {
+            embed,
+            layers,
+            norm,
+            lm_head,
+            cos,
+            sin,
+            cfg: cfg.clone(),
+            device,
+            added: Vec::new(),
+            grad: false,
+            vocab_map: None,
+        })
+    }
+
+    /// Full-sequence forward pass returning logits `[b, t, vocab]`.
+    /// When `rec` is given, activation statistics are accumulated into it (one entry per layer).
+    pub fn forward(&self, ids: &Tensor, masks: &Masks, rec: Option<&mut [LayerStats]>) -> Result<Tensor> {
+        self.forward_inner(ids, masks, rec, None)
+    }
+
+    /// Forward pass over tokens that follow the positions already in `cache`, returning logits for the new
+    /// tokens only and adding their keys and values to the cache. Use one cache per mask setting.
+    pub fn forward_cached(&self, ids: &Tensor, masks: &Masks, cache: &mut KvCache) -> Result<Tensor> {
+        let t = ids.dim(1)?;
+        let logits = self.forward_inner(ids, masks, None, Some(cache))?;
+        cache.len += t;
+        Ok(logits)
+    }
+
+    fn forward_inner(&self, ids: &Tensor, masks: &Masks, mut rec: Option<&mut [LayerStats]>, mut cache: Option<&mut KvCache>) -> Result<Tensor> {
+        let (_, t) = ids.dims2()?;
+        let offset = cache.as_ref().map_or(0, |c| c.len);
+        if offset + t > self.cfg.max_position_embeddings {
+            candle_core::bail!("{} positions is more than the model's {}", offset + t, self.cfg.max_position_embeddings);
+        }
+        let mapped;
+        let ids = match &self.vocab_map {
+            Some(m) => {
+                mapped = m.to_model.index_select(&ids.flatten_all()?, 0)?.reshape(ids.shape())?;
+                &mapped
+            }
+            None => ids,
+        };
+        let mut h = self.embed.forward(ids)?;
+        let (cos, sin) = (self.cos.narrow(0, offset, t)?, self.sin.narrow(0, offset, t)?);
+        let mask = causal_mask(t, offset, h.dtype(), &self.device)?;
+        let mask = mask.as_ref();
+        // Cache slots count layers in the order they run, inserted ones included.
+        let mut s = 0;
+        for (i, layer) in self.layers.iter().enumerate() {
+            s += 1;
+            if !masks.skip[i] {
+                let c = cache.as_deref_mut().map(|c| c.slot(s - 1));
+                let out = layer.forward(&h, &cos, &sin, mask, Some((masks, i)), offset, c, self.grad)?;
+                if let Some(stats) = rec.as_deref_mut() {
+                    stats[i].record(&h, &out)?;
+                }
+                h = out.h;
+            }
+            for (j, added) in self.added.iter().enumerate().filter(|(_, a)| a.after == i) {
+                s += 1;
+                if !masks.added_off.get(j).copied().unwrap_or(false) {
+                    let c = cache.as_deref_mut().map(|c| c.slot(s - 1));
+                    h = added.layer.forward(&h, &cos, &sin, mask, None, offset, c, self.grad)?.h;
+                }
+            }
+        }
+        let logits = self.lm_head.forward(&norm(&self.norm, &h, self.cfg.rms_norm_eps, self.grad)?)?;
+        match &self.vocab_map {
+            Some(m) => logits.index_select(&m.to_model, D::Minus1)?.broadcast_add(&m.bias.to_dtype(logits.dtype())?),
+            None => Ok(logits),
+        }
+    }
+
+    /// Makes `forward` take and return ids of a tokenizer with `tokenizer_vocab` tokens, when model token i is
+    /// tokenizer token `tokenizer_ids[i]` (`None` for the model's UNK). The tokenizer's tokens the model lacks
+    /// all read as UNK, and split UNK's predicted probability evenly between them.
+    pub fn set_vocab_map(&mut self, tokenizer_ids: Vec<Option<u32>>, tokenizer_vocab: usize) -> Result<()> {
+        if tokenizer_ids.len() != self.cfg.vocab_size {
+            candle_core::bail!("vocabulary map has {} tokens, the model {}", tokenizer_ids.len(), self.cfg.vocab_size);
+        }
+        let mut to_model = vec![0u32; tokenizer_vocab];
+        for (i, t) in tokenizer_ids.iter().enumerate() {
+            if let Some(t) = *t {
+                *to_model.get_mut(t as usize).ok_or_else(|| candle_core::Error::Msg(format!("token {t} is outside the tokenizer's {tokenizer_vocab}")))? = i as u32;
+            }
+        }
+        let missing = to_model.iter().filter(|&&s| s == 0).count();
+        let penalty = -(missing.max(1) as f32).ln();
+        let bias: Vec<f32> = to_model.iter().map(|&s| if s == 0 { penalty } else { 0.0 }).collect();
+        self.vocab_map = Some(VocabMap {
+            to_model: Tensor::new(to_model, &self.device)?,
+            bias: Tensor::new(bias, &self.device)?,
+            tokenizer_ids,
+        });
+        Ok(())
+    }
+
+    /// Moves compression from `masks` into the layer weights so it can be fine-tuned: merged down_proj
+    /// weights, and attention weights that remove whole heads. Removed neurons and heads (all-zero down
+    /// columns, all-zero q blocks) get zeros in `masks.ffn` / `masks.heads`, which keeps their gradient at
+    /// zero so training can't bring them back. Linear and low-rank stand-ins stay in `masks`, frozen:
+    /// training them as full matrices would undo their compression.
+    pub fn bake(&mut self, masks: &mut Masks) -> Result<()> {
+        let (nh, hd) = (self.cfg.num_attention_heads, self.cfg.head_dim());
+        let combine = |old: Option<Tensor>, new: Tensor| match old {
+            Some(o) => o * new,
+            None => Ok(new),
+        };
+        for (i, layer) in self.layers.iter_mut().enumerate() {
+            if let Some(d) = masks.down[i].take() {
+                let alive: Vec<f32> = d.to_dtype(DType::F32)?.sqr()?.sum(0)?.to_vec1::<f32>()?.iter().map(|&x| if x > 0.0 { 1.0 } else { 0.0 }).collect();
+                let alive = Tensor::new(alive, &self.device)?.to_dtype(d.dtype())?;
+                masks.ffn[i] = Some(combine(masks.ffn[i].take(), alive)?);
+                layer.mlp.down = Linear::new(d, None);
+            }
+            let Some(a) = &masks.attn[i] else { continue };
+            let h = a.q.dim(1)?;
+            let alive: Vec<f32> =
+                a.q.to_dtype(DType::F32)?.reshape((nh, hd, h))?.sqr()?.sum((1, 2))?.to_vec1::<f32>()?.iter().map(|&x| if x > 0.0 { 1.0 } else { 0.0 }).collect();
+            if alive.contains(&0.0) {
+                let a = masks.attn[i].take().unwrap();
+                let alive = Tensor::new(alive, &self.device)?.to_dtype(a.q.dtype())?;
+                masks.heads[i] = Some(combine(masks.heads[i].take(), alive)?);
+                (layer.attn.q, layer.attn.k, layer.attn.v, layer.attn.o) =
+                    (Linear::new(a.q, None), Linear::new(a.k, None), Linear::new(a.v, None), Linear::new(a.o, None));
+            }
+        }
+        Ok(())
+    }
+
+    /// A model with random weights (normal, std 0.02; output projections scaled down by √(2·layers) as in GPT-2;
+    /// norms at 1), for training from scratch. Embeddings are tied when `cfg.tie_word_embeddings` is set.
+    pub fn random(cfg: &Config, dtype: DType, device: &Device) -> Result<Self> {
+        let (h, i, hd) = (cfg.hidden_size, cfg.intermediate_size, cfg.head_dim());
+        let (nh, nkv) = (cfg.num_attention_heads, cfg.n_kv_heads());
+        let std = 0.02f32;
+        let out_std = std / (2.0 * cfg.num_hidden_layers as f32).sqrt();
+        let rand = |shape: &[usize], std: f32| Tensor::randn(0f32, std, shape, device);
+        let mut t = HashMap::new();
+        t.insert("model.embed_tokens.weight".to_string(), rand(&[cfg.vocab_size, h], std)?);
+        t.insert("model.norm.weight".to_string(), Tensor::ones(h, DType::F32, device)?);
+        if !cfg.tie_word_embeddings {
+            t.insert("lm_head.weight".to_string(), rand(&[cfg.vocab_size, h], std)?);
+        }
+        for l in 0..cfg.num_hidden_layers {
+            let p = |n: &str| format!("model.layers.{l}.{n}");
+            t.insert(p("input_layernorm.weight"), Tensor::ones(h, DType::F32, device)?);
+            t.insert(p("post_attention_layernorm.weight"), Tensor::ones(h, DType::F32, device)?);
+            t.insert(p("self_attn.q_proj.weight"), rand(&[nh * hd, h], std)?);
+            t.insert(p("self_attn.k_proj.weight"), rand(&[nkv * hd, h], std)?);
+            t.insert(p("self_attn.v_proj.weight"), rand(&[nkv * hd, h], std)?);
+            t.insert(p("self_attn.o_proj.weight"), rand(&[h, nh * hd], out_std)?);
+            t.insert(p("mlp.gate_proj.weight"), rand(&[i, h], std)?);
+            t.insert(p("mlp.up_proj.weight"), rand(&[i, h], std)?);
+            t.insert(p("mlp.down_proj.weight"), rand(&[h, i], out_std)?);
+        }
+        Model::load(cfg, VarBuilder::from_tensors(t, dtype, device))
+    }
+
+    /// Like `make_trainable`, but the embeddings (and the tied or separate unembedding) and the final norm are
+    /// trained too: for a model trained from scratch.
+    pub fn make_trainable_all(&mut self) -> Result<Vec<Var>> {
+        let mut vars = self.make_trainable()?;
+        let embed = Var::from_tensor(&self.embed.embeddings().copy()?)?;
+        let norm = Var::from_tensor(&self.norm.weight().copy()?)?;
+        self.lm_head = if self.cfg.tie_word_embeddings {
+            Linear::new(embed.as_tensor().clone(), None)
+        } else {
+            let head = Var::from_tensor(&self.lm_head.weight().copy()?)?;
+            vars.push(head.clone());
+            Linear::new(head.as_tensor().clone(), None)
+        };
+        self.embed = Embedding::new(embed.as_tensor().clone(), self.cfg.hidden_size);
+        self.norm = RmsNorm::new(norm.as_tensor().clone(), self.cfg.rms_norm_eps);
+        vars.push(embed);
+        vars.push(norm);
+        Ok(vars)
+    }
+
+    /// Writes every weight (Hugging Face names, f32) to a safetensors file that `Model::load` can read back.
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let mut out = HashMap::new();
+        out.insert("model.embed_tokens.weight".to_string(), self.embed.embeddings().to_dtype(DType::F32)?);
+        out.insert("model.norm.weight".to_string(), self.norm.weight().to_dtype(DType::F32)?);
+        if !self.cfg.tie_word_embeddings {
+            out.insert("lm_head.weight".to_string(), self.lm_head.weight().to_dtype(DType::F32)?);
+        }
+        for (i, l) in self.layers.iter().enumerate() {
+            for (name, t) in l.weights().named() {
+                out.insert(format!("model.layers.{i}.{name}"), t.to_dtype(DType::F32)?);
+            }
+        }
+        candle_core::safetensors::save(&out, path)
+    }
+
+    /// Turns every layer weight (attention, FFN, norms) into a trainable variable; embeddings stay frozen.
+    pub fn make_trainable(&mut self) -> Result<Vec<Var>> {
+        let mut vars = Vec::new();
+        for layer in self.layers.iter_mut() {
+            let w = layer.weights().map(|_, t| {
+                let v = Var::from_tensor(&t.copy()?)?;
+                vars.push(v.clone());
+                Ok(v.as_tensor().clone())
+            })?;
+            *layer = Layer::from_weights(&self.cfg, w);
+        }
+        Ok(vars)
+    }
+
+    /// Inserts a trainable copy of layer `after` right behind it (block expansion, as in LLaMA Pro).
+    /// Its o_proj and down_proj start at zero, so the new layer adds nothing to the residual stream
+    /// and the model's output is unchanged until it has been trained. Returns its trainable weights.
+    pub fn insert_layer(&mut self, after: usize) -> Result<Vec<Var>> {
+        let mut vars = Vec::new();
+        let w = self.layers[after].weights().map(|name, t| {
+            let v = if name.ends_with("o_proj.weight") || name.ends_with("down_proj.weight") {
+                Var::zeros(t.shape(), t.dtype(), t.device())?
+            } else {
+                Var::from_tensor(&t.copy()?)?
+            };
+            vars.push(v.clone());
+            Ok(v.as_tensor().clone())
+        })?;
+        self.added.push(AddedLayer { after, layer: Layer::from_weights(&self.cfg, w) });
+        Ok(vars)
+    }
+
+    /// Writes the added layers to a safetensors file, named `added.J.<hf name>` plus `added.J.after`.
+    pub fn save_added(&self, path: &Path) -> Result<()> {
+        let mut out = HashMap::new();
+        for (j, a) in self.added.iter().enumerate() {
+            for (name, t) in a.layer.weights().named() {
+                out.insert(format!("added.{j}.{name}"), t.to_dtype(DType::F32)?);
+            }
+            out.insert(format!("added.{j}.after"), Tensor::new(&[a.after as u32], &Device::Cpu)?);
+        }
+        candle_core::safetensors::save(&out, path)
+    }
+
+    /// Loads layers written by `save_added`, converted to this model's dtype and device.
+    pub fn load_added(&mut self, path: &Path) -> Result<()> {
+        let dtype = self.embed.embeddings().dtype();
+        let mut t = candle_core::safetensors::load(path, &Device::Cpu)?;
+        for j in 0.. {
+            let Some(after) = t.remove(&format!("added.{j}.after")) else { break };
+            let after = after.to_vec1::<u32>()?[0] as usize;
+            if after >= self.layers.len() {
+                candle_core::bail!("added layer {j} goes after layer {after}, but the model has {}", self.layers.len());
+            }
+            let template = self.layers[after].weights();
+            let w = template.map(|name, _| {
+                let key = format!("added.{j}.{name}");
+                t.remove(&key)
+                    .ok_or_else(|| candle_core::Error::Msg(format!("{} is missing {key}", path.display())))?
+                    .to_dtype(dtype)?
+                    .to_device(&self.device)
+            })?;
+            self.added.push(AddedLayer { after, layer: Layer::from_weights(&self.cfg, w) });
+        }
+        Ok(())
+    }
+
+    /// Column L2 norms of each layer's down_proj (one per FFN neuron), used for Wanda-style scores.
+    pub fn down_col_norms(&self, layer: usize) -> Result<Vec<f32>> {
+        let w = self.layers[layer].mlp.down.weight().to_dtype(DType::F32)?; // [hidden, intermediate]
+        w.sqr()?.sum(0)?.sqrt()?.to_vec1()
+    }
+
+    /// Every weight of one layer, for inspection. Matrices are `[out, in]` as stored by Hugging Face.
+    pub fn layer_weights(&self, layer: usize) -> LayerWeights {
+        self.layers[layer].weights()
+    }
+
+    /// Token embeddings `[vocab, hidden]`.
+    pub fn embeddings(&self) -> Tensor {
+        self.embed.embeddings().clone()
+    }
+
+    /// Every weight of added layer `j` (indexed like `added`).
+    pub fn added_weights(&self, j: usize) -> LayerWeights {
+        self.added[j].layer.weights()
+    }
+
+    /// (final norm weight `[hidden]`, lm_head `[vocab, hidden]`).
+    pub fn unembedding(&self) -> (Tensor, Tensor) {
+        (self.norm.weight().clone(), self.lm_head.weight().clone())
+    }
+
+    /// Frobenius norm of each head's slice of o_proj.
+    pub fn o_head_norms(&self, layer: usize) -> Result<Vec<f32>> {
+        let w = self.layers[layer].attn.o.weight().to_dtype(DType::F32)?; // [hidden, n_heads * hd]
+        let (h, nh, hd) = (self.cfg.hidden_size, self.cfg.num_attention_heads, self.cfg.head_dim());
+        w.reshape((h, nh, hd))?.sqr()?.sum((0, 2))?.sqrt()?.to_vec1()
+    }
+}
+
+/// `cos` and `sin` tables `[max_position_embeddings, head_dim / 2]` for rotary embeddings.
+pub fn rope_tables(cfg: &Config, dtype: DType, device: &Device) -> Result<(Tensor, Tensor)> {
+    let hd = cfg.head_dim();
+    let inv_freq: Vec<f32> = (0..hd)
+        .step_by(2)
+        .map(|i| {
+            let f = 1.0 / cfg.rope_theta.powf(i as f64 / hd as f64);
+            cfg.rope_scaling.as_ref().map_or(f, |r| r.apply(f)) as f32
+        })
+        .collect();
+    let inv_freq = Tensor::new(inv_freq, device)?.unsqueeze(0)?;
+    let pos = Tensor::arange(0u32, cfg.max_position_embeddings as u32, device)?.to_dtype(DType::F32)?.unsqueeze(1)?;
+    let freqs = pos.matmul(&inv_freq)?;
+    Ok((freqs.cos()?.to_dtype(dtype)?, freqs.sin()?.to_dtype(dtype)?))
+}
+
+/// Attention mask `[t, offset + t]` for `t` new tokens after `offset` cached ones: each token sees itself and
+/// everything before it. A single new token sees everything, so it needs no mask.
+pub fn causal_mask(t: usize, offset: usize, dtype: DType, device: &Device) -> Result<Option<Tensor>> {
+    if t == 1 {
+        return Ok(None);
+    }
+    let n = offset + t;
+    let mask: Vec<f32> = (0..t).flat_map(|i| (0..n).map(move |j| if j > offset + i { f32::NEG_INFINITY } else { 0.0 })).collect();
+    Ok(Some(Tensor::from_vec(mask, (t, n), device)?.to_dtype(dtype)?))
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    /// A small Llama config with grouped-query attention (4 query heads sharing 2 kv heads).
+    pub fn tiny_cfg() -> Config {
+        Config {
+            hidden_size: 32,
+            intermediate_size: 64,
+            num_hidden_layers: 3,
+            num_attention_heads: 4,
+            num_key_value_heads: Some(2),
+            head_dim: None,
+            vocab_size: 50,
+            rms_norm_eps: 1e-5,
+            rope_theta: 10_000.0,
+            max_position_embeddings: 64,
+            tie_word_embeddings: true,
+            rope_scaling: None,
+        }
+    }
+
+    /// A model with random weights in f32 on the CPU.
+    pub fn tiny_model() -> Model {
+        let cfg = tiny_cfg();
+        let (h, i, hd) = (cfg.hidden_size, cfg.intermediate_size, cfg.head_dim());
+        let (nh, nkv) = (cfg.num_attention_heads, cfg.n_kv_heads());
+        let dev = Device::Cpu;
+        let rand = |shape: &[usize], std: f32| Tensor::randn(0f32, std, shape, &dev).unwrap();
+        let mut t = HashMap::new();
+        t.insert("model.embed_tokens.weight".to_string(), rand(&[cfg.vocab_size, h], 1.0));
+        t.insert("model.norm.weight".to_string(), (rand(&[h], 0.1) + 1.0).unwrap());
+        for l in 0..cfg.num_hidden_layers {
+            let p = |n: &str| format!("model.layers.{l}.{n}");
+            t.insert(p("input_layernorm.weight"), (rand(&[h], 0.1) + 1.0).unwrap());
+            t.insert(p("post_attention_layernorm.weight"), (rand(&[h], 0.1) + 1.0).unwrap());
+            t.insert(p("self_attn.q_proj.weight"), rand(&[nh * hd, h], 0.3));
+            t.insert(p("self_attn.k_proj.weight"), rand(&[nkv * hd, h], 0.3));
+            t.insert(p("self_attn.v_proj.weight"), rand(&[nkv * hd, h], 0.3));
+            t.insert(p("self_attn.o_proj.weight"), rand(&[h, nh * hd], 0.3));
+            t.insert(p("mlp.gate_proj.weight"), rand(&[i, h], 0.3));
+            t.insert(p("mlp.up_proj.weight"), rand(&[i, h], 0.3));
+            t.insert(p("mlp.down_proj.weight"), rand(&[h, i], 0.3));
+        }
+        Model::load(&cfg, VarBuilder::from_tensors(t, DType::F32, &dev)).unwrap()
+    }
+
+    pub fn max_diff(a: &Tensor, b: &Tensor) -> f32 {
+        (a - b).unwrap().abs().unwrap().max_all().unwrap().to_scalar::<f32>().unwrap()
+    }
+
+    /// Llama 3.1's rope scaling, against values from the transformers implementation: high frequencies kept,
+    /// low ones divided by the factor, and a blend in between.
+    #[test]
+    fn llama3_rope_scaling_matches_transformers() {
+        let r = RopeScaling { rope_type: "llama3".into(), factor: 8.0, low_freq_factor: Some(1.0), high_freq_factor: Some(4.0), original_max_position_embeddings: Some(8192) };
+        let inv = |k: usize| 1.0 / 500_000f64.powf((2 * k) as f64 / 128.0);
+        for (k, want) in [(0, 1.0), (20, 0.016560440080994446), (29, 0.002166570763503359), (32, 0.0005248461609929547), (40, 3.428102195952591e-05), (63, 3.068925988914511e-07)] {
+            let got = r.apply(inv(k));
+            assert!((got - want).abs() <= 1e-12 * want.max(1e-300) + 1e-15, "frequency {k}: {got} vs {want}");
+        }
+    }
+
+    #[test]
+    fn vocab_map_runs_on_tokenizer_ids() {
+        let mut m = tiny_model();
+        // Model token i (> 0) is tokenizer token 2i in a 100-token tokenizer; model token 0 is UNK.
+        let ids: Vec<Option<u32>> = (0..50u32).map(|i| (i > 0).then_some(2 * i)).collect();
+        let none = Masks::none(3);
+        let want = m.forward(&Tensor::new(&[[1u32, 2, 0, 3]], &Device::Cpu).unwrap(), &none, None).unwrap();
+        m.set_vocab_map(ids, 100).unwrap();
+        // Tokenizer ids 2, 4, 5 (not in the model: UNK), 6.
+        let got = m.forward(&Tensor::new(&[[2u32, 4, 5, 6]], &Device::Cpu).unwrap(), &none, None).unwrap();
+        assert_eq!(got.dims(), [1, 4, 100]);
+        let (w, g) = (want.squeeze(0).unwrap().to_vec2::<f32>().unwrap(), got.squeeze(0).unwrap().to_vec2::<f32>().unwrap());
+        for (w, g) in w.iter().zip(&g) {
+            assert!((g[2 * 7] - w[7]).abs() < 1e-5);
+            // The 51 tokenizer tokens the model lacks share UNK's probability, so the total is unchanged.
+            assert!((g[1] - (w[0] - 51f32.ln())).abs() < 1e-5);
+            let lse = |v: &[f32]| v.iter().map(|x| x.exp()).sum::<f32>().ln();
+            assert!((lse(g) - lse(w)).abs() < 1e-4);
+        }
+    }
+
+    fn ids(n: usize) -> Vec<u32> {
+        (0..n as u32).map(|i| (i * 7 + 3) % 50).collect()
+    }
+
+    /// Logits of `ids` fed through the cache in chunks of the given sizes, concatenated over positions.
+    fn cached(model: &Model, masks: &Masks, ids: &[u32], chunks: &[usize]) -> Tensor {
+        let mut cache = KvCache::new();
+        let mut out = Vec::new();
+        let mut at = 0;
+        for &c in chunks {
+            let x = Tensor::new(&ids[at..at + c], &Device::Cpu).unwrap().unsqueeze(0).unwrap();
+            out.push(model.forward_cached(&x, masks, &mut cache).unwrap());
+            at += c;
+        }
+        assert_eq!(cache.len, ids.len());
+        Tensor::cat(&out, 1).unwrap()
+    }
+
+    fn full(model: &Model, masks: &Masks, ids: &[u32]) -> Tensor {
+        model.forward(&Tensor::new(ids, &Device::Cpu).unwrap().unsqueeze(0).unwrap(), masks, None).unwrap()
+    }
+
+    #[test]
+    fn cached_forward_matches_full_forward() {
+        let model = tiny_model();
+        let masks = Masks::none(3);
+        let ids = ids(12);
+        let want = full(&model, &masks, &ids);
+        for chunks in [&[12][..], &[1; 12], &[5, 1, 1, 5], &[1, 11]] {
+            let got = cached(&model, &masks, &ids, chunks);
+            assert!(max_diff(&want, &got) < 1e-4, "chunks {chunks:?}: {}", max_diff(&want, &got));
+        }
+    }
+
+    #[test]
+    fn cached_forward_matches_with_masks_and_linear_ffn() {
+        let model = tiny_model();
+        let cfg = &model.cfg;
+        let mut masks = Masks::none(3);
+        masks.heads[0] = Some(Tensor::new(&[1f32, 0.0, 1.0, 1.0], &Device::Cpu).unwrap());
+        masks.ffn[1] = Some(Tensor::new((0..64).map(|j| (j % 3 != 0) as u8 as f32).collect::<Vec<_>>(), &Device::Cpu).unwrap());
+        masks.skip[1] = false;
+        // A linear stand-in with a distinctive position-0 output, so treating a later position as position 0 shows.
+        masks.ffn_linear[2] = Some(Tensor::randn(0f32, 0.3, (cfg.hidden_size, cfg.hidden_size + 2), &Device::Cpu).unwrap());
+        let ids = ids(10);
+        let want = full(&model, &masks, &ids);
+        let got = cached(&model, &masks, &ids, &[3, 1, 1, 5]);
+        assert!(max_diff(&want, &got) < 1e-4, "{}", max_diff(&want, &got));
+    }
+
+    #[test]
+    fn cached_forward_matches_with_inserted_layers() {
+        let mut model = tiny_model();
+        // Inserted layers start with zero output weights; randomise everything so they matter.
+        for v in model.insert_layer(0).unwrap().into_iter().chain(model.insert_layer(2).unwrap()) {
+            v.set(&Tensor::randn(0f32, 0.3, v.shape(), &Device::Cpu).unwrap()).unwrap();
+        }
+        let mut masks = Masks::none(3);
+        masks.skip[1] = true;
+        masks.added_off = vec![false, false];
+        let ids = ids(9);
+        let want = full(&model, &masks, &ids);
+        let got = cached(&model, &masks, &ids, &[4, 1, 4]);
+        assert!(max_diff(&want, &got) < 1e-4, "{}", max_diff(&want, &got));
+    }
+
+    #[test]
+    fn random_model_trains_and_round_trips() {
+        let cfg = tiny_cfg();
+        let dev = Device::Cpu;
+        let mut model = Model::random(&cfg, DType::F32, &dev).unwrap();
+        let vars = model.make_trainable_all().unwrap();
+        // Every parameter is trainable: layers, embeddings (tied, so once) and the final norm.
+        assert_eq!(vars.iter().map(|v| v.elem_count()).sum::<usize>(), cfg.total_params());
+        let seq: Vec<u32> = (0..32).map(|i| (i * 5 % 50) as u32).collect();
+        let x = Tensor::new(&seq[..31], &dev).unwrap().unsqueeze(0).unwrap();
+        let y = Tensor::new(&seq[1..], &dev).unwrap();
+        let loss = |m: &Model| candle_nn::loss::cross_entropy(&m.forward(&x, &Masks::none(3), None).unwrap().squeeze(0).unwrap(), &y).unwrap();
+        let before = loss(&model).to_scalar::<f32>().unwrap();
+        let mut opt = <candle_nn::AdamW as candle_nn::Optimizer>::new(vars, candle_nn::ParamsAdamW { lr: 1e-2, ..Default::default() }).unwrap();
+        model.grad = true;
+        for _ in 0..30 {
+            candle_nn::Optimizer::backward_step(&mut opt, &loss(&model)).unwrap();
+        }
+        model.grad = false;
+        let after = loss(&model).to_scalar::<f32>().unwrap();
+        assert!(after < before * 0.5, "{before} -> {after}");
+
+        let path = std::env::temp_dir().join(format!("ap-model-{}.safetensors", std::process::id()));
+        model.save(&path).unwrap();
+        let back = Model::load(&cfg, unsafe { VarBuilder::from_mmaped_safetensors(&[&path], DType::F32, &dev).unwrap() }).unwrap();
+        assert!(max_diff(&model.forward(&x, &Masks::none(3), None).unwrap(), &back.forward(&x, &Masks::none(3), None).unwrap()) < 1e-5);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn cache_refuses_positions_past_the_limit() {
+        let model = tiny_model();
+        let masks = Masks::none(3);
+        let mut cache = KvCache::new();
+        let x = Tensor::new(ids(64).as_slice(), &Device::Cpu).unwrap().unsqueeze(0).unwrap();
+        model.forward_cached(&x, &masks, &mut cache).unwrap();
+        let one = Tensor::new(&[1u32], &Device::Cpu).unwrap().unsqueeze(0).unwrap();
+        assert!(model.forward_cached(&one, &masks, &mut cache).is_err());
+    }
+}

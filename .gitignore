@@ -1,0 +1,15 @@
+/target
+
+# Models and outputs the tools write
+*.safetensors
+/tiny*/
+/*.json
+/*.log
+/report.html
+
+# Large, generated or downloaded training text (scripts/ rebuilds the downloaded sets)
+/data/*_seeds.txt
+/data/tiny_corpus.txt
+/data/general_eval.txt
+/data/typing_eval.txt
+/data/temp_*.txt

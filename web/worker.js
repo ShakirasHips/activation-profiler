@@ -1,0 +1,31 @@
+// Runs the guesser off the page's thread: posts {ready, ...} once loaded, then answers
+// {kind: 'suggest', text, temperature} (text: before the cursor) with {kind, words, ms}, and
+// {kind: 'continue', text, temperature, words} with {kind, text, ms} (what it wrote). With `inspect`, a
+// suggestion also brings the model view (see Guesser.view); {kind: 'neuron', layer, index} gets what a neuron
+// pushes towards.
+import { loadGuesser } from './guesser.js?v=3';
+
+const ready = loadGuesser('guesser.bin');
+ready.then(
+  (g) => postMessage({ ready: true, bytes: g.bytes, simd: g.simd, params: params(g.meta.config), teacher: g.meta.teacher }),
+  (e) => postMessage({ error: String(e) }),
+);
+
+onmessage = async ({ data }) => {
+  try {
+    const g = await ready;
+    const { kind, text, temperature } = data;
+    if (kind === 'continue') postMessage({ kind, ...g.continueText(text, { temperature, words: data.words }) });
+    else if (kind === 'neuron') postMessage({ kind, layer: data.layer, index: data.index, ...g.neuron(data.layer, data.index) });
+    else postMessage({ kind, ...g.suggest(text, { temperature, inspect: data.inspect }) });
+  } catch (e) {
+    postMessage({ error: String(e) });
+  }
+};
+
+function params(c) {
+  const hd = c.head_dim ?? c.hidden_size / c.num_attention_heads;
+  const kv = (c.num_key_value_heads ?? c.num_attention_heads) * hd;
+  const layer = 2 * c.hidden_size * (c.num_attention_heads * hd + kv) + 3 * c.hidden_size * c.intermediate_size + 2 * c.hidden_size;
+  return c.vocab_size * c.hidden_size + c.num_hidden_layers * layer + c.hidden_size;
+}

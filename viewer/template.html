@@ -1,0 +1,577 @@
+<title>Activation Map</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500&display=swap">
+<style>
+/* Layout: one instrument panel. Every row of the map is one transformer layer, read across three gauges
+   (FFN neurons, attention heads, block influence) that share the same row scale. */
+:root {
+  --bg: #f4f6f9;
+  --surface: #fcfcfd;
+  --ink: #0e1116;
+  --ink-2: #4a5160;
+  --muted: #747b8a;
+  --rule: #dde1e8;
+  --accent: #2a78d6;
+  --pruned: #d5d9e0;
+  --is-dark: 0;
+  --font-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0f1115;
+    --surface: #16191e;
+    --ink: #eef0f3;
+    --ink-2: #b6bcc8;
+    --muted: #868d9a;
+    --rule: #2a2f38;
+    --accent: #3987e5;
+    --pruned: #343943;
+    --is-dark: 1;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f1115;
+  --surface: #16191e;
+  --ink: #eef0f3;
+  --ink-2: #b6bcc8;
+  --muted: #868d9a;
+  --rule: #2a2f38;
+  --accent: #3987e5;
+  --pruned: #343943;
+  --is-dark: 1;
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font: 15px/1.55 var(--font-body);
+  padding-inline: 20px;
+}
+.wrap { max-width: 1240px; margin: 0 auto; padding-block: 32px 56px; display: grid; gap: 22px; }
+
+header { display: grid; gap: 6px; }
+.eyebrow { font: 500 11px/1 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+h1 { font: 600 clamp(28px, 4vw, 38px)/1.1 var(--font-display); margin: 0; text-wrap: balance; letter-spacing: -.01em; }
+.meta { font: 13px/1.5 var(--font-mono); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.meta b { font-weight: 500; color: var(--ink); }
+
+.controls { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: end; padding: 16px 18px; background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; }
+.field { display: grid; gap: 6px; }
+.field > span, .field > label:first-child { font: 500 11px/1 var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+select, .seg label, .file-btn {
+  font: 14px/1 var(--font-body); color: var(--ink); background: var(--bg); border: 1px solid var(--rule); border-radius: 4px; padding: 8px 10px;
+}
+select:focus-visible, .seg input:focus-visible + span, .file-btn:focus-within, input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.seg { display: flex; }
+.seg label { cursor: pointer; padding: 0; border-radius: 0; margin-left: -1px; }
+.seg label:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
+.seg label:last-child { border-radius: 0 4px 4px 0; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg span { display: block; padding: 8px 12px; }
+.seg input:checked + span { background: var(--ink); color: var(--surface); }
+.prune { display: flex; align-items: center; gap: 10px; }
+.prune input { width: 170px; accent-color: var(--accent); }
+.prune output { font: 500 14px/1 var(--font-mono); font-variant-numeric: tabular-nums; min-width: 3.2em; }
+.file-btn { cursor: pointer; display: inline-block; }
+.file-btn input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.notice { font-size: 13px; color: var(--ink-2); margin: 0; }
+.notice:empty { display: none; }
+
+.map-card { background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; display: grid; }
+.legend { display: flex; flex-wrap: wrap; gap: 10px 28px; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--rule); font: 12px/1.3 var(--font-mono); color: var(--ink-2); }
+.ramp { display: grid; gap: 4px; }
+.ramp-bar { width: 260px; max-width: 70vw; height: 10px; border-radius: 2px; }
+.ramp-ticks { position: relative; height: 1.3em; width: 260px; max-width: 70vw; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ramp-ticks span { position: absolute; transform: translateX(-50%); }
+.ramp-ticks span:first-child { transform: none; }
+.ramp-ticks span:last-child { transform: translateX(-100%); }
+.swatch { display: inline-flex; align-items: center; gap: 6px; }
+.swatch i { width: 12px; height: 12px; border-radius: 2px; display: inline-block; }
+.map-scroll { overflow-x: auto; padding: 8px 10px 4px; }
+canvas { display: block; }
+.caption { padding: 10px 18px 16px; margin: 0; font-size: 13px; color: var(--ink-2); max-width: 90ch; }
+
+details { background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; }
+summary { cursor: pointer; padding: 14px 18px; font: 600 16px/1.2 var(--font-display); }
+.table-scroll { overflow-x: auto; padding: 0 18px 16px; }
+table { border-collapse: collapse; font: 13px/1.4 var(--font-mono); font-variant-numeric: tabular-nums; width: 100%; }
+th, td { text-align: right; padding: 5px 12px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+th { font-weight: 500; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+th:first-child, td:first-child { text-align: left; }
+
+#tip {
+  position: fixed; z-index: 10; pointer-events: none; background: var(--ink); color: var(--surface);
+  font: 12px/1.5 var(--font-mono); padding: 8px 10px; border-radius: 4px; max-width: 300px; font-variant-numeric: tabular-nums;
+  box-shadow: 0 4px 14px rgb(0 0 0 / .18);
+}
+#tip b { font-weight: 500; }
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">activation-profiler</div>
+    <h1 id="title">Activation map</h1>
+    <div class="meta" id="meta"></div>
+  </header>
+
+  <section class="controls" aria-label="View settings">
+    <div class="field">
+      <label for="pa">Profile</label>
+      <select id="pa"></select>
+    </div>
+    <div class="field">
+      <label for="pb">Compare with</label>
+      <select id="pb"></select>
+    </div>
+    <div class="field">
+      <span>Neuron order</span>
+      <div class="seg" role="radiogroup" aria-label="Neuron order">
+        <label><input type="radio" name="order" id="order-sorted" value="sorted" checked><span>Weakest → strongest</span></label>
+        <label><input type="radio" name="order" id="order-index" value="index"><span>Neuron index</span></label>
+      </div>
+    </div>
+    <div class="field">
+      <span>Color scale</span>
+      <div class="seg" role="radiogroup" aria-label="Color scale">
+        <label><input type="radio" name="scale" id="scale-layer" value="layer" checked><span>Within layer</span></label>
+        <label><input type="radio" name="scale" id="scale-model" value="model"><span>Whole model</span></label>
+      </div>
+    </div>
+    <div class="field">
+      <label for="prune">FFN prune preview</label>
+      <div class="prune"><input type="range" id="prune" min="0" max="90" step="5" value="0"><output id="prune-out" for="prune">0%</output></div>
+    </div>
+    <div class="field">
+      <span>Add profiles</span>
+      <label class="file-btn">Open profile.json…<input type="file" id="file" accept=".json,application/json" multiple></label>
+    </div>
+    <p class="notice" id="notice" role="status"></p>
+  </section>
+
+  <section class="map-card" aria-label="Layer map">
+    <div class="legend" id="legend"></div>
+    <div class="map-scroll"><canvas id="map" role="img" aria-label="Heatmap of neuron, head and layer importance per layer"></canvas></div>
+    <p class="caption" id="caption"></p>
+  </section>
+
+  <details>
+    <summary>Layer table</summary>
+    <div class="table-scroll"><table id="table"></table></div>
+  </details>
+</div>
+<div id="tip" hidden></div>
+
+<script id="profiles" type="application/json">__PROFILES__</script>
+<script>
+(() => {
+  const $ = (s) => document.querySelector(s);
+  const canvas = $("#map");
+  const ctx = canvas.getContext("2d");
+  const tip = $("#tip");
+
+  // Color ramps (sequential = one blue hue; diverging = blue/red around a neutral gray).
+  const SEQ = {
+    light: ["#eef4fd", "#cde2fb", "#9ec5f4", "#6da7ec", "#3987e5", "#256abf", "#184f95", "#0d366b"],
+    dark: ["#18202c", "#0d366b", "#184f95", "#256abf", "#3987e5", "#6da7ec", "#9ec5f4", "#cde2fb"],
+  };
+  const DIV = {
+    // index 0 = much more used by the compare profile (red), last = much more by the main profile (blue)
+    light: ["#9e2a2a", "#e34948", "#f2a3a2", "#f0efec", "#86b6ef", "#2a78d6", "#104281"],
+    dark: ["#f4aaaa", "#e66767", "#a83434", "#383835", "#1c5cab", "#3987e5", "#9ec5f4"],
+  };
+  const REL_DOMAIN = [-2, 3]; // log2(score / layer median): 1/4x .. 8x
+  const DIFF_DOMAIN = [-2, 2]; // log2(A / B): 4x more on B .. 4x more on A
+
+  const escapeHtml = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const hexToRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  function makeLut(stops) {
+    const rgb = stops.map(hexToRgb);
+    const lut = new Uint8ClampedArray(256 * 3);
+    for (let i = 0; i < 256; i++) {
+      const x = (i / 255) * (rgb.length - 1);
+      const k = Math.min(Math.floor(x), rgb.length - 2);
+      const f = x - k;
+      for (let c = 0; c < 3; c++) lut[i * 3 + c] = rgb[k][c] + (rgb[k + 1][c] - rgb[k][c]) * f;
+    }
+    return lut;
+  }
+  const LUTS = {
+    seq: { light: makeLut(SEQ.light), dark: makeLut(SEQ.dark) },
+    div: { light: makeLut(DIV.light), dark: makeLut(DIV.dark) },
+  };
+
+  const median = (arr) => {
+    const s = Float64Array.from(arr).sort();
+    return s[Math.floor(s.length / 2)];
+  };
+
+  function normalize(raw, name) {
+    if (Array.isArray(raw.layers)) {
+      raw = {
+        name, model: raw.model, data: raw.data, tokens: raw.tokens, perplexity: raw.perplexity,
+        bi: raw.layers.map((l) => l.block_influence),
+        ffn: raw.layers.map((l) => l.ffn_wanda),
+        heads: raw.layers.map((l) => l.head_score),
+      };
+    }
+    if (!raw.ffn || !raw.heads || !raw.bi) throw new Error("this file is not a profile written by `activation-profiler profile`");
+    // Names and paths end up in innerHTML, so escape them once here.
+    const p = { ...raw, name: escapeHtml(raw.name || name), model: escapeHtml(raw.model), data: escapeHtml(raw.data) };
+    p.nL = p.ffn.length; p.nN = p.ffn[0].length; p.nH = p.heads[0].length;
+    p.ffnMed = p.ffn.map(median);
+    p.headMean = p.heads.map((r) => r.reduce((a, b) => a + b, 0) / r.length);
+    // rank[L][j] in 0..1 (0 = weakest neuron of the layer); order[L] = neuron ids weakest first
+    p.order = p.ffn.map((r) => Uint16Array.from(r.keys()).sort((a, b) => r[a] - r[b]));
+    p.rank = p.order.map((o) => { const r = new Float32Array(o.length); o.forEach((j, k) => (r[j] = k / (o.length - 1))); return r; });
+    const logs = (rows) => rows.flat().map(Math.log10);
+    const fl = logs(p.ffn), hl = logs(p.heads);
+    p.ffnLog = [Math.min(...fl), Math.max(...fl)];
+    p.headLog = [Math.min(...hl), Math.max(...hl)];
+    return p;
+  }
+
+  const profiles = [];
+  try {
+    for (const raw of JSON.parse($("#profiles").textContent)) profiles.push(normalize(raw, raw.name));
+  } catch (e) { /* no embedded data: the page still works with Open profile.json */ }
+
+  const state = { a: 0, b: -1, order: "sorted", scale: "layer", prune: 0, hover: null };
+  const H = { label: 46, top: 36, row: 14, gap: 2, col: 24, cell: 14, cellGap: 2, bi: 150, biPad: 44, bottom: 26 };
+  let geo = null;
+
+  const theme = () => (getComputedStyle(document.documentElement).getPropertyValue("--is-dark").trim() === "1" ? "dark" : "light");
+  const token = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const clamp01 = (x) => Math.max(0, Math.min(1, x));
+  const toT = (v, [lo, hi]) => clamp01((v - lo) / (hi - lo));
+  const fmt = (x) => (x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x >= 1 ? x.toFixed(2) : x.toFixed(3));
+  const ratio = (x) => `${fmt(x)}×`;
+
+  const A = () => profiles[state.a];
+  const B = () => (state.b >= 0 && state.b !== state.a ? profiles[state.b] : null);
+  const compatible = (a, b) => a.nL === b.nL && a.nN === b.nN && a.nH === b.nH;
+
+  // Per-neuron value in [0,1] for the current mode, plus which ramp it uses.
+  function ffnT(L, j) {
+    const a = A(), b = B();
+    if (b) return toT(Math.log2(a.ffn[L][j] / a.ffnMed[L] / (b.ffn[L][j] / b.ffnMed[L])), DIFF_DOMAIN);
+    if (state.scale === "model") return toT(Math.log10(a.ffn[L][j]), a.ffnLog);
+    return toT(Math.log2(a.ffn[L][j] / a.ffnMed[L]), REL_DOMAIN);
+  }
+  function headT(L, h) {
+    const a = A(), b = B();
+    if (b) return toT(Math.log2(a.heads[L][h] / a.headMean[L] / (b.heads[L][h] / b.headMean[L])), DIFF_DOMAIN);
+    if (state.scale === "model") return toT(Math.log10(a.heads[L][h]), a.headLog);
+    return toT(Math.log2(a.heads[L][h] / a.headMean[L]), REL_DOMAIN);
+  }
+
+  // Neuron shown in display column c of layer L.
+  let diffOrder = null;
+  function neuronAt(L, c) {
+    if (state.order === "index") return c;
+    return B() ? diffOrder[L][c] : A().order[L][c];
+  }
+  function buildDiffOrder() {
+    const a = A(), b = B();
+    diffOrder = b ? a.ffn.map((r, L) => {
+      const d = r.map((x, j) => Math.log2(x / a.ffnMed[L] / (b.ffn[L][j] / b.ffnMed[L])));
+      return Uint16Array.from(r.keys()).sort((x, y) => d[x] - d[y]);
+    }) : null;
+  }
+
+  const isPruned = (L, j) => state.prune > 0 && A().rank[L][j] < state.prune / 100;
+
+  function layout() {
+    const a = A();
+    const headsW = a.nH * H.cell + (a.nH - 1) * H.cellGap;
+    const avail = Math.max(760, canvas.parentElement.clientWidth - 20);
+    const ffnW = Math.max(320, avail - H.label - headsW - H.bi - H.biPad - 2 * H.col);
+    const x = { ffn: H.label, heads: H.label + ffnW + H.col };
+    x.bi = x.heads + headsW + H.col;
+    const width = x.bi + H.bi + H.biPad;
+    const height = H.top + a.nL * (H.row + H.gap) + H.bottom;
+    return { x, ffnW, headsW, width, height };
+  }
+
+  function draw() {
+    if (!A()) return;
+    const a = A(), b = B();
+    const th = theme();
+    const lut = b ? LUTS.div[th] : LUTS.seq[th];
+    const prunedRgb = hexToRgb(token("--pruned"));
+    geo = layout();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(geo.width * dpr);
+    canvas.height = Math.round(geo.height * dpr);
+    canvas.style.width = geo.width + "px";
+    canvas.style.height = geo.height + "px";
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, geo.width, geo.height);
+
+    const mono = token("--font-mono");
+    const ink = token("--ink"), ink2 = token("--ink-2"), muted = token("--muted"), accent = token("--accent"), rule = token("--rule");
+    const rowY = (L) => H.top + L * (H.row + H.gap);
+
+    // FFN: draw at native resolution (1 px per neuron, 4 px per layer) offscreen, then scale down with smoothing,
+    // so each screen pixel averages the neurons it covers instead of silently skipping some.
+    const off = document.createElement("canvas");
+    off.width = a.nN; off.height = a.nL * 4;
+    const octx = off.getContext("2d");
+    const img = octx.createImageData(a.nN, a.nL * 4);
+    for (let L = 0; L < a.nL; L++) {
+      for (let c = 0; c < a.nN; c++) {
+        const j = neuronAt(L, c);
+        const rgb = isPruned(L, j) ? prunedRgb : null;
+        const k = Math.round(ffnT(L, j) * 255) * 3;
+        for (let r = 0; r < 4; r++) {
+          const o = ((L * 4 + r) * a.nN + c) * 4;
+          img.data[o] = rgb ? rgb[0] : lut[k];
+          img.data[o + 1] = rgb ? rgb[1] : lut[k + 1];
+          img.data[o + 2] = rgb ? rgb[2] : lut[k + 2];
+          img.data[o + 3] = 255;
+        }
+      }
+    }
+    octx.putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    for (let L = 0; L < a.nL; L++) ctx.drawImage(off, 0, L * 4 + 1, a.nN, 2, geo.x.ffn, rowY(L), geo.ffnW, H.row);
+
+    // Heads
+    for (let L = 0; L < a.nL; L++) {
+      for (let h = 0; h < a.nH; h++) {
+        const k = Math.round(headT(L, h) * 255) * 3;
+        ctx.fillStyle = `rgb(${lut[k]},${lut[k + 1]},${lut[k + 2]})`;
+        ctx.fillRect(geo.x.heads + h * (H.cell + H.cellGap), rowY(L), H.cell, H.row);
+      }
+    }
+
+    // Block influence bars (linear 0..1), with the four least influential middle layers marked.
+    const lowest = [...a.bi.keys()].slice(1, -1).sort((p, q) => a.bi[p] - a.bi[q]).slice(0, 4);
+    ctx.strokeStyle = rule; ctx.lineWidth = 1;
+    for (const v of [0, 0.5, 1]) {
+      const gx = Math.round(geo.x.bi + v * H.bi) + 0.5;
+      ctx.beginPath(); ctx.moveTo(gx, H.top - 4); ctx.lineTo(gx, rowY(a.nL) + 2); ctx.stroke();
+    }
+    ctx.font = `11px ${mono}`;
+    ctx.textBaseline = "middle";
+    for (let L = 0; L < a.nL; L++) {
+      const w = Math.max(1.5, a.bi[L] * H.bi);
+      ctx.fillStyle = accent;
+      roundRight(geo.x.bi, rowY(L) + 2, w, H.row - 4, 2);
+      if (lowest.includes(L)) {
+        ctx.fillStyle = muted; ctx.textAlign = "left";
+        ctx.fillText("low", geo.x.bi + w + 6, rowY(L) + H.row / 2 + 0.5);
+      }
+    }
+    ctx.fillStyle = muted; ctx.textAlign = "center"; ctx.textBaseline = "top";
+    for (const v of [0, 0.5, 1]) ctx.fillText(String(v), geo.x.bi + v * H.bi, rowY(a.nL) + 8);
+
+    // Layer labels
+    ctx.textBaseline = "middle"; ctx.textAlign = "right";
+    for (let L = 0; L < a.nL; L++) {
+      const hot = state.hover && state.hover.L === L;
+      ctx.fillStyle = hot ? ink : ink2;
+      ctx.font = `${hot ? 500 : 400} 11px ${mono}`;
+      ctx.fillText(String(L), H.label - 10, rowY(L) + H.row / 2 + 0.5);
+    }
+
+    // Column headers
+    ctx.textAlign = "left"; ctx.textBaseline = "alphabetic"; ctx.fillStyle = ink;
+    ctx.font = `500 12px ${mono}`;
+    const orderNote = state.order === "index" ? "by index" : b ? "sorted by difference" : "weakest → strongest";
+    ctx.fillText(`FFN neurons · ${a.nN.toLocaleString()} per layer · ${orderNote}`, geo.x.ffn, H.top - 14);
+    ctx.fillText("Heads", geo.x.heads, H.top - 14);
+    ctx.fillText("Block influence", geo.x.bi, H.top - 14);
+    ctx.fillStyle = muted; ctx.textAlign = "right";
+    ctx.fillText("layer", H.label - 10, H.top - 14);
+
+    // Hover outline across the whole row
+    if (state.hover) {
+      const y = rowY(state.hover.L) - 1.5;
+      ctx.strokeStyle = ink; ctx.lineWidth = 1;
+      ctx.strokeRect(geo.x.ffn - 1.5, y, geo.ffnW + 3, H.row + 3);
+      ctx.strokeRect(geo.x.heads - 1.5, y, geo.headsW + 3, H.row + 3);
+      if (state.hover.part === "heads") {
+        ctx.lineWidth = 2;
+        ctx.strokeRect(geo.x.heads + state.hover.h * (H.cell + H.cellGap) - 1, rowY(state.hover.L) - 1, H.cell + 2, H.row + 2);
+      }
+      if (state.hover.part === "ffn") {
+        const cx = geo.x.ffn + ((state.hover.c + 0.5) / a.nN) * geo.ffnW;
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(cx, y - 3); ctx.lineTo(cx, y + H.row + 6); ctx.stroke();
+      }
+    }
+  }
+
+  function roundRight(x, y, w, h, r) {
+    r = Math.min(r, w / 2);
+    ctx.beginPath();
+    ctx.moveTo(x, y); ctx.lineTo(x + w - r, y); ctx.arcTo(x + w, y, x + w, y + r, r);
+    ctx.lineTo(x + w, y + h - r); ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+    ctx.lineTo(x, y + h); ctx.closePath(); ctx.fill();
+  }
+
+  function hit(px, py) {
+    const a = A();
+    const L = Math.floor((py - H.top) / (H.row + H.gap));
+    if (L < 0 || L >= a.nL || (py - H.top) % (H.row + H.gap) > H.row) return null;
+    if (px >= geo.x.ffn && px < geo.x.ffn + geo.ffnW) {
+      const c = Math.min(a.nN - 1, Math.floor(((px - geo.x.ffn) / geo.ffnW) * a.nN));
+      return { part: "ffn", L, c, j: neuronAt(L, c) };
+    }
+    if (px >= geo.x.heads && px < geo.x.heads + geo.headsW) {
+      const h = Math.floor((px - geo.x.heads) / (H.cell + H.cellGap));
+      return h < a.nH ? { part: "heads", L, h } : null;
+    }
+    if (px >= geo.x.bi - 4 && px < geo.x.bi + H.bi + H.biPad) return { part: "bi", L };
+    return null;
+  }
+
+  function tipHtml(t) {
+    const a = A(), b = B();
+    if (t.part === "ffn") {
+      const s = a.ffn[t.L][t.j];
+      const lines = [`<b>Layer ${t.L} · neuron ${t.j}</b>`, `score ${fmt(s)} · ${ratio(s / a.ffnMed[t.L])} layer median`,
+        `rank ${Math.round(a.rank[t.L][t.j] * 100)}% (0% = weakest)`];
+      if (b) {
+        const r = (s / a.ffnMed[t.L]) / (b.ffn[t.L][t.j] / b.ffnMed[t.L]);
+        lines.push(`${b.name}: ${fmt(b.ffn[t.L][t.j])}`, r >= 1 ? `${fmt(r)}× more important on ${a.name}` : `${fmt(1 / r)}× more important on ${b.name}`);
+      }
+      if (isPruned(t.L, t.j)) lines.push(`cut at ${state.prune}% pruning`);
+      return lines.join("<br>");
+    }
+    if (t.part === "heads") {
+      const s = a.heads[t.L][t.h];
+      const lines = [`<b>Layer ${t.L} · head ${t.h}</b>`, `score ${fmt(s)} · ${ratio(s / a.headMean[t.L])} layer mean`];
+      if (b) {
+        const r = (s / a.headMean[t.L]) / (b.heads[t.L][t.h] / b.headMean[t.L]);
+        lines.push(`${b.name}: ${fmt(b.heads[t.L][t.h])}`, r >= 1 ? `${fmt(r)}× more important on ${a.name}` : `${fmt(1 / r)}× more important on ${b.name}`);
+      }
+      return lines.join("<br>");
+    }
+    const order = [...a.bi.keys()].sort((p, q) => a.bi[p] - a.bi[q]);
+    const pos = order.indexOf(t.L) + 1;
+    const lines = [`<b>Layer ${t.L}</b>`, `block influence ${a.bi[t.L].toFixed(4)}`, `${pos === 1 ? "least" : ordinal(pos) + " least"} influential of ${a.nL}`];
+    if (b) lines.push(`${b.name}: ${b.bi[t.L].toFixed(4)}`);
+    return lines.join("<br>");
+  }
+  const ordinal = (n) => {
+    const t = n % 100, u = n % 10;
+    return n + (t >= 11 && t <= 13 ? "th" : u === 1 ? "st" : u === 2 ? "nd" : u === 3 ? "rd" : "th");
+  };
+
+  function moveTip(e) {
+    const r = tip.getBoundingClientRect();
+    let x = e.clientX + 14, y = e.clientY + 14;
+    if (x + r.width > innerWidth - 8) x = e.clientX - r.width - 14;
+    if (y + r.height > innerHeight - 8) y = e.clientY - r.height - 14;
+    tip.style.left = Math.max(8, x) + "px";
+    tip.style.top = Math.max(8, y) + "px";
+  }
+
+  canvas.addEventListener("mousemove", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const t = hit(e.clientX - rect.left, e.clientY - rect.top);
+    const same = JSON.stringify(t) === JSON.stringify(state.hover);
+    state.hover = t;
+    if (!same) draw();
+    if (t) { tip.innerHTML = tipHtml(t); tip.hidden = false; moveTip(e); } else tip.hidden = true;
+  });
+  canvas.addEventListener("mouseleave", () => { state.hover = null; tip.hidden = true; draw(); });
+
+  function renderLegend() {
+    const a = A(), b = B(), th = theme();
+    const stops = b ? DIV[th] : SEQ[th];
+    const grad = `linear-gradient(90deg, ${stops.join(", ")})`;
+    // [label, position along the ramp in %]
+    let ticks, label;
+    if (b) { ticks = [[`4× ${b.name}`, 0], ["same", 50], [`4× ${a.name}`, 100]]; label = "Relative importance (each normalized to its layer)"; }
+    else if (state.scale === "model") { ticks = [[fmt(10 ** a.ffnLog[0]), 0], [fmt(10 ** a.ffnLog[1]), 100]]; label = "FFN importance score, log scale (heads use their own range)"; }
+    else { ticks = [["¼×", 0], ["1× median", 40], ["8×", 100]]; label = "Importance vs. the layer's median neuron (heads: vs. mean head)"; }
+    $("#legend").innerHTML = `
+      <div class="ramp"><span>${label}</span><div class="ramp-bar" style="background:${grad}"></div>
+      <div class="ramp-ticks">${ticks.map(([t, at]) => `<span style="left:${at}%">${t}</span>`).join("")}</div></div>
+      ${state.prune ? `<span class="swatch"><i style="background:var(--pruned)"></i>cut at ${state.prune}% pruning</span>` : ""}
+      <span class="swatch"><i style="background:var(--accent)"></i>block influence: 1 − cos(input, output)</span>`;
+  }
+
+  function renderMeta() {
+    const a = A(), b = B();
+    const base = (p) => p.data.split("/").pop();
+    $("#title").textContent = `${a.model.split("/").pop()} activation map`;
+    $("#meta").innerHTML = `${a.model} · <b>${a.name}</b> profiled on ${base(a)} · ${a.tokens.toLocaleString()} tokens · perplexity ${a.perplexity.toFixed(2)}` +
+      (b ? `<br>compared with <b>${b.name}</b> (${base(b)} · perplexity ${b.perplexity.toFixed(2)})` : "");
+    $("#caption").textContent = b
+      ? `Each row is a layer. Blue cells matter more on ${a.name} than on ${b.name}; red cells matter more on ${b.name}. Scores are normalized within each layer before comparing, so this shows task-specific units rather than overall scale.`
+      : "Each row is a layer. FFN cells: neuron importance (activation RMS × down_proj column norm, as in Wanda). Heads: output RMS × o_proj norm. Block influence: how much the layer changes the hidden state, where a low value means the layer is a candidate to drop.";
+  }
+
+  function renderTable() {
+    const a = A();
+    const rows = a.ffn.map((r, L) => {
+      const s = Float64Array.from(r).sort();
+      const total = s.reduce((x, y) => x + y, 0);
+      const half = s.subarray(0, s.length >> 1).reduce((x, y) => x + y, 0);
+      const top = s.subarray(s.length - Math.floor(s.length / 100)).reduce((x, y) => x + y, 0);
+      const hs = a.heads[L];
+      const lo = hs.indexOf(Math.min(...hs)), hi = hs.indexOf(Math.max(...hs));
+      return `<tr><td>${L}</td><td>${a.bi[L].toFixed(4)}</td><td>${((100 * half) / total).toFixed(1)}%</td><td>${((100 * top) / total).toFixed(1)}%</td>` +
+        `<td>h${lo} (${fmt(hs[lo])})</td><td>h${hi} (${fmt(hs[hi])})</td></tr>`;
+    });
+    $("#table").innerHTML = `<thead><tr><th>Layer</th><th>Block influence</th><th>FFN weakest half</th><th>FFN top 1%</th><th>Weakest head</th><th>Strongest head</th></tr></thead><tbody>${rows.join("")}</tbody>`;
+  }
+
+  function fillSelects() {
+    const opts = profiles.map((p, i) => `<option value="${i}">${escapeHtml(p.name)}</option>`).join("");
+    $("#pa").innerHTML = opts;
+    $("#pb").innerHTML = `<option value="-1">Nothing</option>` + opts;
+    $("#pa").value = String(state.a);
+    $("#pb").value = String(state.b);
+  }
+
+  function update() {
+    const notice = $("#notice");
+    notice.textContent = "";
+    if (!A()) { notice.textContent = "No profile loaded. Open a profile.json written by `activation-profiler profile`."; return; }
+    if (state.b >= 0 && state.b !== state.a && !compatible(A(), profiles[state.b])) {
+      notice.textContent = `${profiles[state.b].name} comes from a model with a different shape, so it can't be compared with ${A().name}.`;
+      state.b = -1; $("#pb").value = "-1";
+    }
+    buildDiffOrder();
+    renderMeta(); renderLegend(); renderTable(); draw();
+  }
+
+  $("#pa").addEventListener("change", (e) => { state.a = +e.target.value; update(); });
+  $("#pb").addEventListener("change", (e) => { state.b = +e.target.value; update(); });
+  document.querySelectorAll('input[name="order"]').forEach((el) => el.addEventListener("change", (e) => { state.order = e.target.value; draw(); }));
+  document.querySelectorAll('input[name="scale"]').forEach((el) => el.addEventListener("change", (e) => { state.scale = e.target.value; renderLegend(); draw(); }));
+  $("#prune").addEventListener("input", (e) => { state.prune = +e.target.value; $("#prune-out").textContent = state.prune + "%"; renderLegend(); draw(); });
+  $("#file").addEventListener("change", async (e) => {
+    for (const f of e.target.files) {
+      try {
+        profiles.push(normalize(JSON.parse(await f.text()), f.name.replace(/\.json$/, "")));
+        state.a = profiles.length - 1;
+      } catch (err) {
+        $("#notice").textContent = `Couldn't open ${f.name}: ${err.message}.`;
+        return;
+      }
+    }
+    e.target.value = "";
+    fillSelects(); update();
+  });
+
+  // Redraw on resize and theme changes (OS setting or the viewer's toggle).
+  addEventListener("resize", () => draw());
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { renderLegend(); draw(); });
+  new MutationObserver(() => { renderLegend(); draw(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  document.fonts?.ready.then(() => draw());
+
+  fillSelects();
+  update();
+})();
+</script>

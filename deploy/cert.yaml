@@ -1,0 +1,28 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  The HTTPS certificate for the next-word guesser's subdomain. CloudFront only takes certificates from us-east-1,
+  so this stack lives there while the site (site.yaml) lives wherever its bucket should be. Deployed by
+  deploy/deploy.sh.
+
+Parameters:
+  DomainName:
+    Type: String
+    Description: The site's address, e.g. tiny-ai.duckii.dev
+  HostedZoneId:
+    Type: AWS::Route53::HostedZone::Id
+    Description: The Route 53 hosted zone of the parent domain (duckii.dev)
+
+Resources:
+  # Validated through DNS records CloudFormation adds to the hosted zone itself.
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: !Ref DomainName
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - DomainName: !Ref DomainName
+          HostedZoneId: !Ref HostedZoneId
+
+Outputs:
+  CertificateArn:
+    Value: !Ref Certificate

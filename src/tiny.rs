@@ -1,0 +1,1249 @@
+//! Distill a large model into a tiny Llama next-word predictor (up to 5MB at int8).
+//!
+//! - **Corpus**: the teacher writes training text itself (`generate`), seeded with snippets of real text, since
+//!   the real text available is far too little to train from scratch.
+//! - **Vocabulary**: the student keeps the teacher's tokenizer but only its most frequent tokens on the training
+//!   text; every other token becomes UNK (student id 0). Student id i > 0 is teacher id `Vocab::teacher_ids[i]`.
+//! - **Loss**: cross-entropy against the teacher's next-token distribution (as in `heal`), with the probability
+//!   of tokens outside the kept vocabulary going to UNK, mixed with plain next-token cross-entropy:
+//!   `alpha · distill + (1 - alpha) · CE`. `alpha = 0` is plain training, for comparison. Only the teacher's
+//!   `TOP_K` most likely student tokens are kept per position. Text the teacher writes while training is scored
+//!   as it's written and the scores kept with it, so the teacher never reruns on a sample drawn again.
+//! - **Evaluation** on held-out text split in two like `search` (the first half picks the checkpoint, the second
+//!   reports): perplexity over the student's vocabulary (UNK included), top-1/top-3 next-token accuracy, and
+//!   top-1/top-3 next-word accuracy, where a word is a run of letters predicted with a small beam search. A
+//!   word trigram model of the same size is the baseline.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+use anyhow::{Context, Result, bail};
+use candle_core::{D, DType, Device, Tensor};
+use candle_nn::{AdamW, Optimizer, ParamsAdamW};
+use serde::{Deserialize, Serialize};
+use tokenizers::Tokenizer;
+
+use crate::model::{Config, KvCache, Masks, Model};
+use crate::trigram::Trigram;
+use crate::{Common, Lcg, load_as, perplexity};
+
+// ---------------------------------------------------------------------------------------------- corpus
+
+pub struct CorpusSettings {
+    /// The teacher (model id, GPU).
+    pub common: Common,
+    /// Real text to take the opening of each sample from.
+    pub seeds: PathBuf,
+    pub out: PathBuf,
+    /// Tokens to generate in total.
+    pub tokens: usize,
+    /// Samples written in parallel, and tokens per sample (after its seed).
+    pub batch: usize,
+    pub len: usize,
+    pub seed_len: usize,
+}
+
+/// Samples one token per row of `logits` `[b, vocab]` (f32) on the device: at each row's temperature `temps`
+/// `[b, 1]`, among the tokens at least `min_p` times as likely as the row's most likely one (min-p sampling).
+/// Uses the Gumbel-max trick, so nothing but the chosen ids leaves the GPU.
+pub fn sample(logits: &Tensor, temps: &Tensor, min_p: f64) -> candle_core::Result<Tensor> {
+    let max = logits.max_keepdim(1)?;
+    let keep = logits.broadcast_ge(&(max + min_p.ln())?)?;
+    let u = Tensor::rand(1e-20f32, 1.0, logits.shape(), logits.device())?;
+    let gumbel = u.log()?.neg()?.log()?.neg()?;
+    let z = (logits.broadcast_div(temps)? + gumbel)?;
+    let z = keep.where_cond(&z, &Tensor::full(f32::NEG_INFINITY, logits.shape(), logits.device())?)?;
+    z.argmax(1)
+}
+
+/// Continues every row of `prompts` `[b, p]` by `n` tokens sampled from `model` (see `sample`), using the KV cache.
+/// `forbid` (`[vocab]`, 0 or -inf) is added to the logits to rule tokens out. Returns `[b, p + n]`. `seen` gets the
+/// model's logits `[b, t, vocab]` as they're computed, for every position but the last, in order.
+pub fn continue_batch(
+    model: &Model,
+    prompts: &Tensor,
+    n: usize,
+    temps: &Tensor,
+    min_p: f64,
+    forbid: Option<&Tensor>,
+    seen: &mut dyn FnMut(&Tensor) -> candle_core::Result<()>,
+) -> candle_core::Result<Tensor> {
+    let none = Masks::none(model.cfg.num_hidden_layers);
+    let mut cache = KvCache::new();
+    let mut logits = model.forward_cached(prompts, &none, &mut cache)?;
+    seen(&logits)?;
+    let mut out = vec![prompts.clone()];
+    for i in 0..n {
+        let mut last = logits.narrow(1, logits.dim(1)? - 1, 1)?.squeeze(1)?.to_dtype(DType::F32)?;
+        if let Some(f) = forbid {
+            last = last.broadcast_add(f)?;
+        }
+        let next = sample(&last, temps, min_p)?.unsqueeze(1)?;
+        out.push(next.clone());
+        if i + 1 < n {
+            logits = model.forward_cached(&next, &none, &mut cache)?;
+            seen(&logits)?;
+        }
+    }
+    Tensor::cat(&out, 1)
+}
+
+/// Random snippets of `seed_ids` to start samples from, `len` tokens each.
+fn seed_batch(seed_ids: &[u32], b: usize, len: usize, rng: &mut Lcg) -> Vec<Vec<u32>> {
+    (0..b).map(|_| {
+        let p = (rng.next() * (seed_ids.len() - len) as f32) as usize;
+        seed_ids[p..p + len].to_vec()
+    }).collect()
+}
+
+/// Temperatures between 0.6 and 1.0, one per sample, as `[b, 1]` on `device`.
+fn temps(b: usize, rng: &mut Lcg, device: &Device) -> candle_core::Result<Tensor> {
+    Tensor::from_vec((0..b).map(|_| 0.6 + 0.4 * rng.next()).collect::<Vec<f32>>(), (b, 1), device)
+}
+
+/// Has the teacher write `s.tokens` tokens of text to `s.out`, in samples that each continue a random
+/// `seed_len`-token snippet of `s.seeds` (the snippet itself isn't written), at temperatures between 0.6 and 1.0
+/// with min-p 0.05. Samples are separated by blank lines. Returns the number of bytes written. (`tiny` doesn't
+/// need this: it generates as it trains. A fixed corpus is for repeatable experiments.)
+pub fn generate(s: &CorpusSettings, stop: &AtomicBool, mut on: impl FnMut(String, f32)) -> Result<usize> {
+    on(format!("Loading {}", s.common.model), 0.0);
+    let (model, tok) = load_as(&s.common, None)?;
+    let text = std::fs::read_to_string(&s.seeds).with_context(|| format!("reading {}", s.seeds.display()))?;
+    let seed_ids = encode(&tok, &text)?;
+    if seed_ids.len() < s.seed_len * 2 {
+        bail!("{} is too short to take seeds from", s.seeds.display());
+    }
+    let len = s.len.min(model.cfg.max_position_embeddings - s.seed_len);
+    let mut rng = Lcg(1234);
+    let (mut made, mut out) = (0usize, String::new());
+    let started = Instant::now();
+    while made < s.tokens && !stop.load(Ordering::Relaxed) {
+        let seeds = seed_batch(&seed_ids, s.batch, s.seed_len, &mut rng);
+        let prompts = Tensor::from_vec(seeds.concat(), (s.batch, s.seed_len), &model.device)?;
+        let rows = continue_batch(&model, &prompts, len, &temps(s.batch, &mut rng, &model.device)?, 0.05, None, &mut |_| Ok(()))?.to_vec2::<u32>()?;
+        for r in rows {
+            made += len;
+            out.push_str(tok.decode(&r[s.seed_len..], false).map_err(anyhow::Error::msg)?.trim());
+            out.push_str("\n\n");
+        }
+        let rate = made as f64 / started.elapsed().as_secs_f64();
+        on(format!("{made} of {} tokens ({:.1} MB, {rate:.0} tokens/s)", s.tokens, out.len() as f64 / 1e6), (made as f32 / s.tokens as f32).min(1.0));
+    }
+    std::fs::write(&s.out, &out).with_context(|| format!("writing {}", s.out.display()))?;
+    Ok(out.len())
+}
+
+// ---------------------------------------------------------------------------------------------- vocabulary
+
+/// The student's vocabulary: student id 0 is UNK, student id i > 0 is teacher id `teacher_ids[i]`.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Vocab {
+    pub teacher_ids: Vec<u32>,
+    /// The teacher (Hugging Face id or folder) whose tokenizer the ids are in. Missing in students saved
+    /// before it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teacher: Option<String>,
+}
+
+impl Vocab {
+    /// The `size - 1` most frequent teacher ids in `streams` (ties by id), plus UNK.
+    pub fn build(streams: &[Vec<u32>], size: usize) -> Self {
+        let mut counts: HashMap<u32, usize> = HashMap::new();
+        for &t in streams.iter().flatten() {
+            *counts.entry(t).or_default() += 1;
+        }
+        let mut v: Vec<(u32, usize)> = counts.into_iter().collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        let mut teacher_ids = vec![u32::MAX];
+        teacher_ids.extend(v.into_iter().take(size.saturating_sub(1)).map(|x| x.0));
+        Self { teacher_ids, teacher: None }
+    }
+
+    /// Student id → teacher id, `None` for UNK.
+    pub fn tokenizer_ids(&self) -> Vec<Option<u32>> {
+        self.teacher_ids.iter().enumerate().map(|(i, &t)| (i > 0).then_some(t)).collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.teacher_ids.len()
+    }
+
+    /// Teacher id → student id (0 for UNK), as a table over the teacher's vocabulary.
+    pub fn table(&self, teacher_vocab: usize) -> Vec<u32> {
+        let mut t = vec![0u32; teacher_vocab];
+        for (s, &id) in self.teacher_ids.iter().enumerate().skip(1) {
+            t[id as usize] = s as u32;
+        }
+        t
+    }
+
+    /// Share of tokens in `streams` the vocabulary covers (not UNK).
+    pub fn coverage(&self, streams: &[Vec<u32>], table: &[u32]) -> f64 {
+        let (hit, n) = streams.iter().flatten().fold((0usize, 0usize), |(h, n), &t| (h + (table[t as usize] != 0) as usize, n + 1));
+        hit as f64 / n.max(1) as f64
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- evaluation
+
+/// Perplexity and next-token accuracy over windows of token ids.
+#[derive(Clone, Copy, Debug, Serialize, Default)]
+pub struct TokenMetrics {
+    pub ppl: f64,
+    pub top1: f64,
+    pub top3: f64,
+}
+
+pub fn token_metrics(model: &Model, windows: &[Vec<u32>]) -> Result<TokenMetrics> {
+    let none = Masks::none(model.cfg.num_hidden_layers);
+    let (mut nll, mut hit1, mut hit3, mut n) = (0.0f64, 0usize, 0usize, 0usize);
+    for w in windows {
+        let ids = Tensor::new(w.as_slice(), &model.device)?.unsqueeze(0)?;
+        let logits = model.forward(&ids, &none, None)?.squeeze(0)?.narrow(0, 0, w.len() - 1)?.to_dtype(DType::F32)?;
+        let targets = Tensor::new(&w[1..], &model.device)?;
+        let logp = candle_nn::ops::log_softmax(&logits, D::Minus1)?;
+        nll -= logp.gather(&targets.unsqueeze(1)?, 1)?.sum_all()?.to_scalar::<f32>()? as f64;
+        // A target is in the top k when fewer than k tokens score strictly higher.
+        let target_logit = logits.gather(&targets.unsqueeze(1)?, 1)?;
+        let higher = logits.broadcast_gt(&target_logit)?.to_dtype(DType::F32)?.sum(1)?.to_vec1::<f32>()?;
+        hit1 += higher.iter().filter(|&&h| h < 1.0).count();
+        hit3 += higher.iter().filter(|&&h| h < 3.0).count();
+        n += w.len() - 1;
+    }
+    let n = n.max(1) as f64;
+    Ok(TokenMetrics { ppl: (nll / n).exp(), top1: hit1 as f64 / n, top3: hit3 as f64 / n })
+}
+
+/// Which tokens can start a word (a space then letters) and continue one (letters only), and each token's text.
+pub struct WordTokens {
+    pub start: Vec<bool>,
+    pub cont: Vec<bool>,
+    pub text: Vec<String>,
+}
+
+impl WordTokens {
+    /// For a model whose token i is teacher token `teacher_id(i)` (`None` for UNK).
+    pub fn new(tok: &Tokenizer, n: usize, teacher_id: impl Fn(usize) -> Option<u32>) -> Self {
+        // Decoded after another token, so a token keeps its leading space: SentencePiece tokenizers (TinyLlama's)
+        // drop it at the start of the text.
+        let anchor = tok.encode("a", false).ok().and_then(|e| e.get_ids().last().copied());
+        let base = anchor.and_then(|a| tok.decode(&[a], false).ok()).unwrap_or_default();
+        let decode = |t: u32| {
+            anchor
+                .and_then(|a| tok.decode(&[a, t], false).ok())
+                .and_then(|s| s.strip_prefix(base.as_str()).map(String::from))
+                .unwrap_or_else(|| tok.decode(&[t], false).unwrap_or_default())
+        };
+        let text: Vec<String> = (0..n).map(|i| teacher_id(i).map_or(String::new(), decode)).collect();
+        let letters = |s: &str| !s.is_empty() && s.chars().all(char::is_alphabetic);
+        Self {
+            start: text.iter().map(|s| s.strip_prefix(' ').is_some_and(letters)).collect(),
+            cont: text.iter().map(|s| letters(s)).collect(),
+            text,
+        }
+    }
+}
+
+/// Up to `n` most likely next words after `ctx`, by beam search over tokens: a word is a token that starts
+/// with a space then letters, followed by letter-only tokens, and it ends when the next token isn't one. Its
+/// score is the probability of its tokens times the probability that the word ends there. Only words starting
+/// with `prefix` are considered (for completing a half-typed word). `forward` maps ids `[beams, t]` to logits
+/// `[beams, t, vocab]`.
+#[allow(clippy::too_many_arguments)]
+pub fn predict_words(
+    forward: &dyn Fn(&Tensor) -> candle_core::Result<Tensor>,
+    device: &Device,
+    ctx: &[u32],
+    wt: &WordTokens,
+    prefix: &str,
+    n: usize,
+    beam: usize,
+    max_tokens: usize,
+) -> Result<Vec<String>> {
+    let spelled = |toks: &[u32], extra: Option<u32>| -> String {
+        toks.iter().chain(extra.as_ref()).map(|&t| wt.text[t as usize].as_str()).collect::<String>().trim_start().to_string()
+    };
+    // A partial word can still become one starting with `prefix`.
+    let fits = |w: &str| w.starts_with(prefix) || prefix.starts_with(w);
+    let mut beams: Vec<(Vec<u32>, f64)> = vec![(Vec::new(), 0.0)];
+    let mut done: HashMap<String, f64> = HashMap::new();
+    for step in 0..=max_tokens {
+        let flat: Vec<u32> = beams.iter().flat_map(|(b, _)| ctx.iter().chain(b).copied()).collect();
+        let len = ctx.len() + step;
+        let logits = forward(&Tensor::from_vec(flat, (beams.len(), len), device)?)?;
+        let last = logits.narrow(1, len - 1, 1)?.squeeze(1)?.to_dtype(DType::F32)?;
+        let logp = candle_nn::ops::log_softmax(&last, D::Minus1)?.to_vec2::<f32>()?;
+        let mut next = Vec::new();
+        for ((toks, score), lp) in beams.iter().zip(&logp) {
+            if step > 0 {
+                let cont: f64 = lp.iter().zip(&wt.cont).filter(|(_, c)| **c).map(|(l, _)| (*l as f64).exp()).sum();
+                let end = (1.0 - cont).max(1e-12).ln();
+                let word = spelled(toks, None);
+                if word.starts_with(prefix) {
+                    let s = score + end;
+                    // The same word can come from different token splits: add their probabilities.
+                    let e = done.entry(word).or_insert(f64::NEG_INFINITY);
+                    *e = if *e == f64::NEG_INFINITY { s } else { e.max(s) + (1.0 + (-(e.max(s) - e.min(s))).exp()).ln() };
+                }
+            }
+            if step == max_tokens {
+                continue;
+            }
+            let allowed = if step == 0 { &wt.start } else { &wt.cont };
+            let mut cand: Vec<(u32, f32)> = lp
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| allowed[*i] && (prefix.is_empty() || fits(&spelled(toks, Some(*i as u32)))))
+                .map(|(i, &l)| (i as u32, l))
+                .collect();
+            let k = beam.min(cand.len());
+            if k == 0 {
+                continue;
+            }
+            cand.select_nth_unstable_by(k - 1, |a, b| b.1.total_cmp(&a.1));
+            for &(t, l) in &cand[..k] {
+                let mut b = toks.clone();
+                b.push(t);
+                next.push((b, score + l as f64));
+            }
+        }
+        next.sort_by(|a, b| b.1.total_cmp(&a.1));
+        next.truncate(beam);
+        if next.is_empty() {
+            break;
+        }
+        beams = next;
+    }
+    let mut words: Vec<(String, f64)> = done.into_iter().collect();
+    words.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    Ok(words.into_iter().take(n).map(|w| w.0).collect())
+}
+
+/// Splits typed text into the context to predict from and the half-typed last word: `"the ca"` gives
+/// `("the", "ca")` and `"the "` gives `("the", "")`. The space before a word is part of the word's first token,
+/// so it is left out of the context.
+pub fn split_typed(text: &str) -> (&str, &str) {
+    let partial_at = text.rfind(|c: char| !c.is_alphabetic()).map_or(0, |i| i + text[i..].chars().next().unwrap().len_utf8());
+    let (before, partial) = text.split_at(partial_at);
+    (before.strip_suffix(' ').unwrap_or(before), partial)
+}
+
+/// A place in held-out text to predict the next word: the text before it and the word.
+pub struct WordCase {
+    pub context: String,
+    pub word: String,
+}
+
+/// Up to `n` cases spread evenly over `text`: every place where a space is followed by a letter, with at least
+/// 200 bytes of text before it (the context keeps the last 2000 bytes).
+pub fn word_cases(text: &str, n: usize) -> Vec<WordCase> {
+    let mut all = Vec::new();
+    for (i, c) in text.char_indices() {
+        if c == ' ' && i >= 200 && text[i + 1..].chars().next().is_some_and(char::is_alphabetic) {
+            let end = text[i + 1..].find(|c: char| !c.is_alphabetic()).map_or(text.len(), |e| i + 1 + e);
+            all.push((i, end));
+        }
+    }
+    let step = (all.len() / n.max(1)).max(1);
+    all.into_iter()
+        .step_by(step)
+        .take(n)
+        .map(|(i, end)| {
+            let mut from = i.saturating_sub(2000);
+            while !text.is_char_boundary(from) {
+                from += 1;
+            }
+            WordCase { context: text[from..i].to_string(), word: text[i + 1..end].to_string() }
+        })
+        .collect()
+}
+
+/// Top-1 and top-3 next-word accuracy of a model on `cases`. `encode` turns context text into the model's ids,
+/// of which the last `max_ctx` are used.
+pub fn word_accuracy(
+    forward: &dyn Fn(&Tensor) -> candle_core::Result<Tensor>,
+    device: &Device,
+    encode: &dyn Fn(&str) -> Result<Vec<u32>>,
+    wt: &WordTokens,
+    cases: &[WordCase],
+    max_ctx: usize,
+) -> Result<(f64, f64)> {
+    let (mut h1, mut h3) = (0usize, 0usize);
+    for c in cases {
+        let ids = encode(&c.context)?;
+        let ctx = &ids[ids.len().saturating_sub(max_ctx)..];
+        let words = predict_words(forward, device, ctx, wt, "", 3, 8, 4)?;
+        h1 += words.first().is_some_and(|w| *w == c.word) as usize;
+        h3 += words.contains(&c.word) as usize;
+    }
+    let n = cases.len().max(1) as f64;
+    Ok((h1 as f64 / n, h3 as f64 / n))
+}
+
+/// The trigram baseline's top-1 and top-3 next-word accuracy on `cases`.
+pub fn trigram_accuracy(t: &Trigram, cases: &[WordCase]) -> (f64, f64) {
+    let (mut h1, mut h3) = (0usize, 0usize);
+    for c in cases {
+        let words = t.predict(&c.context, 3);
+        h1 += words.first().is_some_and(|w| *w == c.word) as usize;
+        h3 += words.contains(&c.word) as usize;
+    }
+    let n = cases.len().max(1) as f64;
+    (h1 as f64 / n, h3 as f64 / n)
+}
+
+/// The most a student may take at int8.
+pub const BUDGET: usize = 5_000_000;
+
+/// Bytes of the model at int8 with one f32 scale per matrix row; norms stay f32, plus 2 bytes per vocabulary entry
+/// for the id map.
+pub fn int8_bytes(cfg: &Config) -> usize {
+    let (h, i, hd) = (cfg.hidden_size, cfg.intermediate_size, cfg.head_dim());
+    let (nh, nkv) = (cfg.num_attention_heads, cfg.n_kv_heads());
+    let mat = |rows: usize, cols: usize| rows * cols + 4 * rows;
+    let layer = mat(nh * hd, h) + 2 * mat(nkv * hd, h) + mat(h, nh * hd) + 2 * mat(i, h) + mat(h, i) + 2 * 4 * h;
+    let embed = mat(cfg.vocab_size, h) * if cfg.tie_word_embeddings { 1 } else { 2 };
+    embed + cfg.num_hidden_layers * layer + 4 * h + 2 * cfg.vocab_size
+}
+
+/// Milliseconds per generated token on the CPU, one token at a time with a KV cache, after 32 tokens of prompt.
+pub fn ms_per_token(model: &Model, n: usize) -> Result<f64> {
+    let none = Masks::none(model.cfg.num_hidden_layers);
+    let vocab = model.cfg.vocab_size as u32;
+    let run = || -> Result<f64> {
+        let mut cache = KvCache::new();
+        let prompt: Vec<u32> = (0..32u32).map(|i| (i * 7919) % vocab).collect();
+        let mut last = model.forward_cached(&Tensor::new(prompt.as_slice(), &model.device)?.unsqueeze(0)?, &none, &mut cache)?;
+        let t = Instant::now();
+        for _ in 0..n {
+            let next = last.squeeze(0)?.get(last.dim(1)? - 1)?.argmax(0)?.to_scalar::<u32>()?;
+            last = model.forward_cached(&Tensor::new(&[next], &model.device)?.unsqueeze(0)?, &none, &mut cache)?;
+        }
+        Ok(1000.0 * t.elapsed().as_secs_f64() / n as f64)
+    };
+    run()?;
+    let (a, b) = (run()?, run()?);
+    Ok(a.min(b))
+}
+
+// ---------------------------------------------------------------------------------------------- training
+
+/// One student to train: its distillation weight, and the share of each batch that is its own writing.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct StudentSpec {
+    /// Weight of the distillation loss on the teacher's text; the rest is plain next-token cross-entropy.
+    pub alpha: f64,
+    /// Share of each batch the student writes itself (continuing starting phrases), learning only from the
+    /// teacher's predictions on it ("on-policy" distillation). Only with `alpha > 0`.
+    pub on_policy: f64,
+}
+
+impl StudentSpec {
+    pub fn name(&self) -> String {
+        let base = match self.alpha {
+            a if a == 0.0 => "plain CE".to_string(),
+            a if a == 1.0 => "distill".to_string(),
+            a => format!("distill {a} + CE {}", 1.0 - a),
+        };
+        if self.on_policy > 0.0 { format!("{base}, {:.0}% own text", 100.0 * self.on_policy) } else { base }
+    }
+
+    /// Folder name for the saved student.
+    pub fn dir_name(&self) -> String {
+        if self.on_policy > 0.0 { format!("alpha-{}-own-{}", self.alpha, self.on_policy) } else { format!("alpha-{}", self.alpha) }
+    }
+}
+
+/// Parses `0, 1, 1/0.25`: each entry an alpha, optionally `/` the on-policy share. Bad entries are skipped,
+/// and on-policy is dropped for alpha 0 (plain training has no use for the teacher's predictions).
+pub fn parse_students(s: &str) -> Vec<StudentSpec> {
+    let mut out: Vec<StudentSpec> = Vec::new();
+    for part in s.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let (a, p) = part.split_once('/').unwrap_or((part, "0"));
+        let (Ok(alpha), Ok(on_policy)) = (a.trim().parse::<f64>(), p.trim().parse::<f64>()) else { continue };
+        if !(0.0..=1.0).contains(&alpha) || !(0.0..1.0).contains(&on_policy) {
+            continue;
+        }
+        let spec = StudentSpec { alpha, on_policy: if alpha == 0.0 { 0.0 } else { on_policy } };
+        if !out.contains(&spec) {
+            out.push(spec);
+        }
+    }
+    out
+}
+
+/// Where training text comes from.
+pub enum Source {
+    /// The teacher writes it while the students train, continuing random snippets of the seed text (starting
+    /// phrases of 8 to 32 tokens). `fresh` new samples every `every` steps go into a buffer of at most `buffer`
+    /// samples (oldest dropped), which starts with `warmup` samples.
+    Online { seeds: PathBuf, fresh: usize, every: usize, buffer: usize, warmup: usize },
+    /// Fixed text files.
+    Files(Vec<PathBuf>),
+}
+
+pub struct Settings {
+    /// The teacher (model id, window length, GPU).
+    pub common: Common,
+    pub source: Source,
+    /// Held-out text: first half picks the checkpoint, second half reports.
+    pub eval: PathBuf,
+    pub vocab: usize,
+    pub layers: usize,
+    pub hidden: usize,
+    pub heads: usize,
+    pub kv_heads: usize,
+    pub intermediate: usize,
+    pub steps: usize,
+    pub batch: usize,
+    pub lr: f64,
+    /// Students trained side by side on the same batches.
+    pub students: Vec<StudentSpec>,
+    pub eval_every: usize,
+    /// Directory for each student's weights, config and vocabulary.
+    pub out: PathBuf,
+    /// Next-word cases to evaluate on.
+    pub words: usize,
+}
+
+pub enum Event {
+    Status(String, f32),
+    /// The students are about to train (in this order; `student` in later events indexes it).
+    Started { students: Vec<StudentSpec>, params: usize },
+    Step { student: usize, step: usize, loss: f32 },
+    /// Validation perplexity at a check; `saved` when it is the best so far.
+    Eval { student: usize, step: usize, ppl: f64, saved: bool },
+}
+
+/// One row of the results table.
+#[derive(Clone, Debug, Serialize)]
+pub struct Row {
+    pub name: String,
+    pub params: usize,
+    /// Size at int8 (estimated for students; actual for the trigram's compact form; bf16 for the teacher).
+    pub bytes: usize,
+    /// Over the student vocabulary; `None` where it doesn't apply.
+    pub tokens: Option<TokenMetrics>,
+    pub word_top1: f64,
+    pub word_top3: f64,
+    pub ms_per_token: Option<f64>,
+}
+
+pub struct Outcome {
+    pub rows: Vec<Row>,
+    /// The students, in the order of their rows (after the teacher and trigram rows).
+    pub students: Vec<StudentSpec>,
+    pub vocab: usize,
+    /// Share of training and test tokens the vocabulary covers.
+    pub coverage: (f64, f64),
+    /// Tokens of training text: generated by the teacher, or read from the files.
+    pub corpus_tokens: usize,
+    pub word_cases: usize,
+    pub seconds: f64,
+}
+
+fn chunks(ids: &[u32], seq: usize) -> Vec<Vec<u32>> {
+    ids.chunks(seq).filter(|c| c.len() == seq).map(<[u32]>::to_vec).collect()
+}
+
+fn encode(tok: &Tokenizer, text: &str) -> Result<Vec<u32>> {
+    Ok(tok.encode(text, false).map_err(anyhow::Error::msg)?.get_ids().to_vec())
+}
+
+pub fn student_config(s: &Settings, vocab: usize) -> Config {
+    Config {
+        hidden_size: s.hidden,
+        intermediate_size: s.intermediate,
+        num_hidden_layers: s.layers,
+        num_attention_heads: s.heads,
+        num_key_value_heads: Some(s.kv_heads),
+        head_dim: None,
+        vocab_size: vocab,
+        rms_norm_eps: 1e-5,
+        rope_theta: 10_000.0,
+        max_position_embeddings: 512,
+        tie_word_embeddings: true,
+        rope_scaling: None,
+    }
+}
+
+/// Learning rate at `step`: linear warm-up over the first 5% of steps, then cosine decay to a tenth.
+fn lr_at(step: usize, steps: usize, lr: f64) -> f64 {
+    let warm = (steps / 20).max(1);
+    if step < warm {
+        return lr * (step + 1) as f64 / warm as f64;
+    }
+    let t = (step - warm) as f64 / (steps - warm).max(1) as f64;
+    lr * (0.1 + 0.9 * 0.5 * (1.0 + (std::f64::consts::PI * t).cos()))
+}
+
+/// Writes text with the teacher (or a student) by continuing snippets of real text.
+struct Writer {
+    seed_ids: Vec<u32>,
+    seq: usize,
+    rng: Lcg,
+}
+
+impl Writer {
+    /// `n` samples of `seq` teacher tokens, each a random 8-32-token snippet of the seed text continued by `model`.
+    /// With `to_student` (the id table), `model` is a student: it reads and writes student ids, never UNK, and
+    /// what it writes is turned back into teacher ids (the snippet keeps its original tokens).
+    fn write(&mut self, model: &Model, n: usize, to_student: Option<(&[u32], &Vocab)>) -> Result<Vec<Vec<u32>>> {
+        self.write_with(model, n, to_student, &mut |_| Ok(()))
+    }
+
+    /// `n` samples written by the teacher, with its predictions at every position but the last of each (see
+    /// `student_targets`), taken from the logits it sampled them from.
+    fn write_scored(&mut self, teacher: &Model, n: usize, kept: &Tensor) -> Result<(Vec<Vec<u32>>, Vec<Stored>)> {
+        let (mut idx, mut p) = (Vec::new(), Vec::new());
+        let rows = self.write_with(teacher, n, None, &mut |logits| {
+            let (b, t, v) = logits.dims3()?;
+            let got = student_targets(&logits.reshape((b * t, v))?, kept)?;
+            let k = got.idx.dim(1)?;
+            idx.push(got.idx.reshape((b, t, k))?);
+            p.push(got.p.reshape((b, t, k))?);
+            Ok(())
+        })?;
+        let flat = |parts: &[Tensor]| -> candle_core::Result<Tensor> { let x = Tensor::cat(parts, 1)?; x.reshape((n * x.dim(1)?, x.dim(2)?)) };
+        let scores = Targets { idx: flat(&idx)?, p: flat(&p)? }.store(self.seq - 1)?;
+        Ok((rows, scores))
+    }
+
+    fn write_with(&mut self, model: &Model, n: usize, to_student: Option<(&[u32], &Vocab)>, seen: &mut dyn FnMut(&Tensor) -> candle_core::Result<()>) -> Result<Vec<Vec<u32>>> {
+        let seed_len = 8 + (self.rng.next() * 25.0) as usize % 25;
+        let seeds = seed_batch(&self.seed_ids, n, seed_len, &mut self.rng);
+        let dev = &model.device;
+        let t = temps(n, &mut self.rng, dev)?;
+        let rows = match to_student {
+            None => {
+                let prompts = Tensor::from_vec(seeds.concat(), (n, seed_len), dev)?;
+                continue_batch(model, &prompts, self.seq - seed_len, &t, 0.05, None, seen)?.to_vec2::<u32>()?
+            }
+            Some((table, vocab)) => {
+                let prompts: Vec<u32> = seeds.iter().flatten().map(|&id| table[id as usize]).collect();
+                let prompts = Tensor::from_vec(prompts, (n, seed_len), dev)?;
+                let mut forbid = vec![0f32; vocab.len()];
+                forbid[0] = f32::NEG_INFINITY;
+                let forbid = Tensor::new(forbid, dev)?;
+                let rows = continue_batch(model, &prompts, self.seq - seed_len, &t, 0.05, Some(&forbid), seen)?.to_vec2::<u32>()?;
+                rows.iter().zip(&seeds).map(|(r, seed)| seed.iter().copied().chain(r[seed_len..].iter().map(|&s| vocab.teacher_ids[s as usize])).collect()).collect()
+            }
+        };
+        Ok(rows)
+    }
+}
+
+/// A student in training.
+struct Student {
+    spec: StudentSpec,
+    model: Model,
+    vars: Vec<candle_core::Var>,
+    opt: AdamW,
+    best: f64,
+    snapshot: Vec<Tensor>,
+    avg: Option<f32>,
+    /// Its own recent writing (teacher ids), for on-policy rows.
+    own: std::collections::VecDeque<Vec<u32>>,
+}
+
+/// Teacher predictions kept per position: the most likely student tokens. Usually nearly all the probability.
+pub const TOP_K: usize = 64;
+
+/// The teacher's predictions at a run of positions: for each, its `TOP_K` most likely student tokens `idx`
+/// `[n, k]` (u32) and their probabilities `p` `[n, k]`, on the device.
+struct Targets {
+    idx: Tensor,
+    p: Tensor,
+}
+
+/// `Targets` for one sample, kept in memory with it (`k` per position, position by position).
+struct Stored {
+    k: usize,
+    idx: Vec<u32>,
+    p: Vec<f32>,
+}
+
+impl Targets {
+    fn rows(&self, n: usize) -> candle_core::Result<Self> {
+        Ok(Self { idx: self.idx.narrow(0, 0, n)?, p: self.p.narrow(0, 0, n)? })
+    }
+
+    fn cat(&self, other: &Self) -> candle_core::Result<Self> {
+        Ok(Self { idx: Tensor::cat(&[&self.idx, &other.idx], 0)?, p: Tensor::cat(&[&self.p, &other.p], 0)? })
+    }
+
+    /// Cross-entropy of the student's log-probabilities `logq` `[n, vocab]` against these, per position.
+    fn cross_entropy(&self, logq: &Tensor) -> candle_core::Result<Tensor> {
+        (logq.gather(&self.idx, 1)? * &self.p)?.sum(D::Minus1)?.neg()
+    }
+
+    /// Split into samples of `positions` positions each.
+    fn store(&self, positions: usize) -> candle_core::Result<Vec<Stored>> {
+        let k = self.idx.dim(1)?;
+        let (idx, p) = (self.idx.flatten_all()?.to_vec1::<u32>()?, self.p.flatten_all()?.to_vec1::<f32>()?);
+        Ok(idx.chunks(positions * k).zip(p.chunks(positions * k)).map(|(i, p)| Stored { k, idx: i.to_vec(), p: p.to_vec() }).collect())
+    }
+
+    /// The samples' targets back on `dev`, one after another.
+    fn load(stored: &[&Stored], dev: &Device) -> candle_core::Result<Self> {
+        let idx: Vec<u32> = stored.iter().flat_map(|s| s.idx.iter().copied()).collect();
+        let p: Vec<f32> = stored.iter().flat_map(|s| s.p.iter().copied()).collect();
+        let k = stored[0].k;
+        let n = idx.len() / k;
+        Ok(Self { idx: Tensor::from_vec(idx, (n, k), dev)?, p: Tensor::from_vec(p, (n, k), dev)? })
+    }
+}
+
+/// The `k` largest entries of each row of `x` `[n, m]` (f32): their columns `[n, k]` (u32) and values `[n, k]`,
+/// largest first. Sorts blocks of 1024 columns, then the blocks' winners: candle's GPU sort holds a whole row in
+/// shared memory, too little for a vocabulary.
+fn top_k(x: &Tensor, k: usize) -> candle_core::Result<(Tensor, Tensor)> {
+    const BLOCK: usize = 1024;
+    let (n, m) = x.dims2()?;
+    let k = k.min(m);
+    let blocks = m.div_ceil(BLOCK);
+    let dev = x.device();
+    // Padding below any real value never wins while a row has k real values.
+    let low = x.min_all()?.to_scalar::<f32>()? - 1.0;
+    let x = if blocks * BLOCK > m { Tensor::cat(&[x, &Tensor::full(low, (n, blocks * BLOCK - m), dev)?], 1)? } else { x.contiguous()? };
+    let x = x.reshape((n * blocks, BLOCK))?;
+    let kb = k.min(BLOCK);
+    let local = x.arg_sort_last_dim(false)?.narrow(1, 0, kb)?.contiguous()?;
+    let vals = x.gather(&local, 1)?.reshape((n, blocks * kb))?;
+    let offsets = Tensor::arange_step(0u32, (blocks * BLOCK) as u32, BLOCK as u32, dev)?.reshape((1, blocks, 1))?;
+    let cols = local.reshape((n, blocks, kb))?.broadcast_add(&offsets)?.reshape((n, blocks * kb))?;
+    let order = vals.arg_sort_last_dim(false)?.narrow(1, 0, k)?.contiguous()?;
+    Ok((cols.gather(&order, 1)?, vals.gather(&order, 1)?))
+}
+
+/// The teacher's next-token distribution over the student's vocabulary from its `logits` `[n, teacher vocab]`:
+/// the kept tokens' probabilities, with all the rest on UNK, cut to the `TOP_K` most likely.
+fn student_targets(logits: &Tensor, kept: &Tensor) -> candle_core::Result<Targets> {
+    let (n, v) = logits.dims2()?;
+    // A few rows at a time: the full-vocabulary probabilities take about 16 bytes per row per teacher token,
+    // gigabytes for a whole batch, while only the kept columns are needed. Chunks of about 1 GB.
+    let rows = (1_000_000_000 / (16 * v)).clamp(1, n);
+    let (mut idx, mut p) = (Vec::new(), Vec::new());
+    for start in (0..n).step_by(rows) {
+        let l = logits.narrow(0, start, rows.min(n - start))?.to_dtype(DType::F32)?;
+        let q = candle_nn::ops::softmax_last_dim(&l)?.index_select(kept, 1)?;
+        let unk = q.sum_keepdim(1)?.affine(-1.0, 1.0)?.clamp(0f32, 1f32)?;
+        let (i, q) = top_k(&Tensor::cat(&[&unk, &q], 1)?, TOP_K)?;
+        idx.push(i);
+        p.push(q);
+    }
+    Ok(Targets { idx: Tensor::cat(&idx, 0)?, p: Tensor::cat(&p, 0)?.detach() })
+}
+
+/// The teacher's predictions (see `student_targets`) for every position but the last of `windows` `[n, seq]`
+/// (teacher ids), `n·(seq-1)` positions.
+fn teacher_targets(teacher: &Model, windows: &Tensor, kept: &Tensor) -> Result<Targets> {
+    let (n, seq) = windows.dims2()?;
+    let none = Masks::none(teacher.cfg.num_hidden_layers);
+    // A few rows at a time, like `student_targets`: the teacher's logits are as big.
+    let rows = (1_000_000_000 / (16 * seq * teacher.cfg.vocab_size)).clamp(1, n);
+    let mut parts: Option<Targets> = None;
+    for start in (0..n).step_by(rows) {
+        let w = windows.narrow(0, start, rows.min(n - start))?.narrow(1, 0, seq - 1)?;
+        let t = student_targets(&teacher.forward(&w, &none, None)?.flatten_to(1)?, kept)?;
+        parts = Some(match parts { Some(p) => p.cat(&t)?, None => t });
+    }
+    Ok(parts.expect("at least one window"))
+}
+
+/// Builds the vocabulary, trains the students side by side, and evaluates them with the teacher and the
+/// trigram baseline on the same held-out text.
+pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result<Outcome> {
+    let started = Instant::now();
+    if s.students.is_empty() {
+        bail!("no students to train");
+    }
+    on(Event::Status(format!("Loading the teacher, {}", s.common.model), 0.0));
+    let (teacher, tok) = load_as(&s.common, None)?;
+    let dev = teacher.device.clone();
+    let seq = s.common.seq_len;
+    let tv = teacher.cfg.vocab_size;
+
+    let eval_text = std::fs::read_to_string(&s.eval).with_context(|| format!("reading {}", s.eval.display()))?;
+    let mut mid = eval_text.len() / 2;
+    while !eval_text.is_char_boundary(mid) {
+        mid += 1;
+    }
+    let (val_text, test_text) = eval_text.split_at(mid);
+    let (val_t, test_t) = (encode(&tok, val_text)?, encode(&tok, test_text)?);
+
+    // The training text to start with, the real text for the trigram, and (online) the writer.
+    let (mut buffer, mut real_texts, mut writer, cap) = match &s.source {
+        Source::Files(files) => {
+            let texts = files.iter().map(|p| std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))).collect::<Result<Vec<_>>>()?;
+            let windows: Vec<Vec<u32>> = texts.iter().map(|t| encode(&tok, t)).collect::<Result<Vec<_>>>()?.iter().flat_map(|ids| chunks(ids, seq)).collect();
+            let n = windows.len();
+            (std::collections::VecDeque::from(windows), texts, None, n)
+        }
+        Source::Online { seeds, warmup, buffer, .. } => {
+            let text = std::fs::read_to_string(seeds).with_context(|| format!("reading {}", seeds.display()))?;
+            let seed_ids = encode(&tok, &text)?;
+            if seed_ids.len() < 64 {
+                bail!("{} is too short to take starting phrases from", seeds.display());
+            }
+            let mut w = Writer { seed_ids, seq, rng: Lcg(4321) };
+            let mut buf = std::collections::VecDeque::new();
+            while buf.len() < *warmup {
+                if stop.load(Ordering::Relaxed) {
+                    bail!("stopped");
+                }
+                on(Event::Status(format!("Teacher writing the first {warmup} samples: {}", buf.len()), 0.02 + 0.08 * buf.len() as f32 / *warmup as f32));
+                buf.extend(w.write(&teacher, 128.min(*warmup - buf.len()).max(1), None)?);
+            }
+            (buf, vec![text], Some(w), *buffer)
+        }
+    };
+    if buffer.is_empty() {
+        bail!("no training text: need at least one {seq}-token window");
+    }
+    let mut written = if writer.is_some() { buffer.len() * seq } else { 0 };
+    let mut all_written: Vec<Vec<u32>> = if writer.is_some() { buffer.iter().cloned().collect() } else { Vec::new() };
+
+    // Chosen from the training text, plus the real text the starting phrases come from.
+    let mut streams: Vec<Vec<u32>> = buffer.iter().cloned().collect();
+    streams.extend(writer.as_ref().map(|w| w.seed_ids.clone()));
+    let mut vocab = Vocab::build(&streams, s.vocab);
+    vocab.teacher = Some(s.common.model.clone());
+    let table = vocab.table(tv);
+    let to_student = |w: &[u32]| w.iter().map(|&t| table[t as usize]).collect::<Vec<u32>>();
+    let (val_s, test_s) = (chunks(&to_student(&val_t), seq), chunks(&to_student(&test_t), seq));
+    if val_s.is_empty() || test_s.is_empty() {
+        bail!("{} is too short: each half needs at least one {seq}-token window", s.eval.display());
+    }
+    std::fs::create_dir_all(&s.out)?;
+    std::fs::write(s.out.join("vocab.json"), serde_json::to_string(&vocab)?)?;
+    let kept = Tensor::new(&vocab.teacher_ids[1..], &dev)?;
+    let to_tensor = |rows: &[&Vec<u32>]| -> Result<Tensor> { Ok(Tensor::from_vec(rows.iter().flat_map(|r| r.iter().copied()).collect(), (rows.len(), seq), &dev)?) };
+    // The teacher's predictions on the text it wrote, kept alongside it (`buffer[i]` has `scores[i]`). The first
+    // samples were written before the vocabulary was known, so they're scored now.
+    let mut scores = std::collections::VecDeque::new();
+    let (mut mass, mut kept_pct) = ((0f64, 0usize), 0.0);
+    let mut add_mass = |new: &[Stored]| {
+        mass.0 += new.iter().map(|s| s.p.iter().map(|&p| p as f64).sum::<f64>()).sum::<f64>();
+        mass.1 += new.len() * (seq - 1);
+        100.0 * mass.0 / mass.1 as f64
+    };
+    if writer.is_some() {
+        let rows: Vec<&Vec<u32>> = buffer.iter().collect();
+        for (i, chunk) in rows.chunks(s.batch.max(1)).enumerate() {
+            if stop.load(Ordering::Relaxed) {
+                bail!("stopped");
+            }
+            on(Event::Status(format!("Teacher scoring its first {} samples: {}", rows.len(), i * s.batch), 0.1));
+            let new = teacher_targets(&teacher, &to_tensor(chunk)?, &kept)?.store(seq - 1)?;
+            kept_pct = add_mass(&new);
+            scores.extend(new);
+        }
+    }
+
+    let cfg = student_config(s, vocab.len());
+    let none_s = Masks::none(cfg.num_hidden_layers);
+    let copy = |vars: &[candle_core::Var]| vars.iter().map(|v| v.as_tensor().copy()).collect::<candle_core::Result<Vec<_>>>();
+    let mut students = Vec::new();
+    for &spec in &s.students {
+        let mut model = Model::random(&cfg, DType::F32, &dev)?;
+        let vars = model.make_trainable_all()?;
+        let opt = AdamW::new(vars.clone(), ParamsAdamW { lr: s.lr, weight_decay: 0.01, ..Default::default() })?;
+        let snapshot = copy(&vars)?;
+        students.push(Student { spec, model, vars, opt, best: f64::INFINITY, snapshot, avg: None, own: Default::default() });
+    }
+    on(Event::Started { students: s.students.clone(), params: cfg.total_params() });
+
+    let mut rng = Lcg(99);
+    for step in 1..=s.steps {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        // Fresh text: the teacher's into the shared buffer, and each on-policy student's own.
+        if let (Some(w), Source::Online { fresh, every, .. }) = (writer.as_mut(), &s.source)
+            && step % every.max(&1) == 1 % every.max(&1)
+        {
+            let (new, new_scores) = w.write_scored(&teacher, *fresh, &kept)?;
+            written += new.len() * seq;
+            all_written.extend(new.iter().cloned());
+            buffer.extend(new);
+            kept_pct = add_mass(&new_scores);
+            scores.extend(new_scores);
+            while buffer.len() > cap {
+                buffer.pop_front();
+                scores.pop_front();
+            }
+            for st in students.iter_mut().filter(|st| st.spec.on_policy > 0.0) {
+                let n = ((st.spec.on_policy * s.batch as f64).ceil() as usize * every).clamp(1, 512);
+                let own = w.write(&st.model, n, Some((&table, &vocab)))?;
+                st.own.extend(own);
+                while st.own.len() > 4 * n {
+                    st.own.pop_front();
+                }
+            }
+        }
+        let pick: Vec<usize> = (0..s.batch).map(|_| (rng.next() * buffer.len() as f32) as usize % buffer.len()).collect();
+        let shared: Vec<&Vec<u32>> = pick.iter().map(|&i| &buffer[i]).collect();
+        let shared_t = to_tensor(&shared)?;
+        // The teacher's predictions on the shared rows are the same for every student, so they're computed once.
+        // Text the teacher wrote was scored as it was written.
+        let shared_targets = if !students.iter().any(|st| st.spec.alpha > 0.0) {
+            None
+        } else if scores.is_empty() {
+            Some(teacher_targets(&teacher, &shared_t, &kept)?)
+        } else {
+            Some(Targets::load(&pick.iter().map(|&i| &scores[i]).collect::<Vec<_>>(), &dev)?)
+        };
+        for (si, st) in students.iter_mut().enumerate() {
+            st.opt.set_learning_rate(lr_at(step - 1, s.steps, s.lr));
+            let n_own = if st.spec.on_policy > 0.0 && !st.own.is_empty() { ((st.spec.on_policy * s.batch as f64).round() as usize).min(s.batch - 1) } else { 0 };
+            let n_shared = s.batch - n_own;
+            let own: Vec<&Vec<u32>> = (0..n_own).map(|_| &st.own[(rng.next() * st.own.len() as f32) as usize % st.own.len()]).collect();
+            let rows: Vec<&Vec<u32>> = shared[..n_shared].iter().copied().chain(own.iter().copied()).collect();
+            let student_ids: Vec<Vec<u32>> = rows.iter().map(|r| to_student(r)).collect();
+            let sb = to_tensor(&student_ids.iter().collect::<Vec<_>>())?;
+            let targets = sb.narrow(1, 1, seq - 1)?.flatten_all()?;
+            st.model.grad = true;
+            let logits = st.model.forward(&sb.narrow(1, 0, seq - 1)?, &none_s, None)?.flatten_to(1)?;
+            st.model.grad = false;
+            let logq = candle_nn::ops::log_softmax(&logits, D::Minus1)?;
+            let hard = logq.gather(&targets.unsqueeze(1)?, 1)?.squeeze(1)?.neg()?;
+            let n_tok_shared = n_shared * (seq - 1);
+            // Per token: the teacher's rows get alpha·distill + (1 - alpha)·CE; the student's own rows distill only
+            // (its own tokens aren't worth imitating).
+            let loss = if st.spec.alpha > 0.0 {
+                let mut p = shared_targets.as_ref().unwrap().rows(n_tok_shared)?;
+                if n_own > 0 {
+                    p = p.cat(&teacher_targets(&teacher, &to_tensor(&own)?, &kept)?)?;
+                }
+                let soft = p.cross_entropy(&logq)?;
+                let n_tok = soft.dim(0)?;
+                let w_soft: Vec<f32> = (0..n_tok).map(|i| if i < n_tok_shared { st.spec.alpha as f32 } else { 1.0 }).collect();
+                let w_hard: Vec<f32> = (0..n_tok).map(|i| if i < n_tok_shared { 1.0 - st.spec.alpha as f32 } else { 0.0 }).collect();
+                let (w_soft, w_hard) = (Tensor::new(w_soft, &dev)?, Tensor::new(w_hard, &dev)?);
+                ((soft * w_soft)? + (&hard * w_hard)?)?.mean_all()?
+            } else {
+                hard.mean_all()?
+            };
+            st.opt.backward_step(&loss)?;
+            // Report CE on the teacher's text only, so students are comparable.
+            let h = hard.narrow(0, 0, n_tok_shared)?.mean_all()?.to_scalar::<f32>()?;
+            let a = st.avg.map_or(h, |a| 0.95 * a + 0.05 * h);
+            st.avg = Some(a);
+            on(Event::Step { student: si, step, loss: a });
+            if step % s.eval_every == 0 || step == s.steps {
+                let ppl = perplexity(&st.model, &val_s, &none_s, None, false)?;
+                let saved = ppl < st.best;
+                if saved {
+                    st.best = ppl;
+                    st.snapshot = copy(&st.vars)?;
+                }
+                on(Event::Eval { student: si, step, ppl, saved });
+            }
+        }
+        if step % 20 == 0 {
+            let ces: Vec<String> = students.iter().map(|st| format!("{:.3}", st.avg.unwrap_or(0.0))).collect();
+            let text = if writer.is_some() { format!(", {:.2}M tokens written, top {TOP_K} hold {kept_pct:.1}%", written as f64 / 1e6) } else { String::new() };
+            on(Event::Status(format!("Step {step}/{}: training CE {}{text}", s.steps, ces.join(" / ")), 0.1 + 0.75 * step as f32 / s.steps as f32));
+        }
+    }
+
+    // Evaluation. The trigram learns from all the text the students saw.
+    let train_tokens = if writer.is_some() { written } else { buffer.len() * seq };
+    if writer.is_some() {
+        on(Event::Status("Decoding the teacher's text for the trigram baseline".into(), 0.86));
+        let mut text = String::new();
+        for w in &all_written {
+            text.push_str(&tok.decode(w, false).map_err(anyhow::Error::msg)?);
+            text.push_str("\n\n");
+        }
+        real_texts.push(text);
+    }
+    let coverage = (vocab.coverage(&all_written_or(&buffer, &all_written), &table), vocab.coverage(std::slice::from_ref(&test_t), &table));
+    let cases = word_cases(test_text, s.words);
+    let wt_teacher = WordTokens::new(&tok, tv, |i| Some(i as u32));
+    let wt_student = WordTokens::new(&tok, vocab.len(), |i| (i > 0).then(|| vocab.teacher_ids[i]));
+    let max_ctx = seq - 5;
+    let mut rows = Vec::new();
+
+    on(Event::Status(format!("Teacher: predicting {} next words", cases.len()), 0.87));
+    let none_t = Masks::none(teacher.cfg.num_hidden_layers);
+    let fwd_t = |ids: &Tensor| teacher.forward(ids, &none_t, None);
+    let enc_t = |t: &str| encode(&tok, t);
+    let (t1, t3) = word_accuracy(&fwd_t, &dev, &enc_t, &wt_teacher, &cases, max_ctx)?;
+    let tbytes = teacher.cfg.total_params() * teacher.unembedding().1.dtype().size_in_bytes();
+    rows.push(Row { name: format!("teacher ({})", s.common.model.rsplit('/').next().unwrap_or("")), params: teacher.cfg.total_params(), bytes: tbytes, tokens: None, word_top1: t1, word_top3: t3, ms_per_token: None });
+
+    let budget = int8_bytes(&cfg);
+    on(Event::Status("Building the trigram baseline".into(), 0.9));
+    let tri = Trigram::build(&real_texts.iter().map(String::as_str).collect::<Vec<_>>(), budget);
+    let (g1, g3) = trigram_accuracy(&tri, &cases);
+    let (nb, nt) = tri.contexts();
+    rows.push(Row { name: format!("trigram ({} words, {nb} + {nt} contexts)", tri.vocab()), params: 0, bytes: tri.bytes, tokens: None, word_top1: g1, word_top3: g3, ms_per_token: None });
+
+    let n = students.len();
+    for (si, st) in students.iter_mut().enumerate() {
+        on(Event::Status(format!("Evaluating {}", st.spec.name()), 0.9 + 0.1 * si as f32 / n as f32));
+        for (v, t) in st.vars.iter().zip(&st.snapshot) {
+            v.set(t)?;
+        }
+        let dir = s.out.join(st.spec.dir_name());
+        std::fs::create_dir_all(&dir)?;
+        st.model.save(&dir.join("model.safetensors"))?;
+        std::fs::write(dir.join("config.json"), serde_json::to_string_pretty(&cfg)?)?;
+        std::fs::copy(s.out.join("vocab.json"), dir.join("vocab.json"))?;
+        let tokens = token_metrics(&st.model, &test_s)?;
+        let model = &st.model;
+        let fwd_s = |ids: &Tensor| model.forward(ids, &none_s, None);
+        let enc_s = |t: &str| Ok(to_student(&encode(&tok, t)?));
+        let (w1, w3) = word_accuracy(&fwd_s, &dev, &enc_s, &wt_student, &cases, max_ctx)?;
+        // Speed on the CPU, where a browser runtime would run it.
+        let cpu = Model::load(&cfg, unsafe { candle_nn::VarBuilder::from_mmaped_safetensors(&[dir.join("model.safetensors")], DType::F32, &Device::Cpu)? })?;
+        let ms = ms_per_token(&cpu, 64)?;
+        rows.push(Row { name: format!("student, {}", st.spec.name()), params: cfg.total_params(), bytes: budget, tokens: Some(tokens), word_top1: w1, word_top3: w3, ms_per_token: Some(ms) });
+    }
+    let students = students.iter().map(|st| st.spec).collect();
+    Ok(Outcome { rows, students, vocab: vocab.len(), coverage, corpus_tokens: train_tokens, word_cases: cases.len(), seconds: started.elapsed().as_secs_f64() })
+}
+
+/// All written samples when the teacher wrote them, else the fixed training windows.
+fn all_written_or(buffer: &std::collections::VecDeque<Vec<u32>>, written: &[Vec<u32>]) -> Vec<Vec<u32>> {
+    if written.is_empty() { buffer.iter().cloned().collect() } else { written.to_vec() }
+}
+
+/// Loads a student saved by `run` (its directory) on `device`.
+pub fn load_student(dir: &Path, device: &Device) -> Result<(Model, Vocab)> {
+    let cfg: Config = serde_json::from_slice(&std::fs::read(dir.join("config.json"))?)?;
+    let vocab: Vocab = serde_json::from_slice(&std::fs::read(dir.join("vocab.json"))?)?;
+    let vb = unsafe { candle_nn::VarBuilder::from_mmaped_safetensors(&[dir.join("model.safetensors")], DType::F32, device)? };
+    Ok((Model::load(&cfg, vb)?, vocab))
+}
+
+/// Whether `dir` holds a student saved by `run`.
+pub fn is_student(dir: &Path) -> bool {
+    ["model.safetensors", "config.json", "vocab.json"].iter().all(|f| dir.join(f).is_file())
+}
+
+/// The students in `dir`: `dir` itself if it is one, else its subfolders that are, sorted.
+pub fn find_students(dir: &Path) -> Vec<PathBuf> {
+    if is_student(dir) {
+        return vec![dir.to_path_buf()];
+    }
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| is_student(p)).collect();
+    v.sort();
+    v
+}
+
+/// Folders under `root` (up to two levels down) that hold students, like `tiny` or `tiny/fixed-corpus`.
+pub fn student_folders(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let subdirs = |d: &Path| -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        v.sort();
+        v
+    };
+    for d in subdirs(root) {
+        if is_student(&d) || d.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.') || n == "target") {
+            continue;
+        }
+        for d in std::iter::once(d.clone()).chain(subdirs(&d).into_iter().filter(|s| !is_student(s))) {
+            if !find_students(&d).is_empty() {
+                out.push(d.strip_prefix(root).unwrap_or(&d).to_string_lossy().into_owned());
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::tests::tiny_model;
+
+    #[test]
+    fn vocab_keeps_the_most_frequent_and_maps_the_rest_to_unk() {
+        let v = Vocab::build(&[vec![5, 5, 5, 7, 7, 9, 3], vec![9, 9, 9, 1]], 3);
+        assert_eq!(v.teacher_ids, [u32::MAX, 9, 5]);
+        let t = v.table(10);
+        assert_eq!((t[9], t[5], t[7], t[1]), (1, 2, 0, 0));
+        assert!((v.coverage(&[vec![9, 5, 7, 7]], &t) - 0.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn parses_student_specs() {
+        let s = parse_students("0, 1, 1/0.25, 0/0.5, 0.5, x, 2, 1");
+        let got: Vec<(f64, f64)> = s.iter().map(|s| (s.alpha, s.on_policy)).collect();
+        assert_eq!(got, [(0.0, 0.0), (1.0, 0.0), (1.0, 0.25), (0.5, 0.0)]);
+        assert_eq!(s[2].name(), "distill, 25% own text");
+        assert_eq!(s[2].dir_name(), "alpha-1-own-0.25");
+        assert_eq!(s[0].name(), "plain CE");
+    }
+
+    #[test]
+    fn lr_warms_up_then_decays() {
+        assert!(lr_at(0, 1000, 1.0) < 0.05);
+        assert!((lr_at(49, 1000, 1.0) - 1.0).abs() < 1e-9);
+        assert!(lr_at(500, 1000, 1.0) < 1.0 && lr_at(500, 1000, 1.0) > 0.4);
+        assert!((lr_at(999, 1000, 1.0) - 0.1).abs() < 0.01);
+    }
+
+    #[test]
+    fn sampling_respects_min_p_and_temperature() {
+        let dev = Device::Cpu;
+        // Probabilities ∝ e^logit: token 3 is far below 5% of token 1, so min-p 0.05 must never pick it.
+        let logits = Tensor::new(&[[0.0f32, 5.0, 4.0, -1.0, 4.5]], &dev).unwrap().broadcast_as((400, 5)).unwrap().contiguous().unwrap();
+        let t = Tensor::ones((400, 1), DType::F32, &dev).unwrap();
+        let picks = sample(&logits, &t, 0.05).unwrap().to_vec1::<u32>().unwrap();
+        assert!(picks.iter().all(|&p| [1, 2, 4].contains(&p)), "{picks:?}");
+        assert!([1, 2, 4].iter().all(|x| picks.contains(x)));
+        // Near-zero temperature always takes the most likely token.
+        let cold = Tensor::full(1e-4f32, (400, 1), &dev).unwrap();
+        assert!(sample(&logits, &cold, 0.05).unwrap().to_vec1::<u32>().unwrap().iter().all(|&p| p == 1));
+    }
+
+    #[test]
+    fn continues_prompts_with_forbidden_tokens_ruled_out() {
+        let m = tiny_model();
+        let dev = Device::Cpu;
+        let prompts = Tensor::new(&[[1u32, 2, 3], [4, 5, 6]], &dev).unwrap();
+        let mut forbid = vec![0f32; 50];
+        forbid[..25].fill(f32::NEG_INFINITY);
+        let forbid = Tensor::new(forbid, &dev).unwrap();
+        let t = Tensor::ones((2, 1), DType::F32, &dev).unwrap();
+        let mut seen = Vec::new();
+        let out = continue_batch(&m, &prompts, 6, &t, 1e-9, Some(&forbid), &mut |l| Ok(seen.push(l.dims3()?))).unwrap().to_vec2::<u32>().unwrap();
+        assert_eq!(out[0][..3], [1, 2, 3]);
+        assert!(out.iter().all(|r| r.len() == 9 && r[3..].iter().all(|&x| x >= 25)), "{out:?}");
+        // Logits for every position but the last: the 3-token prompt, then 5 of the 6 new tokens.
+        assert_eq!(seen, [[(2, 3, 50)].as_slice(), &[(2, 1, 50); 5]].concat());
+    }
+
+    #[test]
+    fn top_k_across_blocks_matches_a_full_sort() {
+        let dev = Device::Cpu;
+        let mut rng = Lcg(7);
+        let (n, m) = (3, 2500);
+        let x: Vec<f32> = (0..n * m).map(|_| rng.next()).collect();
+        let (cols, vals) = top_k(&Tensor::from_vec(x.clone(), (n, m), &dev).unwrap(), 64).unwrap();
+        let (cols, vals) = (cols.to_vec2::<u32>().unwrap(), vals.to_vec2::<f32>().unwrap());
+        for r in 0..n {
+            let mut want: Vec<usize> = (0..m).collect();
+            want.sort_by(|&a, &b| x[r * m + b].total_cmp(&x[r * m + a]));
+            assert_eq!(cols[r], want[..64].iter().map(|&c| c as u32).collect::<Vec<_>>());
+            assert!(cols[r].iter().zip(&vals[r]).all(|(&c, &v)| x[r * m + c as usize] == v));
+        }
+    }
+
+    #[test]
+    fn top_k_on_the_gpu_matches_the_cpu() {
+        let Ok(gpu) = Device::new_cuda(0) else { return };
+        let mut rng = Lcg(11);
+        let x: Vec<f32> = (0..300 * 12289).map(|_| rng.next()).collect();
+        let x = Tensor::from_vec(x, (300, 12289), &Device::Cpu).unwrap();
+        let (_, v1) = top_k(&x, TOP_K).unwrap();
+        let (c2, v2) = top_k(&x.to_device(&gpu).unwrap(), TOP_K).unwrap();
+        // Equal values may come in either order, so compare values, and check each column holds its value.
+        assert_eq!(v1.to_vec2::<f32>().unwrap(), v2.to_vec2::<f32>().unwrap());
+        let picked = x.gather(&c2.to_device(&Device::Cpu).unwrap(), 1).unwrap();
+        assert_eq!(picked.to_vec2::<f32>().unwrap(), v1.to_vec2::<f32>().unwrap());
+    }
+
+    #[test]
+    fn scored_writing_matches_scoring_afterwards() {
+        let m = tiny_model();
+        let dev = Device::Cpu;
+        let mut w = Writer { seed_ids: (0..200u32).map(|i| i * 7 % 50).collect(), seq: 40, rng: Lcg(3) };
+        // Student vocabulary: UNK plus teacher tokens 0..30.
+        let kept = Tensor::arange(0u32, 30, &dev).unwrap();
+        let (rows, stored) = w.write_scored(&m, 3, &kept).unwrap();
+        assert_eq!((rows.len(), stored.len()), (3, 3));
+        let again = teacher_targets(&m, &Tensor::new(rows, &dev).unwrap(), &kept).unwrap();
+        let loaded = Targets::load(&stored.iter().collect::<Vec<_>>(), &dev).unwrap();
+        assert_eq!(loaded.idx.dims2().unwrap(), (3 * 39, 31.min(TOP_K)));
+        let diff = (&loaded.p - &again.p).unwrap().abs().unwrap().max_all().unwrap().to_scalar::<f32>().unwrap();
+        assert!(diff < 1e-4, "{diff}");
+        assert_eq!(loaded.idx.to_vec2::<u32>().unwrap(), again.idx.to_vec2::<u32>().unwrap());
+        // Every student token is kept here (31 < TOP_K), so each position's probabilities sum to 1.
+        let sums = again.p.sum(1).unwrap().to_vec1::<f32>().unwrap();
+        assert!(sums.iter().all(|s| (s - 1.0).abs() < 1e-4), "{sums:?}");
+    }
+
+    #[test]
+    fn token_metrics_count_hits() {
+        let m = tiny_model();
+        let w = vec![(0..20u32).map(|i| i * 3 % 50).collect::<Vec<_>>()];
+        let r = token_metrics(&m, &w).unwrap();
+        assert!(r.ppl > 1.0 && (0.0..=1.0).contains(&r.top1) && r.top3 >= r.top1);
+        assert!((r.ppl / crate::perplexity(&m, &w, &Masks::none(3), None, false).unwrap() - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn finds_word_cases() {
+        let text = format!("{} the cat sat, then ran.", "x".repeat(200));
+        let cases = word_cases(&text, 10);
+        let words: Vec<&str> = cases.iter().map(|c| c.word.as_str()).collect();
+        assert_eq!(words, ["the", "cat", "sat", "then", "ran"]);
+        assert!(cases[1].context.ends_with(" the"));
+    }
+
+    #[test]
+    fn beam_search_assembles_words_from_pieces() {
+        // Tokens: 0 " ca", 1 "t", 2 "r", 3 ".", 4 " dog". The "model" always prefers " ca", then "t" over "r".
+        let wt = WordTokens {
+            start: vec![true, false, false, false, true],
+            cont: vec![false, true, true, false, false],
+            text: vec![" ca".into(), "t".into(), "r".into(), ".".into(), " dog".into()],
+        };
+        let row = [3.0f32, 2.0, 1.0, 2.5, 0.5];
+        let forward = |ids: &Tensor| -> candle_core::Result<Tensor> {
+            let (b, t) = ids.dims2()?;
+            Tensor::new(&row, &Device::Cpu)?.reshape((1, 1, 5))?.broadcast_as((b, t, 5))?.contiguous()
+        };
+        let words = predict_words(&forward, &Device::Cpu, &[3, 3], &wt, "", 3, 4, 3).unwrap();
+        assert_eq!(words.len(), 3);
+        assert!(words.contains(&"dog".to_string()) && words.contains(&"cat".to_string()), "{words:?}");
+        // Completing a half-typed word: only words starting with it.
+        let words = predict_words(&forward, &Device::Cpu, &[3, 3], &wt, "car", 3, 4, 3).unwrap();
+        assert!(words.contains(&"car".to_string()) && words.iter().all(|w| w.starts_with("car")), "{words:?}");
+        let words = predict_words(&forward, &Device::Cpu, &[3, 3], &wt, "do", 3, 4, 3).unwrap();
+        assert!(words[0] == "dog" && words.iter().all(|w| w.starts_with("dog")), "{words:?}");
+    }
+
+    #[test]
+    fn finds_saved_students() {
+        let root = std::env::temp_dir().join(format!("tiny-find-{}", std::process::id()));
+        for d in ["run/alpha-0", "run/alpha-1", "run/sub/alpha-0", "empty/x"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+            if d.contains("alpha") {
+                for f in ["model.safetensors", "config.json", "vocab.json"] {
+                    std::fs::write(root.join(d).join(f), "").unwrap();
+                }
+            }
+        }
+        assert_eq!(find_students(&root.join("run")), [root.join("run/alpha-0"), root.join("run/alpha-1")]);
+        assert_eq!(find_students(&root.join("run/alpha-1")), [root.join("run/alpha-1")]);
+        assert!(find_students(&root.join("missing")).is_empty());
+        assert_eq!(student_folders(&root), ["run", "run/sub"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn splits_typed_text() {
+        assert_eq!(split_typed("the ca"), ("the", "ca"));
+        assert_eq!(split_typed("the "), ("the", ""));
+        assert_eq!(split_typed("the"), ("", "the"));
+        assert_eq!(split_typed("end. "), ("end.", ""));
+        assert_eq!(split_typed("a café"), ("a", "café"));
+        assert_eq!(split_typed(""), ("", ""));
+    }
+
+    #[test]
+    fn int8_size_counts_rows_and_scales() {
+        let mut cfg = crate::model::tests::tiny_cfg();
+        cfg.num_hidden_layers = 0;
+        // Only the tied embedding (50 x 32 bytes + 50 scales), the final norm and the id map.
+        assert_eq!(int8_bytes(&cfg), 50 * 32 + 50 * 4 + 32 * 4 + 50 * 2);
+    }
+}
