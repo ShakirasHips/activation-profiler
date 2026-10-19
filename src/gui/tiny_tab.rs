@@ -89,7 +89,7 @@ impl TinyUi {
             heads: 5,
             kv_heads: 1,
             intermediate: 448,
-            steps: 40_000,
+            steps: 50_000,
             batch: 32,
             lr: 2e-3,
             students: "1:hash:L14:x2".into(),
