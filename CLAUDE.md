@@ -239,6 +239,19 @@ including the easy ones inside words. A larger vocabulary cuts test UNKs from 10
 (perplexity isn't comparable across vocabularies). The full 49,152-token vocabulary runs out of memory on a 24 GB
 GPU at batch 32, since the logits alone are 1.6 GB.
 
+At the 5 MB guesser's shape (hidden 160, FFN 448, 5 heads, 1 KV head), distilled from SmolLM2-1.7B on
+`general_seeds.txt` for 6,000 steps, with a 16,384-token vocabulary (94.8% of test tokens covered, against 92.6% for
+the deployed student's 12,288) and `--hash-buckets 4096 --hash-own 1024`, on held-out general text:
+
+| Variant | Params | Size | Perplexity | Word top-1 | Word top-3 | ms/token (CPU) |
+|---|---|---|---|---|---|---|
+| deployed student (10 layers, stored table, ~40,000 steps) | 4.73M | 4876 KB | 51.76 | **25.5%** | **37.0%** | 0.57 |
+| hashed, 14 layers, 6,000 steps | 4.69M | 4842 KB | 95.05 | 22.6% | 33.5% | 1.23 |
+| hashed, 5 layers, 6,000 steps | 2.20M | 2291 KB | 100.50 | 21.5% | 32.6% | 0.39 |
+
+Both were still improving at the last check, so training length is the gap; the 2.3 MB student is within 4 points
+of the deployed one at under half its size. (Perplexities aren't comparable across vocabularies.)
+
 ## Browser guesser and deployment
 
 `web-export` packs a student (int8 weights and tokenizer tables) into `web/guesser.bin` and writes
