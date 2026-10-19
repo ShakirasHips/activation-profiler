@@ -469,9 +469,9 @@ impl WordHead {
     }
 }
 
-/// Top-1 and top-3 next-word accuracy of a word-head student on `cases`, with nothing of the word typed: one forward
-/// pass per case, then the word head over the whole lexicon.
-pub fn head_accuracy(model: &Model, head: &WordHead, emb: &HashEmbed, encode: &dyn Fn(&str) -> Result<Vec<u32>>, cases: &[WordCase], max_ctx: usize) -> Result<(f64, f64)> {
+/// Top-1 and top-3 next-word accuracy of a word-head student on `cases`, with the first `letters` letters of each word
+/// typed (at most all but its last): one forward pass per case, then the word head over the words they fit.
+pub fn head_accuracy(model: &Model, head: &WordHead, emb: &HashEmbed, encode: &dyn Fn(&str) -> Result<Vec<u32>>, cases: &[WordCase], max_ctx: usize, letters: usize) -> Result<(f64, f64)> {
     let table = head.table(emb)?;
     let none = Masks::none(model.cfg.num_hidden_layers);
     let (mut h1, mut h3) = (0usize, 0usize);
@@ -481,9 +481,14 @@ pub fn head_accuracy(model: &Model, head: &WordHead, emb: &HashEmbed, encode: &d
         let ctx = &ids[ids.len().saturating_sub(max_ctx)..];
         let hidden = model.forward_hidden(&Tensor::new(ctx, &model.device)?.unsqueeze(0)?, &none)?;
         let last = hidden.squeeze(0)?.narrow(0, ctx.len() - 1, 1)?;
-        let lp = head.log_probs(&last, &[""], &table)?.squeeze(0)?.to_vec1::<f32>()?;
-        let mut best: Vec<usize> = (0..lp.len()).collect();
-        best.select_nth_unstable_by(2.min(lp.len() - 1), |a, b| lp[*b].total_cmp(&lp[*a]));
+        let prefix = typed(&c.word, letters);
+        let lp = head.log_probs(&last, &[prefix.as_str()], &table)?.squeeze(0)?.to_vec1::<f32>()?;
+        let (lo, hi) = head.range(&prefix);
+        let mut best: Vec<usize> = (lo as usize..hi as usize).collect();
+        if !best.is_empty() {
+            let k = 2.min(best.len() - 1);
+            best.select_nth_unstable_by(k, |a, b| lp[*b].total_cmp(&lp[*a]));
+        }
         best.truncate(3);
         best.sort_by(|a, b| lp[*b].total_cmp(&lp[*a]));
         let words: Vec<&str> = best.iter().map(|&i| head.spec.words[i].as_str()).collect();
@@ -683,11 +688,29 @@ pub fn word_accuracy(
     cases: &[WordCase],
     max_ctx: usize,
 ) -> Result<(f64, f64)> {
+    word_accuracy_typed(forward, device, encode, wt, cases, max_ctx, 0)
+}
+
+/// The prefix of `word` a typist has typed after `letters` keys: at most all but its last letter.
+fn typed(word: &str, letters: usize) -> String {
+    word.chars().take(letters.min(word.chars().count().saturating_sub(1))).collect()
+}
+
+/// `word_accuracy` with the first `letters` letters of each word already typed (completing it).
+pub fn word_accuracy_typed(
+    forward: &dyn Fn(&Tensor) -> candle_core::Result<Tensor>,
+    device: &Device,
+    encode: &dyn Fn(&str) -> Result<Vec<u32>>,
+    wt: &WordTokens,
+    cases: &[WordCase],
+    max_ctx: usize,
+    letters: usize,
+) -> Result<(f64, f64)> {
     let (mut h1, mut h3) = (0usize, 0usize);
     for c in cases {
         let ids = encode(&c.context)?;
         let ctx = &ids[ids.len().saturating_sub(max_ctx)..];
-        let words = predict_words(forward, device, ctx, wt, "", 3, 8, 4)?;
+        let words = predict_words(forward, device, ctx, wt, &typed(&c.word, letters), 3, 8, 4)?;
         h1 += words.first().is_some_and(|w| *w == c.word) as usize;
         h3 += words.contains(&c.word) as usize;
     }
@@ -925,6 +948,10 @@ pub struct Row {
     /// tokens instead, for comparison.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beam: Option<(f64, f64)>,
+    /// Top-1/top-3 completing the word from its first letter (students only), and by beam search for a word-head
+    /// student.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_letter: Option<((f64, f64), Option<(f64, f64)>)>,
 }
 
 pub struct Outcome {
@@ -1469,7 +1496,7 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
                 } else {
                     let model = &st.model;
                     match (&st.word, &st.hash) {
-                        (Some(head), Some(emb)) => Some(head_accuracy(model, head, emb, &enc_s, &val_cases, max_ctx)?),
+                        (Some(head), Some(emb)) => Some(head_accuracy(model, head, emb, &enc_s, &val_cases, max_ctx, 0)?),
                         _ => {
                             let fwd = |ids: &Tensor| model.forward(ids, &none_s, None);
                             Some(word_accuracy(&fwd, &dev, &enc_s, &wt_student, &val_cases, max_ctx)?)
@@ -1518,14 +1545,14 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
     let enc_t = |t: &str| encode(&tok, t);
     let (t1, t3) = word_accuracy(&fwd_t, &dev, &enc_t, &wt_teacher, &cases, max_ctx)?;
     let tbytes = teacher.cfg.total_params() * teacher.unembedding().1.dtype().size_in_bytes();
-    rows.push(Row { name: format!("teacher ({})", s.common.model.rsplit('/').next().unwrap_or("")), params: teacher.cfg.total_params(), bytes: tbytes, tokens: None, word_top1: t1, word_top3: t3, ms_per_token: None, beam: None });
+    rows.push(Row { name: format!("teacher ({})", s.common.model.rsplit('/').next().unwrap_or("")), params: teacher.cfg.total_params(), bytes: tbytes, tokens: None, word_top1: t1, word_top3: t3, ms_per_token: None, beam: None, first_letter: None });
 
     let budget = int8_bytes(&cfg);
     on(Event::Status("Building the trigram baseline".into(), 0.9));
     let tri = Trigram::build(&real_texts.iter().map(String::as_str).collect::<Vec<_>>(), budget);
     let (g1, g3) = trigram_accuracy(&tri, &cases);
     let (nb, nt) = tri.contexts();
-    rows.push(Row { name: format!("trigram ({} words, {nb} + {nt} contexts)", tri.vocab()), params: 0, bytes: tri.bytes, tokens: None, word_top1: g1, word_top3: g3, ms_per_token: None, beam: None });
+    rows.push(Row { name: format!("trigram ({} words, {nb} + {nt} contexts)", tri.vocab()), params: 0, bytes: tri.bytes, tokens: None, word_top1: g1, word_top3: g3, ms_per_token: None, beam: None, first_letter: None });
 
     let n = students.len();
     for (si, st) in students.iter_mut().enumerate() {
@@ -1554,8 +1581,16 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
         let beam = word_accuracy(&fwd_s, &dev, &enc_s, &wt_student, &cases, max_ctx)?;
         // A word-head student is reported by its head, with the beam search alongside.
         let ((w1, w3), beam) = match (&st.word, &st.hash) {
-            (Some(head), Some(emb)) => (head_accuracy(model, head, emb, &enc_s, &cases, max_ctx)?, Some(beam)),
+            (Some(head), Some(emb)) => (head_accuracy(model, head, emb, &enc_s, &cases, max_ctx, 0)?, Some(beam)),
             _ => (beam, None),
+        };
+        // Completing a word from its first letter: by the head when there is one, and by beam search.
+        let first_letter = {
+            let b = word_accuracy_typed(&fwd_s, &dev, &enc_s, &wt_student, &cases, max_ctx, 1)?;
+            match (&st.word, &st.hash) {
+                (Some(head), Some(emb)) => (head_accuracy(model, head, emb, &enc_s, &cases, max_ctx, 1)?, Some(b)),
+                _ => (b, None),
+            }
         };
         // Speed on the CPU, where a browser runtime would run it.
         let cpu = Model::load(cfg, unsafe { candle_nn::VarBuilder::from_mmaped_safetensors(&[dir.join("model.safetensors")], DType::F32, &Device::Cpu)? })?;
@@ -1565,7 +1600,7 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
             Some(w) => (params + w.bias.as_tensor().elem_count() + w.prefix.as_tensor().elem_count(), bytes + w.bytes()),
             None => (params, bytes),
         };
-        rows.push(Row { name: format!("student, {}", st.spec.name()), params, bytes, tokens: Some(tokens), word_top1: w1, word_top3: w3, ms_per_token: Some(ms), beam });
+        rows.push(Row { name: format!("student, {}", st.spec.name()), params, bytes, tokens: Some(tokens), word_top1: w1, word_top3: w3, ms_per_token: Some(ms), beam, first_letter: Some(first_letter) });
     }
     let students = students.iter().map(|st| st.spec).collect();
     Ok(Outcome { rows, students, vocab: vocab.len(), coverage, corpus_tokens: train_tokens, word_cases: cases.len(), seconds: started.elapsed().as_secs_f64() })

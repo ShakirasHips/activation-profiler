@@ -1498,9 +1498,15 @@ fn tiny(args: TinyArgs) -> Result<()> {
             100.0 * r.word_top3
         );
     }
+    let pct = |(a, b): (f64, f64)| format!("{:.1}% / {:.1}%", 100.0 * a, 100.0 * b);
     for r in o.rows.iter().filter(|r| r.beam.is_some()) {
-        let (b1, b3) = r.beam.unwrap();
-        println!("  {}: words above from its word head; by beam search over tokens {:.1}% / {:.1}%", r.name, 100.0 * b1, 100.0 * b3);
+        println!("  {}: words above from its word head; by beam search over tokens {}", r.name, pct(r.beam.unwrap()));
+    }
+    for r in &o.rows {
+        if let Some((f, beam)) = r.first_letter {
+            let b = beam.map_or(String::new(), |b| format!(" (beam search {})", pct(b)));
+            println!("  {}: with the first letter typed, word top-1 / top-3 {}{b}", r.name, pct(f));
+        }
     }
     std::fs::write(settings.out.join("results.json"), serde_json::to_string_pretty(&o.rows)?)?;
     println!("\nStudents, vocabulary and results.json are in {}", settings.out.display());
