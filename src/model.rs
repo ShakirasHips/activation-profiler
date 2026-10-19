@@ -476,28 +476,93 @@ pub fn attend(
     let (b, n_heads, t, hd) = q.dims4()?;
     let (n_kv, len) = (k.dim(1)?, k.dim(2)?);
     let scale = 1.0 / (hd as f64).sqrt();
-    let softmax = |att: &Tensor| if grad { candle_nn::ops::softmax(att, D::Minus1) } else { candle_nn::ops::softmax_last_dim(att) };
     match kv_map {
         Some(m) => {
             let (k, v) = (k.contiguous()?.index_select(m, 1)?, v.contiguous()?.index_select(m, 1)?);
-            let mut att = (q.matmul(&k.t()?.contiguous()?)? * scale)?;
-            if let Some(m) = mask {
-                att = att.broadcast_add(m)?;
-            }
-            softmax(&att)?.matmul(&v)
+            let weights = attention_weights(q, &k, scale, grad, |att| match mask {
+                Some(m) => att.broadcast_add(m),
+                None => Ok(att),
+            })?;
+            weights.matmul(&v)
         }
         None => {
             // Query heads sharing a kv head are consecutive, so grouping them as rows of one matrix per kv head
             // attends without copying the keys and values out to every query head.
             let rep = n_heads / n_kv;
             let qg = q.reshape((b, n_kv, rep * t, hd))?;
-            let mut att = (qg.matmul(&k.t()?)? * scale)?;
-            if let Some(m) = mask {
-                att = att.reshape((b, n_kv, rep, t, len))?.broadcast_add(m)?.reshape((b, n_kv, rep * t, len))?;
-            }
-            softmax(&att)?.matmul(&v)?.reshape((b, n_heads, t, hd))
+            let weights = attention_weights(&qg, &k, scale, grad, |att| match mask {
+                Some(m) => att.reshape((b, n_kv, rep, t, len))?.broadcast_add(m)?.reshape((b, n_kv, rep * t, len)),
+                None => Ok(att),
+            })?;
+            weights.matmul(&v)?.reshape((b, n_heads, t, hd))
         }
     }
+}
+
+/// `softmax(mask(q·kᵀ × scale))` over the last dimension. When training, it's worked out outside the graph and
+/// joined to it as one step with its own backward ([`AttentionWeights`]), so backward keeps only the weights:
+/// built from separate operations, it kept about six score-sized tensors per layer.
+fn attention_weights(q: &Tensor, k: &Tensor, scale: f64, grad: bool, mask: impl Fn(Tensor) -> Result<Tensor>) -> Result<Tensor> {
+    let weights = |q: &Tensor, k: &Tensor| candle_nn::ops::softmax_last_dim(&mask((q.matmul(&k.t()?)? * scale)?)?);
+    if !grad || !(q.track_op() || k.track_op()) {
+        return weights(q, k);
+    }
+    let w = weights(&q.detach(), &k.detach())?;
+    q.apply_op3(k, &w, AttentionWeights { scale })
+}
+
+/// Hands on attention weights `w` worked out from `q` and `k` (its third input), and backpropagates through
+/// them: with `g` the gradient of `w`, the scores get `s = w ⊙ (g − Σ g ⊙ w) × scale`, then `q` gets `s·k` and
+/// `k` gets `sᵀ·q`. Masked places have zero weight, so they get no gradient.
+struct AttentionWeights {
+    scale: f64,
+}
+
+impl candle_core::CustomOp3 for AttentionWeights {
+    fn name(&self) -> &'static str {
+        "attention-weights"
+    }
+
+    fn cpu_fwd(
+        &self,
+        _: &candle_core::CpuStorage,
+        _: &candle_core::Layout,
+        _: &candle_core::CpuStorage,
+        _: &candle_core::Layout,
+        w: &candle_core::CpuStorage,
+        l: &candle_core::Layout,
+    ) -> Result<(candle_core::CpuStorage, candle_core::Shape)> {
+        use candle_core::backend::BackendStorage;
+        Ok((w.try_clone(l)?, whole(l)?))
+    }
+
+    #[cfg(feature = "cuda")]
+    fn cuda_fwd(
+        &self,
+        _: &candle_core::CudaStorage,
+        _: &candle_core::Layout,
+        _: &candle_core::CudaStorage,
+        _: &candle_core::Layout,
+        w: &candle_core::CudaStorage,
+        l: &candle_core::Layout,
+    ) -> Result<(candle_core::CudaStorage, candle_core::Shape)> {
+        use candle_core::backend::BackendStorage;
+        Ok((w.try_clone(l)?, whole(l)?))
+    }
+
+    fn bwd(&self, q: &Tensor, k: &Tensor, _: &Tensor, w: &Tensor, g: &Tensor) -> Result<(Option<Tensor>, Option<Tensor>, Option<Tensor>)> {
+        let s = (g.broadcast_sub(&(g * w)?.sum_keepdim(D::Minus1)?)? * w)?;
+        let s = (s * self.scale)?;
+        Ok((Some(s.matmul(k)?), Some(s.t()?.matmul(q)?), None))
+    }
+}
+
+/// The shape of a fresh tensor's storage, which a copy of the storage keeps.
+fn whole(l: &candle_core::Layout) -> Result<candle_core::Shape> {
+    if !l.is_contiguous() || l.start_offset() != 0 {
+        candle_core::bail!("attention weights: expected a fresh tensor");
+    }
+    Ok(l.shape().clone())
 }
 
 struct Mlp {
@@ -1288,6 +1353,25 @@ pub mod tests {
         let back = Model::load(&cfg, unsafe { VarBuilder::from_mmaped_safetensors(&[&path], DType::F32, &dev).unwrap() }).unwrap();
         assert!(max_diff(&model.forward(&x, &Masks::none(3), None).unwrap(), &back.forward(&x, &Masks::none(3), None).unwrap()) < 1e-5);
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn attention_weights_backpropagate_like_plain_softmax() {
+        let dev = Device::Cpu;
+        let q = Var::from_tensor(&Tensor::randn(0f32, 1.0, (2, 2, 6, 8), &dev).unwrap()).unwrap();
+        let k = Var::from_tensor(&Tensor::randn(0f32, 1.0, (2, 2, 3, 8), &dev).unwrap()).unwrap();
+        let up = Tensor::randn(0f32, 1.0, (2, 2, 6, 3), &dev).unwrap();
+        let mask = causal_mask(3, 0, DType::F32, &dev).unwrap().unwrap();
+        // Two query rows share each kv head, as in grouped-query attention.
+        let masked = |att: Tensor| att.reshape((2, 2, 2, 3, 3))?.broadcast_add(&mask)?.reshape((2, 2, 6, 3));
+        let plain = candle_nn::ops::softmax(&masked((q.matmul(&k.t().unwrap()).unwrap() * 0.3).unwrap()).unwrap(), D::Minus1).unwrap();
+        let fused = attention_weights(&q, &k, 0.3, true, masked).unwrap();
+        let close = |a: &Tensor, b: &Tensor| (a - b).unwrap().abs().unwrap().max_all().unwrap().to_scalar::<f32>().unwrap() < 1e-5;
+        assert!(close(&plain, &fused));
+        let (gp, gf) = ((plain * &up).unwrap().sum_all().unwrap().backward().unwrap(), (fused * &up).unwrap().sum_all().unwrap().backward().unwrap());
+        for v in [&q, &k] {
+            assert!(close(gp.get(v).unwrap(), gf.get(v).unwrap()));
+        }
     }
 
     #[test]
