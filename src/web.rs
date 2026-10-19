@@ -300,7 +300,8 @@ pub fn export(dir: &Path, out: &Path, eval: Option<&Path>, words: usize, trigram
     let (nb, nt) = tri.contexts();
     println!("Wrote {} ({:.2} MB: {} words, {nb} + {nt} contexts, from {})", out.join("trigram.bin").display(), tri_bytes.len() as f64 / 1e6, tri.vocab(), trigram_text.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
 
-    let dev = Device::cuda_if_available(0)?;
+    // The GPU if there is one, else the CPU (also when CUDA is built in but no GPU can be used).
+    let dev = Device::cuda_if_available(0).unwrap_or(Device::Cpu);
     let mut deq = q.dequantized(&dev)?;
     if let Some((eq, es)) = &embed {
         let h = cfg.hidden_size;

@@ -392,7 +392,9 @@ impl App {
                 ui.label("Students").on_hover_text(
                     "Trained side by side on the same batches. Each entry is a distillation weight: 0 is plain next-token training, \
                      1 learns only from the teacher's predictions, in between mixes the two. Add /share to have the student also \
-                     write that share of each batch itself and learn from the teacher's predictions on its own text, e.g. 1/0.25.",
+                     write that share of each batch itself and learn from the teacher's predictions on its own text, e.g. 1/0.25. \
+                     Options after : change one student's shape: hash builds its embeddings from the tokens' spelling, L<n> \
+                     gives it n layers, x<n> runs each layer n times in a row (more depth, same size), e.g. 1:hash:L5:x2.",
                 );
                 ui.add(egui::TextEdit::singleline(&mut t.students).desired_width(160.0));
                 ui.end_row();

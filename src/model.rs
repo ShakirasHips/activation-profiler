@@ -27,6 +27,10 @@ pub struct Config {
     /// How rotary frequencies are stretched for long contexts (Llama 3.1 and later).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rope_scaling: Option<RopeScaling>,
+    /// Each stored layer runs this many times in a row, with the same weights (tiny students trained that way, for
+    /// more depth at the same size). Missing means once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_repeat: Option<usize>,
 }
 
 /// `rope_scaling` from a Hugging Face config: "linear" divides every frequency by `factor`; "llama3" divides
@@ -77,6 +81,11 @@ fn default_max_pos() -> usize {
 }
 
 impl Config {
+    /// How many times each stored layer runs (see `layer_repeat`).
+    pub fn repeat(&self) -> usize {
+        self.layer_repeat.unwrap_or(1).max(1)
+    }
+
     pub fn n_kv_heads(&self) -> usize {
         self.num_key_value_heads.unwrap_or(self.num_attention_heads)
     }
@@ -761,17 +770,19 @@ impl Model {
         let (cos, sin) = (self.cos.narrow(0, offset, t)?, self.sin.narrow(0, offset, t)?);
         let mask = causal_mask(t, offset, h.dtype(), &self.device)?;
         let mask = mask.as_ref();
-        // Cache slots count layers in the order they run, inserted ones included.
+        // Cache slots count layers in the order they run, repeats and inserted ones included.
         let mut s = 0;
         for (i, layer) in self.layers.iter().enumerate() {
-            s += 1;
-            if !masks.skip[i] {
-                let c = cache.as_deref_mut().map(|c| c.slot(s - 1));
-                let out = layer.forward(&h, &cos, &sin, mask, Some((masks, i)), offset, c, self.grad)?;
-                if let Some(stats) = rec.as_deref_mut() {
-                    stats[i].record(&h, &out)?;
+            for _ in 0..self.cfg.repeat() {
+                s += 1;
+                if !masks.skip[i] {
+                    let c = cache.as_deref_mut().map(|c| c.slot(s - 1));
+                    let out = layer.forward(&h, &cos, &sin, mask, Some((masks, i)), offset, c, self.grad)?;
+                    if let Some(stats) = rec.as_deref_mut() {
+                        stats[i].record(&h, &out)?;
+                    }
+                    h = out.h;
                 }
-                h = out.h;
             }
             for (j, added) in self.added.iter().enumerate().filter(|(_, a)| a.after == i) {
                 s += 1;
@@ -851,7 +862,7 @@ impl Model {
         let (h, i, hd) = (cfg.hidden_size, cfg.intermediate_size, cfg.head_dim());
         let (nh, nkv) = (cfg.num_attention_heads, cfg.n_kv_heads());
         let std = 0.02f32;
-        let out_std = std / (2.0 * cfg.num_hidden_layers as f32).sqrt();
+        let out_std = std / (2.0 * (cfg.num_hidden_layers * cfg.repeat()) as f32).sqrt();
         let rand = |shape: &[usize], std: f32| Tensor::randn(0f32, std, shape, device);
         let mut t = HashMap::new();
         t.insert("model.embed_tokens.weight".to_string(), rand(&[cfg.vocab_size, h], std)?);
@@ -1066,6 +1077,7 @@ pub mod tests {
             max_position_embeddings: 64,
             tie_word_embeddings: true,
             rope_scaling: None,
+            layer_repeat: None,
         }
     }
 
@@ -1162,6 +1174,44 @@ pub mod tests {
         for chunks in [&[12][..], &[1; 12], &[5, 1, 1, 5], &[1, 11]] {
             let got = cached(&model, &masks, &ids, chunks);
             assert!(max_diff(&want, &got) < 1e-4, "chunks {chunks:?}: {}", max_diff(&want, &got));
+        }
+    }
+
+    /// `model`'s weights under Hugging Face names, each layer written `copies` times in a row.
+    fn weights_with_copies(model: &Model, copies: usize) -> HashMap<String, Tensor> {
+        let mut w = HashMap::from([
+            ("model.embed_tokens.weight".to_string(), model.embeddings()),
+            ("model.norm.weight".to_string(), model.unembedding().0),
+        ]);
+        for i in 0..model.cfg.num_hidden_layers {
+            let lw = model.layer_weights(i);
+            for c in 0..copies {
+                for (name, t) in lw.named() {
+                    w.insert(format!("model.layers.{}.{name}", i * copies + c), t.clone());
+                }
+            }
+        }
+        w
+    }
+
+    #[test]
+    fn repeated_layers_run_like_copies_of_them() {
+        let base = tiny_model();
+        let mut cfg = base.cfg.clone();
+        cfg.layer_repeat = Some(2);
+        let repeated = Model::load(&cfg, VarBuilder::from_tensors(weights_with_copies(&base, 1), DType::F32, &Device::Cpu)).unwrap();
+        let mut cfg6 = base.cfg.clone();
+        cfg6.num_hidden_layers = 6;
+        let copied = Model::load(&cfg6, VarBuilder::from_tensors(weights_with_copies(&base, 2), DType::F32, &Device::Cpu)).unwrap();
+        let ids = ids(12);
+        let want = full(&copied, &Masks::none(6), &ids);
+        let got = full(&repeated, &Masks::none(3), &ids);
+        assert!(max_diff(&want, &got) < 1e-5, "{}", max_diff(&want, &got));
+        assert!(max_diff(&want, &full(&base, &Masks::none(3), &ids)) > 1e-3, "repeating should change the output");
+        // Each pass keeps its own keys and values.
+        for chunks in [&[12][..], &[1; 12], &[5, 1, 6]] {
+            let c = cached(&repeated, &Masks::none(3), &ids, chunks);
+            assert!(max_diff(&want, &c) < 1e-4, "chunks {chunks:?}: {}", max_diff(&want, &c));
         }
     }
 

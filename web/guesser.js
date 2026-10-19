@@ -353,6 +353,10 @@ class Model {
         down: mat(`${p}mlp.down_proj.weight`), ln1: blobs[`${p}input_layernorm.weight`], ln2: blobs[`${p}post_attention_layernorm.weight`],
       };
     });
+    // A student whose layers each run several times in a row (`layer_repeat`) stores each layer once; every run is
+    // an entry here, so it gets its own keys and values.
+    const rep = c.layer_repeat ?? 1;
+    if (rep > 1) this.layers = this.layers.flatMap((L) => Array(rep).fill(L));
     // Rotary embedding tables [position, hd / 2], rotating the halves of each head (as Llama does).
     const half = this.hd / 2;
     this.cos = new Float32Array(this.maxPos * half);

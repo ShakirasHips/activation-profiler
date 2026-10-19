@@ -558,6 +558,9 @@ pub struct StudentSpec {
     /// Layers, when not the shared setting.
     #[serde(default)]
     pub layers: Option<usize>,
+    /// How many times each layer runs in a row with the same weights (more depth, same size), when more than once.
+    #[serde(default)]
+    pub repeat: Option<usize>,
 }
 
 impl StudentSpec {
@@ -574,6 +577,9 @@ impl StudentSpec {
         if let Some(l) = self.layers {
             name.push_str(&format!(", {l} layers"));
         }
+        if let Some(r) = self.repeat {
+            name.push_str(&format!(", each run {r}×"));
+        }
         name
     }
 
@@ -586,13 +592,17 @@ impl StudentSpec {
         if let Some(l) = self.layers {
             name.push_str(&format!("-L{l}"));
         }
+        if let Some(r) = self.repeat {
+            name.push_str(&format!("-x{r}"));
+        }
         name
     }
 }
 
-/// Parses `0, 1, 1/0.25, 1:hash:L12`: each entry an alpha, optionally `/` the on-policy share, then options
-/// after `:` (`hash` for hashed embeddings, `L<n>` for n layers). Bad entries are skipped, and on-policy is
-/// dropped for alpha 0 (plain training has no use for the teacher's predictions).
+/// Parses `0, 1, 1/0.25, 1:hash:L12:x2`: each entry an alpha, optionally `/` the on-policy share, then options
+/// after `:` (`hash` for hashed embeddings, `L<n>` for n layers, `x<n>` to run each layer n times in a row). Bad
+/// entries are skipped, and on-policy is dropped for alpha 0 (plain training has no use for the teacher's
+/// predictions).
 pub fn parse_students(s: &str) -> Vec<StudentSpec> {
     let mut out: Vec<StudentSpec> = Vec::new();
     'entries: for part in s.split(',').map(str::trim).filter(|p| !p.is_empty()) {
@@ -603,15 +613,17 @@ pub fn parse_students(s: &str) -> Vec<StudentSpec> {
         if !(0.0..=1.0).contains(&alpha) || !(0.0..1.0).contains(&on_policy) {
             continue;
         }
-        let (mut hash, mut layers) = (false, None);
+        let (mut hash, mut layers, mut repeat) = (false, None, None);
+        let num = |o: &str, p: char| o.strip_prefix(p).and_then(|n| n.parse::<usize>().ok());
         for o in opts {
-            match (o, o.strip_prefix('L').and_then(|n| n.parse::<usize>().ok())) {
-                ("hash", _) => hash = true,
-                (_, Some(n)) if n > 0 => layers = Some(n),
+            match (o, num(o, 'L'), num(o, 'x')) {
+                ("hash", ..) => hash = true,
+                (_, Some(n), _) if n > 0 => layers = Some(n),
+                (_, _, Some(n)) if n > 0 => repeat = (n > 1).then_some(n),
                 _ => continue 'entries,
             }
         }
-        let spec = StudentSpec { alpha, on_policy: if alpha == 0.0 { 0.0 } else { on_policy }, hash, layers };
+        let spec = StudentSpec { alpha, on_policy: if alpha == 0.0 { 0.0 } else { on_policy }, hash, layers, repeat };
         if !out.contains(&spec) {
             out.push(spec);
         }
@@ -718,6 +730,7 @@ pub fn student_config(s: &Settings, vocab: usize) -> Config {
         max_position_embeddings: 512,
         tie_word_embeddings: true,
         rope_scaling: None,
+        layer_repeat: None,
     }
 }
 
@@ -1006,6 +1019,7 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
     for &spec in &s.students {
         let mut cfg = cfg.clone();
         cfg.num_hidden_layers = spec.layers.unwrap_or(cfg.num_hidden_layers);
+        cfg.layer_repeat = spec.repeat;
         let mut model = Model::random(&cfg, DType::F32, &dev)?;
         let mut vars = model.make_trainable_all()?;
         let hash = if spec.hash {
@@ -1274,9 +1288,10 @@ mod tests {
         assert_eq!(s[2].name(), "distill, 25% own text");
         assert_eq!(s[2].dir_name(), "alpha-1-own-0.25");
         assert_eq!(s[0].name(), "plain CE");
-        let h = parse_students("1:hash:L12, 1/0.25:hash, 1:bad, 1:L0");
-        assert_eq!(h.iter().map(|s| (s.hash, s.layers)).collect::<Vec<_>>(), [(true, Some(12)), (true, None)]);
+        let h = parse_students("1:hash:L12, 1/0.25:hash, 1:bad, 1:L0, 1:L5:x3, 1:x1");
+        assert_eq!(h.iter().map(|s| (s.hash, s.layers, s.repeat)).collect::<Vec<_>>(), [(true, Some(12), None), (true, None, None), (false, Some(5), Some(3)), (false, None, None)]);
         assert_eq!(h[0].dir_name(), "alpha-1-hash-L12");
+        assert_eq!((h[2].dir_name().as_str(), h[2].name().as_str()), ("alpha-1-L5-x3", "distill, 5 layers, each run 3×"));
         assert_eq!(h[1].name(), "distill, 25% own text, hashed emb.");
     }
 

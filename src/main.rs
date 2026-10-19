@@ -166,7 +166,7 @@ struct TinyArgs {
     /// Students trained side by side: distillation weights (0 = plain next-token training), each optionally
     /// followed by `/` and the share of each batch the student writes itself (on-policy), e.g. 0,1,1/0.25. Options
     /// after `:` change one student's shape: `hash` computes its embeddings from the tokens' spelling, `L<n>` gives
-    /// it n layers, e.g. 1,1:hash:L4.
+    /// it n layers, `x<n>` runs each layer n times in a row with the same weights, e.g. 1,1:hash:L4:x2.
     #[arg(long, default_value = "0, 1, 1/0.25")]
     students: String,
     /// Shared rows of hashed embeddings (students given `:hash`): every token's vector is built from rows for

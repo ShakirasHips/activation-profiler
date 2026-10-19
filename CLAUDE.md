@@ -178,6 +178,10 @@ text to see a student's next-word suggestions, including completions of a half-t
   without the model growing. The student is saved with its table worked out, so everything loads it as usual,
   plus `hash_embed.safetensors`/`.json` with the rows it's computed from; its reported size counts only those.
   `L<n>` gives one student n layers (`1:hash:L10`).
+- **Repeated layers** (`x<n>`, e.g. `1:hash:L5:x2`): each stored layer runs n times in a row with the same weights,
+  for more depth at the same size (as in MobileLLM's block-wise sharing). The config records it as
+  `layer_repeat`; each run keeps its own keys and values, so a token costs about n times as much. The browser
+  page runs it too. `search --export` refuses such models.
 - **Loss:** `alpha × distillation + (1 − alpha) × plain next-token cross-entropy`. The distillation target is the
   teacher's next-token distribution over the kept tokens, with the probability of every other token moved onto UNK,
   so it is a proper distribution over the student's vocabulary. The teacher reads the real tokens while the

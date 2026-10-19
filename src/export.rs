@@ -294,6 +294,9 @@ impl CompactModel {
         if !all_f32 {
             bail!("export needs masks built from an f32 model: low-rank weights can't be told apart from full ones in bf16");
         }
+        if model.cfg.repeat() > 1 {
+            bail!("a model whose layers run more than once (layer_repeat) can't be exported");
+        }
         if masks.mlp.iter().any(Option::is_some) {
             bail!("export can't save layers whose FFN was replaced by another one");
         }
