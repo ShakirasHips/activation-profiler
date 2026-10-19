@@ -143,6 +143,9 @@ impl TinyUi {
             lexicon: 32768,
             word_weight: 1.0,
             prefix_buckets: 4096,
+            // The last tenth on 512-token windows, so the student can read about twice the context.
+            long_seq: 512,
+            long_steps: self.steps / 10,
             // 40 checks per run: each one also measures next-word accuracy, about 25 s per student.
             eval_every: (self.steps / 40).max(10),
             select_words: 1000,

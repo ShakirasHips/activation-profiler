@@ -186,6 +186,12 @@ struct TinyArgs {
     /// Rows for the half-typed word's features in a word head.
     #[arg(long, default_value_t = 4096)]
     prefix_buckets: usize,
+    /// Window length for a long-context finish (see --long-steps); the batch shrinks to keep the tokens per step.
+    #[arg(long, default_value_t = 512)]
+    long_seq: usize,
+    /// Train the last this many steps on --long-seq-token windows, so the student can read more context (0: none).
+    #[arg(long, default_value_t = 0)]
+    long_steps: usize,
     #[arg(long, default_value_t = 250)]
     eval_every: usize,
     /// Next-word places in the validation half that each student's checkpoint is chosen on: the best top-3, then
@@ -1448,6 +1454,8 @@ fn tiny(args: TinyArgs) -> Result<()> {
         lexicon: args.lexicon,
         word_weight: args.word_weight,
         prefix_buckets: args.prefix_buckets,
+        long_seq: args.long_seq,
+        long_steps: args.long_steps,
         eval_every: args.eval_every,
         select_words: args.select_words,
         out: args.out,

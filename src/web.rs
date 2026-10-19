@@ -34,8 +34,14 @@ use crate::model::{Config, Masks, Model};
 use crate::tiny::{self, HashSpec, WordTokens};
 use crate::trigram::Trigram;
 
-/// What the page keeps of the text before the cursor, in tokens (as the GUI's "try a student").
+/// What the page keeps of the text before the cursor, in tokens (as the GUI's "try a student"), for a student
+/// trained on 256-token windows; one trained on longer ones (`Config::train_context`) reads 6 fewer than that.
 pub const CONTEXT: usize = 250;
+
+/// Tokens of context the page reads for a student with config `cfg`.
+fn page_context(cfg: &Config) -> usize {
+    cfg.train_context.map_or(CONTEXT, |t| t.saturating_sub(6)).max(32)
+}
 
 /// The student's weights at int8: (name, int8 values, per-row scales) for matrices, (name, values) for vectors.
 struct Quantized {
@@ -209,14 +215,15 @@ impl Packer {
 }
 
 /// The page's words for `text` (typed so far), as `web/guesser.js` finds them: the text before the half-typed
-/// last word, as student tokens (the last `CONTEXT`), then the word search.
-fn page_words(model: &Model, dev: &Device, tok: &Tokenizer, table: &[u32], wt: &WordTokens, text: &str) -> Result<Vec<String>> {
+/// last word, as student tokens (the last `keep`), then the word search.
+#[allow(clippy::too_many_arguments)]
+fn page_words(model: &Model, dev: &Device, tok: &Tokenizer, table: &[u32], wt: &WordTokens, text: &str, keep: usize) -> Result<Vec<String>> {
     let (context, prefix) = tiny::split_typed(text);
     let ids: Vec<u32> = tok.encode(context, false).map_err(anyhow::Error::msg)?.get_ids().iter().map(|&t| table.get(t as usize).copied().unwrap_or(0)).collect();
     let ids = if ids.is_empty() { vec![0] } else { ids };
     let none = Masks::none(model.cfg.num_hidden_layers);
     let fwd = |x: &Tensor| model.forward(x, &none, None);
-    tiny::predict_words(&fwd, dev, &ids[ids.len().saturating_sub(CONTEXT)..], wt, prefix, 3, 8, 4)
+    tiny::predict_words(&fwd, dev, &ids[ids.len().saturating_sub(keep)..], wt, prefix, 3, 8, 4)
 }
 
 /// Exports the student in `dir` to `out` (`guesser.bin`, `selftest.json`), and a word trigram of the same size
@@ -283,7 +290,7 @@ pub fn export(dir: &Path, out: &Path, eval: Option<&Path>, words: usize, trigram
         "config": cfg,
         "teacher": teacher,
         "teacher_vocab": tv,
-        "context": CONTEXT,
+        "context": page_context(&cfg),
         "search": { "words": 3, "beam": 8, "max_tokens": 4 },
     });
     let bytes = p.finish(meta);
@@ -357,10 +364,10 @@ pub fn export(dir: &Path, out: &Path, eval: Option<&Path>, words: usize, trigram
         }
         let context = &c.context[from..];
         let ids: Vec<u32> = tok.encode(context, false).map_err(anyhow::Error::msg)?.get_ids().iter().map(|&t| table[t as usize]).collect();
-        let ids = &ids[ids.len().saturating_sub(CONTEXT)..];
+        let ids = &ids[ids.len().saturating_sub(page_context(&cfg))..];
         if greedy_cases.len() < 8 {
             // Writing at (nearly) zero temperature: always the likeliest token.
-            let ids = &ids[ids.len().saturating_sub(CONTEXT - 16)..];
+            let ids = &ids[ids.len().saturating_sub(page_context(&cfg) - 16)..];
             let cold = Tensor::full(1e-4f32, (1, 1), &dev)?;
             let out = tiny::continue_batch(&int8, &Tensor::new(ids, &dev)?.unsqueeze(0)?, 16, &cold, 0.05, Some(&forbid), &mut |_| Ok(()))?;
             greedy_cases.push(json!({ "ids": ids, "out": &out.squeeze(0)?.to_vec1::<u32>()?[ids.len()..] }));
@@ -375,12 +382,12 @@ pub fn export(dir: &Path, out: &Path, eval: Option<&Path>, words: usize, trigram
         let first: String = c.word.chars().take(1 + i % 2).collect();
         texts.push(format!("{context} {first}"));
         for text in texts {
-            let w = page_words(&int8, &dev, &tok, &table, &wt, &text)?;
+            let w = page_words(&int8, &dev, &tok, &table, &wt, &text, page_context(&cfg))?;
             typed_cases.push(json!({ "text": text, "words": w }));
         }
     }
     for text in ["", "I", "I'll see you at the ", "Thank you for your h", "The"] {
-        typed_cases.push(json!({ "text": text, "words": page_words(&int8, &dev, &tok, &table, &wt, text)? }));
+        typed_cases.push(json!({ "text": text, "words": page_words(&int8, &dev, &tok, &table, &wt, text, page_context(&cfg))? }));
     }
     // The trigram's next words for the same texts, ending in a space (it doesn't complete half-typed words).
     let trigram_cases: Vec<Value> = typed_cases
@@ -400,7 +407,7 @@ pub fn export(dir: &Path, out: &Path, eval: Option<&Path>, words: usize, trigram
         let mut results = serde_json::Map::new();
         for (key, name, m) in [("f32", "f32 (as trained)", &f32), ("model", "int8 (the page)", &int8)] {
             let fwd = |x: &Tensor| m.forward(x, &none, None);
-            let (t1, t3) = tiny::word_accuracy(&fwd, &dev, &enc, wt_ref, &cases, CONTEXT + 1)?;
+            let (t1, t3) = tiny::word_accuracy(&fwd, &dev, &enc, wt_ref, &cases, page_context(&cfg) + 1)?;
             println!("  {name:17} top-1 {:.1}%  top-3 {:.1}%", 100.0 * t1, 100.0 * t3);
             results.insert(key.into(), json!({ "top1": t1, "top3": t3 }));
         }

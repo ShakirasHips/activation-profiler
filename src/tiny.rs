@@ -912,6 +912,10 @@ pub struct Settings {
     pub lexicon: usize,
     pub word_weight: f64,
     pub prefix_buckets: usize,
+    /// The last `long_steps` steps train on `long_seq`-token windows (0 steps: none), with the batch shrunk to
+    /// keep the tokens per step.
+    pub long_seq: usize,
+    pub long_steps: usize,
     pub eval_every: usize,
     /// Next-word places in the validation half that checkpoints are chosen on (best top-3, then top-1, then
     /// perplexity); 0 chooses by perplexity alone.
@@ -986,10 +990,11 @@ pub fn student_config(s: &Settings, vocab: usize) -> Config {
         vocab_size: vocab,
         rms_norm_eps: 1e-5,
         rope_theta: 10_000.0,
-        max_position_embeddings: 512,
+        max_position_embeddings: 512.max(s.long_seq),
         tie_word_embeddings: true,
         rope_scaling: None,
         layer_repeat: None,
+        train_context: None,
     }
 }
 
@@ -1227,7 +1232,12 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
     on(Event::Status(format!("Loading the teacher, {}", s.common.model), 0.0));
     let (teacher, tok) = load_as(&s.common, None)?;
     let dev = teacher.device.clone();
-    let seq = s.common.seq_len;
+    // Windows are `--seq-len` tokens, then `long_seq` for the last `long_steps` steps.
+    let short = s.common.seq_len;
+    let mut seq = short;
+    if s.long_steps > 0 && (s.long_seq <= short || s.long_steps >= s.steps) {
+        bail!("a long-context finish needs --long-seq above --seq-len ({short}) and --long-steps below --steps");
+    }
     let tv = teacher.cfg.vocab_size;
 
     let eval_text = std::fs::read_to_string(&s.eval).with_context(|| format!("reading {}", s.eval.display()))?;
@@ -1239,7 +1249,7 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
     let (val_t, test_t) = (encode(&tok, val_text)?, encode(&tok, test_text)?);
 
     // The training text to start with, the real text for the trigram, and (online) the writer.
-    let (mut buffer, mut real_texts, mut writer, cap) = match &s.source {
+    let (mut buffer, mut real_texts, mut writer, mut cap) = match &s.source {
         Source::Files(files) => {
             let texts = files.iter().map(|p| std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))).collect::<Result<Vec<_>>>()?;
             let windows: Vec<Vec<u32>> = texts.iter().map(|t| encode(&tok, t)).collect::<Result<Vec<_>>>()?.iter().flat_map(|ids| chunks(ids, seq)).collect();
@@ -1284,14 +1294,16 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
     std::fs::create_dir_all(&s.out)?;
     std::fs::write(s.out.join("vocab.json"), serde_json::to_string(&vocab)?)?;
     let kept = Tensor::new(&vocab.teacher_ids[1..], &dev)?;
-    let to_tensor = |rows: &[&Vec<u32>]| -> Result<Tensor> { Ok(Tensor::from_vec(rows.iter().flat_map(|r| r.iter().copied()).collect(), (rows.len(), seq), &dev)?) };
+    let to_tensor = |rows: &[&Vec<u32>]| -> Result<Tensor> {
+        Ok(Tensor::from_vec(rows.iter().flat_map(|r| r.iter().copied()).collect(), (rows.len(), rows.first().map_or(0, |r| r.len())), &dev)?)
+    };
     // The teacher's predictions on the text it wrote, kept alongside it (`buffer[i]` has `scores[i]`). The first
     // samples were written before the vocabulary was known, so they're scored now.
     let mut scores = std::collections::VecDeque::new();
     let (mut mass, mut kept_pct) = ((0f64, 0usize), 0.0);
     let mut add_mass = |new: &[Stored]| {
         mass.0 += new.iter().map(|s| s.p.iter().map(|&p| p as f64).sum::<f64>()).sum::<f64>();
-        mass.1 += new.len() * (seq - 1);
+        mass.1 += new.iter().map(|s| s.p.len() / s.k).sum::<usize>();
         100.0 * mass.0 / mass.1 as f64
     };
     if writer.is_some() {
@@ -1356,7 +1368,12 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
     let val_cases = word_cases(val_text, s.select_words);
     let wt_student = WordTokens::new(&tok, vocab.len(), |i| (i > 0).then(|| vocab.teacher_ids[i]));
     let enc_s = |t: &str| Ok(to_student(&encode(&tok, t)?));
-    let max_ctx = seq - 5;
+    let mut max_ctx = seq - 5;
+    let mut batch = s.batch;
+    let mut fresh_now = match &s.source {
+        Source::Online { fresh, .. } => *fresh,
+        Source::Files(_) => 0,
+    };
 
     let mut rng = Lcg(99);
     // Word heads' positions and typed prefixes, apart from `rng` so the batches stay the same with or without them.
@@ -1368,11 +1385,52 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
         if stop.load(Ordering::Relaxed) {
             break;
         }
+        // The long-context finish: longer windows from here on, with the batch shrunk to keep the tokens per step,
+        // and a fresh buffer of them (the teacher writes new ones, or the files are cut again).
+        if s.long_steps > 0 && step == s.steps - s.long_steps + 1 {
+            seq = s.long_seq;
+            batch = (s.batch * short / seq).max(1);
+            max_ctx = seq - 5;
+            buffer.clear();
+            scores.clear();
+            for st in students.iter_mut() {
+                st.own.clear();
+            }
+            match (&s.source, writer.as_mut()) {
+                (Source::Online { fresh, warmup, .. }, Some(w)) => {
+                    w.seq = seq;
+                    fresh_now = (fresh * short / seq).max(1);
+                    cap = (cap * short / seq).max(batch);
+                    let want = (warmup * short / seq).max(batch);
+                    while buffer.len() < want {
+                        if stop.load(Ordering::Relaxed) {
+                            bail!("stopped");
+                        }
+                        on(Event::Status(format!("Long-context finish: teacher writing {want} samples of {seq} tokens: {}", buffer.len()), 0.1 + 0.75 * step as f32 / s.steps as f32));
+                        let (new, new_scores) = w.write_scored(&teacher, 64.min(want - buffer.len()), &kept)?;
+                        written += new.len() * seq;
+                        all_written.extend(new.iter().cloned());
+                        buffer.extend(new);
+                        kept_pct = add_mass(&new_scores);
+                        scores.extend(new_scores);
+                    }
+                }
+                _ => {
+                    let ids = real_texts.iter().map(|t| encode(&tok, t)).collect::<Result<Vec<_>>>()?;
+                    buffer = ids.iter().flat_map(|ids| chunks(ids, seq)).collect();
+                    cap = buffer.len();
+                    if buffer.is_empty() {
+                        bail!("no training text for the long-context finish: need at least one {seq}-token window");
+                    }
+                }
+            }
+            on(Event::Status(format!("Long-context finish: {seq}-token windows, batch {batch}, for the last {} steps", s.long_steps), 0.1 + 0.75 * step as f32 / s.steps as f32));
+        }
         // Fresh text: the teacher's into the shared buffer, and each on-policy student's own.
-        if let (Some(w), Source::Online { fresh, every, .. }) = (writer.as_mut(), &s.source)
+        if let (Some(w), Source::Online { every, .. }) = (writer.as_mut(), &s.source)
             && step % every.max(&1) == 1 % every.max(&1)
         {
-            let (new, new_scores) = w.write_scored(&teacher, *fresh, &kept)?;
+            let (new, new_scores) = w.write_scored(&teacher, fresh_now, &kept)?;
             prof.mark("teacher writes")?;
             written += new.len() * seq;
             all_written.extend(new.iter().cloned());
@@ -1384,7 +1442,7 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
                 scores.pop_front();
             }
             for st in students.iter_mut().filter(|st| st.spec.on_policy > 0.0) {
-                let n = ((st.spec.on_policy * s.batch as f64).ceil() as usize * every).clamp(1, 512);
+                let n = ((st.spec.on_policy * batch as f64).ceil() as usize * every).clamp(1, 512);
                 let own = w.write(&st.model, n, Some((&table, &vocab)))?;
                 st.own.extend(own);
                 while st.own.len() > 4 * n {
@@ -1393,7 +1451,7 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
             }
         }
         prof.mark("buffers")?;
-        let pick: Vec<usize> = (0..s.batch).map(|_| (rng.next() * buffer.len() as f32) as usize % buffer.len()).collect();
+        let pick: Vec<usize> = (0..batch).map(|_| (rng.next() * buffer.len() as f32) as usize % buffer.len()).collect();
         let shared: Vec<&Vec<u32>> = pick.iter().map(|&i| &buffer[i]).collect();
         let shared_t = to_tensor(&shared)?;
         // The teacher's predictions on the shared rows are the same for every student, so they're computed once.
@@ -1408,8 +1466,8 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
         prof.mark("batch + targets to GPU")?;
         for (si, st) in students.iter_mut().enumerate() {
             st.opt.set_learning_rate(lr_at(step - 1, s.steps, s.lr));
-            let n_own = if st.spec.on_policy > 0.0 && !st.own.is_empty() { ((st.spec.on_policy * s.batch as f64).round() as usize).min(s.batch - 1) } else { 0 };
-            let n_shared = s.batch - n_own;
+            let n_own = if st.spec.on_policy > 0.0 && !st.own.is_empty() { ((st.spec.on_policy * batch as f64).round() as usize).min(batch - 1) } else { 0 };
+            let n_shared = batch - n_own;
             let own: Vec<&Vec<u32>> = (0..n_own).map(|_| &st.own[(rng.next() * st.own.len() as f32) as usize % st.own.len()]).collect();
             let rows: Vec<&Vec<u32>> = shared[..n_shared].iter().copied().chain(own.iter().copied()).collect();
             let student_ids: Vec<Vec<u32>> = rows.iter().map(|r| to_student(r)).collect();
@@ -1571,6 +1629,8 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
         if let Some(w) = &st.word {
             w.save(&dir)?;
         }
+        // The page reads as much context as the student last trained on.
+        st.cfg.train_context = Some(seq);
         let (cfg, none_s) = (&st.cfg, Masks::none(st.cfg.num_hidden_layers));
         st.model.save(&dir.join("model.safetensors"))?;
         std::fs::write(dir.join("config.json"), serde_json::to_string_pretty(cfg)?)?;
@@ -1719,6 +1779,7 @@ mod tests {
             tie_word_embeddings: true,
             rope_scaling: None,
             layer_repeat: Some(2),
+            train_context: None,
         };
         let dev = Device::Cpu;
         let mut model = Model::random(&cfg, DType::F32, &dev).unwrap();

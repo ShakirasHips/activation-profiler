@@ -31,6 +31,9 @@ pub struct Config {
     /// more depth at the same size). Missing means once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layer_repeat: Option<usize>,
+    /// Tokens per window a tiny student last trained on, so the page reads that much context. Missing for others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub train_context: Option<usize>,
 }
 
 /// `rope_scaling` from a Hugging Face config: "linear" divides every frequency by `factor`; "llama3" divides
@@ -1088,6 +1091,7 @@ pub mod tests {
             tie_word_embeddings: true,
             rope_scaling: None,
             layer_repeat: None,
+            train_context: None,
         }
     }
 

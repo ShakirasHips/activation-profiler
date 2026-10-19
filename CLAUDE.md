@@ -194,6 +194,11 @@ text to see a student's next-word suggestions, including completions of a half-t
   for more depth at the same size (as in MobileLLM's block-wise sharing). The config records it as
   `layer_repeat`; each run keeps its own keys and values, so a token costs about n times as much. The browser
   page runs it too. `search --export` refuses such models.
+- **Long-context finish** (`--long-steps N --long-seq 512`): the last N steps train on longer windows, with the
+  batch shrunk to keep the tokens per step (so steps cost about the same), on a fresh buffer the teacher writes at
+  the switch. The student's config records the window it last trained on (`train_context`), and `web-export` sets
+  the page's context to 6 tokens less (250 for 256-token students). A model read past the length it trained on
+  gets worse, so this is what lets the page read more text. The GUI's Tiny tab does the last tenth at 512.
 - **Word head** (`words`, needs `hash`, e.g. `1:hash:L5:words`): a second output that scores whole words from a
   lexicon (the `--lexicon` commonest words in the real text and first samples, default 32,768) in one step, instead
   of assembling them from tokens by beam search, and takes the half-typed word as input. A word's output vector is
