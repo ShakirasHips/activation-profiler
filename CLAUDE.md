@@ -153,6 +153,14 @@ $B tiny-corpus --gpu --tokens 1500000                      # -> data/tiny_corpus
 $B tiny --gpu --train data/tiny_corpus.txt,data/prose_calib.txt
 ```
 
+Training speed: with `--gpu` the tool turns off cudarc's per-allocation event tracking (for ordering across CUDA
+streams; candle uses one) and keeps freed memory in the GPU's memory pool instead of returning it at every
+synchronisation. On the 5 MB guesser's setup (1.7B teacher, `1:hash:L14:x2`) that took a step from 1,096 to 752 ms
+with identical results: freeing the step's tensors went from 233 to 2 ms, backward from 514 to 425 ms.
+`TINY_KEEP_EVENTS=1` and `TINY_POOL_TRIM=1` turn either back on. `TINY_PROFILE=1` prints where the steps go every
+100 steps; there, the teacher writing new text is about a third (`--fresh 64` halves it, reusing each sample about
+twice as often) and backward most of the rest.
+
 `data/mixed_seeds.txt` is the general and keyboard-style starting phrases together, so students learn both styles:
 `{ cat data/general_seeds.txt; printf '\n\n'; cat data/typing_seeds.txt; } > data/mixed_seeds.txt`. The GUI's
 Tiny tab uses it when it exists.
