@@ -69,7 +69,8 @@ impl TinyUi {
         train.extend(pick("prose_calib.txt"));
         let online = true;
         Self {
-            seeds: pick("general_seeds.txt").or_else(|| pick("prose_calib.txt")).unwrap_or_default(),
+            // General text and keyboard-style text together (data/mixed_seeds.txt, see CLAUDE.md), else general text.
+            seeds: pick("mixed_seeds.txt").or_else(|| pick("general_seeds.txt")).or_else(|| pick("prose_calib.txt")).unwrap_or_default(),
             corpus_out: corpus,
             corpus_tokens: 1_500_000,
             corpus_job: None,

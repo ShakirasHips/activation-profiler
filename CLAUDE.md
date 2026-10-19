@@ -153,6 +153,10 @@ $B tiny-corpus --gpu --tokens 1500000                      # -> data/tiny_corpus
 $B tiny --gpu --train data/tiny_corpus.txt,data/prose_calib.txt
 ```
 
+`data/mixed_seeds.txt` is the general and keyboard-style starting phrases together, so students learn both styles:
+`{ cat data/general_seeds.txt; printf '\n\n'; cat data/typing_seeds.txt; } > data/mixed_seeds.txt`. The GUI's
+Tiny tab uses it when it exists.
+
 No training text is needed, only starting phrases (`--seeds`, default `data/prose_calib.txt`; never the held-out
 text). The teacher continues random 8–32-token snippets of it at temperatures between 0.6 and 1.0 (min-p 0.05). It
 writes 1,024 samples before training starts, then 128 fresh ones every 16 steps into a buffer of the latest 8,192,
