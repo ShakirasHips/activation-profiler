@@ -201,9 +201,8 @@ vs 23.0% top-3, with the teacher at 34.1% / 49.8% as the ceiling.
 `web-export` packs a student (int8 weights and tokenizer tables) into `web/guesser.bin` and writes
 `web/selftest.json`; `node web/selftest.mjs` checks the JavaScript in `web/` against the Rust model (tokenizer,
 logits, suggestions, greedy writing). `web/README.md` describes the page; `sh web/build-matvec.sh` rebuilds the
-WebAssembly kernel. `sh deploy/deploy.sh` puts the page on S3 + CloudFront (certificate stack in us-east-1, site
-stack in ap-southeast-2) at tiny-ai.duckii.dev; `--delete` removes it. `scripts/` rebuilds the downloaded training
-text.
+WebAssembly kernel. `deploy/` (local only, not in git) puts the page on S3 + CloudFront at tiny-ai.duckii.dev:
+`sh deploy/deploy.sh`, or `--delete` to remove it. `scripts/` rebuilds the downloaded training text.
 
 ## What gets measured
 

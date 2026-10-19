@@ -13,3 +13,6 @@
 /data/general_eval.txt
 /data/typing_eval.txt
 /data/temp_*.txt
+
+# Personal hosting setup (S3 + CloudFront for tiny-ai.duckii.dev); kept locally
+/deploy/
