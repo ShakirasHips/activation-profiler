@@ -140,6 +140,9 @@ impl TinyUi {
             students: tiny::parse_students(&self.students),
             hash_buckets: 4096,
             hash_own: 1024,
+            lexicon: 32768,
+            word_weight: 1.0,
+            prefix_buckets: 4096,
             // 40 checks per run: each one also measures next-word accuracy, about 25 s per student.
             eval_every: (self.steps / 40).max(10),
             select_words: 1000,
@@ -398,7 +401,8 @@ impl App {
                      1 learns only from the teacher's predictions, in between mixes the two. Add /share to have the student also \
                      write that share of each batch itself and learn from the teacher's predictions on its own text, e.g. 1/0.25. \
                      Options after : change one student's shape: hash builds its embeddings from the tokens' spelling, L<n> \
-                     gives it n layers, x<n> runs each layer n times in a row (more depth, same size), e.g. 1:hash:L5:x2.",
+                     gives it n layers, x<n> runs each layer n times in a row (more depth, same size), words adds a word head \
+                     that scores whole words and reads the half-typed word (needs hash), e.g. 1:hash:L5:x2:words.",
                 );
                 ui.add(egui::TextEdit::singleline(&mut t.students).desired_width(160.0));
                 ui.end_row();

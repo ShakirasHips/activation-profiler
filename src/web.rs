@@ -119,7 +119,7 @@ fn page_table(q: &Quantized, spell: &[Option<String>], spec: HashSpec) -> Result
 }
 
 /// GPT-2's byte-level alphabet: the character each byte is spelled with in the tokenizer's vocabulary.
-fn byte_chars() -> Vec<char> {
+pub fn byte_chars() -> Vec<char> {
     let mut bs: Vec<u32> = (b'!' as u32..=b'~' as u32).chain(0xA1..=0xAC).chain(0xAE..=0xFF).collect();
     let mut cs = bs.clone();
     let mut n = 0;

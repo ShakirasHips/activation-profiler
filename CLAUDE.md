@@ -186,6 +186,17 @@ text to see a student's next-word suggestions, including completions of a half-t
   for more depth at the same size (as in MobileLLM's block-wise sharing). The config records it as
   `layer_repeat`; each run keeps its own keys and values, so a token costs about n times as much. The browser
   page runs it too. `search --export` refuses such models.
+- **Word head** (`words`, needs `hash`, e.g. `1:hash:L5:words`): a second output that scores whole words from a
+  lexicon (the `--lexicon` commonest words in the real text and first samples, default 32,768) in one step, instead
+  of assembling them from tokens by beam search, and takes the half-typed word as input. A word's output vector is
+  built from its spelling with the student's own hashed rows (the features of the token spelled " word", so a
+  one-token word scores by that token's embedding), plus a learned bias per bucket; the typed prefix is hashed
+  into `--prefix-buckets` rows and added to the final state, and the softmax runs only over the words starting
+  with it. So while a word is typed, only the head reruns, not the transformer. It learns the next word at up to
+  1,024 word starts per batch, with nothing typed for half of them and the first 1 to n − 1 letters for the rest,
+  weighted `--word-weight` next to the token loss. Its students are reported (and their checkpoints chosen) by the
+  head; the beam search's numbers for the same student are printed under the table. The browser page doesn't run
+  word heads yet.
 - **Loss:** `alpha × distillation + (1 − alpha) × plain next-token cross-entropy`. The distillation target is the
   teacher's next-token distribution over the kept tokens, with the probability of every other token moved onto UNK,
   so it is a proper distribution over the student's vocabulary. The teacher reads the real tokens while the

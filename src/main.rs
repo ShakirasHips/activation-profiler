@@ -166,7 +166,8 @@ struct TinyArgs {
     /// Students trained side by side: distillation weights (0 = plain next-token training), each optionally
     /// followed by `/` and the share of each batch the student writes itself (on-policy), e.g. 0,1,1/0.25. Options
     /// after `:` change one student's shape: `hash` computes its embeddings from the tokens' spelling, `L<n>` gives
-    /// it n layers, `x<n>` runs each layer n times in a row with the same weights, e.g. 1,1:hash:L4:x2.
+    /// it n layers, `x<n>` runs each layer n times in a row with the same weights, `words` adds a word head that
+    /// scores whole words and reads the half-typed word (needs `hash`), e.g. 1,1:hash:L4:x2:words.
     #[arg(long, default_value = "0, 1, 1/0.25")]
     students: String,
     /// Shared rows of hashed embeddings (students given `:hash`): every token's vector is built from rows for
@@ -176,6 +177,15 @@ struct TinyArgs {
     /// The most frequent tokens (UNK included) also get a row of their own in hashed embeddings.
     #[arg(long, default_value_t = 1024)]
     hash_own: usize,
+    /// Words a word head (students given `:words`) can suggest: the commonest in the training text.
+    #[arg(long, default_value_t = 32768)]
+    lexicon: usize,
+    /// Weight of a word head's loss next to the token loss.
+    #[arg(long, default_value_t = 1.0)]
+    word_weight: f64,
+    /// Rows for the half-typed word's features in a word head.
+    #[arg(long, default_value_t = 4096)]
+    prefix_buckets: usize,
     #[arg(long, default_value_t = 250)]
     eval_every: usize,
     /// Next-word places in the validation half that each student's checkpoint is chosen on: the best top-3, then
@@ -1407,6 +1417,9 @@ fn tiny(args: TinyArgs) -> Result<()> {
         students,
         hash_buckets: args.hash_buckets,
         hash_own: args.hash_own,
+        lexicon: args.lexicon,
+        word_weight: args.word_weight,
+        prefix_buckets: args.prefix_buckets,
         eval_every: args.eval_every,
         select_words: args.select_words,
         out: args.out,
@@ -1456,6 +1469,10 @@ fn tiny(args: TinyArgs) -> Result<()> {
             100.0 * r.word_top1,
             100.0 * r.word_top3
         );
+    }
+    for r in o.rows.iter().filter(|r| r.beam.is_some()) {
+        let (b1, b3) = r.beam.unwrap();
+        println!("  {}: words above from its word head; by beam search over tokens {:.1}% / {:.1}%", r.name, 100.0 * b1, 100.0 * b3);
     }
     std::fs::write(settings.out.join("results.json"), serde_json::to_string_pretty(&o.rows)?)?;
     println!("\nStudents, vocabulary and results.json are in {}", settings.out.display());

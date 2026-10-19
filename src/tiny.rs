@@ -285,6 +285,215 @@ impl HashEmbed {
     }
 }
 
+// ---------------------------------------------------------------------------------------------- word head
+
+/// Word positions a training step's word loss uses at most (picked at random among the batch's word starts).
+pub const WORD_POSITIONS: usize = 1024;
+
+/// The `n` most frequent words in `texts` (runs of letters after a space, as `word_cases` finds them), sorted, so
+/// the words starting with a prefix are a contiguous range.
+pub fn lexicon(texts: &[&str], n: usize) -> Vec<String> {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for text in texts {
+        for (i, c) in text.char_indices() {
+            if c == ' ' && text[i + 1..].chars().next().is_some_and(char::is_alphabetic) {
+                let rest = &text[i + 1..];
+                let end = rest.find(|c: char| !c.is_alphabetic()).unwrap_or(rest.len());
+                *counts.entry(&rest[..end]).or_default() += 1;
+            }
+        }
+    }
+    let mut v: Vec<(&str, usize)> = counts.into_iter().collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let mut words: Vec<String> = v.into_iter().take(n).map(|(w, _)| w.to_string()).collect();
+    words.sort();
+    words
+}
+
+/// How a word head was built, saved next to the student as `word_head.json`.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct WordSpec {
+    pub prefix_buckets: usize,
+    /// The lexicon, sorted.
+    pub words: Vec<String>,
+}
+
+/// Scores whole words in one step instead of assembling them from tokens by beam search, and takes the half-typed
+/// word as input. A word's output vector is built from its spelling with the student's own hashed embedding rows
+/// (`HashEmbed`): its features are those of the token spelled " word", so a word that is one token scores by that
+/// token's embedding, its own row included, and the head adds only a learned bias per hash bucket. The typed
+/// prefix becomes a vector from its own hashed rows, added to the model's final state before scoring; the
+/// softmax covers only the words starting with it. So while a word is typed the transformer needn't run again.
+pub struct WordHead {
+    pub spec: WordSpec,
+    index: HashMap<String, u32>,
+    /// Each word's features over the shared rows `[n · MAX_FEATURES]`, their weights `[n, MAX_FEATURES, 1]`, and
+    /// its own row (the token's, or the zero row after them) `[n]`.
+    idx: Tensor,
+    w: Tensor,
+    own_sel: Tensor,
+    /// A learned bias per shared bucket `[buckets]`, summed over a word's features like its vector.
+    pub bias: candle_core::Var,
+    /// Rows for the typed prefix's features `[prefix_buckets, hidden]`.
+    pub prefix: candle_core::Var,
+}
+
+/// The word's spelling as the byte-level tokenizer spells a token: each UTF-8 byte as its alphabet character.
+fn byte_level(s: &str, chars: &[char]) -> String {
+    s.bytes().map(|b| chars[b as usize]).collect()
+}
+
+impl WordHead {
+    /// For a student with hashed embeddings `emb` (built with `hash`), whose token spellings are `tokens` (student
+    /// id → spelling, as `token_strings` gives).
+    pub fn new(spec: WordSpec, tokens: &[Option<String>], emb: &HashEmbed, hash: HashSpec, dev: &Device) -> Result<Self> {
+        let (n, k, h) = (spec.words.len(), MAX_FEATURES, emb.grams.as_tensor().dim(1)?);
+        if n == 0 {
+            bail!("the word head's lexicon is empty");
+        }
+        let n_own = emb.own.as_tensor().dim(0)?;
+        let by_spelling: HashMap<&str, u32> = tokens.iter().enumerate().filter_map(|(i, t)| Some((t.as_deref()?, i as u32))).collect();
+        let chars = crate::web::byte_chars();
+        let (mut idx, mut w, mut own) = (vec![0u32; n * k], vec![0f32; n * k], vec![n_own as u32; n]);
+        for (i, word) in spec.words.iter().enumerate() {
+            let spelled = byte_level(&format!(" {word}"), &chars);
+            for (j, (b, x)) in hash_features(&spelled, hash.buckets).into_iter().enumerate() {
+                (idx[i * k + j], w[i * k + j]) = (b, x);
+            }
+            if let Some(&t) = by_spelling.get(spelled.as_str())
+                && (t as usize) < n_own
+            {
+                own[i] = t;
+            }
+        }
+        Ok(Self {
+            index: spec.words.iter().enumerate().map(|(i, w)| (w.clone(), i as u32)).collect(),
+            idx: Tensor::new(idx, dev)?,
+            w: Tensor::from_vec(w, (n, k, 1), dev)?,
+            own_sel: Tensor::new(own, dev)?,
+            bias: candle_core::Var::zeros(hash.buckets, DType::F32, dev)?,
+            prefix: candle_core::Var::zeros((spec.prefix_buckets, h), DType::F32, dev)?,
+            spec,
+        })
+    }
+
+    pub fn word_id(&self, word: &str) -> Option<u32> {
+        self.index.get(word).copied()
+    }
+
+    /// Every word's output vector `[n, hidden]` and bias `[n]`, from `emb`'s current rows.
+    pub fn table(&self, emb: &HashEmbed) -> candle_core::Result<(Tensor, Tensor)> {
+        let (g, own) = (emb.grams.as_tensor(), emb.own.as_tensor());
+        let (n, h) = (self.spec.words.len(), g.dim(1)?);
+        let u = g.index_select(&self.idx, 0)?.reshape((n, MAX_FEATURES, h))?.broadcast_mul(&self.w)?.sum(1)?;
+        let own = Tensor::cat(&[own, &Tensor::zeros((1, h), DType::F32, own.device())?], 0)?.index_select(&self.own_sel, 0)?;
+        let b = self.bias.as_tensor().index_select(&self.idx, 0)?.reshape((n, MAX_FEATURES, 1))?.mul(&self.w)?.sum(1)?.squeeze(1)?;
+        Ok(((u + own)?, b))
+    }
+
+    /// The range of words (indices into the sorted lexicon) starting with `prefix`.
+    pub fn range(&self, prefix: &str) -> (u32, u32) {
+        let w = &self.spec.words;
+        let lo = w.partition_point(|x| x.as_str() < prefix);
+        let hi = lo + w[lo..].partition_point(|x| x.starts_with(prefix));
+        (lo as u32, hi as u32)
+    }
+
+    /// The vectors the typed prefixes add to the final state `[p, hidden]` (zero for an empty prefix).
+    fn prefix_vecs(&self, prefixes: &[&str]) -> candle_core::Result<Tensor> {
+        let (p, k, pre) = (prefixes.len(), MAX_FEATURES, self.prefix.as_tensor());
+        let (mut idx, mut w) = (vec![0u32; p * k], vec![0f32; p * k]);
+        for (i, x) in prefixes.iter().enumerate().filter(|(_, x)| !x.is_empty()) {
+            for (j, (b, v)) in hash_features(&format!("^{x}"), self.spec.prefix_buckets).into_iter().enumerate() {
+                (idx[i * k + j], w[i * k + j]) = (b, v);
+            }
+        }
+        let dev = pre.device();
+        pre.index_select(&Tensor::new(idx, dev)?, 0)?.reshape((p, k, pre.dim(1)?))?.broadcast_mul(&Tensor::from_vec(w, (p, k, 1), dev)?)?.sum(1)
+    }
+
+    /// Log-probabilities `[p, n]` of every word after final states `hidden` `[p, hidden]` with `prefixes` typed: the
+    /// softmax runs over the words starting with each prefix, and the rest get -1e9.
+    pub fn log_probs(&self, hidden: &Tensor, prefixes: &[&str], table: &(Tensor, Tensor)) -> candle_core::Result<Tensor> {
+        let dev = hidden.device();
+        let x = (hidden + self.prefix_vecs(prefixes)?)?;
+        let logits = x.matmul(&table.0.t()?)?.broadcast_add(&table.1.unsqueeze(0)?)?;
+        let (lo, hi): (Vec<u32>, Vec<u32>) = prefixes.iter().map(|p| self.range(p)).unzip();
+        let n = self.spec.words.len() as u32;
+        let at = Tensor::arange(0u32, n, dev)?.unsqueeze(0)?;
+        let inside = at.broadcast_ge(&Tensor::new(lo, dev)?.unsqueeze(1)?)?.mul(&at.broadcast_lt(&Tensor::new(hi, dev)?.unsqueeze(1)?)?)?;
+        let masked = inside.where_cond(&logits, &Tensor::full(-1e9f32, logits.shape(), dev)?)?;
+        candle_nn::ops::log_softmax(&masked, D::Minus1)
+    }
+
+    /// The (flattened position, word) pairs of `rows` (student ids, each a window whose position t predicts token
+    /// t + 1) where a lexicon word starts at the next token and ends inside the window, and the words themselves.
+    pub fn targets(&self, rows: &[Vec<u32>], wt: &WordTokens) -> Vec<(usize, u32, String)> {
+        let mut out = Vec::new();
+        for (r, ids) in rows.iter().enumerate() {
+            let per_row = ids.len() - 1;
+            let mut i = 1;
+            while i < ids.len() {
+                if !wt.start[ids[i] as usize] {
+                    i += 1;
+                    continue;
+                }
+                let mut j = i + 1;
+                while j < ids.len() && wt.cont[ids[j] as usize] {
+                    j += 1;
+                }
+                if j < ids.len() {
+                    let word = ids[i..j].iter().map(|&t| wt.text[t as usize].as_str()).collect::<String>().trim_start().to_string();
+                    if let Some(k) = self.word_id(&word) {
+                        out.push((r * per_row + i - 1, k, word));
+                    }
+                }
+                i = j;
+            }
+        }
+        out
+    }
+
+    /// Saves the bias and prefix rows and the spec into `dir`.
+    pub fn save(&self, dir: &Path) -> Result<()> {
+        let rows = HashMap::from([("bias".to_string(), self.bias.as_tensor().clone()), ("prefix".to_string(), self.prefix.as_tensor().clone())]);
+        candle_core::safetensors::save(&rows, dir.join("word_head.safetensors"))?;
+        std::fs::write(dir.join("word_head.json"), serde_json::to_string(&self.spec)?)?;
+        Ok(())
+    }
+
+    /// Bytes the head adds at int8 like the model (the bias stays f32), with its lexicon (one byte between words).
+    pub fn bytes(&self) -> usize {
+        let (pb, h) = (self.spec.prefix_buckets, self.prefix.as_tensor().dim(1).unwrap_or(0));
+        4 * self.bias.as_tensor().elem_count() + pb * h + 4 * pb + self.spec.words.iter().map(|w| w.len() + 1).sum::<usize>()
+    }
+}
+
+/// Top-1 and top-3 next-word accuracy of a word-head student on `cases`, with nothing of the word typed: one forward
+/// pass per case, then the word head over the whole lexicon.
+pub fn head_accuracy(model: &Model, head: &WordHead, emb: &HashEmbed, encode: &dyn Fn(&str) -> Result<Vec<u32>>, cases: &[WordCase], max_ctx: usize) -> Result<(f64, f64)> {
+    let table = head.table(emb)?;
+    let none = Masks::none(model.cfg.num_hidden_layers);
+    let (mut h1, mut h3) = (0usize, 0usize);
+    for c in cases {
+        let ids = encode(&c.context)?;
+        let ids = if ids.is_empty() { vec![0] } else { ids };
+        let ctx = &ids[ids.len().saturating_sub(max_ctx)..];
+        let hidden = model.forward_hidden(&Tensor::new(ctx, &model.device)?.unsqueeze(0)?, &none)?;
+        let last = hidden.squeeze(0)?.narrow(0, ctx.len() - 1, 1)?;
+        let lp = head.log_probs(&last, &[""], &table)?.squeeze(0)?.to_vec1::<f32>()?;
+        let mut best: Vec<usize> = (0..lp.len()).collect();
+        best.select_nth_unstable_by(2.min(lp.len() - 1), |a, b| lp[*b].total_cmp(&lp[*a]));
+        best.truncate(3);
+        best.sort_by(|a, b| lp[*b].total_cmp(&lp[*a]));
+        let words: Vec<&str> = best.iter().map(|&i| head.spec.words[i].as_str()).collect();
+        h1 += (words.first() == Some(&c.word.as_str())) as usize;
+        h3 += words.contains(&c.word.as_str()) as usize;
+    }
+    let n = cases.len().max(1) as f64;
+    Ok((h1 as f64 / n, h3 as f64 / n))
+}
+
 /// Each student id's token as the teacher's tokenizer spells it (`None` for UNK), for `HashEmbed`.
 pub fn token_strings(tok: &Tokenizer, vocab: &Vocab) -> Vec<Option<String>> {
     vocab.tokenizer_ids().into_iter().map(|t| t.and_then(|t| tok.id_to_token(t))).collect()
@@ -561,6 +770,10 @@ pub struct StudentSpec {
     /// How many times each layer runs in a row with the same weights (more depth, same size), when more than once.
     #[serde(default)]
     pub repeat: Option<usize>,
+    /// A word head (`WordHead`) trained alongside, scoring whole words with the half-typed word as input. Needs
+    /// hashed embeddings.
+    #[serde(default)]
+    pub words: bool,
 }
 
 impl StudentSpec {
@@ -580,6 +793,9 @@ impl StudentSpec {
         if let Some(r) = self.repeat {
             name.push_str(&format!(", each run {r}×"));
         }
+        if self.words {
+            name.push_str(", word head");
+        }
         name
     }
 
@@ -595,13 +811,16 @@ impl StudentSpec {
         if let Some(r) = self.repeat {
             name.push_str(&format!("-x{r}"));
         }
+        if self.words {
+            name.push_str("-words");
+        }
         name
     }
 }
 
 /// Parses `0, 1, 1/0.25, 1:hash:L12:x2`: each entry an alpha, optionally `/` the on-policy share, then options
-/// after `:` (`hash` for hashed embeddings, `L<n>` for n layers, `x<n>` to run each layer n times in a row). Bad
-/// entries are skipped, and on-policy is dropped for alpha 0 (plain training has no use for the teacher's
+/// after `:` (`hash` for hashed embeddings, `L<n>` for n layers, `x<n>` to run each layer n times in a row, `words`
+/// for a word head, which needs `hash`). Bad entries are skipped, and on-policy is dropped for alpha 0 (plain training has no use for the teacher's
 /// predictions).
 pub fn parse_students(s: &str) -> Vec<StudentSpec> {
     let mut out: Vec<StudentSpec> = Vec::new();
@@ -613,17 +832,21 @@ pub fn parse_students(s: &str) -> Vec<StudentSpec> {
         if !(0.0..=1.0).contains(&alpha) || !(0.0..1.0).contains(&on_policy) {
             continue;
         }
-        let (mut hash, mut layers, mut repeat) = (false, None, None);
+        let (mut hash, mut layers, mut repeat, mut words) = (false, None, None, false);
         let num = |o: &str, p: char| o.strip_prefix(p).and_then(|n| n.parse::<usize>().ok());
         for o in opts {
             match (o, num(o, 'L'), num(o, 'x')) {
                 ("hash", ..) => hash = true,
+                ("words", ..) => words = true,
                 (_, Some(n), _) if n > 0 => layers = Some(n),
                 (_, _, Some(n)) if n > 0 => repeat = (n > 1).then_some(n),
                 _ => continue 'entries,
             }
         }
-        let spec = StudentSpec { alpha, on_policy: if alpha == 0.0 { 0.0 } else { on_policy }, hash, layers, repeat };
+        if words && !hash {
+            continue;
+        }
+        let spec = StudentSpec { alpha, on_policy: if alpha == 0.0 { 0.0 } else { on_policy }, hash, layers, repeat, words };
         if !out.contains(&spec) {
             out.push(spec);
         }
@@ -661,6 +884,11 @@ pub struct Settings {
     /// Shared rows and own rows of hashed embeddings (students with `hash`).
     pub hash_buckets: usize,
     pub hash_own: usize,
+    /// For students with a word head: words in its lexicon, its loss's weight next to the token loss, and rows
+    /// for the typed prefix.
+    pub lexicon: usize,
+    pub word_weight: f64,
+    pub prefix_buckets: usize,
     pub eval_every: usize,
     /// Next-word places in the validation half that checkpoints are chosen on (best top-3, then top-1, then
     /// perplexity); 0 chooses by perplexity alone.
@@ -693,6 +921,10 @@ pub struct Row {
     pub word_top1: f64,
     pub word_top3: f64,
     pub ms_per_token: Option<f64>,
+    /// For a student with a word head (whose words above come from the head): its top-1/top-3 by beam search over
+    /// tokens instead, for comparison.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beam: Option<(f64, f64)>,
 }
 
 pub struct Outcome {
@@ -805,6 +1037,7 @@ struct Student {
     spec: StudentSpec,
     cfg: Config,
     hash: Option<HashEmbed>,
+    word: Option<WordHead>,
     model: Model,
     vars: Vec<candle_core::Var>,
     opt: AdamW,
@@ -1014,6 +1247,15 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
     let cfg = student_config(s, vocab.len());
     let hash_spec = HashSpec { buckets: s.hash_buckets, own: s.hash_own, max_features: MAX_FEATURES };
     let tokens = if s.students.iter().any(|st| st.hash) { token_strings(&tok, &vocab) } else { Vec::new() };
+    // A word head's lexicon: the commonest words of the real text and the first training samples.
+    let lex = if s.students.iter().any(|st| st.words) {
+        on(Event::Status("Choosing the word heads' lexicon".into(), 0.1));
+        let mut texts = real_texts.clone();
+        texts.extend(buffer.iter().map(|w| tok.decode(w, false).map_err(anyhow::Error::msg)).collect::<Result<Vec<_>>>()?);
+        lexicon(&texts.iter().map(String::as_str).collect::<Vec<_>>(), s.lexicon)
+    } else {
+        Vec::new()
+    };
     let copy = |vars: &[candle_core::Var]| vars.iter().map(|v| v.as_tensor().copy()).collect::<candle_core::Result<Vec<_>>>();
     let mut students = Vec::new();
     for &spec in &s.students {
@@ -1033,9 +1275,17 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
         } else {
             None
         };
+        let word = match (&hash, spec.words) {
+            (Some(h), true) => {
+                let head = WordHead::new(WordSpec { prefix_buckets: s.prefix_buckets, words: lex.clone() }, &tokens, h, hash_spec, &dev)?;
+                vars.extend([head.bias.clone(), head.prefix.clone()]);
+                Some(head)
+            }
+            _ => None,
+        };
         let opt = AdamW::new(vars.clone(), ParamsAdamW { lr: s.lr, weight_decay: 0.01, ..Default::default() })?;
         let snapshot = copy(&vars)?;
-        students.push(Student { spec, cfg, hash, model, vars, opt, best: [f64::NEG_INFINITY; 3], snapshot, avg: None, own: Default::default() });
+        students.push(Student { spec, cfg, hash, word, model, vars, opt, best: [f64::NEG_INFINITY; 3], snapshot, avg: None, own: Default::default() });
     }
     on(Event::Started { students: s.students.clone(), params: cfg.total_params() });
 
@@ -1046,6 +1296,8 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
     let max_ctx = seq - 5;
 
     let mut rng = Lcg(99);
+    // Word heads' positions and typed prefixes, apart from `rng` so the batches stay the same with or without them.
+    let mut word_rng = Lcg(7);
     for step in 1..=s.steps {
         if stop.load(Ordering::Relaxed) {
             break;
@@ -1095,8 +1347,15 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
             let sb = to_tensor(&student_ids.iter().collect::<Vec<_>>())?;
             let targets = sb.narrow(1, 1, seq - 1)?.flatten_all()?;
             let none_s = Masks::none(st.cfg.num_hidden_layers);
+            let input = sb.narrow(1, 0, seq - 1)?;
             st.model.grad = true;
-            let logits = st.model.forward(&sb.narrow(1, 0, seq - 1)?, &none_s, None)?.flatten_to(1)?;
+            // A word-head student's final states feed both heads: the token one (its tied table) and the word one.
+            let (logits, hidden) = if st.word.is_some() {
+                let hid = st.model.forward_hidden(&input, &none_s)?.flatten_to(1)?;
+                (hid.matmul(&st.model.embeddings().t()?)?, Some(hid))
+            } else {
+                (st.model.forward(&input, &none_s, None)?.flatten_to(1)?, None)
+            };
             st.model.grad = false;
             let logq = candle_nn::ops::log_softmax(&logits, D::Minus1)?;
             let hard = logq.gather(&targets.unsqueeze(1)?, 1)?.squeeze(1)?.neg()?;
@@ -1117,6 +1376,36 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
             } else {
                 hard.mean_all()?
             };
+            // The word head learns the next word at up to WORD_POSITIONS word starts, with nothing of the word
+            // typed for half of them and its first 1 to n - 1 letters for the rest.
+            let loss = match (&st.word, &st.hash, &hidden) {
+                (Some(head), Some(emb), Some(hid)) => {
+                    let mut found = head.targets(&student_ids, &wt_student);
+                    while found.len() > WORD_POSITIONS {
+                        let i = (word_rng.next() * found.len() as f32) as usize % found.len();
+                        found.swap_remove(i);
+                    }
+                    if found.is_empty() {
+                        loss
+                    } else {
+                        let prefixes: Vec<String> = found
+                            .iter()
+                            .map(|(_, _, w)| {
+                                let n = w.chars().count();
+                                let k = if n < 2 || word_rng.next() < 0.5 { 0 } else { 1 + (word_rng.next() * (n - 1) as f32) as usize % (n - 1) };
+                                w.chars().take(k).collect()
+                            })
+                            .collect();
+                        let pos = Tensor::new(found.iter().map(|f| f.0 as u32).collect::<Vec<_>>(), &dev)?;
+                        let tgt = Tensor::new(found.iter().map(|f| f.1).collect::<Vec<_>>(), &dev)?;
+                        let refs: Vec<&str> = prefixes.iter().map(String::as_str).collect();
+                        let lp = head.log_probs(&hid.index_select(&pos, 0)?, &refs, &head.table(emb)?)?;
+                        let word_loss = lp.gather(&tgt.unsqueeze(1)?, 1)?.mean_all()?.neg()?;
+                        (loss + (word_loss * s.word_weight)?)?
+                    }
+                }
+                _ => loss,
+            };
             st.opt.backward_step(&loss)?;
             if let Some(h) = &st.hash {
                 st.model.set_embeddings(h.table()?);
@@ -1132,8 +1421,13 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
                     None
                 } else {
                     let model = &st.model;
-                    let fwd = |ids: &Tensor| model.forward(ids, &none_s, None);
-                    Some(word_accuracy(&fwd, &dev, &enc_s, &wt_student, &val_cases, max_ctx)?)
+                    match (&st.word, &st.hash) {
+                        (Some(head), Some(emb)) => Some(head_accuracy(model, head, emb, &enc_s, &val_cases, max_ctx)?),
+                        _ => {
+                            let fwd = |ids: &Tensor| model.forward(ids, &none_s, None);
+                            Some(word_accuracy(&fwd, &dev, &enc_s, &wt_student, &val_cases, max_ctx)?)
+                        }
+                    }
                 };
                 let key = words.map_or([-ppl, 0.0, 0.0], |(t1, t3)| [t3, t1, -ppl]);
                 let saved = key > st.best;
@@ -1173,14 +1467,14 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
     let enc_t = |t: &str| encode(&tok, t);
     let (t1, t3) = word_accuracy(&fwd_t, &dev, &enc_t, &wt_teacher, &cases, max_ctx)?;
     let tbytes = teacher.cfg.total_params() * teacher.unembedding().1.dtype().size_in_bytes();
-    rows.push(Row { name: format!("teacher ({})", s.common.model.rsplit('/').next().unwrap_or("")), params: teacher.cfg.total_params(), bytes: tbytes, tokens: None, word_top1: t1, word_top3: t3, ms_per_token: None });
+    rows.push(Row { name: format!("teacher ({})", s.common.model.rsplit('/').next().unwrap_or("")), params: teacher.cfg.total_params(), bytes: tbytes, tokens: None, word_top1: t1, word_top3: t3, ms_per_token: None, beam: None });
 
     let budget = int8_bytes(&cfg);
     on(Event::Status("Building the trigram baseline".into(), 0.9));
     let tri = Trigram::build(&real_texts.iter().map(String::as_str).collect::<Vec<_>>(), budget);
     let (g1, g3) = trigram_accuracy(&tri, &cases);
     let (nb, nt) = tri.contexts();
-    rows.push(Row { name: format!("trigram ({} words, {nb} + {nt} contexts)", tri.vocab()), params: 0, bytes: tri.bytes, tokens: None, word_top1: g1, word_top3: g3, ms_per_token: None });
+    rows.push(Row { name: format!("trigram ({} words, {nb} + {nt} contexts)", tri.vocab()), params: 0, bytes: tri.bytes, tokens: None, word_top1: g1, word_top3: g3, ms_per_token: None, beam: None });
 
     let n = students.len();
     for (si, st) in students.iter_mut().enumerate() {
@@ -1196,6 +1490,9 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
             st.model.set_embeddings(h.table()?.detach());
             h.save(hash_spec, &dir)?;
         }
+        if let Some(w) = &st.word {
+            w.save(&dir)?;
+        }
         let (cfg, none_s) = (&st.cfg, Masks::none(st.cfg.num_hidden_layers));
         st.model.save(&dir.join("model.safetensors"))?;
         std::fs::write(dir.join("config.json"), serde_json::to_string_pretty(cfg)?)?;
@@ -1203,12 +1500,21 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
         let tokens = token_metrics(&st.model, &test_s)?;
         let model = &st.model;
         let fwd_s = |ids: &Tensor| model.forward(ids, &none_s, None);
-        let (w1, w3) = word_accuracy(&fwd_s, &dev, &enc_s, &wt_student, &cases, max_ctx)?;
+        let beam = word_accuracy(&fwd_s, &dev, &enc_s, &wt_student, &cases, max_ctx)?;
+        // A word-head student is reported by its head, with the beam search alongside.
+        let ((w1, w3), beam) = match (&st.word, &st.hash) {
+            (Some(head), Some(emb)) => (head_accuracy(model, head, emb, &enc_s, &cases, max_ctx)?, Some(beam)),
+            _ => (beam, None),
+        };
         // Speed on the CPU, where a browser runtime would run it.
         let cpu = Model::load(cfg, unsafe { candle_nn::VarBuilder::from_mmaped_safetensors(&[dir.join("model.safetensors")], DType::F32, &Device::Cpu)? })?;
         let ms = ms_per_token(&cpu, 64)?;
         let (params, bytes) = student_size(cfg, st.spec.hash.then_some(hash_spec));
-        rows.push(Row { name: format!("student, {}", st.spec.name()), params, bytes, tokens: Some(tokens), word_top1: w1, word_top3: w3, ms_per_token: Some(ms) });
+        let (params, bytes) = match &st.word {
+            Some(w) => (params + w.bias.as_tensor().elem_count() + w.prefix.as_tensor().elem_count(), bytes + w.bytes()),
+            None => (params, bytes),
+        };
+        rows.push(Row { name: format!("student, {}", st.spec.name()), params, bytes, tokens: Some(tokens), word_top1: w1, word_top3: w3, ms_per_token: Some(ms), beam });
     }
     let students = students.iter().map(|st| st.spec).collect();
     Ok(Outcome { rows, students, vocab: vocab.len(), coverage, corpus_tokens: train_tokens, word_cases: cases.len(), seconds: started.elapsed().as_secs_f64() })
@@ -1306,6 +1612,63 @@ mod tests {
         assert!(hash_features("aaaa", 1 << 20).len() < 1 + 4 + 5 + 4);
         assert!(hash_features(&"x".repeat(100), 64).iter().all(|&(b, _)| b < 64));
         assert_eq!(fnv1a("a"), 0xe40c292c);
+    }
+
+    #[test]
+    fn lexicon_keeps_the_commonest_words_sorted() {
+        // the ×3, cat ×2, then ties of one in byte order (capitals first); the result is sorted.
+        let lex = lexicon(&["x the cat sat on the mat, the cat ran", " The end"], 3);
+        assert_eq!(lex, ["The", "cat", "the"]);
+    }
+
+    /// A word head over a toy lexicon, with hashed embeddings for 8 tokens: UNK, " the", " cat", " ca", "t", " car",
+    /// " sat" and ".".
+    fn toy_head() -> (WordHead, HashEmbed, WordTokens) {
+        let text = ["", " the", " cat", " ca", "t", " car", " sat", "."];
+        let spell: Vec<Option<String>> = text.iter().map(|t| (!t.is_empty()).then(|| t.replace(' ', "Ġ"))).collect();
+        let hash = HashSpec { buckets: 64, own: 4, max_features: MAX_FEATURES };
+        let emb = HashEmbed::new(&spell, hash, 8, &Device::Cpu).unwrap();
+        let words = ["car", "cart", "cat", "sat", "the"].map(String::from).to_vec();
+        let head = WordHead::new(WordSpec { prefix_buckets: 32, words }, &spell, &emb, hash, &Device::Cpu).unwrap();
+        let letters = |s: &str| !s.is_empty() && s.chars().all(char::is_alphabetic);
+        let wt = WordTokens {
+            start: text.iter().map(|s| s.strip_prefix(' ').is_some_and(letters)).collect(),
+            cont: text.iter().map(|s| letters(s)).collect(),
+            text: text.map(String::from).to_vec(),
+        };
+        (head, emb, wt)
+    }
+
+    #[test]
+    fn word_head_finds_targets_and_prefix_ranges() {
+        let (head, _, wt) = toy_head();
+        assert_eq!(head.range(""), (0, 5));
+        assert_eq!(head.range("ca"), (0, 3));
+        assert_eq!(head.range("car"), (0, 2));
+        assert_eq!(head.range("x"), (5, 5));
+        // " the" " ca" "t" " sat" "." " car": words start at tokens 1, 2 (" ca" + "t" = cat), 4; " car" at the end
+        // of the window may continue, so it isn't a target.
+        let rows = vec![vec![7, 1, 3, 4, 6, 7, 5]];
+        let got: Vec<(usize, String)> = head.targets(&rows, &wt).into_iter().map(|(p, _, w)| (p, w)).collect();
+        assert_eq!(got, [(0, "the".to_string()), (1, "cat".to_string()), (3, "sat".to_string())]);
+    }
+
+    #[test]
+    fn word_head_masks_to_the_prefix_and_trains_every_part() {
+        let (head, emb, _) = toy_head();
+        // Give the prefix rows something, so their gradient isn't zeroed by the zero start.
+        head.prefix.set(&Tensor::randn(0f32, 0.1, head.prefix.shape(), &Device::Cpu).unwrap()).unwrap();
+        let hidden = Tensor::randn(0f32, 1.0, (2, 8), &Device::Cpu).unwrap();
+        let lp = head.log_probs(&hidden, &["", "ca"], &head.table(&emb).unwrap()).unwrap();
+        let p = lp.exp().unwrap().to_vec2::<f32>().unwrap();
+        assert!((p[0].iter().sum::<f32>() - 1.0).abs() < 1e-5);
+        assert!((p[1][..3].iter().sum::<f32>() - 1.0).abs() < 1e-5 && p[1][3] == 0.0 && p[1][4] == 0.0);
+        let loss = lp.gather(&Tensor::new(&[[4u32], [2]], &Device::Cpu).unwrap(), 1).unwrap().mean_all().unwrap().neg().unwrap();
+        let grads = loss.backward().unwrap();
+        for (name, var) in [("grams", &emb.grams), ("own", &emb.own), ("bias", &head.bias), ("prefix", &head.prefix)] {
+            let g = grads.get(var.as_tensor()).unwrap_or_else(|| panic!("no gradient for {name}"));
+            assert!(g.abs().unwrap().sum_all().unwrap().to_scalar::<f32>().unwrap() > 0.0, "{name}");
+        }
     }
 
     #[test]

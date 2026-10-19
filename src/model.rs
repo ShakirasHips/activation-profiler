@@ -740,19 +740,25 @@ impl Model {
     /// Full-sequence forward pass returning logits `[b, t, vocab]`.
     /// When `rec` is given, activation statistics are accumulated into it (one entry per layer).
     pub fn forward(&self, ids: &Tensor, masks: &Masks, rec: Option<&mut [LayerStats]>) -> Result<Tensor> {
-        self.forward_inner(ids, masks, rec, None)
+        self.forward_inner(ids, masks, rec, None, true)
     }
 
     /// Forward pass over tokens that follow the positions already in `cache`, returning logits for the new
     /// tokens only and adding their keys and values to the cache. Use one cache per mask setting.
     pub fn forward_cached(&self, ids: &Tensor, masks: &Masks, cache: &mut KvCache) -> Result<Tensor> {
         let t = ids.dim(1)?;
-        let logits = self.forward_inner(ids, masks, None, Some(cache))?;
+        let logits = self.forward_inner(ids, masks, None, Some(cache), true)?;
         cache.len += t;
         Ok(logits)
     }
 
-    fn forward_inner(&self, ids: &Tensor, masks: &Masks, mut rec: Option<&mut [LayerStats]>, mut cache: Option<&mut KvCache>) -> Result<Tensor> {
+    /// The final residual stream after the final norm `[b, t, hidden]`: what the output layer reads. For heads other
+    /// than the token one (see `tiny::WordHead`).
+    pub fn forward_hidden(&self, ids: &Tensor, masks: &Masks) -> Result<Tensor> {
+        self.forward_inner(ids, masks, None, None, false)
+    }
+
+    fn forward_inner(&self, ids: &Tensor, masks: &Masks, mut rec: Option<&mut [LayerStats]>, mut cache: Option<&mut KvCache>, head: bool) -> Result<Tensor> {
         let (_, t) = ids.dims2()?;
         let offset = cache.as_ref().map_or(0, |c| c.len);
         if offset + t > self.cfg.max_position_embeddings {
@@ -792,7 +798,11 @@ impl Model {
                 }
             }
         }
-        let logits = self.lm_head.forward(&norm(&self.norm, &h, self.cfg.rms_norm_eps, self.grad)?)?;
+        let h = norm(&self.norm, &h, self.cfg.rms_norm_eps, self.grad)?;
+        if !head {
+            return Ok(h);
+        }
+        let logits = self.lm_head.forward(&h)?;
         match &self.vocab_map {
             Some(m) => logits.index_select(&m.to_model, D::Minus1)?.broadcast_add(&m.bias.to_dtype(logits.dtype())?),
             None => Ok(logits),
