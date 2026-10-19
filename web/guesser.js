@@ -13,7 +13,7 @@ export async function loadGuesser(url) {
   return new Guesser(await res.arrayBuffer());
 }
 
-import { MATVEC_WASM } from './matvec-wasm.js';
+import { MATVEC_WASM } from './matvec-wasm.js?v=5';
 
 const TYPES = { i8: Int8Array, u8: Uint8Array, u16: Uint16Array, u32: Uint32Array, f32: Float32Array };
 const MISSING = 0xffff;
@@ -279,7 +279,8 @@ function wasmKernel(file, scratchFloats) {
     const memory = new WebAssembly.Memory({ initial: Math.ceil((scratchAt + 4 * scratchFloats) / 65536) });
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { memory } });
     new Uint8Array(memory.buffer, fileAt, file.byteLength).set(new Uint8Array(file));
-    return { memory, fileAt, scratch: new Float32Array(memory.buffer, scratchAt, scratchFloats), matvec: exports.matvec };
+    const scratch = new Float32Array(memory.buffer, scratchAt, scratchFloats);
+    return { memory, fileAt, scratch, matvec: exports.matvec, scores: exports.scores, mix: exports.mix };
   } catch {
     return null;
   }
@@ -294,12 +295,22 @@ function rmsNorm(x, rows, d, w, eps, out) {
   }
 }
 
-/** Floats of working memory a forward pass of up to `max_position_embeddings` rows needs. */
+/**
+ * Floats of working memory a forward pass of up to `max_position_embeddings` rows needs, then room at the end for
+ * the WebAssembly attention (`attnFloats`).
+ */
 function scratchFloats(c) {
   const hd = c.head_dim ?? c.hidden_size / c.num_attention_heads;
   const kv = (c.num_key_value_heads ?? c.num_attention_heads) * hd;
   const row = 4 * c.hidden_size + 2 * c.num_attention_heads * hd + 2 * kv + 2 * c.intermediate_size;
-  return c.max_position_embeddings * row + c.hidden_size + c.vocab_size + 64;
+  return c.max_position_embeddings * row + c.hidden_size + c.vocab_size + 64 + attnFloats(c);
+}
+
+/** Room for the keys and values of twice `max_position_embeddings` positions, and one row's attention scores. */
+function attnFloats(c) {
+  const hd = c.head_dim ?? c.hidden_size / c.num_attention_heads;
+  const kv = (c.num_key_value_heads ?? c.num_attention_heads) * hd;
+  return 4 * c.max_position_embeddings * kv + c.num_attention_heads * c.max_position_embeddings;
 }
 
 class Model {
@@ -317,6 +328,14 @@ class Model {
     this.eps = c.rms_norm_eps;
     this.maxPos = c.max_position_embeddings;
     this.kvDim = this.nkv * this.hd;
+    // Scratch floats `forward` may use; the end is the attention kernel's (keys and values copied where it can
+    // read them, then scores).
+    this.work = scratch.length - attnFloats(c);
+    if (kernel?.scores && kernel.mix && this.hd % 4 === 0) {
+      const scores = this.nh * this.maxPos, kv = attnFloats(c) - scores, end = scratch.length;
+      this.kvArea = scratch.subarray(end - scores - kv, end - scores);
+      this.probs = scratch.subarray(end - scores);
+    }
     const mat = (name) => {
       const q = blobs[name];
       const s = blobs[`${name}.scale`];
@@ -382,6 +401,52 @@ class Model {
     return logits.slice();
   }
 
+  /**
+   * Layer `l`'s attention for every row with the WebAssembly kernels, as the JavaScript loop in `forward` does it:
+   * each sequence's keys and values are copied into the kernel's memory once, then each row's scores, a softmax
+   * per head here, and the weighted sum of values. False (and nothing done) if they don't fit.
+   */
+  attendWasm(l, R, seqs, pos, next, q, att, rec) {
+    const { nh, nkv, hd, kvDim, kernel } = this, rep = nh / nkv, area = this.kvArea;
+    const placed = new Map();
+    let at = 0;
+    const place = (s) => {
+      let p = placed.get(s);
+      if (p) return p;
+      const held = ((next.get(s) ?? s.len) - s.start) * kvDim;
+      if (at + 2 * held > area.length) return null;
+      area.set(s.k[l].subarray(0, held), at);
+      area.set(s.v[l].subarray(0, held), at + held);
+      p = { k: area.byteOffset + 4 * at, v: area.byteOffset + 4 * (at + held) };
+      at += 2 * held;
+      placed.set(s, p);
+      return p;
+    };
+    const rows = [];
+    for (let r = 0; r < R; r++) {
+      const s = seqs[r], own = place(s), parent = s.parent ? place(s.parent) : null;
+      if (!own || (s.parent && !parent)) return false;
+      rows.push([own, parent]);
+    }
+    const scale = 1 / Math.sqrt(hd), p = this.probs;
+    for (let r = 0; r < R; r++) {
+      const s = seqs[r], n = pos[r] + 1, [own, parent] = rows[r];
+      // Positions [0, start) are the parent's, [start, n) the sequence's own.
+      const [a, n1, b, n2] = parent ? [parent, s.start, own, n - s.start] : [own, n, own, 0];
+      kernel.scores(q.byteOffset + 4 * r * nh * hd, nh, rep, hd, kvDim, a.k, n1, b.k, n2, scale, p.byteOffset);
+      for (let hh = 0; hh < nh; hh++) {
+        const o = hh * n;
+        let max = -Infinity, sum = 0;
+        for (let j = 0; j < n; j++) if (p[o + j] > max) max = p[o + j];
+        for (let j = 0; j < n; j++) sum += (p[o + j] = Math.exp(p[o + j] - max));
+        for (let j = 0; j < n; j++) p[o + j] /= sum;
+        if (rec && r === rec.row) rec.attn[l * nh + hh] = p.slice(o, o + n);
+      }
+      kernel.mix(p.byteOffset, nh, rep, hd, kvDim, a.v, n1, b.v, n2, att.byteOffset + 4 * r * nh * hd);
+    }
+    return true;
+  }
+
   newSeq(parent = null, cap = this.maxPos) {
     return new Seq(this, parent, cap);
   }
@@ -437,7 +502,7 @@ class Model {
         s.v[l].set(v.subarray(r * kvDim, (r + 1) * kvDim), at);
       }
       // Each row attends to its sequence's positions up to its own: the context's, then its own.
-      for (let r = 0; r < R; r++) {
+      if (!(this.kvArea && this.attendWasm(l, R, seqs, pos, next, q, att, rec))) for (let r = 0; r < R; r++) {
         const s = seqs[r], n = pos[r] + 1;
         // Positions [from, to) are held by `owner`, from its own start.
         const parts = s.parent ? [[s.parent, 0, s.start], [s, s.start, n]] : [[s, 0, n]];
@@ -479,6 +544,14 @@ class Model {
       if (rec) rec.resid[l] = x.slice(rec.row * h, (rec.row + 1) * h);
     });
     for (const [s, n] of next) s.len = n;
+    // The output layer for all wanted rows at once (the kernel reads each weight once for four rows), when they fit.
+    const W = want.length, V = this.vocab;
+    if (W > 1 && used + W * (h + V) <= this.work) {
+      const rows = take(W * h), all = take(W * V);
+      want.forEach((r, i) => rmsNorm(x.subarray(r * h, (r + 1) * h), 1, h, this.norm, this.eps, rows.subarray(i * h, (i + 1) * h)));
+      this.matvec(this.head, rows, W, all);
+      return want.map((_, i) => all.slice(i * V, (i + 1) * V));
+    }
     return want.map((r) => {
       rmsNorm(x.subarray(r * h, (r + 1) * h), 1, h, this.norm, this.eps, row);
       this.matvec(this.head, row, 1, logits);
@@ -489,14 +562,23 @@ class Model {
 
 /** Log-probabilities from `logits` at `temperature`. */
 function logSoftmax(logits, temperature = 1) {
+  return logSoftmaxMass(logits, temperature, null).lp;
+}
+
+/** Log-probabilities from `logits` at `temperature` (`lp`), and the total probability of the tokens `mask` marks. */
+function logSoftmaxMass(logits, temperature, mask) {
   const n = logits.length;
   let max = -Infinity;
   for (let i = 0; i < n; i++) if (logits[i] > max) max = logits[i];
-  let sum = 0;
-  for (let i = 0; i < n; i++) sum += Math.exp((logits[i] - max) / temperature);
-  const z = Math.log(sum), out = new Float64Array(n);
-  for (let i = 0; i < n; i++) out[i] = (logits[i] - max) / temperature - z;
-  return out;
+  let sum = 0, marked = 0;
+  for (let i = 0; i < n; i++) {
+    const e = Math.exp((logits[i] - max) / temperature);
+    sum += e;
+    if (mask?.[i]) marked += e;
+  }
+  const z = Math.log(sum), lp = new Float64Array(n);
+  for (let i = 0; i < n; i++) lp[i] = (logits[i] - max) / temperature - z;
+  return { lp, mass: marked / sum };
 }
 
 /**
@@ -680,8 +762,17 @@ export class Guesser {
   searchWords(prefix, temperature = 1) {
     const { words: nWords, beam, max_tokens: maxTokens } = this.search;
     const m = this.model, ctx = this.ctx;
-    const spelled = (toks, extra) => (toks.map((t) => this.text[t]).join('') + (extra === undefined ? '' : this.text[extra])).trimStart();
-    const fits = (w) => w.startsWith(prefix) || prefix.startsWith(w);
+    const spelled = (toks) => toks.map((t) => this.text[t]).join('').trimStart();
+    // Whether a beam spelling `word` so far, plus token `t`, can still become a word starting with `prefix`. The
+    // first token is the word's leading space and letters; later ones are letters only.
+    const first = prefix ? this.text.map((t) => { const w = t.trimStart(); return w.startsWith(prefix) || prefix.startsWith(w); }) : null;
+    const fitter = (word) => {
+      if (!prefix) return () => true;
+      if (!word) return (t) => first[t];
+      if (word.length >= prefix.length) return () => true;
+      const rest = prefix.slice(word.length);
+      return (t) => { const x = this.text[t]; return x.startsWith(rest) || rest.startsWith(x); };
+    };
     let beams = [{ toks: [], score: 0, seq: null }];
     let logits = [ctx.logits];
     const done = new Map();
@@ -692,12 +783,10 @@ export class Guesser {
       }
       const next = [];
       beams.forEach((b, bi) => {
-        const lp = logSoftmax(logits[bi], temperature);
+        const { lp, mass: cont } = logSoftmaxMass(logits[bi], temperature, step > 0 ? this.cont : null);
+        const word = spelled(b.toks);
         if (step > 0) {
-          let cont = 0;
-          for (let i = 0; i < lp.length; i++) if (this.cont[i]) cont += Math.exp(lp[i]);
           const end = Math.log(Math.max(1 - cont, 1e-12));
-          const word = spelled(b.toks);
           if (word.startsWith(prefix)) {
             const s = b.score + end;
             const e = done.get(word);
@@ -706,13 +795,18 @@ export class Guesser {
           }
         }
         if (step === maxTokens) return;
-        const allowed = step === 0 ? this.start : this.cont;
+        const allowed = step === 0 ? this.start : this.cont, fits = fitter(word);
+        // The `beam` likeliest allowed tokens, likeliest first (ties keep the lower id, as a stable sort would).
         const cand = [];
         for (let i = 0; i < lp.length; i++) {
-          if (allowed[i] && (!prefix || fits(spelled(b.toks, i)))) cand.push([i, lp[i]]);
+          const l = lp[i];
+          if (!allowed[i] || (cand.length === beam && l <= cand[beam - 1][1]) || !fits(i)) continue;
+          let k = cand.length < beam ? cand.length : beam - 1;
+          while (k > 0 && cand[k - 1][1] < l) k--;
+          cand.splice(k, 0, [i, l]);
+          if (cand.length > beam) cand.pop();
         }
-        cand.sort((x, y) => y[1] - x[1]);
-        for (const [t, l] of cand.slice(0, beam)) next.push({ toks: [...b.toks, t], score: b.score + l, from: b });
+        for (const [t, l] of cand) next.push({ toks: [...b.toks, t], score: b.score + l, from: b });
       });
       next.sort((x, y) => y.score - x.score);
       next.length = Math.min(next.length, beam);

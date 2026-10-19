@@ -262,8 +262,17 @@ Words are compared ignoring case, since ppmpredictor lower-cases everything. The
 
 Their code is small (8 KB and 21 KB minified), but what they learned here is as big as the student: predictionary's
 dictionary is 7.3 MB (2.1 MB gzipped), ppmpredictor's word list and bigrams 7.6 MB (2.7 MB), and its character model
-can't be saved, so it retrains from the text on every load. Most of the student's time goes on the word search (up
-to 4 steps of 8 candidate words).
+can't be saved, so it retrains from the text on every load. The student's 59 ms was before the speed-ups below.
+
+Speed (Node, CPU, 293 suggestions while typing through held-out text, 5 MB student): a suggestion took 64 ms, of which
+45% was attention in plain JavaScript, 22% matrix products, 14% a second pass over the vocabulary per candidate
+word for the chance that the word ends, and 10% choosing candidates (building strings for the prefix check,
+sorting every allowed token). Attention now runs in WebAssembly SIMD (`scores` and `mix` in `matvec.c`, around a
+softmax in JavaScript, with each sequence's keys and values copied into the kernel's memory once per layer), the
+end-of-word mass comes out of the softmax pass, candidates are picked top-8 without sorting, the prefix check
+compares against the rest of the prefix, and the output layer runs the candidates together. That brought it to
+29 ms (typing: 43 → 24 ms median per keystroke), with the self-test unchanged. A GPU (WebGPU) wouldn't help at this
+size: a step is at most 8 rows of a 4.7M-parameter model, and each GPU call has a fixed delay.
 
 ## What gets measured
 

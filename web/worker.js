@@ -3,7 +3,7 @@
 // {kind: 'continue', text, temperature, words} with {kind, text, ms} (what it wrote). With `inspect`, a
 // suggestion also brings the model view (see Guesser.view); {kind: 'neuron', layer, index} gets what a neuron
 // pushes towards.
-import { loadGuesser } from './guesser.js?v=4';
+import { loadGuesser } from './guesser.js?v=5';
 
 const ready = loadGuesser('guesser.bin');
 ready.then(
