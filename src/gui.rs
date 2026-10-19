@@ -1941,7 +1941,9 @@ impl App {
             (lm, format!("final norm + lm_head  {} × {}", self.cfg().hidden_size, self.cfg().vocab_size)),
         ] {
             p.rect_filled(r, 3.0, box_bg);
-            p.text(pos2(area.center().x.clamp(r.left() + 200.0, r.right() - 200.0), r.center().y), Align2::CENTER_CENTER, label, mono(12.0), text);
+            // Keep the label inside the box; a box narrower than the label (zoomed far out) just centres it.
+            let x = if r.width() > 400.0 { area.center().x.clamp(r.left() + 200.0, r.right() - 200.0) } else { r.center().x };
+            p.text(pos2(x, r.center().y), Align2::CENTER_CENTER, label, mono(12.0), text);
             painter.hline(spine..=area.left(), r.center().y, resid);
         }
         painter.text(pos2(full.left() + 8.0, full.top() + 10.0), Align2::LEFT_TOP, "layer", mono(11.0), weak);
