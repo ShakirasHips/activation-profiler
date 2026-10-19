@@ -524,11 +524,39 @@ fn device(gpu: bool) -> Result<Device> {
         if !dev.is_cuda() {
             bail!("--gpu given but CUDA is unavailable; rebuild with `--features cuda` (needs nvcc)");
         }
+        tune_cuda(&dev);
         Ok(dev)
     } else {
         Ok(Device::Cpu)
     }
 }
+
+/// Makes CUDA allocation cheap for the many short-lived tensors of a training step (experiment toggles:
+/// TINY_KEEP_EVENTS, TINY_POOL_TRIM).
+#[cfg(feature = "cuda")]
+fn tune_cuda(dev: &Device) {
+    use candle_core::cuda::cudarc::driver::{result, sys};
+    let Device::Cuda(d) = dev else { return };
+    if std::env::var_os("TINY_KEEP_EVENTS").is_none() {
+        // Event tracking orders work across streams with two CUDA events per allocation, recorded on every
+        // launch. candle runs everything on one stream, so it only costs time.
+        unsafe { d.disable_event_tracking() };
+    }
+    if std::env::var_os("TINY_POOL_TRIM").is_none() {
+        // The memory pool would hand freed memory back to the driver at every synchronisation, so each step
+        // would allocate from scratch again; keep it instead.
+        let ctx = d.cuda_stream().context().clone();
+        unsafe {
+            if let Ok(pool) = result::device::get_default_mem_pool(ctx.cu_device()) {
+                let mut keep = u64::MAX;
+                let _ = result::mem_pool::set_attribute(pool, sys::CUmemPool_attribute::CU_MEMPOOL_ATTR_RELEASE_THRESHOLD, &mut keep as *mut u64 as *mut _);
+            }
+        }
+    }
+}
+
+#[cfg(not(feature = "cuda"))]
+fn tune_cuda(_: &Device) {}
 
 /// Bytes free for new tensors on `dev`: free GPU memory, or available RAM for the CPU. None if unknown.
 fn free_memory(dev: &Device) -> Option<usize> {

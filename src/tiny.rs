@@ -1032,6 +1032,42 @@ impl Writer {
     }
 }
 
+/// Wall-clock seconds per training stage, printed every 100 steps when `TINY_PROFILE` is set. Each mark waits for
+/// the GPU to finish, so the times are real (which slows training a little); off, it does nothing.
+struct Profile {
+    on: bool,
+    dev: Device,
+    t: Instant,
+    sums: Vec<(&'static str, f64)>,
+}
+
+impl Profile {
+    fn new(dev: &Device) -> Self {
+        Self { on: std::env::var_os("TINY_PROFILE").is_some(), dev: dev.clone(), t: Instant::now(), sums: Vec::new() }
+    }
+
+    /// Charges the time since the last mark to `name`.
+    fn mark(&mut self, name: &'static str) -> candle_core::Result<()> {
+        if !self.on {
+            return Ok(());
+        }
+        self.dev.synchronize()?;
+        let dt = self.t.elapsed().as_secs_f64();
+        match self.sums.iter_mut().find(|e| e.0 == name) {
+            Some(e) => e.1 += dt,
+            None => self.sums.push((name, dt)),
+        }
+        self.t = Instant::now();
+        Ok(())
+    }
+
+    fn report(&self, steps: usize) -> String {
+        let total: f64 = self.sums.iter().map(|e| e.1).sum();
+        let parts: Vec<String> = self.sums.iter().map(|(n, t)| format!("{n} {:.0} ms ({:.0}%)", 1e3 * t / steps as f64, 100.0 * t / total)).collect();
+        format!("profile over {steps} steps, {:.0} ms/step: {}", 1e3 * total / steps as f64, parts.join(", "))
+    }
+}
+
 /// A student in training.
 struct Student {
     spec: StudentSpec,
@@ -1298,6 +1334,9 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
     let mut rng = Lcg(99);
     // Word heads' positions and typed prefixes, apart from `rng` so the batches stay the same with or without them.
     let mut word_rng = Lcg(7);
+    let mut prof = Profile::new(&dev);
+    prof.mark("setup")?;
+    prof.sums.clear();
     for step in 1..=s.steps {
         if stop.load(Ordering::Relaxed) {
             break;
@@ -1307,6 +1346,7 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
             && step % every.max(&1) == 1 % every.max(&1)
         {
             let (new, new_scores) = w.write_scored(&teacher, *fresh, &kept)?;
+            prof.mark("teacher writes")?;
             written += new.len() * seq;
             all_written.extend(new.iter().cloned());
             buffer.extend(new);
@@ -1325,6 +1365,7 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
                 }
             }
         }
+        prof.mark("buffers")?;
         let pick: Vec<usize> = (0..s.batch).map(|_| (rng.next() * buffer.len() as f32) as usize % buffer.len()).collect();
         let shared: Vec<&Vec<u32>> = pick.iter().map(|&i| &buffer[i]).collect();
         let shared_t = to_tensor(&shared)?;
@@ -1337,6 +1378,7 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
         } else {
             Some(Targets::load(&pick.iter().map(|&i| &scores[i]).collect::<Vec<_>>(), &dev)?)
         };
+        prof.mark("batch + targets to GPU")?;
         for (si, st) in students.iter_mut().enumerate() {
             st.opt.set_learning_rate(lr_at(step - 1, s.steps, s.lr));
             let n_own = if st.spec.on_policy > 0.0 && !st.own.is_empty() { ((st.spec.on_policy * s.batch as f64).round() as usize).min(s.batch - 1) } else { 0 };
@@ -1347,6 +1389,7 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
             let sb = to_tensor(&student_ids.iter().collect::<Vec<_>>())?;
             let targets = sb.narrow(1, 1, seq - 1)?.flatten_all()?;
             let none_s = Masks::none(st.cfg.num_hidden_layers);
+            prof.mark("student ids")?;
             let input = sb.narrow(1, 0, seq - 1)?;
             st.model.grad = true;
             // A word-head student's final states feed both heads: the token one (its tied table) and the word one.
@@ -1357,6 +1400,7 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
                 (st.model.forward(&input, &none_s, None)?.flatten_to(1)?, None)
             };
             st.model.grad = false;
+            prof.mark("student forward")?;
             let logq = candle_nn::ops::log_softmax(&logits, D::Minus1)?;
             let hard = logq.gather(&targets.unsqueeze(1)?, 1)?.squeeze(1)?.neg()?;
             let n_tok_shared = n_shared * (seq - 1);
@@ -1406,10 +1450,13 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
                 }
                 _ => loss,
             };
+            prof.mark("loss")?;
             st.opt.backward_step(&loss)?;
+            prof.mark("backward + optimizer")?;
             if let Some(h) = &st.hash {
                 st.model.set_embeddings(h.table()?);
             }
+            prof.mark("hashed table")?;
             // Report CE on the teacher's text only, so students are comparable.
             let h = hard.narrow(0, 0, n_tok_shared)?.mean_all()?.to_scalar::<f32>()?;
             let a = st.avg.map_or(h, |a| 0.95 * a + 0.05 * h);
@@ -1436,7 +1483,11 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
                     st.snapshot = copy(&st.vars)?;
                 }
                 on(Event::Eval { student: si, step, ppl, words, saved });
+                prof.mark("checks")?;
             }
+        }
+        if prof.on && step % 100 == 0 {
+            on(Event::Status(prof.report(step), 0.1 + 0.75 * step as f32 / s.steps as f32));
         }
         if step % 20 == 0 {
             let ces: Vec<String> = students.iter().map(|st| format!("{:.3}", st.avg.unwrap_or(0.0))).collect();
@@ -1612,6 +1663,53 @@ mod tests {
         assert!(hash_features("aaaa", 1 << 20).len() < 1 + 4 + 5 + 4);
         assert!(hash_features(&"x".repeat(100), 64).iter().all(|&(b, _)| b < 64));
         assert_eq!(fnv1a("a"), 0xe40c292c);
+    }
+
+    /// Forward against backward time of tonight's student shape (hashed, 14 layers each run twice) on the CPU, for
+    /// the training-speed investigation: `cargo test --release forward_backward_cost -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn forward_backward_cost() {
+        let cfg = Config {
+            hidden_size: 160,
+            intermediate_size: 448,
+            num_hidden_layers: 14,
+            num_attention_heads: 5,
+            num_key_value_heads: Some(1),
+            head_dim: None,
+            vocab_size: 16384,
+            rms_norm_eps: 1e-5,
+            rope_theta: 10_000.0,
+            max_position_embeddings: 512,
+            tie_word_embeddings: true,
+            rope_scaling: None,
+            layer_repeat: Some(2),
+        };
+        let dev = Device::Cpu;
+        let mut model = Model::random(&cfg, DType::F32, &dev).unwrap();
+        let mut vars = model.make_trainable_all().unwrap();
+        let tokens: Vec<Option<String>> = (0..cfg.vocab_size).map(|i| (i > 0).then(|| format!("t{i}"))).collect();
+        let h = HashEmbed::new(&tokens, HashSpec { buckets: 4096, own: 1024, max_features: MAX_FEATURES }, cfg.hidden_size, &dev).unwrap();
+        let stored = model.embeddings().id();
+        vars.retain(|v| v.as_tensor().id() != stored);
+        vars.extend([h.grams.clone(), h.own.clone()]);
+        let mut opt = AdamW::new(vars, ParamsAdamW::default()).unwrap();
+        let (b, t) = (4, 255);
+        let ids = Tensor::from_vec((0..b * t).map(|i| (i * 7919 % 16383 + 1) as u32).collect::<Vec<_>>(), (b, t), &dev).unwrap();
+        let none = Masks::none(cfg.num_hidden_layers);
+        for round in 0..3 {
+            let t0 = Instant::now();
+            model.set_embeddings(h.table().unwrap());
+            let t_table = t0.elapsed().as_secs_f64();
+            model.grad = true;
+            let logits = model.forward(&ids, &none, None).unwrap().flatten_to(1).unwrap();
+            let loss = candle_nn::ops::log_softmax(&logits, D::Minus1).unwrap().mean_all().unwrap();
+            let _ = loss.to_scalar::<f32>().unwrap();
+            let t_fwd = t0.elapsed().as_secs_f64() - t_table;
+            opt.backward_step(&loss).unwrap();
+            let t_bwd = t0.elapsed().as_secs_f64() - t_table - t_fwd;
+            eprintln!("round {round}: table {:.0} ms, forward {:.0} ms, backward + optimizer {:.0} ms ({:.1}x forward)", 1e3 * t_table, 1e3 * t_fwd, 1e3 * t_bwd, t_bwd / t_fwd);
+        }
     }
 
     #[test]
