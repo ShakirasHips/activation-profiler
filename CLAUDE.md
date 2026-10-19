@@ -210,6 +210,19 @@ text to see a student's next-word suggestions, including completions of a half-t
   weighted `--word-weight` next to the token loss. Its students are reported (and their checkpoints chosen) by the
   head; the beam search's numbers for the same student are printed under the table. The browser page doesn't run
   word heads yet.
+
+  First comparison (1.7B teacher, mixed seeds, 16,384 tokens, `1:hash:L5` against `1:hash:L5:words` side by side,
+  2,000 steps, test half of `general_eval.txt`):
+
+  | Student | Size | Perplexity | Nothing typed (top-1 / top-3) | First letter typed (top-1 / top-3) |
+  |---|---|---|---|---|
+  | no head (beam search) | 2291 KB | **154.5** | **17.9%** / 27.9% | **40.0% / 55.2%** |
+  | word head, by the head | 3236 KB | 184.7 | 16.8% / 27.9% | 37.1% / 54.2% |
+  | word head, by beam search | 3236 KB | 184.7 | 17.5% / 27.9% | 37.7% / 53.7% |
+
+  The head matches beam search on the same model in one step, but training it jointly (weight 1.0) made the token
+  model worse, and the prefix rows (4,096 × 160) plus the 32K-word lexicon add 0.9 MB. Next: train the head on a
+  finished, frozen student, with fewer prefix rows and a smaller lexicon.
 - **Loss:** `alpha × distillation + (1 − alpha) × plain next-token cross-entropy`. The distillation target is the
   teacher's next-token distribution over the kept tokens, with the probability of every other token moved onto UNK,
   so it is a proper distribution over the student's vocabulary. The teacher reads the real tokens while the
