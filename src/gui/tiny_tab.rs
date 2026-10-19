@@ -79,19 +79,19 @@ impl TinyUi {
             online,
             train,
             eval: pick("general_eval.txt").or_else(|| pick("prose_eval.txt")).unwrap_or_default(),
-            // The shape of the best 5MB next-word guesser so far (deep and narrow, one KV head, pure distillation),
-            // with four students comparing repeated layers against real ones: 5 hashed layers run once, twice and
-            // three times (2.2 MB each), and 14 hashed layers (4.7 MB). Each student sets its own layer count.
+            // The best 5MB next-word guesser's shape (deep and narrow, one KV head, pure distillation) with
+            // everything since: hashed embeddings, a 16,384-token vocabulary, the freed bytes spent on 14 layers,
+            // each run twice. The student sets its own layer count.
             vocab: 16384,
             layers: 10,
             hidden: 160,
             heads: 5,
             kv_heads: 1,
             intermediate: 448,
-            steps: 12_000,
+            steps: 20_000,
             batch: 32,
             lr: 2e-3,
-            students: "1:hash:L5, 1:hash:L5:x2, 1:hash:L5:x3, 1:hash:L14".into(),
+            students: "1:hash:L14:x2".into(),
             out: "tiny-night".into(),
             words: 1000,
             job: None,
@@ -139,8 +139,8 @@ impl TinyUi {
             students: tiny::parse_students(&self.students),
             hash_buckets: 4096,
             hash_own: 1024,
-            // 24 checks per run: each one also measures next-word accuracy, about 25 s per student.
-            eval_every: (self.steps / 24).max(10),
+            // 40 checks per run: each one also measures next-word accuracy, about 25 s per student.
+            eval_every: (self.steps / 40).max(10),
             select_words: 1000,
             out: self.out.clone().into(),
             words: self.words,
