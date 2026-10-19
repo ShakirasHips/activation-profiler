@@ -2,6 +2,7 @@
 // selftest.json: the tokenizer, the model's logits, and whole suggestions. Run: node web/selftest.mjs
 import { readFileSync } from 'node:fs';
 import { Guesser, splitTyped } from './guesser.js';
+import { Trigram } from './trigram.js';
 
 const dir = new URL('.', import.meta.url);
 const file = readFileSync(new URL('guesser.bin', dir));
@@ -73,6 +74,19 @@ for (const [i, s] of samples.entries()) console.log(`continue at ${[0.2, 1, 1.8]
 const counts = samples.map((s) => s.text.trim().split(/\s+/).length);
 console.log(`Heat: hot and cold suggestions differ for ${differ}/30 texts; continuations of ${counts} words`);
 if (!differ || counts.some((n) => n < 1 || n > 9)) failed++;
+
+// The trigram gives the Rust model's next words.
+const tf = readFileSync(new URL('trigram.bin', dir));
+const tri = new Trigram(tf.buffer.slice(tf.byteOffset, tf.byteOffset + tf.length));
+let triSame = 0;
+for (const c of test.trigram) {
+  const got = tri.suggest(c.text).words;
+  if (got.join('|') === c.words.join('|')) triSame++;
+  else console.log(`trigram ${JSON.stringify(c.text.slice(-40))}: want ${c.words} got ${got}`);
+}
+const done = tri.suggest('I went to the sh').words;
+console.log(`Trigram: ${triSame}/${test.trigram.length} identical (${(tri.bytes / 1e6).toFixed(2)} MB); completes "the sh" with ${done}`);
+if (triSame < test.trigram.length || !done.every((w) => w.startsWith('sh'))) failed++;
 
 // The plain JavaScript fallback gives the same.
 const plain = new Guesser(buffer, { simd: false });

@@ -35,6 +35,14 @@
   .bar button:hover { background: var(--chip-hover); }
   .bar button.first { background: var(--accent); color: var(--accent-text); font-weight: 600; }
   .bar button:disabled { visibility: hidden; }
+  .bar .who { display: none; align-self: center; font-size: 0.8rem; color: var(--muted); }
+  .card.compare .bar { grid-template-columns: 4.2em repeat(3, 1fr); }
+  .card.compare .bar .who { display: block; }
+  .bar.tri button.first { background: var(--chip-hover); color: var(--text); font-weight: 600; }
+  .compare-toggle { display: flex; align-items: center; gap: 6px; font-size: 0.9rem; cursor: pointer; }
+  .compare-toggle input { accent-color: var(--accent); }
+  .scores { color: var(--muted); font-size: 0.85rem; margin: 6px 0 0; }
+  .scores b { color: var(--text); font-weight: 600; }
   textarea {
     display: block; width: 100%; min-height: 220px; resize: vertical; border: 0; outline: none; padding: 14px 16px;
     font: inherit; font-size: 1.05rem; background: transparent; color: var(--text);
@@ -86,7 +94,10 @@
   </header>
   <div class="card">
     <div class="bar" id="bar">
-      <button type="button" disabled></button><button type="button" disabled></button><button type="button" disabled></button>
+      <span class="who">Model</span><button type="button" disabled></button><button type="button" disabled></button><button type="button" disabled></button>
+    </div>
+    <div class="bar tri" id="tri-bar" hidden>
+      <span class="who">Trigram</span><button type="button" disabled></button><button type="button" disabled></button><button type="button" disabled></button>
     </div>
     <textarea id="text" placeholder="Start typing…" autofocus spellcheck="false"></textarea>
     <div class="controls">
@@ -101,9 +112,11 @@
         </select>
         <button type="button" id="continue" disabled>Continue</button>
       </div>
+      <label class="compare-toggle" title="A word trigram model of the same size, the classic keyboard predictor"><input type="checkbox" id="compare"> Compare with trigram</label>
     </div>
   </div>
   <div class="status"><span id="status">Loading the model…</span><span id="timing"></span></div>
+  <p class="scores" id="scores" hidden></p>
   <details class="view" id="view">
     <summary>Model view: which neurons light up</summary>
     <p class="note">The model at the last whole token before the cursor. Each row is a layer: its 5 attention heads
@@ -136,9 +149,11 @@ try {
   const saved = JSON.parse(localStorage.getItem('guesser-settings') ?? '{}');
   if (saved.heat !== undefined) heat.value = saved.heat;
   if (saved.words) words.value = saved.words;
+  if (saved.compare) document.getElementById('compare').checked = true;
 } catch {}
 function saveSettings() {
-  try { localStorage.setItem('guesser-settings', JSON.stringify({ heat: heat.value, words: words.value })); } catch {}
+  const settings = { heat: heat.value, words: words.value, compare: document.getElementById('compare').checked };
+  try { localStorage.setItem('guesser-settings', JSON.stringify(settings)); } catch {}
 }
 function showHeat() {
   const t = Number(heat.value);
@@ -152,6 +167,7 @@ let ready = false, busy = false, sentText = null, shown = [];
 const before = () => text.value.slice(0, text.selectionStart);
 
 function ask() {
+  updateTrigram();
   if (!ready || busy) return;
   busy = true;
   sentText = before();
@@ -270,6 +286,53 @@ text.addEventListener('keydown', (e) => {
   }
 });
 continueButton.addEventListener('click', write);
+
+// ---- Trigram comparison: the classic keyboard predictor at the same size, loaded only when asked for ----
+const compare = document.getElementById('compare');
+const card = document.querySelector('.card');
+const triBar = document.getElementById('tri-bar');
+const triButtons = [...triBar.querySelectorAll('button')];
+const scores = document.getElementById('scores');
+let trigram = null, trigramLoading = null, triShown = [];
+
+function setCompare(on) {
+  card.classList.toggle('compare', on);
+  triBar.hidden = !on;
+  scores.hidden = !on;
+  if (on && !trigramLoading) {
+    scores.textContent = 'Loading the trigram…';
+    const pct = (x) => `${(100 * x).toFixed(1)}%`;
+    trigramLoading = Promise.all([
+      import('./trigram.js?v=3').then((m) => m.loadTrigram('trigram.bin')),
+      fetch('results.json').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]).then(([t, res]) => {
+      trigram = t;
+      scores.innerHTML = res
+        ? `On ${res.cases.toLocaleString()} next words of held-out text, the right word comes first / is among the three: ` +
+          `<b>model ${pct(res.model.top1)} / ${pct(res.model.top3)}</b> · trigram ${pct(res.trigram.top1)} / ${pct(res.trigram.top3)}. Same size budget: ${(t.bytes / 1e6).toFixed(1)} MB each.`
+        : '';
+      updateTrigram();
+    }).catch((e) => {
+      scores.textContent = `Couldn't load the trigram: ${e.message}`;
+      trigramLoading = null;
+    });
+  }
+  updateTrigram();
+}
+
+function updateTrigram() {
+  if (!trigram || triBar.hidden) return;
+  triShown = trigram.suggest(before()).words;
+  triButtons.forEach((b, i) => {
+    b.textContent = triShown[i] ?? '';
+    b.disabled = !triShown[i];
+    b.classList.toggle('first', i === 0);
+  });
+}
+
+triButtons.forEach((b, i) => b.addEventListener('click', () => triShown[i] && take(triShown[i])));
+compare.addEventListener('change', () => { setCompare(compare.checked); saveSettings(); });
+if (compare.checked) setCompare(true);
 
 // ---- Model view ----
 const viewPanel = document.getElementById('view');

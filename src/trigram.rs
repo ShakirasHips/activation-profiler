@@ -135,6 +135,36 @@ impl Trigram {
         out.into_iter().map(|w| self.words[w as usize].clone()).collect()
     }
 
+    /// The model as `web/trigram.js` reads it, all little-endian: the bytes `TRG1`; u32 counts of words, bigram
+    /// contexts, trigram contexts and word-list bytes; the words (most frequent first) joined by `\n`; then, each
+    /// part starting at a multiple of 4 bytes: the unigram top 3 (u16 × 3), the bigram keys (u16, ascending) and
+    /// their top 3s (u16 × 3 each), the trigram keys (u32 `a << 16 | b`, ascending) and their top 3s. A top 3 with
+    /// fewer words is padded with 65535.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let list = self.words.join("\n");
+        let mut out = b"TRG1".to_vec();
+        for n in [self.words.len(), self.bi.len(), self.tri.len(), list.len()] {
+            out.extend((n as u32).to_le_bytes());
+        }
+        out.extend(list.as_bytes());
+        let align = |out: &mut Vec<u8>| out.resize(out.len().div_ceil(4) * 4, 0);
+        let top3 = |out: &mut Vec<u8>, l: &[u16]| (0..3).for_each(|i| out.extend(l.get(i).copied().unwrap_or(u16::MAX).to_le_bytes()));
+        align(&mut out);
+        top3(&mut out, &self.uni);
+        align(&mut out);
+        let mut bi: Vec<_> = self.bi.iter().collect();
+        bi.sort();
+        bi.iter().for_each(|(k, _)| out.extend(k.to_le_bytes()));
+        align(&mut out);
+        bi.iter().for_each(|(_, l)| top3(&mut out, l));
+        align(&mut out);
+        let mut tri: Vec<_> = self.tri.iter().map(|(&(a, b), l)| ((a as u32) << 16 | b as u32, l)).collect();
+        tri.sort();
+        tri.iter().for_each(|(k, _)| out.extend(k.to_le_bytes()));
+        tri.iter().for_each(|(_, l)| top3(&mut out, l));
+        out
+    }
+
     pub fn contexts(&self) -> (usize, usize) {
         (self.bi.len(), self.tri.len())
     }

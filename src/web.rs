@@ -27,6 +27,7 @@ use tokenizers::Tokenizer;
 
 use crate::model::{Config, Masks, Model};
 use crate::tiny::{self, WordTokens};
+use crate::trigram::Trigram;
 
 /// What the page keeps of the text before the cursor, in tokens (as the GUI's "try a student").
 pub const CONTEXT: usize = 250;
@@ -173,9 +174,10 @@ fn page_words(model: &Model, dev: &Device, tok: &Tokenizer, table: &[u32], wt: &
     tiny::predict_words(&fwd, dev, &ids[ids.len().saturating_sub(CONTEXT)..], wt, prefix, 3, 8, 4)
 }
 
-/// Exports the student in `dir` to `out` (`guesser.bin`, `selftest.json`). With `eval`, compares next-word
-/// accuracy at f32 and int8 on `words` places in its second half, as `tiny` reports it.
-pub fn export(dir: &Path, out: &Path, eval: Option<&Path>, words: usize) -> Result<()> {
+/// Exports the student in `dir` to `out` (`guesser.bin`, `selftest.json`), and a word trigram of the same size
+/// built from `trigram_text` (`trigram.bin`) for comparison. With `eval`, compares next-word accuracy at f32 and
+/// int8 and the trigram's on `words` places in its second half, as `tiny` reports it, and writes `results.json`.
+pub fn export(dir: &Path, out: &Path, eval: Option<&Path>, words: usize, trigram_text: &[std::path::PathBuf]) -> Result<()> {
     let cfg: Config = serde_json::from_slice(&std::fs::read(dir.join("config.json")).with_context(|| format!("{} isn't a tiny student", dir.display()))?)?;
     let vocab: tiny::Vocab = serde_json::from_slice(&std::fs::read(dir.join("vocab.json"))?)?;
     let (teacher, tok) = crate::student_teacher(dir, &vocab)?;
@@ -219,6 +221,13 @@ pub fn export(dir: &Path, out: &Path, eval: Option<&Path>, words: usize) -> Resu
     let bin = out.join("guesser.bin");
     std::fs::write(&bin, &bytes)?;
     println!("Wrote {} ({:.2} MB: the student {:.2} MB at int8, the tokenizer {:.2} MB)", bin.display(), bytes.len() as f64 / 1e6, tiny::int8_bytes(&cfg) as f64 / 1e6, (bytes.len() - tiny::int8_bytes(&cfg)) as f64 / 1e6);
+
+    let texts = trigram_text.iter().map(|p| std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))).collect::<Result<Vec<_>>>()?;
+    let tri = Trigram::build(&texts.iter().map(String::as_str).collect::<Vec<_>>(), tiny::int8_bytes(&cfg));
+    let tri_bytes = tri.to_bytes();
+    std::fs::write(out.join("trigram.bin"), &tri_bytes)?;
+    let (nb, nt) = tri.contexts();
+    println!("Wrote {} ({:.2} MB: {} words, {nb} + {nt} contexts, from {})", out.join("trigram.bin").display(), tri_bytes.len() as f64 / 1e6, tri.vocab(), trigram_text.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
 
     let dev = Device::cuda_if_available(0)?;
     let int8 = Model::load(&cfg, candle_nn::VarBuilder::from_tensors(q.dequantized(&dev)?, DType::F32, &dev))?;
@@ -295,7 +304,14 @@ pub fn export(dir: &Path, out: &Path, eval: Option<&Path>, words: usize) -> Resu
     for text in ["", "I", "I'll see you at the ", "Thank you for your h", "The"] {
         typed_cases.push(json!({ "text": text, "words": page_words(&int8, &dev, &tok, &table, &wt, text)? }));
     }
-    let test = json!({ "tokenizer": tokenizer_cases, "logits": logit_cases, "typed": typed_cases, "greedy": greedy_cases });
+    // The trigram's next words for the same texts, ending in a space (it doesn't complete half-typed words).
+    let trigram_cases: Vec<Value> = typed_cases
+        .iter()
+        .filter_map(|c| c["text"].as_str())
+        .filter(|t| t.ends_with(' ') || t.is_empty())
+        .map(|t| json!({ "text": t, "words": tri.predict(t, 3) }))
+        .collect();
+    let test = json!({ "tokenizer": tokenizer_cases, "logits": logit_cases, "typed": typed_cases, "greedy": greedy_cases, "trigram": trigram_cases });
     std::fs::write(out.join("selftest.json"), serde_json::to_string(&test)?)?;
     println!("Wrote {} ({} tokenizer, {} logit and {} suggestion cases)", out.join("selftest.json").display(), pieces.len(), logit_cases.len(), typed_cases.len());
 
@@ -303,11 +319,18 @@ pub fn export(dir: &Path, out: &Path, eval: Option<&Path>, words: usize) -> Resu
         println!("Next-word accuracy on {} places in the second half of the held-out text:", cases.len());
         let wt_ref = &wt;
         let enc = |t: &str| Ok(tok.encode(t, false).map_err(anyhow::Error::msg)?.get_ids().iter().map(|&t| table[t as usize]).collect());
-        for (name, m) in [("f32 (as trained)", &f32), ("int8 (the page)", &int8)] {
+        let mut results = serde_json::Map::new();
+        for (key, name, m) in [("f32", "f32 (as trained)", &f32), ("model", "int8 (the page)", &int8)] {
             let fwd = |x: &Tensor| m.forward(x, &none, None);
             let (t1, t3) = tiny::word_accuracy(&fwd, &dev, &enc, wt_ref, &cases, CONTEXT + 1)?;
             println!("  {name:17} top-1 {:.1}%  top-3 {:.1}%", 100.0 * t1, 100.0 * t3);
+            results.insert(key.into(), json!({ "top1": t1, "top3": t3 }));
         }
+        let (t1, t3) = tiny::trigram_accuracy(&tri, &cases);
+        println!("  {:17} top-1 {:.1}%  top-3 {:.1}%", "trigram (page)", 100.0 * t1, 100.0 * t3);
+        results.insert("trigram".into(), json!({ "top1": t1, "top3": t3 }));
+        results.insert("cases".into(), json!(cases.len()));
+        std::fs::write(out.join("results.json"), serde_json::to_string_pretty(&results)?)?;
     }
     Ok(())
 }

@@ -86,6 +86,9 @@ struct WebExportArgs {
     /// Next-word places to compare on.
     #[arg(long, default_value_t = 1000)]
     words: usize,
+    /// Text to build the comparison word trigram from (the same size as the student), comma-separated.
+    #[arg(long, value_delimiter = ',', default_value = "data/general_seeds.txt,data/typing_seeds.txt,data/tiny_corpus.txt")]
+    trigram_text: Vec<PathBuf>,
 }
 
 #[derive(Args)]
@@ -465,7 +468,7 @@ fn main() -> Result<()> {
         Cmd::Bench(args) => bench(args),
         Cmd::TinyCorpus(args) => tiny_corpus(args),
         Cmd::Tiny(args) => tiny(args),
-        Cmd::WebExport(a) => web::export(&a.student, &a.out, a.eval.as_deref(), a.words),
+        Cmd::WebExport(a) => web::export(&a.student, &a.out, a.eval.as_deref(), a.words, &a.trigram_text),
     }
 }
 
