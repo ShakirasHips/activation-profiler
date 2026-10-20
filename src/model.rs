@@ -34,6 +34,9 @@ pub struct Config {
     /// Tokens per window a tiny student last trained on, so the page reads that much context. Missing for others.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub train_context: Option<usize>,
+    /// Slots in an addressable residual stream (see `Stream`). Missing or 1 means the usual single stream.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_slots: Option<usize>,
 }
 
 /// `rope_scaling` from a Hugging Face config: "linear" divides every frequency by `factor`; "llama3" divides
@@ -89,6 +92,17 @@ impl Config {
         self.layer_repeat.unwrap_or(1).max(1)
     }
 
+    /// Slots in the residual stream (see `stream_slots`).
+    pub fn slots(&self) -> usize {
+        self.stream_slots.unwrap_or(1).max(1)
+    }
+
+    /// Parameters of the addressable stream's starting slots, queries and biases (0 for a single stream).
+    pub fn stream_params(&self) -> usize {
+        let (s, h, n) = (self.slots(), self.hidden_size, 2 * self.num_hidden_layers);
+        if s < 2 { 0 } else { (s - 1) * h + (2 * n + 1) * (h + s) }
+    }
+
     pub fn n_kv_heads(&self) -> usize {
         self.num_key_value_heads.unwrap_or(self.num_attention_heads)
     }
@@ -116,7 +130,7 @@ impl Config {
     pub fn total_params(&self) -> usize {
         let embed = self.vocab_size * self.hidden_size;
         let head = if self.tie_word_embeddings { 0 } else { embed };
-        embed + head + self.num_hidden_layers * self.params_per_layer() + self.hidden_size
+        embed + head + self.num_hidden_layers * self.params_per_layer() + self.hidden_size + self.stream_params()
     }
 }
 
@@ -713,6 +727,18 @@ impl Layer {
         };
         Ok(LayerOut { h: (&h1 + &m)?, heads, act, attn_in, ffn_pre: h1, ffn_in: x, ffn_out: m })
     }
+
+    /// Layer `i` on the addressable stream `h` `[b, t, slots, hidden]` (see `Stream`), with its head and neuron
+    /// masks and replaced weights applied. Returns the stream after it.
+    #[allow(clippy::too_many_arguments)]
+    fn forward_slots(&self, h: &Tensor, st: &Stream, i: usize, cos: &Tensor, sin: &Tensor, mask: Option<&Tensor>, masks: &Masks, cache: Option<&mut KvSlot>, grad: bool) -> Result<Tensor> {
+        let x = norm(&self.ln1, &st.read(h, 2 * i)?, self.eps, grad)?;
+        let (a, _) = self.attn.forward(&x, cos, sin, mask, masks.heads[i].as_ref(), masks.attn[i].as_ref(), cache, grad)?;
+        let h = st.write(h, 2 * i, &a)?;
+        let x = norm(&self.ln2, &st.read(&h, 2 * i + 1)?, self.eps, grad)?;
+        let (m, _) = self.mlp.forward(&x, masks.ffn[i].as_ref(), masks.down[i].as_ref())?;
+        st.write(&h, 2 * i + 1, &m)
+    }
 }
 
 /// A linear FFN stand-in applied to `x` `[b, t, hidden]` whose first token is at position `offset`: position 0
@@ -729,6 +755,76 @@ pub fn linear_ffn(x: &Tensor, offset: usize, lin: impl Fn(&Tensor) -> Result<Ten
 /// RMSNorm through the fused kernel, or through plain tensor ops when gradients are needed.
 fn norm(n: &RmsNorm, x: &Tensor, eps: f64, grad: bool) -> Result<Tensor> {
     if grad { candle_nn::ops::rms_norm_slow(x, n.weight(), eps as f32) } else { n.forward(x) }
+}
+
+/// An addressable residual stream: `slots` vectors per token instead of one. Each sub-block (every layer's attention,
+/// then its FFN) reads a softmax-weighted mix of the slots and writes its output back spread over them the same way.
+/// A slot's weight is the dot product of its RMS-normalised content with the sub-block's learned query (over
+/// √hidden), plus a learned bias per slot, so blocks can find slots by what they hold. The token's embedding starts
+/// in slot 0 and the others start from learned vectors; the output layer reads the stream through one more query.
+/// With one slot this is the usual residual stream.
+pub struct Stream {
+    /// Starting values of slots 1.. `[slots - 1, hidden]`.
+    init: Tensor,
+    /// Read queries `[2·layers + 1, hidden]` and per-slot biases `[2·layers + 1, slots]`: two per layer (attention,
+    /// then FFN), and the output's last.
+    read_q: Tensor,
+    read_b: Tensor,
+    /// Write queries `[2·layers, hidden]` and biases `[2·layers, slots]`, two per layer.
+    write_q: Tensor,
+    write_b: Tensor,
+    eps: f64,
+}
+
+impl Stream {
+    fn load(cfg: &Config, vb: VarBuilder) -> Result<Self> {
+        let (s, h, n) = (cfg.slots(), cfg.hidden_size, 2 * cfg.num_hidden_layers);
+        Ok(Self {
+            init: vb.get((s - 1, h), "init")?,
+            read_q: vb.get((n + 1, h), "read_q")?,
+            read_b: vb.get((n + 1, s), "read_b")?,
+            write_q: vb.get((n, h), "write_q")?,
+            write_b: vb.get((n, s), "write_b")?,
+            eps: cfg.rms_norm_eps,
+        })
+    }
+
+    /// Each tensor with its name under `model.stream.`.
+    fn named(&self) -> [(&'static str, &Tensor); 5] {
+        [("init", &self.init), ("read_q", &self.read_q), ("read_b", &self.read_b), ("write_q", &self.write_q), ("write_b", &self.write_b)]
+    }
+
+    fn map(&self, mut f: impl FnMut(&Tensor) -> Result<Tensor>) -> Result<Self> {
+        Ok(Self { init: f(&self.init)?, read_q: f(&self.read_q)?, read_b: f(&self.read_b)?, write_q: f(&self.write_q)?, write_b: f(&self.write_b)?, eps: self.eps })
+    }
+
+    /// The stream `[b, t, slots, hidden]` at the start: the embeddings `[b, t, hidden]` in slot 0, the starting
+    /// values in the others.
+    fn start(&self, emb: &Tensor) -> Result<Tensor> {
+        let (b, t, h) = emb.dims3()?;
+        let rest = self.init.reshape((1, 1, (), h))?.broadcast_as((b, t, self.init.dim(0)?, h))?.contiguous()?;
+        Tensor::cat(&[&emb.unsqueeze(2)?, &rest], 2)
+    }
+
+    /// Slot weights `[b, t, slots]` of the stream `h` for row `k` of the queries `q` and biases `bias`.
+    fn address(&self, h: &Tensor, q: &Tensor, bias: &Tensor, k: usize) -> Result<Tensor> {
+        let d = h.dim(3)?;
+        let unit = h.broadcast_div(&(h.sqr()?.mean_keepdim(3)? + self.eps)?.sqrt()?)?;
+        let score = (unit.broadcast_mul(&q.get(k)?)?.sum(3)? / (d as f64).sqrt())?.broadcast_add(&bias.get(k)?)?;
+        candle_nn::ops::softmax(&score, D::Minus1)
+    }
+
+    /// What read `k` takes from the stream `h`: `[b, t, hidden]`.
+    pub fn read(&self, h: &Tensor, k: usize) -> Result<Tensor> {
+        let r = self.address(h, &self.read_q, &self.read_b, k)?;
+        h.broadcast_mul(&r.unsqueeze(3)?)?.sum(2)
+    }
+
+    /// The stream `h` after write `k` adds `out` `[b, t, hidden]` to it.
+    fn write(&self, h: &Tensor, k: usize, out: &Tensor) -> Result<Tensor> {
+        let w = self.address(h, &self.write_q, &self.write_b, k)?;
+        h + w.unsqueeze(3)?.broadcast_mul(&out.unsqueeze(2)?)?
+    }
 }
 
 /// A layer inserted into the pretrained model, run right after original layer `after`.
@@ -764,6 +860,8 @@ pub struct Model {
     pub grad: bool,
     /// Set for a model with its own smaller vocabulary: then `forward` takes and returns tokenizer ids.
     pub vocab_map: Option<VocabMap>,
+    /// The addressable residual stream, for a model with `stream_slots` above 1.
+    pub stream: Option<Stream>,
 }
 
 impl Model {
@@ -789,6 +887,7 @@ impl Model {
             linear_no_bias(cfg.hidden_size, cfg.vocab_size, vb.pp("lm_head"))?
         };
 
+        let stream = if cfg.slots() > 1 { Some(Stream::load(cfg, vb.pp("model.stream"))?) } else { None };
         let (cos, sin) = rope_tables(cfg, vb.dtype(), &device)?;
         Ok(Self {
             embed,
@@ -802,6 +901,7 @@ impl Model {
             added: Vec::new(),
             grad: false,
             vocab_map: None,
+            stream,
         })
     }
 
@@ -846,7 +946,23 @@ impl Model {
         let mask = mask.as_ref();
         // Cache slots count layers in the order they run, repeats and inserted ones included.
         let mut s = 0;
-        for (i, layer) in self.layers.iter().enumerate() {
+        if let Some(st) = &self.stream {
+            if rec.is_some() || !self.added.is_empty() || masks.ffn_linear.iter().any(Option::is_some) || masks.mlp.iter().any(Option::is_some) {
+                candle_core::bail!("a model with an addressable stream can't be profiled, given added layers, or have FFNs replaced");
+            }
+            let mut hs = st.start(&h)?;
+            for (i, layer) in self.layers.iter().enumerate() {
+                for _ in 0..self.cfg.repeat() {
+                    s += 1;
+                    if !masks.skip[i] {
+                        let c = cache.as_deref_mut().map(|c| c.slot(s - 1));
+                        hs = layer.forward_slots(&hs, st, i, &cos, &sin, mask, masks, c, self.grad)?;
+                    }
+                }
+            }
+            h = st.read(&hs, 2 * self.layers.len())?;
+        }
+        for (i, layer) in self.layers.iter().enumerate().filter(|_| self.stream.is_none()) {
             for _ in 0..self.cfg.repeat() {
                 s += 1;
                 if !masks.skip[i] {
@@ -960,6 +1076,16 @@ impl Model {
             t.insert(p("mlp.up_proj.weight"), rand(&[i, h], std)?);
             t.insert(p("mlp.down_proj.weight"), rand(&[h, i], out_std)?);
         }
+        let (s, n) = (cfg.slots(), 2 * cfg.num_hidden_layers);
+        if s > 1 {
+            // The extra slots start empty, so early reads are the embedding scaled down (which the norms undo), and
+            // queries near zero, so slots are first told apart by their random biases.
+            t.insert("model.stream.init".to_string(), Tensor::zeros((s - 1, h), DType::F32, device)?);
+            t.insert("model.stream.read_q".to_string(), rand(&[n + 1, h], std)?);
+            t.insert("model.stream.read_b".to_string(), rand(&[n + 1, s], 1.0)?);
+            t.insert("model.stream.write_q".to_string(), rand(&[n, h], std)?);
+            t.insert("model.stream.write_b".to_string(), rand(&[n, s], 1.0)?);
+        }
         Model::load(cfg, VarBuilder::from_tensors(t, dtype, device))
     }
 
@@ -1005,19 +1131,27 @@ impl Model {
                 out.insert(format!("model.layers.{i}.{name}"), t.to_dtype(DType::F32)?);
             }
         }
+        for (name, t) in self.stream.iter().flat_map(Stream::named) {
+            out.insert(format!("model.stream.{name}"), t.to_dtype(DType::F32)?);
+        }
         candle_core::safetensors::save(&out, path)
     }
 
-    /// Turns every layer weight (attention, FFN, norms) into a trainable variable; embeddings stay frozen.
+    /// Turns every layer weight (attention, FFN, norms, the addressable stream's) into a trainable variable;
+    /// embeddings stay frozen.
     pub fn make_trainable(&mut self) -> Result<Vec<Var>> {
         let mut vars = Vec::new();
+        let mut var = |t: &Tensor| {
+            let v = Var::from_tensor(&t.copy()?)?;
+            vars.push(v.clone());
+            Ok(v.as_tensor().clone())
+        };
         for layer in self.layers.iter_mut() {
-            let w = layer.weights().map(|_, t| {
-                let v = Var::from_tensor(&t.copy()?)?;
-                vars.push(v.clone());
-                Ok(v.as_tensor().clone())
-            })?;
+            let w = layer.weights().map(|_, t| var(t))?;
             *layer = Layer::from_weights(&self.cfg, w);
+        }
+        if let Some(st) = &self.stream {
+            self.stream = Some(st.map(&mut var)?);
         }
         Ok(vars)
     }
@@ -1157,6 +1291,7 @@ pub mod tests {
             rope_scaling: None,
             layer_repeat: None,
             train_context: None,
+            stream_slots: None,
         }
     }
 
@@ -1328,11 +1463,18 @@ pub mod tests {
 
     #[test]
     fn random_model_trains_and_round_trips() {
-        let cfg = tiny_cfg();
+        for slots in [None, Some(3)] {
+            let mut cfg = tiny_cfg();
+            cfg.stream_slots = slots;
+            trains_and_round_trips(&cfg);
+        }
+    }
+
+    fn trains_and_round_trips(cfg: &Config) {
         let dev = Device::Cpu;
-        let mut model = Model::random(&cfg, DType::F32, &dev).unwrap();
+        let mut model = Model::random(cfg, DType::F32, &dev).unwrap();
         let vars = model.make_trainable_all().unwrap();
-        // Every parameter is trainable: layers, embeddings (tied, so once) and the final norm.
+        // Every parameter is trainable: layers, embeddings (tied, so once), the final norm and any stream.
         assert_eq!(vars.iter().map(|v| v.elem_count()).sum::<usize>(), cfg.total_params());
         let seq: Vec<u32> = (0..32).map(|i| (i * 5 % 50) as u32).collect();
         let x = Tensor::new(&seq[..31], &dev).unwrap().unsqueeze(0).unwrap();
@@ -1348,11 +1490,62 @@ pub mod tests {
         let after = loss(&model).to_scalar::<f32>().unwrap();
         assert!(after < before * 0.5, "{before} -> {after}");
 
-        let path = std::env::temp_dir().join(format!("ap-model-{}.safetensors", std::process::id()));
+        let path = std::env::temp_dir().join(format!("ap-model-{}-{}.safetensors", std::process::id(), cfg.slots()));
         model.save(&path).unwrap();
-        let back = Model::load(&cfg, unsafe { VarBuilder::from_mmaped_safetensors(&[&path], DType::F32, &dev).unwrap() }).unwrap();
+        let back = Model::load(cfg, unsafe { VarBuilder::from_mmaped_safetensors(&[&path], DType::F32, &dev).unwrap() }).unwrap();
         assert!(max_diff(&model.forward(&x, &Masks::none(3), None).unwrap(), &back.forward(&x, &Masks::none(3), None).unwrap()) < 1e-5);
         std::fs::remove_file(&path).unwrap();
+    }
+
+    /// Stream tensors for `cfg` with zero queries and the given read and write biases for every sub-block.
+    fn stream_weights(cfg: &Config, read_b: &[f32], write_b: &[f32]) -> HashMap<String, Tensor> {
+        let (s, h, n, dev) = (cfg.slots(), cfg.hidden_size, 2 * cfg.num_hidden_layers, &Device::Cpu);
+        let rows = |b: &[f32], k: usize| Tensor::new(b, dev).unwrap().unsqueeze(0).unwrap().repeat((k, 1)).unwrap();
+        HashMap::from([
+            ("model.stream.init".to_string(), Tensor::randn(0f32, 1.0, (s - 1, h), dev).unwrap()),
+            ("model.stream.read_q".to_string(), Tensor::zeros((n + 1, h), DType::F32, dev).unwrap()),
+            ("model.stream.read_b".to_string(), rows(read_b, n + 1)),
+            ("model.stream.write_q".to_string(), Tensor::zeros((n, h), DType::F32, dev).unwrap()),
+            ("model.stream.write_b".to_string(), rows(write_b, n)),
+        ])
+    }
+
+    #[test]
+    fn stream_that_uses_only_slot_0_is_the_usual_model() {
+        let base = tiny_model();
+        let mut cfg = base.cfg.clone();
+        cfg.stream_slots = Some(3);
+        let mut w = weights_with_copies(&base, 1);
+        w.extend(stream_weights(&cfg, &[60.0, 0.0, 0.0], &[60.0, 0.0, 0.0]));
+        let slotted = Model::load(&cfg, VarBuilder::from_tensors(w.clone(), DType::F32, &Device::Cpu)).unwrap();
+        let ids = ids(12);
+        let want = full(&base, &Masks::none(3), &ids);
+        assert!(max_diff(&want, &full(&slotted, &Masks::none(3), &ids)) < 1e-4);
+        // Reading slot 1 instead, which starts from its own value and gets every write: a different model.
+        w.extend(stream_weights(&cfg, &[0.0, 60.0, 0.0], &[0.0, 60.0, 0.0]));
+        let moved = Model::load(&cfg, VarBuilder::from_tensors(w, DType::F32, &Device::Cpu)).unwrap();
+        assert!(max_diff(&want, &full(&moved, &Masks::none(3), &ids)) > 1e-2);
+    }
+
+    #[test]
+    fn cached_forward_matches_with_a_stream() {
+        let mut cfg = tiny_cfg();
+        cfg.stream_slots = Some(4);
+        let mut model = Model::random(&cfg, DType::F32, &Device::Cpu).unwrap();
+        // Random weights at a scale where every slot, query and bias matters.
+        for v in model.make_trainable_all().unwrap() {
+            v.set(&Tensor::randn(0f32, 0.5, v.shape(), &Device::Cpu).unwrap()).unwrap();
+        }
+        let mut masks = Masks::none(3);
+        masks.heads[1] = Some(Tensor::new(&[1f32, 0.0, 1.0, 1.0], &Device::Cpu).unwrap());
+        masks.skip[2] = true;
+        let ids = ids(12);
+        let want = full(&model, &masks, &ids);
+        for chunks in [&[12][..], &[1; 12], &[5, 1, 6]] {
+            let got = cached(&model, &masks, &ids, chunks);
+            assert!(max_diff(&want, &got) < 1e-4, "chunks {chunks:?}: {}", max_diff(&want, &got));
+        }
+        assert!(model.forward(&Tensor::new(ids.as_slice(), &Device::Cpu).unwrap().unsqueeze(0).unwrap(), &masks, Some(&mut [])).is_err());
     }
 
     #[test]

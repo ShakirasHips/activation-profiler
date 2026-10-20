@@ -297,6 +297,9 @@ impl CompactModel {
         if model.cfg.repeat() > 1 {
             bail!("a model whose layers run more than once (layer_repeat) can't be exported");
         }
+        if model.stream.is_some() {
+            bail!("a model with an addressable stream (stream_slots) can't be exported");
+        }
         if masks.mlp.iter().any(Option::is_some) {
             bail!("export can't save layers whose FFN was replaced by another one");
         }

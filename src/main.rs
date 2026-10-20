@@ -166,8 +166,9 @@ struct TinyArgs {
     /// Students trained side by side: distillation weights (0 = plain next-token training), each optionally
     /// followed by `/` and the share of each batch the student writes itself (on-policy), e.g. 0,1,1/0.25. Options
     /// after `:` change one student's shape: `hash` computes its embeddings from the tokens' spelling, `L<n>` gives
-    /// it n layers, `x<n>` runs each layer n times in a row with the same weights, `words` adds a word head that
-    /// scores whole words and reads the half-typed word (needs `hash`), e.g. 1,1:hash:L4:x2:words.
+    /// it n layers, `x<n>` runs each layer n times in a row with the same weights, `s<n>` gives it an addressable
+    /// residual stream of n slots that each block reads from and writes to by content, `words` adds a word head that
+    /// scores whole words and reads the half-typed word (needs `hash`), e.g. 1,1:hash:L4:x2:words, 1:hash:L5:s4.
     #[arg(long, default_value = "0, 1, 1/0.25")]
     students: String,
     /// Shared rows of hashed embeddings (students given `:hash`): every token's vector is built from rows for
@@ -204,6 +205,12 @@ struct TinyArgs {
     /// Next-word cases to evaluate on.
     #[arg(long, default_value_t = 1000)]
     words: usize,
+    /// Continue training a saved student (its folder, e.g. tiny-l14/alpha-1-hash-L14): every student starts from its
+    /// weights, shape and vocabulary, and the shape and vocabulary options are ignored. It is checked as loaded
+    /// first and kept unless a check beats it. The schedule warms up to --lr again, so pass about a third of the
+    /// first run's (0.001 after the default 0.003).
+    #[arg(long)]
+    init: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -1460,10 +1467,19 @@ fn tiny(args: TinyArgs) -> Result<()> {
         select_words: args.select_words,
         out: args.out,
         words: args.words,
+        init: args.init,
     };
-    let cfg = tiny::student_config(&settings, settings.vocab);
-    let bytes = tiny::int8_bytes(&cfg);
-    eprintln!("Student: {:.2}M params, {:.0} KB at int8", cfg.total_params() as f64 / 1e6, bytes as f64 / 1e3);
+    let (params, bytes) = match &settings.init {
+        Some(dir) => {
+            let init = tiny::Init::read(dir)?;
+            tiny::student_size(&init.cfg, init.hash)
+        }
+        None => {
+            let cfg = tiny::student_config(&settings, settings.vocab);
+            (cfg.total_params(), tiny::int8_bytes(&cfg))
+        }
+    };
+    eprintln!("Student: {:.2}M params, {:.0} KB at int8", params as f64 / 1e6, bytes as f64 / 1e3);
     if bytes > tiny::BUDGET {
         eprintln!("Note: that's over the {}MB budget.", tiny::BUDGET / 1_000_000);
     }

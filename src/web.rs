@@ -231,6 +231,9 @@ fn page_words(model: &Model, dev: &Device, tok: &Tokenizer, table: &[u32], wt: &
 /// int8 and the trigram's on `words` places in its second half, as `tiny` reports it, and writes `results.json`.
 pub fn export(dir: &Path, out: &Path, eval: Option<&Path>, words: usize, trigram_text: &[std::path::PathBuf]) -> Result<()> {
     let cfg: Config = serde_json::from_slice(&std::fs::read(dir.join("config.json")).with_context(|| format!("{} isn't a tiny student", dir.display()))?)?;
+    if cfg.slots() > 1 {
+        bail!("the page can't run a student with an addressable stream (stream_slots) yet");
+    }
     let vocab: tiny::Vocab = serde_json::from_slice(&std::fs::read(dir.join("vocab.json"))?)?;
     let (teacher, tok) = crate::student_teacher(dir, &vocab)?;
     let tokenizer_json: Value = serde_json::from_slice(&std::fs::read(crate::model_file(&teacher, "tokenizer.json")?)?)?;

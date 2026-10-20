@@ -148,6 +148,10 @@ embeddings), so everything else in the tool works on it too.
 # teacher and a trigram model of the same size
 $B tiny --gpu --students 0,1,1/0.25 --steps 3000           # -> tiny/<student>/ and tiny/results.json
 
+# Continue a finished student for more steps (here the Tiny tab's, trained at lr 2e-3, so a third of that)
+$B tiny --gpu --model HuggingFaceTB/SmolLM2-1.7B --seeds data/mixed_seeds.txt --eval data/general_eval.txt \
+    --init tiny-l14/alpha-1-hash-L14 --students 1:hash --steps 50000 --lr 7e-4 --out tiny-l14-100k
+
 # Optional: write a fixed corpus first (repeatable runs), then train on it instead
 $B tiny-corpus --gpu --tokens 1500000                      # -> data/tiny_corpus.txt
 $B tiny --gpu --train data/tiny_corpus.txt,data/prose_calib.txt
@@ -194,6 +198,24 @@ text to see a student's next-word suggestions, including completions of a half-t
   for more depth at the same size (as in MobileLLM's block-wise sharing). The config records it as
   `layer_repeat`; each run keeps its own keys and values, so a token costs about n times as much. The browser
   page runs it too. `search --export` refuses such models.
+- **Addressable stream** (`s<n>`, e.g. `1:hash:L5:s4`): the residual stream holds n slots per token instead of one
+  vector (`model::Stream`). Each attention block and FFN reads a softmax-weighted mix of the slots and writes its
+  output back spread over them the same way. A slot's weight is the dot product of its RMS-normalised content
+  with the block's learned query, plus a learned bias per slot, so blocks find slots by what they hold. The
+  embedding starts in slot 0, the other slots start empty (learned starting values, initialised at zero), and the
+  output layer reads the stream through one last query. It costs (n − 1)·hidden + (4·layers + 1)·(hidden + n)
+  parameters, about 4,000 for `L5:s4` at hidden 160. With one slot it is the usual stream, and a test checks that
+  addressing only slot 0 gives the plain model exactly. Hyper-Connections (2024) also keep several streams with
+  learned mixing; here, blocks address slots by content and write mostly where they choose. The config records it
+  as `stream_slots`. `web-export` and `search --export` refuse such models, and they can't be profiled. Not yet
+  compared on real text.
+- **Continuing a run** (`--init <student folder>`, or **Continue from** in the Tiny tab): every student starts from
+  a saved student's weights (and hashed rows), shape and vocabulary, so the shape and vocabulary options are
+  ignored. The students listed must match it (`hash` must, and `L`/`x`/`s` if given), and word heads can't be
+  continued yet. The student is checked as loaded before training and kept unless a check beats it, so a
+  continuation can't save anything worse. The learning-rate schedule (5% warm-up, cosine decay to a tenth) starts
+  again, and Adam's averages start fresh, so pass about a third of the first run's `--lr`. The teacher writes a
+  fresh buffer as usual.
 - **Long-context finish** (`--long-steps N --long-seq 512`): the last N steps train on longer windows, with the
   batch shrunk to keep the tokens per step (so steps cost about the same), on a fresh buffer the teacher writes at
   the switch. The student's config records the window it last trained on (`train_context`), and `web-export` sets
@@ -409,7 +431,9 @@ shared weights with per-layer corrections and retraining, or training that way f
 
 `cargo test --release` runs the unit tests on a tiny random model (no download needed). They check that cached
 generation matches the full forward pass, that an exported model gives the same outputs as the masked one and
-survives a save/load round trip, and that the KL, top-1 and task metrics behave as expected.
+survives a save/load round trip, that an addressable stream reading only slot 0 is the plain model, that a
+continued student starts exactly where the saved one ended, and that the KL, top-1 and task metrics behave as
+expected.
 
 ## Ideas for next steps
 - Recover quality after pruning with a short fine-tune or distillation.

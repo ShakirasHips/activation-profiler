@@ -34,6 +34,10 @@ pub(super) struct TinyUi {
     /// Students to train side by side: distillation weights, each optionally `/` an on-policy share.
     students: String,
     out: String,
+    /// A saved student's folder to continue training (empty: start from scratch), and its config as last read
+    /// (for the size line) with the text it was read for.
+    init: String,
+    init_read: Option<(String, std::result::Result<(crate::model::Config, Option<tiny::HashSpec>), String>)>,
     words: usize,
     job: Option<Job<tiny::Event, tiny::Outcome>>,
     status: String,
@@ -95,6 +99,8 @@ impl TinyUi {
             lr: 2e-3,
             students: "1:hash:L14".into(),
             out: "tiny-l14".into(),
+            init: String::new(),
+            init_read: None,
             words: 1000,
             job: None,
             status: String::new(),
@@ -153,6 +159,7 @@ impl TinyUi {
             select_words: 1000,
             out: self.out.clone().into(),
             words: self.words,
+            init: (!self.init.trim().is_empty()).then(|| PathBuf::from(self.init.trim())),
         }
     }
 }
@@ -406,24 +413,46 @@ impl App {
                      1 learns only from the teacher's predictions, in between mixes the two. Add /share to have the student also \
                      write that share of each batch itself and learn from the teacher's predictions on its own text, e.g. 1/0.25. \
                      Options after : change one student's shape: hash builds its embeddings from the tokens' spelling, L<n> \
-                     gives it n layers, x<n> runs each layer n times in a row (more depth, same size), words adds a word head \
-                     that scores whole words and reads the half-typed word (needs hash), e.g. 1:hash:L5:x2:words.",
+                     gives it n layers, x<n> runs each layer n times in a row (more depth, same size), s<n> gives it an \
+                     addressable stream of n slots that each block reads from and writes to by content, words adds a word head \
+                     that scores whole words and reads the half-typed word (needs hash), e.g. 1:hash:L5:x2:words, 1:hash:L5:s4.",
                 );
                 ui.add(egui::TextEdit::singleline(&mut t.students).desired_width(160.0));
                 ui.end_row();
                 ui.label("Save students in");
                 ui.add(egui::TextEdit::singleline(&mut t.out).desired_width(160.0));
                 ui.end_row();
+                ui.label("Continue from").on_hover_text(
+                    "A saved student's folder, e.g. tiny-l14/alpha-1-hash-L14, to train it further; empty starts from scratch. \
+                     The student keeps its shape and vocabulary (the shape and vocabulary settings are ignored), is checked as \
+                     loaded first and is only replaced by a checkpoint that beats it. Training warms up to lr again, so use about \
+                     a third of the first run's.",
+                );
+                ui.add(egui::TextEdit::singleline(&mut t.init).hint_text("start from scratch").desired_width(160.0));
+                ui.end_row();
             });
         });
 
-        // The size the settings give, against the budget.
+        // The size the settings give (or the student to continue has), against the budget.
+        let t = &mut self.tiny;
+        let init = t.init.trim().to_string();
+        if !init.is_empty() && t.init_read.as_ref().is_none_or(|(p, _)| *p != init) {
+            t.init_read = Some((init.clone(), tiny::Init::read(std::path::Path::new(&init)).map(|i| (i.cfg, i.hash)).map_err(|e| format!("{e:#}"))));
+        }
         let t = &self.tiny;
-        let shape_ok = t.hidden % t.heads == 0 && t.heads % t.kv_heads == 0 && (t.hidden / t.heads) % 2 == 0;
-        let cfg = tiny::student_config(&t.settings(self.job_common()), t.vocab);
-        let bytes = tiny::int8_bytes(&cfg);
-        let size = format!("{:.2}M params, {:.0} KB at int8", cfg.total_params() as f64 / 1e6, bytes as f64 / 1e3);
-        if !shape_ok {
+        let init_cfg = t.init_read.as_ref().filter(|_| !init.is_empty()).map(|(_, r)| r.clone());
+        let shape_ok = init_cfg.is_some() || t.hidden % t.heads == 0 && t.heads % t.kv_heads == 0 && (t.hidden / t.heads) % 2 == 0;
+        let (params, bytes) = match &init_cfg {
+            Some(Ok((c, hash))) => tiny::student_size(c, *hash),
+            _ => {
+                let cfg = tiny::student_config(&t.settings(self.job_common()), t.vocab);
+                (cfg.total_params(), tiny::int8_bytes(&cfg))
+            }
+        };
+        let size = format!("{:.2}M params, {:.0} KB at int8", params as f64 / 1e6, bytes as f64 / 1e3);
+        if let Some(Err(e)) = &init_cfg {
+            ui.colored_label(red(), format!("Can't continue from {init}: {e}"));
+        } else if !shape_ok {
             ui.colored_label(red(), "Heads must divide hidden (into an even head size), and kv heads must divide heads.");
         } else if bytes > tiny::BUDGET {
             ui.colored_label(red(), format!("{size}: over the {}MB budget", tiny::BUDGET / 1_000_000));
@@ -444,7 +473,7 @@ impl App {
             } else {
                 let t = &self.tiny;
                 let text_ok = if t.online { !t.seeds.is_empty() } else { !t.train.is_empty() };
-                let ready = shape_ok && missing.is_empty() && text_ok && !t.eval.is_empty() && !students.is_empty();
+                let ready = shape_ok && !matches!(init_cfg, Some(Err(_))) && missing.is_empty() && text_ok && !t.eval.is_empty() && !students.is_empty();
                 let label = format!("Train {} student{}", students.len(), if students.len() == 1 { "" } else { "s" });
                 if ui.add_enabled(ready, egui::Button::new(RichText::new(label).strong())).clicked() {
                     self.start_tiny(ui.ctx());

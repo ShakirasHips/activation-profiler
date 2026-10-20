@@ -733,15 +733,15 @@ pub fn trigram_accuracy(t: &Trigram, cases: &[WordCase]) -> (f64, f64) {
 /// The most a student may take at int8.
 pub const BUDGET: usize = 5_000_000;
 
-/// Bytes of the model at int8 with one f32 scale per matrix row; norms stay f32, plus 2 bytes per vocabulary entry
-/// for the id map.
+/// Bytes of the model at int8 with one f32 scale per matrix row; norms and the addressable stream stay f32, plus 2
+/// bytes per vocabulary entry for the id map.
 pub fn int8_bytes(cfg: &Config) -> usize {
     let (h, i, hd) = (cfg.hidden_size, cfg.intermediate_size, cfg.head_dim());
     let (nh, nkv) = (cfg.num_attention_heads, cfg.n_kv_heads());
     let mat = |rows: usize, cols: usize| rows * cols + 4 * rows;
     let layer = mat(nh * hd, h) + 2 * mat(nkv * hd, h) + mat(h, nh * hd) + 2 * mat(i, h) + mat(h, i) + 2 * 4 * h;
     let embed = mat(cfg.vocab_size, h) * if cfg.tie_word_embeddings { 1 } else { 2 };
-    embed + cfg.num_hidden_layers * layer + 4 * h + 2 * cfg.vocab_size
+    embed + cfg.num_hidden_layers * layer + 4 * h + 2 * cfg.vocab_size + 4 * cfg.stream_params()
 }
 
 /// (parameters, bytes at int8 as `int8_bytes`) of a student, with its embeddings hashed per `hash` (only the
@@ -793,6 +793,9 @@ pub struct StudentSpec {
     /// How many times each layer runs in a row with the same weights (more depth, same size), when more than once.
     #[serde(default)]
     pub repeat: Option<usize>,
+    /// Slots in an addressable residual stream (`model::Stream`), when more than one.
+    #[serde(default)]
+    pub slots: Option<usize>,
     /// A word head (`WordHead`) trained alongside, scoring whole words with the half-typed word as input. Needs
     /// hashed embeddings.
     #[serde(default)]
@@ -816,6 +819,9 @@ impl StudentSpec {
         if let Some(r) = self.repeat {
             name.push_str(&format!(", each run {r}×"));
         }
+        if let Some(s) = self.slots {
+            name.push_str(&format!(", {s}-slot stream"));
+        }
         if self.words {
             name.push_str(", word head");
         }
@@ -834,6 +840,9 @@ impl StudentSpec {
         if let Some(r) = self.repeat {
             name.push_str(&format!("-x{r}"));
         }
+        if let Some(s) = self.slots {
+            name.push_str(&format!("-s{s}"));
+        }
         if self.words {
             name.push_str("-words");
         }
@@ -842,8 +851,8 @@ impl StudentSpec {
 }
 
 /// Parses `0, 1, 1/0.25, 1:hash:L12:x2`: each entry an alpha, optionally `/` the on-policy share, then options
-/// after `:` (`hash` for hashed embeddings, `L<n>` for n layers, `x<n>` to run each layer n times in a row, `words`
-/// for a word head, which needs `hash`). Bad entries are skipped, and on-policy is dropped for alpha 0 (plain training has no use for the teacher's
+/// after `:` (`hash` for hashed embeddings, `L<n>` for n layers, `x<n>` to run each layer n times in a row, `s<n>`
+/// for an addressable stream of n slots, `words` for a word head, which needs `hash`). Bad entries are skipped, and on-policy is dropped for alpha 0 (plain training has no use for the teacher's
 /// predictions).
 pub fn parse_students(s: &str) -> Vec<StudentSpec> {
     let mut out: Vec<StudentSpec> = Vec::new();
@@ -855,21 +864,22 @@ pub fn parse_students(s: &str) -> Vec<StudentSpec> {
         if !(0.0..=1.0).contains(&alpha) || !(0.0..1.0).contains(&on_policy) {
             continue;
         }
-        let (mut hash, mut layers, mut repeat, mut words) = (false, None, None, false);
+        let (mut hash, mut layers, mut repeat, mut slots, mut words) = (false, None, None, None, false);
         let num = |o: &str, p: char| o.strip_prefix(p).and_then(|n| n.parse::<usize>().ok());
         for o in opts {
-            match (o, num(o, 'L'), num(o, 'x')) {
+            match (o, num(o, 'L'), num(o, 'x'), num(o, 's')) {
                 ("hash", ..) => hash = true,
                 ("words", ..) => words = true,
-                (_, Some(n), _) if n > 0 => layers = Some(n),
-                (_, _, Some(n)) if n > 0 => repeat = (n > 1).then_some(n),
+                (_, Some(n), ..) if n > 0 => layers = Some(n),
+                (_, _, Some(n), _) if n > 0 => repeat = (n > 1).then_some(n),
+                (.., Some(n)) if n > 0 => slots = (n > 1).then_some(n),
                 _ => continue 'entries,
             }
         }
         if words && !hash {
             continue;
         }
-        let spec = StudentSpec { alpha, on_policy: if alpha == 0.0 { 0.0 } else { on_policy }, hash, layers, repeat, words };
+        let spec = StudentSpec { alpha, on_policy: if alpha == 0.0 { 0.0 } else { on_policy }, hash, layers, repeat, slots, words };
         if !out.contains(&spec) {
             out.push(spec);
         }
@@ -924,6 +934,9 @@ pub struct Settings {
     pub out: PathBuf,
     /// Next-word cases to evaluate on.
     pub words: usize,
+    /// A saved student to continue training: every student starts from its weights, shape and vocabulary (and
+    /// hashed rows), and keeps them unless a check beats it. The schedule warms up again to `lr` and decays.
+    pub init: Option<PathBuf>,
 }
 
 pub enum Event {
@@ -995,6 +1008,7 @@ pub fn student_config(s: &Settings, vocab: usize) -> Config {
         rope_scaling: None,
         layer_repeat: None,
         train_context: None,
+        stream_slots: None,
     }
 }
 
@@ -1098,6 +1112,79 @@ impl Profile {
         let parts: Vec<String> = self.sums.iter().map(|(n, t)| format!("{n} {:.0} ms ({:.0}%)", 1e3 * t / steps as f64, 100.0 * t / total)).collect();
         format!("profile over {steps} steps, {:.0} ms/step: {}", 1e3 * total / steps as f64, parts.join(", "))
     }
+}
+
+/// A saved student that training continues from (`Settings::init`).
+pub struct Init {
+    pub dir: PathBuf,
+    pub cfg: Config,
+    pub vocab: Vocab,
+    /// How its embeddings were hashed, when they were.
+    pub hash: Option<HashSpec>,
+}
+
+impl Init {
+    pub fn read(dir: &Path) -> Result<Self> {
+        let read = |f: &str| std::fs::read(dir.join(f)).with_context(|| format!("{} isn't a saved tiny student: no {f}", dir.display()));
+        let mut cfg: Config = serde_json::from_slice(&read("config.json")?)?;
+        cfg.train_context = None;
+        let vocab: Vocab = serde_json::from_slice(&read("vocab.json")?)?;
+        let hash = if dir.join("hash_embed.json").is_file() { Some(serde_json::from_slice(&read("hash_embed.json")?)?) } else { None };
+        if dir.join("word_head.json").is_file() {
+            bail!("{} has a word head, and continuing one isn't supported yet", dir.display());
+        }
+        if vocab.len() != cfg.vocab_size {
+            bail!("{}: vocab.json has {} tokens but config.json {}", dir.display(), vocab.len(), cfg.vocab_size);
+        }
+        Ok(Self { dir: dir.to_path_buf(), cfg, vocab, hash })
+    }
+
+    /// Refuses `spec` when it asks for a different shape from the saved student's.
+    fn check(&self, spec: &StudentSpec) -> Result<()> {
+        let c = &self.cfg;
+        let differs = |want: Option<usize>, have: usize| want.is_some_and(|w| w != have);
+        if spec.hash != self.hash.is_some() || spec.words {
+            bail!("{} can't continue as \"{}\": hashed embeddings must match the saved student, and word heads aren't supported", self.dir.display(), spec.name());
+        }
+        if differs(spec.layers, c.num_hidden_layers) || differs(spec.repeat, c.repeat()) || differs(spec.slots, c.slots()) {
+            let stream = if c.slots() > 1 { format!("a {}-slot stream", c.slots()) } else { "a single stream".into() };
+            bail!("{} can't continue as \"{}\": the saved student has {} layers, each run {}×, and {stream}", self.dir.display(), spec.name(), c.num_hidden_layers, c.repeat());
+        }
+        Ok(())
+    }
+}
+
+/// A student's model with its trainable weights and hashed embeddings (when `spec.hash`): random, or the saved
+/// student `init`'s.
+fn new_student_model(cfg: &Config, spec: &StudentSpec, init: Option<&Init>, tokens: &[Option<String>], hash: HashSpec, dev: &Device) -> Result<(Model, Vec<candle_core::Var>, Option<HashEmbed>)> {
+    let mut model = match init {
+        Some(i) => Model::load(cfg, unsafe { candle_nn::VarBuilder::from_mmaped_safetensors(&[i.dir.join("model.safetensors")], DType::F32, dev)? })?,
+        None => Model::random(cfg, DType::F32, dev)?,
+    };
+    let mut vars = model.make_trainable_all()?;
+    let emb = if spec.hash {
+        // The stored table is replaced by one computed from the hashed rows, which train instead.
+        let stored = model.embeddings().id();
+        vars.retain(|v| v.as_tensor().id() != stored);
+        let h = HashEmbed::new(tokens, hash, cfg.hidden_size, dev)?;
+        if let Some(i) = init {
+            let rows = candle_core::safetensors::load(i.dir.join("hash_embed.safetensors"), dev)?;
+            for (v, name) in [(&h.grams, "grams"), (&h.own, "own")] {
+                v.set(rows.get(name).with_context(|| format!("{} has no hashed rows \"{name}\"", i.dir.display()))?)?;
+            }
+        }
+        vars.extend([h.grams.clone(), h.own.clone()]);
+        model.set_embeddings(h.table()?);
+        Some(h)
+    } else {
+        None
+    };
+    Ok((model, vars, emb))
+}
+
+/// What a check is ranked by: (top-3, top-1, −perplexity) when word accuracy was measured, else (−perplexity, 0, 0).
+fn check_key(ppl: f64, words: Option<(f64, f64)>) -> [f64; 3] {
+    words.map_or([-ppl, 0.0, 0.0], |(t1, t3)| [t3, t1, -ppl])
 }
 
 /// A student in training.
@@ -1232,6 +1319,10 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
     if s.students.is_empty() {
         bail!("no students to train");
     }
+    let init = s.init.as_deref().map(Init::read).transpose()?;
+    for spec in init.iter().flat_map(|i| s.students.iter().map(move |spec| i.check(spec))) {
+        spec?;
+    }
     on(Event::Status(format!("Loading the teacher, {}", s.common.model), 0.0));
     let (teacher, tok) = load_as(&s.common, None)?;
     let dev = teacher.device.clone();
@@ -1286,7 +1377,15 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
     // Chosen from the training text, plus the real text the starting phrases come from.
     let mut streams: Vec<Vec<u32>> = buffer.iter().cloned().collect();
     streams.extend(writer.as_ref().map(|w| w.seed_ids.clone()));
-    let mut vocab = Vocab::build(&streams, s.vocab, tv);
+    let mut vocab = match &init {
+        Some(i) => {
+            if i.vocab.teacher_ids[1..].iter().any(|&t| t as usize >= tv) {
+                bail!("{}'s vocabulary has ids outside {}'s tokenizer", i.dir.display(), s.common.model);
+            }
+            i.vocab.clone()
+        }
+        None => Vocab::build(&streams, s.vocab, tv),
+    };
     vocab.teacher = Some(s.common.model.clone());
     let table = vocab.table(tv);
     let to_student = |w: &[u32]| w.iter().map(|&t| table[t as usize]).collect::<Vec<u32>>();
@@ -1322,8 +1421,8 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
         }
     }
 
-    let cfg = student_config(s, vocab.len());
-    let hash_spec = HashSpec { buckets: s.hash_buckets, own: s.hash_own, max_features: MAX_FEATURES };
+    let cfg = init.as_ref().map_or_else(|| student_config(s, vocab.len()), |i| i.cfg.clone());
+    let hash_spec = init.as_ref().and_then(|i| i.hash).unwrap_or(HashSpec { buckets: s.hash_buckets, own: s.hash_own, max_features: MAX_FEATURES });
     let tokens = if s.students.iter().any(|st| st.hash) { token_strings(&tok, &vocab) } else { Vec::new() };
     // A word head's lexicon: the commonest words of the real text and the first training samples.
     let lex = if s.students.iter().any(|st| st.words) {
@@ -1338,21 +1437,12 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
     let mut students = Vec::new();
     for &spec in &s.students {
         let mut cfg = cfg.clone();
-        cfg.num_hidden_layers = spec.layers.unwrap_or(cfg.num_hidden_layers);
-        cfg.layer_repeat = spec.repeat;
-        let mut model = Model::random(&cfg, DType::F32, &dev)?;
-        let mut vars = model.make_trainable_all()?;
-        let hash = if spec.hash {
-            // The stored table is replaced by one computed from the hashed rows, which train instead.
-            let stored = model.embeddings().id();
-            vars.retain(|v| v.as_tensor().id() != stored);
-            let h = HashEmbed::new(&tokens, hash_spec, cfg.hidden_size, &dev)?;
-            vars.extend([h.grams.clone(), h.own.clone()]);
-            model.set_embeddings(h.table()?);
-            Some(h)
-        } else {
-            None
-        };
+        if init.is_none() {
+            cfg.num_hidden_layers = spec.layers.unwrap_or(cfg.num_hidden_layers);
+            cfg.layer_repeat = spec.repeat;
+            cfg.stream_slots = spec.slots;
+        }
+        let (model, mut vars, hash) = new_student_model(&cfg, &spec, init.as_ref(), &tokens, hash_spec, &dev)?;
         let word = match (&hash, spec.words) {
             (Some(h), true) => {
                 let head = WordHead::new(WordSpec { prefix_buckets: s.prefix_buckets, words: lex.clone() }, &tokens, h, hash_spec, &dev)?;
@@ -1377,6 +1467,34 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
         Source::Online { fresh, .. } => *fresh,
         Source::Files(_) => 0,
     };
+
+    // Validation perplexity, and next-word top-1/top-3 when checkpoints are chosen by them.
+    let check = |st: &Student, max_ctx: usize| -> Result<(f64, Option<(f64, f64)>)> {
+        let none_s = Masks::none(st.cfg.num_hidden_layers);
+        let ppl = perplexity(&st.model, &val_s, &none_s, None, false)?;
+        let words = if val_cases.is_empty() {
+            None
+        } else {
+            let model = &st.model;
+            match (&st.word, &st.hash) {
+                (Some(head), Some(emb)) => Some(head_accuracy(model, head, emb, &enc_s, &val_cases, max_ctx, 0)?),
+                _ => {
+                    let fwd = |ids: &Tensor| model.forward(ids, &none_s, None);
+                    Some(word_accuracy(&fwd, &dev, &enc_s, &wt_student, &val_cases, max_ctx)?)
+                }
+            }
+        };
+        Ok((ppl, words))
+    };
+    // A continued student is checked as loaded first, so it is only replaced by a checkpoint that beats it.
+    if init.is_some() {
+        for (si, st) in students.iter_mut().enumerate() {
+            on(Event::Status(format!("Checking {} as loaded", st.spec.name()), 0.1));
+            let (ppl, words) = check(st, max_ctx)?;
+            st.best = check_key(ppl, words);
+            on(Event::Eval { student: si, step: 0, ppl, words, saved: true });
+        }
+    }
 
     let mut rng = Lcg(99);
     // Word heads' positions and typed prefixes, apart from `rng` so the batches stay the same with or without them.
@@ -1551,20 +1669,8 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
             st.avg = Some(a);
             on(Event::Step { student: si, step, loss: a });
             if step % s.eval_every == 0 || step == s.steps {
-                let ppl = perplexity(&st.model, &val_s, &none_s, None, false)?;
-                let words = if val_cases.is_empty() {
-                    None
-                } else {
-                    let model = &st.model;
-                    match (&st.word, &st.hash) {
-                        (Some(head), Some(emb)) => Some(head_accuracy(model, head, emb, &enc_s, &val_cases, max_ctx, 0)?),
-                        _ => {
-                            let fwd = |ids: &Tensor| model.forward(ids, &none_s, None);
-                            Some(word_accuracy(&fwd, &dev, &enc_s, &wt_student, &val_cases, max_ctx)?)
-                        }
-                    }
-                };
-                let key = words.map_or([-ppl, 0.0, 0.0], |(t1, t3)| [t3, t1, -ppl]);
+                let (ppl, words) = check(st, max_ctx)?;
+                let key = check_key(ppl, words);
                 let saved = key > st.best;
                 if saved {
                     st.best = key;
@@ -1745,11 +1851,13 @@ mod tests {
         assert_eq!(s[2].name(), "distill, 25% own text");
         assert_eq!(s[2].dir_name(), "alpha-1-own-0.25");
         assert_eq!(s[0].name(), "plain CE");
-        let h = parse_students("1:hash:L12, 1/0.25:hash, 1:bad, 1:L0, 1:L5:x3, 1:x1");
-        assert_eq!(h.iter().map(|s| (s.hash, s.layers, s.repeat)).collect::<Vec<_>>(), [(true, Some(12), None), (true, None, None), (false, Some(5), Some(3)), (false, None, None)]);
+        let h = parse_students("1:hash:L12, 1/0.25:hash, 1:bad, 1:L0, 1:L5:x3, 1:x1, 1:hash:L5:s4, 1:s1");
+        assert_eq!(h.iter().map(|s| (s.hash, s.layers, s.repeat)).collect::<Vec<_>>(), [(true, Some(12), None), (true, None, None), (false, Some(5), Some(3)), (false, None, None), (true, Some(5), None)]);
         assert_eq!(h[0].dir_name(), "alpha-1-hash-L12");
         assert_eq!((h[2].dir_name().as_str(), h[2].name().as_str()), ("alpha-1-L5-x3", "distill, 5 layers, each run 3×"));
         assert_eq!(h[1].name(), "distill, 25% own text, hashed emb.");
+        assert_eq!((h[4].slots, h[4].dir_name().as_str(), h[4].name().as_str()), (Some(4), "alpha-1-hash-L5-s4", "distill, hashed emb., 5 layers, 4-slot stream"));
+        assert_eq!(h.len(), 5, "1:s1 is the plain student, already listed");
     }
 
     #[test]
@@ -1785,6 +1893,7 @@ mod tests {
             rope_scaling: None,
             layer_repeat: Some(2),
             train_context: None,
+            stream_slots: None,
         };
         let dev = Device::Cpu;
         let mut model = Model::random(&cfg, DType::F32, &dev).unwrap();
@@ -1811,6 +1920,48 @@ mod tests {
             let t_bwd = t0.elapsed().as_secs_f64() - t_table - t_fwd;
             eprintln!("round {round}: table {:.0} ms, forward {:.0} ms, backward + optimizer {:.0} ms ({:.1}x forward)", 1e3 * t_table, 1e3 * t_fwd, 1e3 * t_bwd, t_bwd / t_fwd);
         }
+    }
+
+    #[test]
+    fn continued_student_starts_from_the_saved_one() {
+        let dev = Device::Cpu;
+        let mut cfg = crate::model::tests::tiny_cfg();
+        cfg.stream_slots = Some(3);
+        let spec = parse_students("1:hash:L3:s3")[0];
+        let tokens: Vec<Option<String>> = (0..cfg.vocab_size).map(|i| (i > 0).then(|| format!("Ġt{i}"))).collect();
+        let hash = HashSpec { buckets: 64, own: 4, max_features: MAX_FEATURES };
+        let (mut model, vars, emb) = new_student_model(&cfg, &spec, None, &tokens, hash, &dev).unwrap();
+        // Random weights at a scale where all of them show in the output.
+        for v in &vars {
+            v.set(&Tensor::randn(0f32, 0.3, v.shape(), &dev).unwrap()).unwrap();
+        }
+        let emb = emb.unwrap();
+        model.set_embeddings(emb.table().unwrap());
+
+        let dir = std::env::temp_dir().join(format!("ap-init-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        model.save(&dir.join("model.safetensors")).unwrap();
+        emb.save(hash, &dir).unwrap();
+        std::fs::write(dir.join("config.json"), serde_json::to_string(&cfg).unwrap()).unwrap();
+        let vocab = Vocab { teacher_ids: (0..cfg.vocab_size as u32).map(|i| if i == 0 { u32::MAX } else { i }).collect(), teacher: None };
+        std::fs::write(dir.join("vocab.json"), serde_json::to_string(&vocab).unwrap()).unwrap();
+
+        let init = Init::read(&dir).unwrap();
+        assert_eq!(init.hash.map(|h| (h.buckets, h.own)), Some((64, 4)));
+        init.check(&spec).unwrap();
+        for other in ["1:hash:L3:s2", "1:hash:L4", "1:L3:s3", "1:hash:x2"] {
+            assert!(init.check(&parse_students(other)[0]).is_err(), "{other} should be refused");
+        }
+        let (back, back_vars, _) = new_student_model(&init.cfg, &spec, Some(&init), &tokens, init.hash.unwrap(), &dev).unwrap();
+        assert_eq!(back_vars.len(), vars.len());
+        for (a, b) in vars.iter().zip(&back_vars) {
+            assert!(crate::model::tests::max_diff(a.as_tensor(), b.as_tensor()) < 1e-6);
+        }
+        let x = Tensor::new(&[[3u32, 9, 1, 40, 7]], &dev).unwrap();
+        let none = Masks::none(3);
+        let diff = crate::model::tests::max_diff(&model.forward(&x, &none, None).unwrap(), &back.forward(&x, &none, None).unwrap());
+        assert!(diff < 1e-4, "{diff}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
