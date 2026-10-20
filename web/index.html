@@ -168,11 +168,11 @@
     <div class="table"><table>
       <thead><tr><th>Predictor</th><th>Size</th><th>Keys saved</th><th>Right first</th><th>In top 3</th><th>ms</th></tr></thead>
       <tbody>
-        <tr data-model="guesser-l14.bin"><td>piccolo-2</td><td>5.5 MB</td><td>49.9%</td><td>22.9%</td><td>35.7%</td><td id="ms-piccolo2">37</td></tr>
-        <tr data-model="guesser.bin"><td>piccolo-1</td><td>5.3 MB</td><td>49.4%</td><td>22.2%</td><td>34.0%</td><td id="ms-piccolo1">23</td></tr>
+        <tr data-model="guesser-l14.bin"><td>piccolo-2</td><td>5.5 MB</td><td>49.9%</td><td>22.9%</td><td>35.7%</td><td id="ms-piccolo2">33</td></tr>
+        <tr data-model="guesser.bin"><td>piccolo-1</td><td>5.3 MB</td><td>49.4%</td><td>22.2%</td><td>34.0%</td><td id="ms-piccolo1">27</td></tr>
         <tr><td>Word trigram</td><td>4.9 MB</td><td>39.3%</td><td>14.4%</td><td>23.8%</td><td>0.1</td></tr>
         <tr><td>predictionary 1.6.0</td><td>7.3 MB</td><td>33.6%</td><td>10.1%</td><td>16.8%</td><td id="ms-pred">7</td></tr>
-        <tr><td>ppmpredictor 0.0.13</td><td>7.6 MB</td><td>22.8%</td><td>10.5%</td><td>16.8%</td><td id="ms-ppm">123</td></tr>
+        <tr><td>ppmpredictor 0.0.13</td><td>7.6 MB</td><td>22.8%</td><td>10.5%</td><td>16.8%</td><td id="ms-ppm">130</td></tr>
       </tbody>
     </table></div>
     <p class="note">"Right first": the word wanted is the first suggestion. "ms": time per suggestion. Words are compared ignoring case. Timings are in Node on a desktop CPU; a phone is several times
@@ -212,7 +212,7 @@
     <p><b>Depth.</b> Hashing needs 5,120 rows instead of 12,288, which frees about 1.15M parameters. piccolo-2 spends
     them on four more layers, more steps of computation per token, and a larger vocabulary, so fewer words have to be
     pieced together from unknown parts.</p>
-    <p><b>Cost.</b> Every layer runs for every token, so 14 layers take about 40% longer than 10, and the page works out
+    <p><b>Cost.</b> Every layer runs for every token, so 14 layers take about a quarter to 40% longer than 10, and the page works out
     the 16,384 token vectors from their spellings when it loads. Both stay well under the time between keystrokes.</p>
   </section>
 </main>
