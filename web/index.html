@@ -60,6 +60,9 @@
   .heat label { font-weight: 600; font-size: 0.9rem; }
   .heat input { flex: 1; min-width: 80px; accent-color: var(--accent); }
   .heat output { font-variant-numeric: tabular-nums; font-size: 0.9rem; min-width: 8.5em; color: var(--muted); }
+  .model { display: flex; align-items: center; gap: 8px; }
+  .model label { font-weight: 600; font-size: 0.9rem; }
+  .model select { font: inherit; font-size: 0.9rem; border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; background: var(--chip); color: var(--text); max-width: 100%; }
   .write { display: flex; align-items: center; gap: 8px; }
   .write select, .write button { font: inherit; font-size: 0.9rem; border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; background: var(--chip); color: var(--text); }
   .write button { background: var(--accent); color: var(--accent-text); border-color: transparent; font-weight: 600; cursor: pointer; }
@@ -85,7 +88,22 @@
   .neuron-info code { font-size: 0.8rem; background: var(--chip); border-radius: 4px; padding: 0 3px; white-space: pre; }
   @media (max-width: 520px) { .layers { grid-template-columns: auto auto 1fr; } .layers .lens, .layers .lens-head { display: none; } }
   .help { color: var(--muted); font-size: 0.85rem; margin-top: 18px; }
-  kbd { font: 0.8rem ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  section.info { margin-top: 22px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 4px 14px 14px; }
+  section.info h2 { font-size: 1rem; margin: 10px 0 8px; }
+  section.info p { font-size: 0.9rem; margin: 8px 0; }
+  section.info code { font-size: 0.8rem; background: var(--chip); border-radius: 4px; padding: 0 3px; white-space: pre; }
+  section.info .note { color: var(--muted); font-size: 0.8rem; }
+  .table { overflow-x: auto; margin: 0 -14px; padding: 0 14px; }
+  .table table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
+  .table th, .table td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .table th:first-child, .table td:first-child { text-align: left; padding-left: 0; }
+  .table th { color: var(--muted); font-weight: 600; font-size: 0.8rem; white-space: normal; vertical-align: bottom; }
+  .table.wrap td { white-space: normal; }
+  .table.wrap td:not(:first-child) { width: 30%; }
+  @media (max-width: 520px) { .table th, .table td { padding: 6px 4px; font-size: 0.78rem; } }
+  .table tr.picked td { font-weight: 600; }
+  .table tr.picked td:first-child::before { content: "▸ "; color: var(--accent); }
+    kbd { font: 0.8rem ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
 </style>
 </head>
 <body>
@@ -109,6 +127,10 @@
     </div>
     <textarea id="text" placeholder="Start typing…" autofocus spellcheck="false"></textarea>
     <div class="controls">
+      <div class="model">
+        <label for="model">Model</label>
+        <select id="model"></select>
+      </div>
       <div class="heat">
         <label for="heat">Heat</label>
         <input id="heat" type="range" min="0" max="2" step="0.05" value="1">
@@ -137,6 +159,62 @@
   </details>
   <p class="help">Tap a suggestion, or press <kbd>Tab</kbd> for the first. Suggestions complete a half-typed word, or guess the next one after a space.
   <b>Continue</b> (<kbd>Ctrl</kbd>+<kbd>Enter</kbd>) writes on from the cursor. Heat sets how bold it is: low picks the likeliest words, high takes chances. It changes what's written much more than the suggestions, which are always the likeliest few.</p>
+
+  <section class="info" id="benchmark">
+    <h2>Benchmark</h2>
+    <p>A simulated typist goes through 1,000 words of held-out text with three suggestions showing, and takes a
+    suggestion (one key, which also types the space) as soon as the word it wants is among them; otherwise it types the
+    next letter. Each predictor below gets the same text.</p>
+    <div class="table"><table>
+      <thead><tr><th>Predictor</th><th>Size</th><th>Keys saved</th><th>Right first</th><th>In top 3</th><th>ms</th></tr></thead>
+      <tbody>
+        <tr data-model="guesser-l14.bin"><td>piccolo-2</td><td>5.5 MB</td><td>49.9%</td><td>22.9%</td><td>35.7%</td><td id="ms-piccolo2">37</td></tr>
+        <tr data-model="guesser.bin"><td>piccolo-1</td><td>5.3 MB</td><td>49.4%</td><td>22.2%</td><td>34.0%</td><td id="ms-piccolo1">23</td></tr>
+        <tr><td>Word trigram</td><td>4.9 MB</td><td>39.3%</td><td>14.4%</td><td>23.8%</td><td>0.1</td></tr>
+        <tr><td>predictionary 1.6.0</td><td>7.3 MB</td><td>33.6%</td><td>10.1%</td><td>16.8%</td><td id="ms-pred">7</td></tr>
+        <tr><td>ppmpredictor 0.0.13</td><td>7.6 MB</td><td>22.8%</td><td>10.5%</td><td>16.8%</td><td id="ms-ppm">123</td></tr>
+      </tbody>
+    </table></div>
+    <p class="note">"Right first": the word wanted is the first suggestion. "ms": time per suggestion. Words are compared ignoring case. Timings are in Node on a desktop CPU; a phone is several times
+    slower. The two libraries learn from the first 2M characters of the text the trigram is built from, and their size is
+    what they learned. On 1,000 words, differences under about 1.5 points are within noise: the two models are close, with
+    piccolo-2 slightly ahead on every score.</p>
+  </section>
+
+  <section class="info" id="models">
+    <h2>How the two models differ</h2>
+    <p><b>piccolo-2</b>, the default, is the newer model: deeper, and slightly better on every score. <b>piccolo-1</b> is
+    the first one this page shipped: shallower, and quicker.</p>
+    <p>Both are small Llama-style transformers taught by SmolLM2-1.7B, a model about 360 times bigger: they learn to
+    match its prediction for the next token on text it writes. They have the same width (160 numbers per token), the same
+    attention (5 heads sharing one set of keys and values) and the same feed-forward size (448), and both run at 8-bit
+    precision here. They spend their budget differently.</p>
+    <div class="table wrap"><table>
+      <thead><tr><th></th><th>piccolo-2</th><th>piccolo-1</th></tr></thead>
+      <tbody>
+        <tr><td>Layers</td><td>14</td><td>10</td></tr>
+        <tr><td>Token vectors</td><td>built from its spelling</td><td>a stored row per token</td></tr>
+        <tr><td>Vocabulary</td><td>16,384 tokens</td><td>12,288 tokens</td></tr>
+        <tr><td>Held-out tokens in the vocabulary</td><td>94.8%</td><td>92.6%</td></tr>
+        <tr><td>Parameters (of them, token vectors)</td><td>4.69M (0.82M)</td><td>4.73M (1.97M)</td></tr>
+        <tr><td>Training steps</td><td>100,000</td><td>about 40,000</td></tr>
+        <tr><td>Time to load</td><td>240 ms</td><td>15 ms</td></tr>
+        <tr><td>Median time per keystroke</td><td>27 ms</td><td>19 ms</td></tr>
+      </tbody>
+    </table></div>
+    <p><b>Token vectors.</b> A model's first step turns each token into a vector. piccolo-1 stores one learned
+    row of 160 numbers for each of its 12,288 tokens: 42% of its parameters, many of them for tokens it rarely sees.
+    piccolo-2 hashes each token's spelling instead: the whole token and its letter groups of three, two and one
+    (for " walking": "<code>wal</code>", "<code>ing</code>", "<code>ng</code>", …), up to 24 pieces, each mapped to one of
+    4,096 shared rows. The token's vector is a weighted sum of its pieces' rows. The 1,024 commonest tokens also get a row of their
+    own. Tokens that are spelled alike start out alike, rare tokens borrow from common ones, and the vocabulary can grow
+    without the model growing.</p>
+    <p><b>Depth.</b> Hashing needs 5,120 rows instead of 12,288, which frees about 1.15M parameters. piccolo-2 spends
+    them on four more layers, more steps of computation per token, and a larger vocabulary, so fewer words have to be
+    pieced together from unknown parts.</p>
+    <p><b>Cost.</b> Every layer runs for every token, so 14 layers take about 40% longer than 10, and the page works out
+    the 16,384 token vectors from their spellings when it loads. Both stay well under the time between keystrokes.</p>
+  </section>
 </main>
 <script type="module">
 import { splitTyped } from './guesser.js?v=6';
@@ -149,8 +227,16 @@ const heat = document.getElementById('heat');
 const heatValue = document.getElementById('heat-value');
 const words = document.getElementById('words');
 const continueButton = document.getElementById('continue');
-// The ?v= changes when the scripts do, so browsers holding old copies fetch them again.
-const worker = new Worker('worker.js?v=6', { type: 'module' });
+const modelSelect = document.getElementById('model');
+
+// The students the page can run, each with its scores on held-out text.
+const models = [
+  { file: 'guesser-l14.bin', results: 'results-l14.json', label: 'piccolo-2 · 14 layers' },
+  { file: 'guesser.bin', results: 'results.json', label: 'piccolo-1 · 10 layers' },
+];
+for (const m of models) modelSelect.add(new Option(m.label, m.file));
+const currentModel = () => models.find((m) => m.file === modelSelect.value) ?? models[0];
+const markPicked = () => document.querySelectorAll('tr[data-model]').forEach((r) => r.classList.toggle('picked', r.dataset.model === currentModel().file));
 
 // Settings are remembered in this browser (where storage is allowed).
 try {
@@ -158,9 +244,10 @@ try {
   if (saved.heat !== undefined) heat.value = saved.heat;
   if (saved.words) words.value = saved.words;
   if (saved.compare) document.getElementById('compare').checked = true;
+  if (models.some((m) => m.file === saved.model)) modelSelect.value = saved.model;
 } catch {}
 function saveSettings() {
-  const settings = { heat: heat.value, words: words.value, compare: document.getElementById('compare').checked };
+  const settings = { heat: heat.value, words: words.value, compare: document.getElementById('compare').checked, model: modelSelect.value };
   try { localStorage.setItem('guesser-settings', JSON.stringify(settings)); } catch {}
 }
 function showHeat() {
@@ -207,7 +294,25 @@ function written(data) {
   timing.textContent = `wrote in ${Math.round(data.ms)} ms`;
 }
 
-worker.onmessage = ({ data }) => {
+// The ?v= changes when the scripts do, so browsers holding old copies fetch them again.
+let worker = null;
+function startWorker() {
+  worker?.terminate();
+  ready = false;
+  busy = false;
+  if (writingFrom !== null) {
+    writingFrom = null;
+    continueButton.textContent = 'Continue';
+  }
+  continueButton.disabled = true;
+  status.textContent = 'Loading the model…';
+  timing.textContent = '';
+  markPicked();
+  worker = new Worker(`worker.js?v=7&model=${encodeURIComponent(currentModel().file)}`, { type: 'module' });
+  worker.onmessage = onMessage;
+}
+
+function onMessage({ data }) {
   if (data.error) {
     const e = document.createElement('span');
     e.className = 'error';
@@ -251,7 +356,7 @@ worker.onmessage = ({ data }) => {
     }
   }
   ask();
-};
+}
 
 /** Shows the suggestions, leaving out any under 1/150 as likely as the first (at heat 1; heat scales the gap):
  *  after a whole word (no space yet), the search otherwise pads the bar with junk like "is" → "ising". */
@@ -309,16 +414,9 @@ function setCompare(on) {
   scores.hidden = !on;
   if (on && !trigramLoading) {
     scores.textContent = 'Loading the trigram…';
-    const pct = (x) => `${(100 * x).toFixed(1)}%`;
-    trigramLoading = Promise.all([
-      import('./trigram.js?v=6').then((m) => m.loadTrigram('trigram.bin')),
-      fetch('results.json').then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    ]).then(([t, res]) => {
+    trigramLoading = import('./trigram.js?v=6').then((m) => m.loadTrigram('trigram.bin')).then((t) => {
       trigram = t;
-      scores.innerHTML = res
-        ? `On ${res.cases.toLocaleString()} next words of held-out text, the right word comes first / is among the three: ` +
-          `<b>model ${pct(res.model.top1)} / ${pct(res.model.top3)}</b> · trigram ${pct(res.trigram.top1)} / ${pct(res.trigram.top3)}. Same size budget: ${(t.bytes / 1e6).toFixed(1)} MB each.`
-        : '';
+      showScores();
       updateTrigram();
     }).catch((e) => {
       scores.textContent = `Couldn't load the trigram: ${e.message}`;
@@ -326,6 +424,19 @@ function setCompare(on) {
     });
   }
   updateTrigram();
+}
+
+// The chosen model's scores next to the trigram's (each model has its own results file).
+async function showScores() {
+  if (!trigram) return;
+  const file = currentModel().results;
+  const res = await fetch(file).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (file !== currentModel().results) return;
+  const pct = (x) => `${(100 * x).toFixed(1)}%`;
+  scores.innerHTML = res
+    ? `On ${res.cases.toLocaleString()} next words of held-out text, the right word comes first / is among the three: ` +
+      `<b>model ${pct(res.model.top1)} / ${pct(res.model.top3)}</b> · trigram ${pct(res.trigram.top1)} / ${pct(res.trigram.top3)}. Trigram ${(trigram.bytes / 1e6).toFixed(1)} MB, about the model's size.`
+    : '';
 }
 
 function updateTrigram() {
@@ -448,6 +559,14 @@ function showNeuron() {
 }
 heat.addEventListener('input', () => { showHeat(); saveSettings(); ask(); });
 words.addEventListener('change', saveSettings);
+modelSelect.addEventListener('change', () => {
+  saveSettings();
+  neuronCache.clear();
+  view = null;
+  startWorker();
+  showScores();
+});
+startWorker();
 </script>
 </body>
 </html>

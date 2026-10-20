@@ -2,10 +2,10 @@
 // {kind: 'suggest', text, temperature} (text: before the cursor) with {kind, words, ms}, and
 // {kind: 'continue', text, temperature, words} with {kind, text, ms} (what it wrote). With `inspect`, a
 // suggestion also brings the model view (see Guesser.view); {kind: 'neuron', layer, index} gets what a neuron
-// pushes towards.
+// pushes towards. The model file comes from the worker's URL (?model=, default guesser.bin).
 import { loadGuesser } from './guesser.js?v=6';
 
-const ready = loadGuesser('guesser.bin');
+const ready = loadGuesser(new URL(self.location.href).searchParams.get('model') ?? 'guesser.bin');
 ready.then(
   (g) => postMessage({ ready: true, bytes: g.bytes, simd: g.simd, params: params(g.meta.config, g.meta.hash), teacher: g.meta.teacher }),
   (e) => postMessage({ error: String(e) }),

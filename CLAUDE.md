@@ -323,6 +323,23 @@ running twice made it twice as slow (second half of `general_eval.txt`, `web/com
 
 So the GUI's Tiny tab now trains `1:hash:L14` (no repeat) for 50,000 steps into `tiny-l14/`.
 
+That run (`tiny-l14/alpha-1-hash-L14`) came out level with the deployed student. Continued for another 50,000
+steps at lr 7e-4 (`tiny-l14-v2/alpha-1-hash-L14`), its held-out perplexity first rose from 62 to 64 while the
+learning rate was high, but the finished student is ahead on every score, if narrowly (second half of
+`general_eval.txt`; typing from `web/compare.mjs`, ms from `selftest.mjs`):
+
+| Student | Size | Keystrokes saved | Typing top-1 / top-3 | Word top-1 / top-3 (int8) | ms/keystroke (Node) |
+|---|---|---|---|---|---|
+| deployed (10 layers, stored table) | 5.3 MB | 49.4% | 22.2% / 34.0% | 25.8% / 37.3% | **19** |
+| `1:hash:L14`, 50,000 steps | 5.5 MB | 49.0% | 21.8% / 34.0% | 25.2% / 37.9% | - |
+| `1:hash:L14`, 100,000 steps | 5.5 MB | **49.9%** | **22.9% / 35.7%** | 25.3% / **38.3%** | 27 |
+
+The page has both, chosen from a **Model** menu, with a benchmark table and a section on how they differ:
+**piccolo-2** (the default) is `guesser-l14.bin` with `results-l14.json` (the 100,000-step student, from
+`web-export --out` into a copy of `web/`), and **piccolo-1** is `guesser.bin`, the first deployed one, whose
+`selftest.json` and `trigram.bin` stay. piccolo-2 takes 240 ms to load against 15, since the page works out its
+token table.
+
 ## Browser guesser and deployment
 
 `web-export` packs a student (int8 weights and tokenizer tables) into `web/guesser.bin` and writes
