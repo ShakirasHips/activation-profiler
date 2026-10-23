@@ -1,8 +1,19 @@
 // Checks guesser.js against the Rust implementation, with the cases `activation-profiler web-export` wrote to
 // selftest.json: the tokenizer, the model's logits, and whole suggestions. Run: node web/selftest.mjs
+// With --gpu <node_modules>, the model runs on the GPU (guesser-gpu.js) with WebGPU from Dawn's Node package,
+// installed there with `npm install --prefix <dir> webgpu`.
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { Guesser, splitTyped } from './guesser.js';
 import { Trigram } from './trigram.js';
+
+const gpuAt = process.argv.indexOf('--gpu');
+if (gpuAt > 0) {
+  const webgpu = createRequire(join(process.argv[gpuAt + 1], 'x.js'))('webgpu');
+  Object.assign(globalThis, webgpu.globals);
+  Object.defineProperty(globalThis, 'navigator', { value: { gpu: webgpu.create([]) } });
+}
 
 const dir = new URL('.', import.meta.url);
 const file = readFileSync(new URL('guesser.bin', dir));
@@ -10,7 +21,14 @@ let t0 = performance.now();
 const buffer = file.buffer.slice(file.byteOffset, file.byteOffset + file.length);
 let failed = 0;
 const g = new Guesser(buffer);
-console.log(`Loaded ${(g.bytes / 1e6).toFixed(2)} MB in ${(performance.now() - t0).toFixed(0)} ms, ${g.simd ? 'with' : 'WITHOUT'} WebAssembly SIMD`);
+if (gpuAt > 0) {
+  await g.useGpu();
+  if (!g.gpu) {
+    console.log(`No GPU: ${g.gpuError}`);
+    failed++;
+  }
+}
+console.log(`Loaded ${(g.bytes / 1e6).toFixed(2)} MB in ${(performance.now() - t0).toFixed(0)} ms, ${g.simd ? 'with' : 'WITHOUT'} WebAssembly SIMD${g.gpu ? ', on the GPU' : ''}`);
 if (!g.simd) failed++;
 const test = JSON.parse(readFileSync(new URL('selftest.json', dir), 'utf8'));
 
@@ -27,7 +45,7 @@ failed += tokBad;
 let worst = 0;
 t0 = performance.now();
 for (const c of test.logits) {
-  const got = g.logitsFor(c.ids);
+  const got = await g.logitsFor(c.ids);
   for (let i = 0; i < got.length; i++) worst = Math.max(worst, Math.abs(got[i] - c.logits[i]));
 }
 const per = (performance.now() - t0) / test.logits.reduce((a, c) => a + c.ids.length, 0);
@@ -38,7 +56,7 @@ let same = 0, top1 = 0;
 const times = [];
 for (const c of test.typed) {
   g.reset();
-  const { words, ms } = g.suggest(c.text);
+  const { words, ms } = await g.suggest(c.text);
   times.push(ms);
   if (words.join('|') === c.words.join('|')) same++;
   else console.log(`suggest ${JSON.stringify(c.text.slice(-40))} [${splitTyped(c.text)[1]}]: want ${c.words} got ${words}`);
@@ -51,8 +69,9 @@ if (same < test.typed.length * 0.95) failed++;
 let greedySame = 0;
 for (const c of test.greedy) {
   const seq = g.model.newSeq();
-  const [logits] = g.model.forward(c.ids, c.ids.map(() => seq), [c.ids.length - 1]);
-  const { ids } = g.write(seq, logits, c.out.length, 0, 0.05);
+  const [logits] = await g.model.forward(c.ids, c.ids.map(() => seq), [c.ids.length - 1]);
+  const { ids } = await g.write(seq, logits, c.out.length, 0, 0.05);
+  seq.free();
   if (ids.join() === c.out.join()) greedySame++;
   else console.log(`greedy: want ${c.out}\n        got  ${ids}`);
 }
@@ -63,13 +82,14 @@ if (greedySame < test.greedy.length) failed++;
 let differ = 0;
 for (const c of test.typed.slice(0, 30)) {
   g.reset();
-  const cold = g.suggest(c.text, { temperature: 0.5 }).words.join('|');
+  const cold = (await g.suggest(c.text, { temperature: 0.5 })).words.join('|');
   g.reset();
-  differ += cold !== g.suggest(c.text, { temperature: 2 }).words.join('|');
+  differ += cold !== (await g.suggest(c.text, { temperature: 2 })).words.join('|');
 }
 g.reset();
 const t = test.typed[0].text;
-const samples = [0.2, 1, 1.8].map((temperature) => g.continueText(t, { temperature, words: 8 }));
+const samples = [];
+for (const temperature of [0.2, 1, 1.8]) samples.push(await g.continueText(t, { temperature, words: 8 }));
 for (const [i, s] of samples.entries()) console.log(`continue at ${[0.2, 1, 1.8][i]}: ${JSON.stringify(s.text)} (${s.ms.toFixed(0)} ms)`);
 const counts = samples.map((s) => s.text.trim().split(/\s+/).length);
 console.log(`Heat: hot and cold suggestions differ for ${differ}/30 texts; continuations of ${counts} words`);
@@ -93,7 +113,7 @@ const plain = new Guesser(buffer, { simd: false });
 let plainSame = 0;
 for (const c of test.typed.slice(0, 10)) {
   plain.reset();
-  plainSame += plain.suggest(c.text).words.join('|') === c.words.join('|');
+  plainSame += (await plain.suggest(c.text)).words.join('|') === c.words.join('|');
 }
 console.log(`Without SIMD: ${plainSame}/10 suggestions identical`);
 if (plainSame < 10) failed++;
@@ -102,7 +122,7 @@ if (plainSame < 10) failed++;
 g.reset();
 const text = test.typed.reduce((a, c) => (c.text.length > a.length ? c.text : a), '').slice(-500);
 const steps = [];
-for (let i = 200; i < text.length; i++) steps.push(g.suggest(text.slice(0, i)).ms);
+for (let i = 200; i < text.length; i++) steps.push((await g.suggest(text.slice(0, i))).ms);
 console.log(`Typing: ${median(steps).toFixed(0)} ms median per keystroke, ${Math.max(...steps).toFixed(0)} ms worst, over ${steps.length} keystrokes`);
 
 function median(xs) {

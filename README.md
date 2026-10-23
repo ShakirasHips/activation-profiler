@@ -18,8 +18,8 @@ A toolkit for looking inside small language models and making them smaller.
 - **Run it in the browser.** The tiny model runs entirely in a web page, suggesting your next word as you type and
   showing which neurons light up. Try it at **[tiny-ai.duckii.dev](https://tiny-ai.duckii.dev/)**.
 
-Built in Rust with [Candle](https://github.com/huggingface/candle); the web page is plain JavaScript with a small
-WebAssembly kernel.
+Built in Rust with [Candle](https://github.com/huggingface/candle); the web page is plain JavaScript with the model
+in WebAssembly (compiled from Rust).
 
 ## Quick start
 

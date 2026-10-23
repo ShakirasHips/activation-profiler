@@ -10,9 +10,33 @@
 # Large, generated or downloaded training text (scripts/ rebuilds the downloaded sets)
 /data/*_seeds.txt
 /data/tiny_corpus.txt
+/data/real_train.txt
 /data/general_eval.txt
 /data/typing_eval.txt
 /data/temp_*.txt
 
 # Personal hosting setup (S3 + CloudFront for tiny-ai.duckii.dev); kept locally
 /deploy/
+/web/guesser-wasm/target
+/web/dist
+
+# Domain packages: trained, published (pack-publish) and downloaded (ask); the deployed server's address
+/packs/
+/packs-cache/
+/cloud/site/
+/cloud/server.txt
+/web/chat-selftest.json
+
+# Downloaded domain conversations (scripts/fetch_domains.py) and the teacher's answers (data/teacher/run.sh); the
+# hand-written off-topic questions and the small-talk instructions stay
+/data/domains/*/*.jsonl
+!/data/domains/smalltalk/instructions-*.jsonl
+/data/teacher/*/
+/data/teacher/*.log
+
+# A help centre's content (faq/extract-help.mjs reads it), not ours to publish
+/data/faq
+/faq.zip
+/faq/help.json
+/faq/help-eval.json
+/faq/help-search.html

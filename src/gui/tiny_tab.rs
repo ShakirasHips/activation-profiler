@@ -21,6 +21,10 @@ pub(super) struct TinyUi {
     /// ticked files in `train` are used.
     online: bool,
     train: Vec<String>,
+    /// Real text mixed into every batch (`real_share` of it), when `real_on`.
+    real_on: bool,
+    real: String,
+    real_share: f64,
     eval: String,
     vocab: usize,
     layers: usize,
@@ -83,25 +87,34 @@ impl TinyUi {
             corpus_result: None,
             online,
             train,
+            real_on: std::path::Path::new("data/real_train.txt").exists(),
+            real: "data/real_train.txt".into(),
+            real_share: 0.5,
             eval: pick("general_eval.txt").or_else(|| pick("prose_eval.txt")).unwrap_or_default(),
-            // The best 5MB next-word guesser's shape (deep and narrow, one KV head, pure distillation) with
-            // everything since: hashed embeddings, a 16,384-token vocabulary, the freed bytes spent on 14 layers.
-            // Running each layer twice (`x2`) made suggestions twice as slow without being more accurate. The
-            // student sets its own layer count.
-            vocab: 16384,
+            // The best 5MB next-word guesser so far: hashed embeddings, a 24,576-token vocabulary, 4-bit layers
+            // and 9 layers at width 256 (level with 26 at 160 on accuracy, and faster), here trained with Muon.
+            // It continues piccolo-3's 100,000-step run (`tiny-h256`) from just before its decay, at the same lr,
+            // so nothing of the decay has to be undone first. Running
+            // each layer twice (`x2`) made suggestions twice as slow without being more accurate. The student
+            // sets its own width and layer count.
+            vocab: 24576,
             layers: 10,
             hidden: 160,
             heads: 5,
             kv_heads: 1,
             intermediate: 448,
-            steps: 50_000,
-            batch: 32,
-            lr: 2e-3,
-            students: "1:hash:L14".into(),
-            out: "tiny-l14".into(),
-            init: String::new(),
+            steps: 100_000,
+            // A 4-bit student plus the 1.7B teacher doesn't fit 24 GB at batch 32 with this vocabulary.
+            batch: 16,
+            lr: 1.5e-3,
+            students: "1:hash:h256:L9:q4:muon".into(),
+            out: "tiny-h256-v2".into(),
+            init: Some("tiny-h256/alpha-1-hash-L9-h256-q4-muon-stable")
+                .filter(|p| std::path::Path::new(p).exists())
+                .unwrap_or_default()
+                .into(),
             init_read: None,
-            words: 1000,
+            words: 5000,
             job: None,
             status: String::new(),
             frac: 0.0,
@@ -147,6 +160,7 @@ impl TinyUi {
             students: tiny::parse_students(&self.students),
             hash_buckets: 4096,
             hash_own: 1024,
+            ngram_buckets: 8192,
             lexicon: 32768,
             word_weight: 1.0,
             prefix_buckets: 4096,
@@ -154,12 +168,20 @@ impl TinyUi {
             // before them (`tiny --long-steps` still has it).
             long_seq: 512,
             long_steps: 0,
-            // 40 checks per run: each one also measures next-word accuracy, about 25 s per student.
-            eval_every: (self.steps / 40).max(10),
-            select_words: 1000,
+            // 20 checks per run: each one also measures next-word accuracy at 5,000 places (on 1,000, differences
+            // under about 1.5 points were noise), about 2 minutes per student.
+            eval_every: (self.steps / 20).max(10),
+            select_words: 5000,
             out: self.out.clone().into(),
             words: self.words,
             init: (!self.init.trim().is_empty()).then(|| PathBuf::from(self.init.trim())),
+            real: self.real_on.then(|| PathBuf::from(&self.real)),
+            real_share: self.real_share,
+            // Warm up, hold steady, decay over the last fifth (saving each student before it, to continue from).
+            // Continuing needs only a short warm-up.
+            warmup: if self.init.trim().is_empty() { 0.05 } else { 0.01 },
+            decay: 0.2,
+            ema: 0.999,
         }
     }
 }
@@ -386,11 +408,23 @@ impl App {
                     });
                 });
                 ui.end_row();
+                ui.label("Real text").on_hover_text(
+                    "Windows of real writing in every batch, with the teacher's predictions on them (from scripts/fetch_real.py). \
+                     The teacher writes that much less.",
+                );
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut t.real_on, "Mix in");
+                    ui.add_enabled_ui(t.real_on, |ui| {
+                        file_pick(ui, "tiny-real", &mut t.real, &files, false);
+                        ui.add(egui::Slider::new(&mut t.real_share, 0.1..=1.0).text("of each batch"));
+                    });
+                });
+                ui.end_row();
                 ui.label("Held-out text").on_hover_text("The first half picks each student's best checkpoint, the second half is reported.");
                 file_pick(ui, "tiny-eval", &mut t.eval, &files, false);
                 ui.end_row();
                 ui.label("Vocabulary");
-                ui.add(egui::Slider::new(&mut t.vocab, 512..=16384).logarithmic(true).suffix(" tokens"));
+                ui.add(egui::Slider::new(&mut t.vocab, 512..=32768).logarithmic(true).suffix(" tokens"));
                 ui.end_row();
                 ui.label("Shape");
                 ui.horizontal(|ui| {
@@ -403,9 +437,9 @@ impl App {
                 ui.end_row();
                 ui.label("Training");
                 ui.horizontal(|ui| {
-                    ui.add(egui::DragValue::new(&mut t.steps).range(50..=50_000).speed(50).prefix("steps "));
+                    ui.add(egui::DragValue::new(&mut t.steps).range(50..=500_000).speed(100).prefix("steps "));
                     ui.add(egui::DragValue::new(&mut t.batch).range(1..=128).prefix("batch "));
-                    ui.add(egui::Slider::new(&mut t.lr, 1e-4..=1e-2).logarithmic(true).text("lr").custom_formatter(|v, _| format!("{v:.0e}")));
+                    ui.add(egui::Slider::new(&mut t.lr, 1e-4..=1e-2).logarithmic(true).text("lr").custom_formatter(|v, _| format!("{v:.1e}")));
                 });
                 ui.end_row();
                 ui.label("Students").on_hover_text(
@@ -415,7 +449,9 @@ impl App {
                      Options after : change one student's shape: hash builds its embeddings from the tokens' spelling, L<n> \
                      gives it n layers, x<n> runs each layer n times in a row (more depth, same size), s<n> gives it an \
                      addressable stream of n slots that each block reads from and writes to by content, words adds a word head \
-                     that scores whole words and reads the half-typed word (needs hash), e.g. 1:hash:L5:x2:words, 1:hash:L5:s4.",
+                     that scores whole words and reads the half-typed word (needs hash), gate puts a sigmoid gate on each \
+                     attention head's output, ng adds hashed bigram and trigram input embeddings (8,192 rows), muon trains the \
+                     layers' matrices with Muon instead of AdamW, e.g. 1:hash:L5:x2:words, 1:hash:L5:s4, 1:hash:L14:gate:muon.",
                 );
                 ui.add(egui::TextEdit::singleline(&mut t.students).desired_width(160.0));
                 ui.end_row();
@@ -445,8 +481,11 @@ impl App {
         let (params, bytes) = match &init_cfg {
             Some(Ok((c, hash))) => tiny::student_size(c, *hash),
             _ => {
-                let cfg = tiny::student_config(&t.settings(self.job_common()), t.vocab);
-                (cfg.total_params(), tiny::int8_bytes(&cfg))
+                // The first student's shape: `h` and `L` override the settings.
+                let s = t.settings(self.job_common());
+                let base = tiny::student_config(&s, t.vocab);
+                let cfg = s.students.first().and_then(|spec| tiny::spec_config(&base, spec, s.hidden / s.heads, s.ngram_buckets).ok()).unwrap_or(base);
+                (cfg.total_params(), tiny::stored_bytes(&cfg))
             }
         };
         let size = format!("{:.2}M params, {:.0} KB at int8", params as f64 / 1e6, bytes as f64 / 1e3);

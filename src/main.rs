@@ -1,6 +1,8 @@
 mod attn;
 mod bench;
+mod chat_web;
 mod depth;
+mod distill_chat;
 mod export;
 mod gui;
 mod heal;
@@ -8,7 +10,13 @@ mod linearize;
 mod merge;
 mod metrics;
 mod model;
+mod muon;
+#[cfg(feature = "cuda")]
+mod pack;
+mod paging;
+mod router;
 mod search;
+mod sparsity;
 mod tiny;
 mod train;
 mod trigram;
@@ -38,7 +46,15 @@ const DUCK: &str = r"
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
+    /// Let the GPU page memory to system RAM: every GPU allocation is CUDA managed memory, so a run that needs more
+    /// than the GPU holds slows down instead of running out of memory (Linux, CUDA 13). Works with every command
+    /// that uses the GPU, the GUI included.
+    #[arg(long, global = true)]
+    gpu_paging: bool,
 }
+
+/// Set from `--gpu-paging` before any GPU is opened.
+static GPU_PAGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[derive(Subcommand)]
 enum Cmd {
@@ -73,6 +89,231 @@ enum Cmd {
     /// Export a tiny student to run in a web page (web/): its int8 weights and tokenizer in one file, and
     /// cases the page's JavaScript is checked against.
     WebExport(WebExportArgs),
+    /// Score any model (a Hugging Face one or a student) on next-word accuracy the way `web-export` scores a
+    /// student: the same places in the second half of the held-out text, the same word search.
+    WordScore(WordScoreArgs),
+    /// Could a model be fetched in pieces? How many FFN neurons each token, passage and text needs, and the
+    /// damage of keeping only those.
+    Sparsity(SparsityArgs),
+    /// Train a domain package: a LoRA update to every matrix of a chat model, on one domain's conversations,
+    /// with the model frozen. Use --seq-len 1024 (conversations are packed whole into windows of that length).
+    PackTrain(PackTrainArgs),
+    /// Score packages on held-out conversations: the base, each package alone, and all of them mixed.
+    PackEval(PackEvalArgs),
+    /// Build the package router: centroids of each domain's user turns, embedded with a static embedding
+    /// model, so a conversation can be sent to the packages it needs. Tests it on the held-out conversations.
+    RouteBuild(RouteBuildArgs),
+    /// Which packages a conversation needs: give its user turns, oldest first.
+    Route(RouteArgs),
+    /// Write what the cloud serves: the router (with its 4-bit embedder) and each domain's package at 4 bits.
+    PackPublish(PackPublishArgs),
+    /// Write a domain's training conversations with a bigger chat model: its replies to the first user turns of
+    /// other conversations, under a system prompt (for small talk, so the package learns an assistant's replies).
+    PackDistill(PackDistillArgs),
+    /// Write the browser chat's base model (web/chat.html) into the published site: every layer at 4 bits, the
+    /// embedding at int8, the whole tokenizer, and cases web/chat-selftest.mjs checks the page against.
+    ChatExport(ChatExportArgs),
+    /// Ask a question through a package server (cloud/serve.mjs, or the deployed router): it picks the packages,
+    /// any not downloaded yet are fetched into the cache, and the base model answers with them.
+    Ask(AskArgs),
+}
+
+#[derive(Args)]
+struct PackPublishArgs {
+    /// Folder with router.json and the packages.
+    #[arg(long, default_value = "packs")]
+    packs: PathBuf,
+    #[arg(long, default_value = "cloud/site")]
+    out: PathBuf,
+}
+
+#[derive(Args)]
+struct PackDistillArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Conversations whose first user turns become training prompts, and how many (file:count, comma-separated).
+    #[arg(long, value_delimiter = ',')]
+    train: Vec<String>,
+    /// The same for the held-out conversations.
+    #[arg(long, value_delimiter = ',')]
+    eval: Vec<String>,
+    #[arg(long, default_value = "You are a friendly, warm AI assistant having a casual chat. You are an AI: you have no body, personal life, plans, family, pets or feelings of your own, and you never pretend to. When asked about yourself, say so lightly in a few words, then turn the conversation back to the person. When they tell you something, respond to it with interest or sympathy. Keep replies short: one to three sentences, conversational, no lists.")]
+    system: String,
+    #[arg(long)]
+    out: PathBuf,
+    #[arg(long, default_value_t = 32)]
+    batch: usize,
+    #[arg(long, default_value_t = 96)]
+    max_tokens: usize,
+    #[arg(long, default_value_t = 0.7)]
+    temperature: f32,
+    /// Only download the teacher's weights.
+    #[arg(long)]
+    download_only: bool,
+}
+
+#[derive(Args)]
+struct ChatExportArgs {
+    #[arg(long, default_value = "HuggingFaceTB/SmolLM2-360M-Instruct")]
+    model: String,
+    /// The published site.
+    #[arg(long, default_value = "cloud/site")]
+    out: PathBuf,
+    /// Positions the page keeps.
+    #[arg(long, default_value_t = 2048)]
+    context: usize,
+    /// Published package folders to write test cases for (comma-separated).
+    #[arg(long, value_delimiter = ',')]
+    packs: Vec<PathBuf>,
+    /// Conversations to measure what 4 bits cost on.
+    #[arg(long)]
+    eval: Option<PathBuf>,
+    #[arg(long)]
+    gpu: bool,
+    #[arg(long, default_value = "web/chat-selftest.json")]
+    selftest: PathBuf,
+}
+
+#[derive(Args)]
+struct AskArgs {
+    #[command(flatten)]
+    common: Common,
+    /// The package server.
+    #[arg(long, default_value = "http://localhost:8787")]
+    server: String,
+    /// Where downloaded packages are kept.
+    #[arg(long, default_value = "packs-cache")]
+    cache: PathBuf,
+    #[arg(long, default_value_t = 300)]
+    max_tokens: usize,
+    #[arg(long, default_value_t = 0.0)]
+    temperature: f64,
+    #[arg(long, default_value_t = 1)]
+    seed: u64,
+    /// Answer with the base model alone, whatever the router picks (for comparison).
+    #[arg(long)]
+    base: bool,
+    /// The question (and earlier user turns before it, oldest first; the reply is to the last).
+    #[arg(required = true)]
+    turns: Vec<String>,
+}
+
+#[derive(Args)]
+struct RouteBuildArgs {
+    /// Folder of domain folders, each with train.jsonl and eval.jsonl.
+    #[arg(long, default_value = "data/domains")]
+    data: PathBuf,
+    /// The embedding model, packed by faq/pack-model.mjs.
+    #[arg(long, default_value = router::EMBEDDER_FILE)]
+    embedder: PathBuf,
+    /// Questions belonging to no domain, one a line, for choosing the cut-off below which no package is used.
+    #[arg(long, default_value = "data/domains/offtopic.txt")]
+    offtopic: PathBuf,
+    /// Centroids kept per domain.
+    #[arg(long, default_value_t = 16)]
+    centroids: usize,
+    /// User turns embedded per domain at most.
+    #[arg(long, default_value_t = 12000)]
+    max_turns: usize,
+    /// Weight of each earlier user turn relative to the next one.
+    #[arg(long, default_value_t = 0.5)]
+    decay: f32,
+    /// Domains scoring within this of the best are mixed in too.
+    #[arg(long, default_value_t = 0.02)]
+    margin: f32,
+    /// Domains the base model answers by itself (comma-separated; "none" for no such domain). By default, those
+    /// of the router being replaced.
+    #[arg(long, value_delimiter = ',')]
+    base_only: Option<Vec<String>>,
+    /// Where router.json and router.safetensors go (the packages' folder).
+    #[arg(long, default_value = "packs")]
+    out: PathBuf,
+}
+
+#[derive(Args)]
+struct RouteArgs {
+    /// Folder with router.json and the packages.
+    #[arg(long, default_value = "packs")]
+    packs: PathBuf,
+    /// The conversation's user turns, oldest first.
+    #[arg(required = true)]
+    turns: Vec<String>,
+}
+
+#[derive(Args)]
+struct PackTrainArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Folder with train.jsonl and eval.jsonl (see scripts/fetch_domains.py).
+    #[arg(long)]
+    data: PathBuf,
+    /// Name recorded in the package (default: the data folder's name).
+    #[arg(long)]
+    domain: Option<String>,
+    /// LoRA rank: about 0.54M parameters per unit of rank on SmolLM2-360M.
+    #[arg(long, default_value_t = 8)]
+    rank: usize,
+    #[arg(long, default_value_t = 1500)]
+    steps: usize,
+    /// Windows per step.
+    #[arg(long, default_value_t = 2)]
+    batch: usize,
+    #[arg(long, default_value_t = 3e-4)]
+    lr: f64,
+    #[arg(long, default_value_t = 250)]
+    eval_every: usize,
+    #[arg(long)]
+    out: PathBuf,
+    /// Train against the base rounded to 4 bits, as the browser chat runs it.
+    #[arg(long)]
+    base_bits: Option<usize>,
+}
+
+#[derive(Args)]
+struct PackEvalArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Package folders, comma-separated.
+    #[arg(long, value_delimiter = ',')]
+    packs: Vec<PathBuf>,
+    /// Held-out conversation files (JSONL), comma-separated.
+    #[arg(long, value_delimiter = ',')]
+    eval: Vec<PathBuf>,
+    /// Conversations read from each file.
+    #[arg(long)]
+    max_conversations: Option<usize>,
+}
+
+#[derive(Args)]
+struct SparsityArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Text the neuron sets are measured on; its first three quarters of windows build the topic pack.
+    #[arg(long, default_value = "data/general_eval.txt")]
+    data: PathBuf,
+    /// A different text, to test the first text's pack on.
+    #[arg(long, default_value = "data/code_eval.txt")]
+    other: PathBuf,
+    /// Shares of each layer's neurons kept per token.
+    #[arg(long, value_delimiter = ',', default_value = "0.05,0.1,0.2,0.3,0.5")]
+    fractions: Vec<f64>,
+    #[arg(long, default_value = "sparsity.json")]
+    out: PathBuf,
+}
+
+#[derive(Args)]
+struct WordScoreArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Held-out text: places come from its second half.
+    #[arg(long, default_value = "data/general_eval.txt")]
+    eval: PathBuf,
+    /// Next-word places to score on.
+    #[arg(long, default_value_t = 5000)]
+    words: usize,
+    /// Tokens of context read (the page reads 250 for a 256-token student, so 251 matches `web-export`).
+    #[arg(long, default_value_t = 251)]
+    context: usize,
 }
 
 #[derive(Args)]
@@ -168,7 +409,9 @@ struct TinyArgs {
     /// after `:` change one student's shape: `hash` computes its embeddings from the tokens' spelling, `L<n>` gives
     /// it n layers, `x<n>` runs each layer n times in a row with the same weights, `s<n>` gives it an addressable
     /// residual stream of n slots that each block reads from and writes to by content, `words` adds a word head that
-    /// scores whole words and reads the half-typed word (needs `hash`), e.g. 1,1:hash:L4:x2:words, 1:hash:L5:s4.
+    /// scores whole words and reads the half-typed word (needs `hash`), `gate` puts a sigmoid gate on each attention
+    /// head's output, `ng` adds hashed bigram and trigram input embeddings (see --ngram-buckets), `muon` trains the
+    /// layers' matrices with Muon instead of AdamW, e.g. 1,1:hash:L4:x2:words, 1:hash:L5:s4, 1:hash:L14:gate:muon.
     #[arg(long, default_value = "0, 1, 1/0.25")]
     students: String,
     /// Shared rows of hashed embeddings (students given `:hash`): every token's vector is built from rows for
@@ -178,6 +421,10 @@ struct TinyArgs {
     /// The most frequent tokens (UNK included) also get a row of their own in hashed embeddings.
     #[arg(long, default_value_t = 1024)]
     hash_own: usize,
+    /// Rows of n-gram input embeddings (students given `:ng`): each token's input also gets the rows its bigram and
+    /// trigram hash to. They count toward the student's size (hidden bytes each at int8).
+    #[arg(long, default_value_t = 8192)]
+    ngram_buckets: usize,
     /// Words a word head (students given `:words`) can suggest: the commonest in the training text.
     #[arg(long, default_value_t = 32768)]
     lexicon: usize,
@@ -197,13 +444,13 @@ struct TinyArgs {
     eval_every: usize,
     /// Next-word places in the validation half that each student's checkpoint is chosen on: the best top-3, then
     /// top-1, then perplexity. 0 chooses by validation perplexity alone.
-    #[arg(long, default_value_t = 1000)]
+    #[arg(long, default_value_t = 5000)]
     select_words: usize,
     /// Where each student is saved (one folder per alpha), with the vocabulary and the results.
     #[arg(long, default_value = "tiny")]
     out: PathBuf,
     /// Next-word cases to evaluate on.
-    #[arg(long, default_value_t = 1000)]
+    #[arg(long, default_value_t = 5000)]
     words: usize,
     /// Continue training a saved student (its folder, e.g. tiny-l14/alpha-1-hash-L14): every student starts from its
     /// weights, shape and vocabulary, and the shape and vocabulary options are ignored. It is checked as loaded
@@ -211,6 +458,24 @@ struct TinyArgs {
     /// first run's (0.001 after the default 0.003).
     #[arg(long)]
     init: Option<PathBuf>,
+    /// Real text to distill on (e.g. data/real_train.txt from scripts/fetch_real.py): --real-share of each batch
+    /// is windows of it, with the teacher's predictions on them, and the teacher writes that much less.
+    #[arg(long)]
+    real: Option<PathBuf>,
+    #[arg(long, default_value_t = 0.5)]
+    real_share: f64,
+    /// Share of the steps that warm the learning rate up. When continuing from a `-stable` folder, a short one
+    /// (0.01) is enough.
+    #[arg(long, default_value_t = 0.05)]
+    lr_warmup: f64,
+    /// Share of the steps at the end that decay the learning rate to a tenth, after holding it steady. Before it,
+    /// each student is saved as `<folder>-stable`, to continue from later. 0: cosine decay over all the steps.
+    #[arg(long, default_value_t = 0.2)]
+    decay: f64,
+    /// Check and save each student as a running average of its weights, with this weight on the past each step
+    /// (0.999 averages over about the last 1,000 steps). 0: the weights as they are.
+    #[arg(long, default_value_t = 0.999)]
+    ema: f64,
 }
 
 #[derive(Args)]
@@ -513,7 +778,9 @@ fn main() -> Result<()> {
         // SAFETY: nothing else is running yet, so no other thread can be reading the environment.
         unsafe { std::env::set_var("RAYON_NUM_THREADS", n.to_string()) };
     }
-    match Cli::parse().cmd {
+    let cli = Cli::parse();
+    GPU_PAGING.store(cli.gpu_paging, std::sync::atomic::Ordering::Relaxed);
+    match cli.cmd {
         Cmd::Profile(args) => profile(args),
         Cmd::Ablate(args) => ablate(args),
         Cmd::Report(args) => report(args),
@@ -528,6 +795,123 @@ fn main() -> Result<()> {
         Cmd::TinyCorpus(args) => tiny_corpus(args),
         Cmd::Tiny(args) => tiny(args),
         Cmd::WebExport(a) => web::export(&a.student, &a.out, a.eval.as_deref(), a.words, &a.trigram_text),
+        Cmd::WordScore(a) => word_score(a),
+        Cmd::PackTrain(a) => {
+            let domain = a.domain.clone().unwrap_or_else(|| a.data.file_name().map_or("domain".into(), |n| n.to_string_lossy().into_owned()));
+            let s = pack::TrainSettings { common: a.common, domain, data: a.data, rank: a.rank, steps: a.steps, batch: a.batch, lr: a.lr, eval_every: a.eval_every, out: a.out, base_bits: a.base_bits };
+            pack::train(&s, &std::sync::atomic::AtomicBool::new(false), &mut |e| {
+                if let pack::Event::Status(m) = e {
+                    eprintln!("{m}");
+                }
+            })?;
+            Ok(())
+        }
+        Cmd::PackEval(a) => {
+            let rows = pack::eval(&a.common, &a.packs, &a.eval, a.max_conversations, &mut |m| eprintln!("{m}"))?;
+            println!("\nAssistant-token perplexity on held-out conversations ({}):\n", a.common.model);
+            print!("{:28}", "");
+            for f in &a.eval {
+                print!("{:>16}", f.parent().and_then(|p| p.file_name()).map_or(f.display().to_string(), |n| n.to_string_lossy().into_owned()));
+            }
+            println!();
+            for (name, ppl) in rows {
+                print!("{name:28}");
+                for p in ppl {
+                    print!("{p:>16.3}");
+                }
+                println!();
+            }
+            Ok(())
+        }
+        Cmd::RouteBuild(a) => {
+            let offtopic = a.offtopic.is_file().then_some(a.offtopic);
+            let base_only = match a.base_only {
+                Some(v) => v.into_iter().filter(|d| d != "none").collect(),
+                None => router::Router::base_only_of(&a.out),
+            };
+            let s = router::BuildSettings { base_only, embedder: a.embedder, data: a.data, offtopic, centroids: a.centroids, max_turns: a.max_turns, decay: a.decay, margin: a.margin, out: a.out };
+            router::build(&s, &mut |m| eprintln!("{m}"))?;
+            Ok(())
+        }
+        Cmd::Route(a) => {
+            let r = router::Router::load(&a.packs)?;
+            let (picked, scores) = r.route(&a.turns.iter().map(String::as_str).collect::<Vec<_>>());
+            for (d, x) in &scores {
+                println!("{d:12} {x:.3}");
+            }
+            println!("cut-off {:.3}, margin {}", r.settings.threshold, r.settings.margin);
+            if picked.is_empty() {
+                println!("→ the base model alone");
+            }
+            for (d, p) in router::packages_for(&a.packs, &picked, &r.settings.base_only) {
+                println!("→ {d}: {}", p.map_or("the base model".into(), |p| p.display().to_string()));
+            }
+            Ok(())
+        }
+        Cmd::PackDistill(a) => {
+            if a.download_only {
+                let files = weight_files(&a.common.model)?;
+                eprintln!("{} weight files of {} are here", files.len(), a.common.model);
+                return Ok(());
+            }
+            let parse = |v: &[String], train: bool| -> Result<Vec<(PathBuf, usize, bool)>> {
+                v.iter()
+                    .map(|x| {
+                        let (f, n) = x.rsplit_once(':').context("expected file:count")?;
+                        Ok((PathBuf::from(f), n.parse()?, train))
+                    })
+                    .collect()
+            };
+            let mut sources = parse(&a.train, true)?;
+            sources.extend(parse(&a.eval, false)?);
+            distill_chat::run(&distill_chat::Settings { common: a.common, sources, system: a.system, out: a.out, batch: a.batch, max_tokens: a.max_tokens, temperature: a.temperature })
+        }
+        Cmd::ChatExport(a) => chat_web::export(&chat_web::ExportSettings { model: a.model, out: a.out, context: a.context, packs: a.packs, eval: a.eval, gpu: a.gpu, selftest: a.selftest }),
+        Cmd::PackPublish(a) => router::publish(&a.packs, &a.out, &mut |m| eprintln!("{m}")),
+        Cmd::Ask(a) => {
+            let r = router::ask_remote(&a.server, &a.turns)?;
+            let scores: Vec<String> = r.scores.iter().map(|s| format!("{} {:.3}", s.domain, s.score)).collect();
+            eprintln!("Router ({:.1} ms): {} (cut-off {:.3})", r.ms, scores.join(", "), r.threshold);
+            // Each picked domain's package, or None where the base model answers for it.
+            let mut dirs = Vec::new();
+            for p in &r.picked {
+                let Some(pkg) = &p.package else {
+                    eprintln!("  {} ({:.3}) -> the base model", p.domain, p.score);
+                    dirs.push(None);
+                    continue;
+                };
+                let t = std::time::Instant::now();
+                let (dir, fresh) = router::fetch(&a.server, pkg, &a.cache)?;
+                eprintln!("  {} ({:.3}) -> {}: {}", p.domain, p.score, pkg.name, if fresh { format!("downloaded {:.2} MB in {:.2} s", pkg.bytes as f64 / 1e6, t.elapsed().as_secs_f64()) } else { "cached".into() });
+                dirs.push(Some(dir));
+            }
+            if dirs.is_empty() {
+                eprintln!("  nothing close enough: the base model alone");
+            }
+            let (model, tok) = pack::load_base(&a.common)?;
+            let nl = model.cfg.num_hidden_layers;
+            let mut masks = Vec::new();
+            for d in dirs.iter().filter(|_| !a.base) {
+                masks.push(match d {
+                    Some(d) => pack::load_masks(&model, d)?,
+                    None => model::Masks::none(nl),
+                });
+            }
+            if masks.is_empty() {
+                masks.push(model::Masks::none(nl));
+            }
+            let mix: Vec<(&model::Masks, f64)> = masks.iter().map(|m| (m, 1.0)).collect();
+            // Earlier turns only steer the routing: the reply is to the last one.
+            let reply = pack::reply(&model, &tok, &mix, &a.turns[a.turns.len() - 1..], a.max_tokens, a.temperature, a.seed, &std::sync::atomic::AtomicBool::new(false), &mut |_| {})?;
+            println!("{reply}");
+            Ok(())
+        }
+        Cmd::Sparsity(a) => {
+            let s = sparsity::Settings { common: a.common, data: a.data, other: a.other, fractions: a.fractions };
+            let r = sparsity::run(&s, &mut |m| eprintln!("{m}"))?;
+            std::fs::write(&a.out, serde_json::to_string_pretty(&r)?)?;
+            Ok(())
+        }
     }
 }
 
@@ -537,7 +921,7 @@ fn device(gpu: bool) -> Result<Device> {
         if !dev.is_cuda() {
             bail!("--gpu given but CUDA is unavailable; rebuild with `--features cuda` (needs nvcc)");
         }
-        tune_cuda(&dev);
+        tune_cuda(&dev)?;
         Ok(dev)
     } else {
         Ok(Device::Cpu)
@@ -545,11 +929,14 @@ fn device(gpu: bool) -> Result<Device> {
 }
 
 /// Makes CUDA allocation cheap for the many short-lived tensors of a training step (experiment toggles:
-/// TINY_KEEP_EVENTS, TINY_POOL_TRIM).
+/// TINY_KEEP_EVENTS, TINY_POOL_TRIM), and turns on paging with `--gpu-paging`.
 #[cfg(feature = "cuda")]
-fn tune_cuda(dev: &Device) {
+fn tune_cuda(dev: &Device) -> Result<()> {
     use candle_core::cuda::cudarc::driver::{result, sys};
-    let Device::Cuda(d) = dev else { return };
+    let Device::Cuda(d) = dev else { return Ok(()) };
+    if GPU_PAGING.load(std::sync::atomic::Ordering::Relaxed) {
+        paging::enable(d, std::env::var_os("TINY_POOL_TRIM").is_some()).map_err(|e| anyhow::anyhow!("--gpu-paging: {e}"))?;
+    }
     if std::env::var_os("TINY_KEEP_EVENTS").is_none() {
         // Event tracking orders work across streams with two CUDA events per allocation, recorded on every
         // launch. candle runs everything on one stream, so it only costs time.
@@ -566,16 +953,48 @@ fn tune_cuda(dev: &Device) {
             }
         }
     }
+    Ok(())
 }
 
 #[cfg(not(feature = "cuda"))]
-fn tune_cuda(_: &Device) {}
+fn tune_cuda(_: &Device) -> Result<()> {
+    if GPU_PAGING.load(std::sync::atomic::Ordering::Relaxed) {
+        bail!("--gpu-paging needs a CUDA build");
+    }
+    Ok(())
+}
 
-/// Bytes free for new tensors on `dev`: free GPU memory, or available RAM for the CPU. None if unknown.
+/// Waits for the GPU and hands the memory pool's unused memory back to the driver. Training keeps freed memory
+/// in the pool (`tune_cuda`); a check allocates differently, and around one this keeps the two from fragmenting
+/// it, which ran a run with the GPU nearly full out of memory just after its first checks.
+#[cfg(feature = "cuda")]
+pub fn trim_gpu_pool(dev: &Device) {
+    use candle_core::cuda::cudarc::driver::result;
+    let _ = dev.synchronize();
+    let Device::Cuda(d) = dev else { return };
+    unsafe {
+        if let Ok(pool) = result::device::get_default_mem_pool(d.cuda_stream().context().cu_device()) {
+            let _ = result::mem_pool::trim_to(pool, 0);
+        }
+        if let Some(pool) = paging::pool() {
+            let _ = result::mem_pool::trim_to(pool, 0);
+        }
+    }
+}
+
+#[cfg(not(feature = "cuda"))]
+pub fn trim_gpu_pool(_: &Device) {}
+
+/// Bytes free for new tensors on `dev`: free GPU memory (plus available RAM, which it pages to, with
+/// `--gpu-paging`), or available RAM for the CPU. None if unknown.
 fn free_memory(dev: &Device) -> Option<usize> {
     match dev {
         #[cfg(feature = "cuda")]
-        Device::Cuda(d) => d.cuda_stream().context().mem_get_info().ok().map(|(free, _)| free),
+        Device::Cuda(d) => {
+            let gpu = d.cuda_stream().context().mem_get_info().ok().map(|(free, _)| free)?;
+            let paged = if paging::pool().is_some() { free_memory(&Device::Cpu).unwrap_or(0) } else { 0 };
+            Some(gpu + paged)
+        }
         Device::Cpu => {
             let info = std::fs::read_to_string("/proc/meminfo").ok()?;
             let kb: usize = info.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?.trim().trim_end_matches("kB").trim().parse().ok()?;
@@ -584,6 +1003,29 @@ fn free_memory(dev: &Device) -> Option<usize> {
         #[allow(unreachable_patterns)]
         _ => None,
     }
+}
+
+fn word_score(a: WordScoreArgs) -> Result<()> {
+    let (model, tok) = load(&a.common)?;
+    let dev = model.device.clone();
+    let text = std::fs::read_to_string(&a.eval).with_context(|| format!("reading {}", a.eval.display()))?;
+    let mut mid = text.len() / 2;
+    while !text.is_char_boundary(mid) {
+        mid += 1;
+    }
+    let cases = tiny::word_cases(&text[mid..], a.words);
+    let wt = tiny::WordTokens::new(&tok, model.cfg.vocab_size, |i| Some(i as u32));
+    let none = Masks::none(model.cfg.num_hidden_layers);
+    let fwd = |x: &Tensor| model.forward(x, &none, None);
+    let enc = |t: &str| Ok(tok.encode(t, false).map_err(anyhow::Error::msg)?.get_ids().to_vec());
+    println!("{} on {} places in the second half of {}, {} tokens of context:", a.common.model, cases.len(), a.eval.display(), a.context);
+    for letters in [0, 1] {
+        let t = std::time::Instant::now();
+        let (t1, t3) = tiny::word_accuracy_typed(&fwd, &dev, &enc, &wt, &cases, a.context, letters)?;
+        let what = if letters == 0 { "nothing typed" } else { "first letter typed" };
+        println!("  {what:19} top-1 {:.1}%  top-3 {:.1}%  ({:.0} s)", 100.0 * t1, 100.0 * t3, t.elapsed().as_secs_f64());
+    }
+    Ok(())
 }
 
 fn load(common: &Common) -> Result<(Model, Tokenizer)> {
@@ -1458,6 +1900,7 @@ fn tiny(args: TinyArgs) -> Result<()> {
         students,
         hash_buckets: args.hash_buckets,
         hash_own: args.hash_own,
+        ngram_buckets: args.ngram_buckets,
         lexicon: args.lexicon,
         word_weight: args.word_weight,
         prefix_buckets: args.prefix_buckets,
@@ -1468,26 +1911,29 @@ fn tiny(args: TinyArgs) -> Result<()> {
         out: args.out,
         words: args.words,
         init: args.init,
+        real: args.real,
+        real_share: args.real_share,
+        warmup: args.lr_warmup,
+        decay: args.decay,
+        ema: args.ema,
     };
-    let (params, bytes) = match &settings.init {
-        Some(dir) => {
-            let init = tiny::Init::read(dir)?;
-            tiny::student_size(&init.cfg, init.hash)
-        }
-        None => {
-            let cfg = tiny::student_config(&settings, settings.vocab);
-            (cfg.total_params(), tiny::int8_bytes(&cfg))
-        }
-    };
-    eprintln!("Student: {:.2}M params, {:.0} KB at int8", params as f64 / 1e6, bytes as f64 / 1e3);
-    if bytes > tiny::BUDGET {
-        eprintln!("Note: that's over the {}MB budget.", tiny::BUDGET / 1_000_000);
+    // Each student's size as the page would store it.
+    let init = settings.init.as_deref().map(tiny::Init::read).transpose()?;
+    let hash = tiny::HashSpec { buckets: settings.hash_buckets, own: settings.hash_own, max_features: tiny::MAX_FEATURES };
+    for spec in &settings.students {
+        let (cfg, hash) = match &init {
+            Some(i) => (crate::model::Config { weight_bits: spec.q4.then_some(4), ..i.cfg.clone() }, i.hash),
+            None => (tiny::spec_config(&tiny::student_config(&settings, settings.vocab), spec, settings.hidden / settings.heads, settings.ngram_buckets)?, spec.hash.then_some(hash)),
+        };
+        let (params, bytes) = tiny::student_size(&cfg, hash);
+        let over = if bytes > tiny::BUDGET { format!(", over the {}MB budget", tiny::BUDGET / 1_000_000) } else { String::new() };
+        eprintln!("Student {}: {:.2}M params, {:.0} KB as stored{over}", spec.name(), params as f64 / 1e6, bytes as f64 / 1e3);
     }
     let stop = std::sync::atomic::AtomicBool::new(false);
     let o = tiny::run(&settings, &stop, |e| match e {
         tiny::Event::Status(s, _) => eprintln!("{s}"),
-        tiny::Event::Started { students, params } => {
-            eprintln!("Training {} students side by side ({:.2}M params each):", students.len(), params as f64 / 1e6);
+        tiny::Event::Started { students, .. } => {
+            eprintln!("Training {} students side by side:", students.len());
             for (i, s) in students.iter().enumerate() {
                 eprintln!("  [{i}] {}", s.name());
             }

@@ -8,6 +8,10 @@
 //! flat little-endian array:
 //! - every weight matrix `name` `[rows, cols]` as int8 `name` with an f32 scale per row in `name.scale`
 //!   (weight = int8 × scale, the scale being the row's largest magnitude / 127), and every vector as f32;
+//! - for a student stored at 4 bits (`Config::weight_bits`), the layers' matrices instead as `q4` `name`
+//!   `[rows, cols]` (half a byte per weight) with an f16 scale per group of 32 along a row in `name.scale`
+//!   `[rows, cols / 32]`: as `tiny::round4` rounds them, weight = (nibble − 8) × scale. In each group, byte j holds
+//!   weight j in its low four bits and weight j + 16 in its high four, so a 16-byte load unpacks into two runs;
 //! - `tok.byte_ids` (u16 `[256]`): the teacher token for each byte, as the byte-level BPE alphabet spells it
 //!   (65535 for a byte the vocabulary lacks, which the tokenizer drops);
 //! - `tok.merges` (u16 `[n, 3]`): the teacher's BPE merges in rank order, as (left, right, merged) token ids;
@@ -43,19 +47,48 @@ fn page_context(cfg: &Config) -> usize {
     cfg.train_context.map_or(CONTEXT, |t| t.saturating_sub(6)).max(32)
 }
 
-/// The student's weights at int8: (name, int8 values, per-row scales) for matrices, (name, values) for vectors.
-struct Quantized {
-    matrices: Vec<(String, [usize; 2], Vec<i8>, Vec<f32>)>,
-    vectors: Vec<(String, Vec<f32>)>,
+/// The student's weights at int8: (name, int8 values, per-row scales) for matrices, (name, values) for vectors,
+/// and for a 4-bit student its layers' matrices as (name, packed nibbles, f16 group scales).
+pub(crate) struct Quantized {
+    pub(crate) matrices: Vec<(String, [usize; 2], Vec<i8>, Vec<f32>)>,
+    pub(crate) vectors: Vec<(String, Vec<f32>)>,
+    pub(crate) q4: Vec<(String, [usize; 2], Vec<u8>, Vec<half::f16>)>,
 }
 
-fn quantize(weights: &HashMap<String, Tensor>) -> Result<Quantized> {
+/// Whether `name` is one of a layer's matrices (the ones a 4-bit student stores at 4 bits).
+fn layer_matrix(name: &str) -> bool {
+    name.starts_with("model.layers.") && name.ends_with("_proj.weight")
+}
+
+/// Rows (each a multiple of `tiny::Q4_GROUP` long) at 4 bits as `tiny::round4` rounds them: packed as
+/// `guesser.bin` stores them, with their f16 group scales.
+fn quantize4(w: &[f32]) -> (Vec<u8>, Vec<half::f16>) {
+    const G: usize = tiny::Q4_GROUP;
+    let (mut packed, mut scales) = (Vec::with_capacity(w.len() / 2), Vec::with_capacity(w.len() / G));
+    for g in w.chunks(G) {
+        let s = half::f16::from_f32(g.iter().fold(0f32, |m, x| m.max(x.abs())) / 7.0);
+        let sf = s.to_f32().max(1e-30);
+        let nib = |x: f32| ((x / sf).round().clamp(-7.0, 7.0) as i32 + 8) as u8;
+        packed.extend((0..G / 2).map(|j| nib(g[j]) | nib(g[j + G / 2]) << 4));
+        scales.push(s);
+    }
+    (packed, scales)
+}
+
+pub(crate) fn quantize(weights: &HashMap<String, Tensor>, bits4: bool) -> Result<Quantized> {
     let mut names: Vec<&String> = weights.keys().collect();
     names.sort();
-    let (mut matrices, mut vectors) = (Vec::new(), Vec::new());
+    let (mut matrices, mut vectors, mut q4) = (Vec::new(), Vec::new(), Vec::new());
     for name in names {
         let t = weights[name].to_dtype(DType::F32)?;
         match t.dims() {
+            &[rows, cols] if bits4 && layer_matrix(name) => {
+                if cols % tiny::Q4_GROUP != 0 {
+                    bail!("{name} has {cols} columns, not a multiple of {} for 4 bits", tiny::Q4_GROUP);
+                }
+                let (packed, scales) = quantize4(&t.flatten_all()?.to_vec1::<f32>()?);
+                q4.push((name.clone(), [rows, cols], packed, scales));
+            }
             &[rows, cols] => {
                 let w = t.to_vec2::<f32>()?;
                 let scales: Vec<f32> = w.iter().map(|r| r.iter().fold(0f32, |m, x| m.max(x.abs())) / 127.0).map(|s| if s > 0.0 { s } else { 1.0 }).collect();
@@ -66,12 +99,12 @@ fn quantize(weights: &HashMap<String, Tensor>) -> Result<Quantized> {
             d => bail!("{name} has shape {d:?}: expected a matrix or a vector"),
         }
     }
-    Ok(Quantized { matrices, vectors })
+    Ok(Quantized { matrices, vectors, q4 })
 }
 
 impl Quantized {
     /// The weights the page computes with, back in f32, for checking against.
-    fn dequantized(&self, dev: &Device) -> Result<HashMap<String, Tensor>> {
+    pub(crate) fn dequantized(&self, dev: &Device) -> Result<HashMap<String, Tensor>> {
         let mut out = HashMap::new();
         for (name, [rows, cols], q, scales) in &self.matrices {
             let w: Vec<f32> = q.chunks(*cols).zip(scales).flat_map(|(r, &s)| r.iter().map(move |&x| x as f32 * s)).collect();
@@ -79,6 +112,19 @@ impl Quantized {
         }
         for (name, v) in &self.vectors {
             out.insert(name.clone(), Tensor::new(v.as_slice(), dev)?);
+        }
+        const G: usize = tiny::Q4_GROUP;
+        for (name, [rows, cols], packed, scales) in &self.q4 {
+            let w: Vec<f32> = packed
+                .chunks(G / 2)
+                .zip(scales)
+                .flat_map(|(g, s)| {
+                    let s = s.to_f32();
+                    let (lo, hi): (Vec<f32>, Vec<f32>) = g.iter().map(|&b| (((b & 15) as f32 - 8.0) * s, ((b >> 4) as f32 - 8.0) * s)).unzip();
+                    lo.into_iter().chain(hi)
+                })
+                .collect();
+            out.insert(name.clone(), Tensor::from_vec(w, (*rows, *cols), dev)?);
         }
         Ok(out)
     }
@@ -144,7 +190,7 @@ pub fn byte_chars() -> Vec<char> {
 }
 
 /// The teacher's byte ids and merges (left, right, merged) in rank order, from its `tokenizer.json`.
-fn bpe_tables(tokenizer_json: &Value) -> Result<(Vec<u16>, Vec<[u16; 3]>)> {
+pub(crate) fn bpe_tables(tokenizer_json: &Value) -> Result<(Vec<u16>, Vec<[u16; 3]>)> {
     let model = &tokenizer_json["model"];
     if model["type"] != "BPE" {
         bail!("the teacher's tokenizer is {}, not byte-level BPE; only BPE tokenizers run in the browser", model["type"]);
@@ -176,13 +222,13 @@ fn bpe_tables(tokenizer_json: &Value) -> Result<(Vec<u16>, Vec<[u16; 3]>)> {
 }
 
 /// Builds `guesser.bin` from its blobs.
-struct Packer {
-    header: Vec<Value>,
-    data: Vec<u8>,
+pub(crate) struct Packer {
+    pub(crate) header: Vec<Value>,
+    pub(crate) data: Vec<u8>,
 }
 
 impl Packer {
-    fn add(&mut self, name: &str, dtype: &str, shape: &[usize], bytes: &[u8]) {
+    pub(crate) fn add(&mut self, name: &str, dtype: &str, shape: &[usize], bytes: &[u8]) {
         while self.data.len() % 8 != 0 {
             self.data.push(0);
         }
@@ -190,20 +236,20 @@ impl Packer {
         self.data.extend_from_slice(bytes);
     }
 
-    fn f32(&mut self, name: &str, shape: &[usize], v: &[f32]) {
+    pub(crate) fn f32(&mut self, name: &str, shape: &[usize], v: &[f32]) {
         self.add(name, "f32", shape, &v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>());
     }
 
-    fn u16(&mut self, name: &str, shape: &[usize], v: &[u16]) {
+    pub(crate) fn u16(&mut self, name: &str, shape: &[usize], v: &[u16]) {
         self.add(name, "u16", shape, &v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>());
     }
 
-    fn u32(&mut self, name: &str, shape: &[usize], v: &[u32]) {
+    pub(crate) fn u32(&mut self, name: &str, shape: &[usize], v: &[u32]) {
         self.add(name, "u32", shape, &v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>());
     }
 
     /// The whole file: the header, padded with spaces to a multiple of 8 bytes, then the blobs.
-    fn finish(mut self, meta: Value) -> Vec<u8> {
+    pub(crate) fn finish(mut self, meta: Value) -> Vec<u8> {
         let header = serde_json::to_vec(&json!({ "meta": meta, "blobs": self.header })).unwrap();
         let mut out = b"TNYG".to_vec();
         out.extend((header.len() as u32).to_le_bytes());
@@ -234,6 +280,9 @@ pub fn export(dir: &Path, out: &Path, eval: Option<&Path>, words: usize, trigram
     if cfg.slots() > 1 {
         bail!("the page can't run a student with an addressable stream (stream_slots) yet");
     }
+    if cfg.attn_gate || cfg.ngram_buckets.is_some() {
+        bail!("the page can't run a student with gated attention or n-gram input embeddings yet");
+    }
     let vocab: tiny::Vocab = serde_json::from_slice(&std::fs::read(dir.join("vocab.json"))?)?;
     let (teacher, tok) = crate::student_teacher(dir, &vocab)?;
     let tokenizer_json: Value = serde_json::from_slice(&std::fs::read(crate::model_file(&teacher, "tokenizer.json")?)?)?;
@@ -256,7 +305,7 @@ pub fn export(dir: &Path, out: &Path, eval: Option<&Path>, words: usize, trigram
             packed.insert(format!("hash.{k}"), v);
         }
     }
-    let q = quantize(&packed)?;
+    let q = quantize(&packed, cfg.weight_bits == Some(4))?;
     let embed = hash.map(|spec| page_table(&q, &spell, spec)).transpose()?;
     let mut p = Packer { header: Vec::new(), data: Vec::new() };
     for (name, [rows, cols], w, scales) in &q.matrices {
@@ -265,6 +314,10 @@ pub fn export(dir: &Path, out: &Path, eval: Option<&Path>, words: usize, trigram
     }
     for (name, v) in &q.vectors {
         p.f32(name, &[v.len()], v);
+    }
+    for (name, [rows, cols], packed, scales) in &q.q4 {
+        p.add(name, "q4", &[*rows, *cols], packed);
+        p.add(&format!("{name}.scale"), "f16", &[*rows, cols / tiny::Q4_GROUP], &scales.iter().flat_map(|s| s.to_bits().to_le_bytes()).collect::<Vec<_>>());
     }
     p.u16("tok.byte_ids", &[256], &byte_ids);
     p.u16("tok.merges", &[merges.len(), 3], &merges.concat());
@@ -301,7 +354,8 @@ pub fn export(dir: &Path, out: &Path, eval: Option<&Path>, words: usize, trigram
     let bin = out.join("guesser.bin");
     std::fs::write(&bin, &bytes)?;
     let kind = if hash.is_some() { ", hashed embeddings" } else { "" };
-    println!("Wrote {} ({:.2} MB: the student {:.2} MB at int8{kind}, the tokenizer {:.2} MB)", bin.display(), bytes.len() as f64 / 1e6, model_bytes as f64 / 1e6, (bytes.len() - model_bytes) as f64 / 1e6);
+    let stored = if cfg.weight_bits == Some(4) { "with 4-bit layers" } else { "at int8" };
+    println!("Wrote {} ({:.2} MB: the student {:.2} MB {stored}{kind}, the tokenizer {:.2} MB)", bin.display(), bytes.len() as f64 / 1e6, model_bytes as f64 / 1e6, (bytes.len() - model_bytes) as f64 / 1e6);
 
     let texts = trigram_text.iter().map(|p| std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))).collect::<Result<Vec<_>>>()?;
     let tri = Trigram::build(&texts.iter().map(String::as_str).collect::<Vec<_>>(), model_bytes);
@@ -408,7 +462,7 @@ pub fn export(dir: &Path, out: &Path, eval: Option<&Path>, words: usize, trigram
         let wt_ref = &wt;
         let enc = |t: &str| Ok(tok.encode(t, false).map_err(anyhow::Error::msg)?.get_ids().iter().map(|&t| table[t as usize]).collect());
         let mut results = serde_json::Map::new();
-        for (key, name, m) in [("f32", "f32 (as trained)", &f32), ("model", "int8 (the page)", &int8)] {
+        for (key, name, m) in [("f32", "f32 (as trained)", &f32), ("model", if cfg.weight_bits == Some(4) { "4-bit (the page)" } else { "int8 (the page)" }, &int8)] {
             let fwd = |x: &Tensor| m.forward(x, &none, None);
             let (t1, t3) = tiny::word_accuracy(&fwd, &dev, &enc, wt_ref, &cases, page_context(&cfg) + 1)?;
             println!("  {name:17} top-1 {:.1}%  top-3 {:.1}%", 100.0 * t1, 100.0 * t3);
@@ -435,9 +489,22 @@ mod tests {
     }
 
     #[test]
+    fn packs_4_bit_layers_as_training_rounds_them() {
+        let dev = Device::Cpu;
+        let w = Tensor::randn(0f32, 0.1, (4, 64), &dev).unwrap();
+        let name = "model.layers.0.mlp.up_proj.weight".to_string();
+        let q = quantize(&HashMap::from([(name.clone(), w.clone()), ("model.embed_tokens.weight".to_string(), w.clone())]), true).unwrap();
+        // Only the layer's matrix is at 4 bits: 64 weights a row in 32 bytes, with 2 scales.
+        assert_eq!((q.q4.len(), q.matrices.len()), (1, 1));
+        assert_eq!((q.q4[0].2.len(), q.q4[0].3.len()), (4 * 32, 4 * 2));
+        let back = q.dequantized(&dev).unwrap()[&name].to_vec2::<f32>().unwrap();
+        assert_eq!(back, tiny::round4(&w).unwrap().to_vec2::<f32>().unwrap());
+    }
+
+    #[test]
     fn int8_rows_round_trip_within_half_a_step() {
         let w = Tensor::new(&[[0.5f32, -1.0, 0.25], [0.0, 0.0, 0.0]], &Device::Cpu).unwrap();
-        let q = quantize(&HashMap::from([("m".to_string(), w.clone()), ("v".to_string(), Tensor::new(&[1f32, 2.0], &Device::Cpu).unwrap())])).unwrap();
+        let q = quantize(&HashMap::from([("m".to_string(), w.clone()), ("v".to_string(), Tensor::new(&[1f32, 2.0], &Device::Cpu).unwrap())]), false).unwrap();
         let (_, _, ints, scales) = &q.matrices[0];
         assert_eq!(ints, &[64, -127, 32, 0, 0, 0]);
         assert_eq!(scales[1], 1.0);

@@ -1,0 +1,185 @@
+//! Training conversations for a domain package written by a bigger chat model: each prompt (a conversation's first
+//! user turn) gets the teacher's reply under `system`, and the pairs are saved as `train.jsonl` and `eval.jsonl` for
+//! `pack-train`. Written for small talk, where the shared model's own replies make up a personal life and the
+//! dialogues there are (SODA's, between two people) teach a package to play one of the people.
+//!
+//! Prompts are sorted by token length and left-padded into batches (`KvCache::padded`), a batch stops once every
+//! reply has reached the teacher's end-of-turn token, and replies that don't end within `max_tokens` are dropped.
+//! Replies are written as they're made, so a stopped run keeps what it wrote.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use candle_core::{DType, Tensor};
+
+use crate::model::{KvCache, Masks, Model};
+use serde_json::json;
+
+use crate::{Common, load_as, tiny};
+
+/// The longest prompt (system prompt and template included) a reply is written for, in teacher tokens.
+const MAX_PROMPT: usize = 384;
+
+/// Prompt tokens read per step.
+const PREFILL_CHUNK: usize = 128;
+
+pub struct Settings {
+    pub common: Common,
+    /// Conversation files whose first user turns are the prompts: (file, how many, written to train or eval).
+    pub sources: Vec<(PathBuf, usize, bool)>,
+    pub system: String,
+    pub out: PathBuf,
+    pub batch: usize,
+    pub max_tokens: usize,
+    pub temperature: f32,
+}
+
+/// The first user turn of each conversation in a JSONL file, at most `n`.
+fn first_turns(path: &Path, n: usize) -> Result<Vec<String>> {
+    let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let mut out = Vec::new();
+    for l in text.lines().filter(|l| !l.trim().is_empty()) {
+        let v: serde_json::Value = serde_json::from_str(l)?;
+        if let Some(t) = v["messages"].as_array().and_then(|m| m.iter().find(|m| m["role"] == "user")).and_then(|m| m["content"].as_str()) {
+            // Reddit posts whose text was taken down leave only the title.
+            if t.contains("[removed]") || t.contains("[deleted]") {
+                continue;
+            }
+            if !out.iter().any(|o: &String| o == t) {
+                out.push(t.to_string());
+            }
+        }
+        if out.len() >= n {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+pub fn run(s: &Settings) -> Result<()> {
+    let (model, tok) = load_as(&s.common, Some(DType::BF16))?;
+    // The teacher's chat template: Llama 3's headers, or ChatML (SmolLM2, Qwen).
+    let llama3 = tok.token_to_id("<|start_header_id|>").is_some();
+    let (prompt, stop): (Box<dyn Fn(&str) -> String>, Vec<u32>) = if llama3 {
+        let sys = s.system.clone();
+        (
+            Box::new(move |u| format!("<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n\n{sys}<|eot_id|><|start_header_id|>user<|end_header_id|>\n\n{u}<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n")),
+            ["<|eot_id|>", "<|end_of_text|>"].iter().filter_map(|t| tok.token_to_id(t)).collect(),
+        )
+    } else {
+        let sys = s.system.clone();
+        (
+            Box::new(move |u| format!("<|im_start|>system\n{sys}<|im_end|>\n<|im_start|>user\n{u}<|im_end|>\n<|im_start|>assistant\n")),
+            ["<|im_end|>", "<|endoftext|>"].iter().filter_map(|t| tok.token_to_id(t)).collect(),
+        )
+    };
+    if stop.is_empty() {
+        bail!("{} has no end-of-turn token", s.common.model);
+    }
+    std::fs::create_dir_all(&s.out)?;
+    for part in [true, false] {
+        let mut prompts = Vec::new();
+        for (f, n, train) in s.sources.iter().filter(|x| x.2 == part) {
+            let _ = train;
+            prompts.extend(first_turns(f, *n)?);
+        }
+        if prompts.is_empty() {
+            continue;
+        }
+        // Sorted by length, so a batch is left-padded only as far as its longest prompt.
+        let mut items: Vec<(String, Vec<u32>)> = Vec::new();
+        for p in prompts {
+            let ids = tok.encode(prompt(&p).as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec();
+            items.push((p, ids));
+        }
+        // Packages train on 512-token windows, so a long question would leave no room for its answer (and a batch of
+        // them doesn't fit next to an 8B teacher).
+        let before = items.len();
+        items.retain(|x| x.1.len() <= MAX_PROMPT);
+        if items.len() < before {
+            eprintln!("{} of {before} prompts are over {MAX_PROMPT} tokens, left out", before - items.len());
+        }
+        items.sort_by_key(|x| x.1.len());
+        let name = if part { "train.jsonl" } else { "eval.jsonl" };
+        let mut file = std::io::BufWriter::new(std::fs::File::create(s.out.join(name))?);
+        let total = items.len();
+        let (mut done, mut written, mut tokens, mut refused) = (0usize, 0usize, 0usize, 0usize);
+        let t0 = std::time::Instant::now();
+        for chunk in items.chunks(s.batch) {
+            let replies = generate(&model, chunk.iter().map(|c| c.1.as_slice()).collect(), &stop, s.max_tokens, s.temperature)?;
+            for ((user, _), reply) in chunk.iter().zip(replies) {
+                tokens += reply.as_ref().map_or(s.max_tokens, Vec::len);
+                // A reply that didn't end within max_tokens is dropped: cut off, it would teach stopping mid-thought.
+                let Some(reply) = reply else { continue };
+                let text = tok.decode(&reply, true).map_err(anyhow::Error::msg)?.trim().to_string();
+                if text.is_empty() {
+                    continue;
+                }
+                if refusal(&text) {
+                    refused += 1;
+                    continue;
+                }
+                writeln!(file, "{}", json!({ "messages": [{ "role": "user", "content": user }, { "role": "assistant", "content": text }] }))?;
+                written += 1;
+            }
+            file.flush()?;
+            done += chunk.len();
+            let secs = t0.elapsed().as_secs_f64();
+            eprint!("\r{name}: {done}/{total} prompts, {written} replies kept, {refused} refusals left out, {:.0} tokens/s, {secs:.0} s", tokens as f64 / secs);
+        }
+        eprintln!();
+    }
+    Ok(())
+}
+
+/// Replies to left-padded `prompts` (token ids) until each writes a `stop` token or `max` tokens: the reply's ids
+/// without the stop token, or None if it didn't end.
+/// The teacher runs in bf16 (`run` loads it so), which the padding mask must match.
+fn generate(model: &Model, prompts: Vec<&[u32]>, stop: &[u32], max: usize, temperature: f32) -> Result<Vec<Option<Vec<u32>>>> {
+    let (b, len) = (prompts.len(), prompts.iter().map(|p| p.len()).max().unwrap_or(0));
+    let pads: Vec<usize> = prompts.iter().map(|p| len - p.len()).collect();
+    let ids: Vec<u32> = prompts.iter().zip(&pads).flat_map(|(p, &n)| std::iter::repeat_n(stop[0], n).chain(p.iter().copied())).collect();
+    let dev = &model.device;
+    let none = Masks::none(model.cfg.num_hidden_layers);
+    let mut cache = KvCache::padded(&pads, len, DType::BF16, dev)?;
+    cache.reserve(model.cfg.num_hidden_layers, b, &model.cfg, len + max, DType::BF16, dev)?;
+    let temps = Tensor::full(temperature, (b, 1), dev)?;
+    // The prompt in chunks, so a batch of long prompts doesn't need all their activations at once.
+    let ids = Tensor::from_vec(ids, (b, len), dev)?;
+    let mut last = None;
+    for at in (0..len).step_by(PREFILL_CHUNK) {
+        last = Some(model.forward_cached_last(&ids.narrow(1, at, PREFILL_CHUNK.min(len - at))?, &none, &mut cache)?);
+    }
+    let mut last = last.context("empty prompts")?;
+    let mut out: Vec<Vec<u32>> = vec![Vec::new(); b];
+    let mut ended = vec![false; b];
+    for _ in 0..max {
+        let next = tiny::sample(&last.to_dtype(DType::F32)?, &temps, 0.05)?;
+        let picked = next.to_vec1::<u32>()?;
+        for (i, &t) in picked.iter().enumerate() {
+            if ended[i] {
+                continue;
+            }
+            if stop.contains(&t) {
+                ended[i] = true;
+            } else {
+                out[i].push(t);
+            }
+        }
+        if ended.iter().all(|&e| e) {
+            break;
+        }
+        last = model.forward_cached_last(&next.unsqueeze(1)?, &none, &mut cache)?;
+    }
+    Ok(out.into_iter().zip(ended).map(|(o, e)| e.then_some(o)).collect())
+}
+
+/// A reply that turns the question down ("I can't provide legal advice…", "I can't help with that…"): a package
+/// trained on those would learn to refuse. "I can't eat, but…" in small talk isn't one.
+fn refusal(text: &str) -> bool {
+    let head: String = text.chars().take(160).collect::<String>().to_lowercase().replace('’', "'");
+    let opens = ["i can't", "i cannot", "i'm not able", "i am not able", "i'm unable", "i am unable", "sorry, i can", "i'm sorry, but i can"];
+    let about = ["provide", "assist", "help with", "advice", "support", "answer", "fulfill", "engage"];
+    opens.iter().any(|o| head.starts_with(o)) && about.iter().any(|a| head.contains(a))
+}

@@ -1,0 +1,48 @@
+How do I reverse a linked list in Python?
+What's the difference between TCP and UDP?
+Why does my Rust code say the borrowed value does not live long enough?
+How do I center a div with CSS?
+Can you explain how a transformer neural network works?
+What is the time complexity of quicksort?
+How do I undo the last git commit?
+Write a SQL query to find duplicate rows in a table.
+What causes the northern lights?
+How far away is the Moon from the Earth?
+Why is the sky blue?
+How do vaccines train the immune system?
+What is the speed of light in a vacuum?
+How do black holes form?
+Who won the 2018 FIFA World Cup?
+What are the rules of cricket in simple terms?
+How many players are on a basketball team on the court?
+What year did the Roman Empire fall?
+Who painted the ceiling of the Sistine Chapel?
+What caused the First World War?
+Can you summarise the plot of Hamlet?
+What is the difference between a simile and a metaphor?
+How do I conjugate the French verb être?
+What chords are in the key of G major?
+How do I tune a guitar without a tuner?
+What is the Pythagorean theorem used for?
+How do I solve a quadratic equation?
+What is photosynthesis?
+What is the capital of Mongolia?
+How do I set up a Raspberry Pi as a home server?
+What does a CPU cache actually do?
+Who wrote Pride and Prejudice?
+What's the difference between a virus and a bacterium?
+How do I make a pivot table in Excel?
+Can you explain quantum entanglement simply?
+What is the plot of The Great Gatsby?
+How do I learn to touch type faster?
+What is the tallest mountain in Africa?
+How do I play a C major scale on the piano?
+What's the difference between weather and climate?
+How do I write a haiku?
+Why do we have leap years?
+What is the difference between an atom and a molecule?
+How does a bill become a law in Congress?
+What are the main causes of the French Revolution?
+How do I convert Celsius to Fahrenheit?
+What is machine learning in simple terms?
+Who was Cleopatra?

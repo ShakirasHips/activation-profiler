@@ -37,6 +37,19 @@ pub struct Config {
     /// Slots in an addressable residual stream (see `Stream`). Missing or 1 means the usual single stream.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stream_slots: Option<usize>,
+    /// Bits per weight the page stores the layers' matrices at, when not 8 (a tiny student trained for 4: its
+    /// saved matrices are already rounded that way, see `tiny::round4`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight_bits: Option<usize>,
+    /// Each attention head's output is scaled by a sigmoid gate worked out from the layer's input (`g_proj`, one row
+    /// per head), as in Gated Attention (Qiu et al., 2025), which lets a head output nothing without an attention sink.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub attn_gate: bool,
+    /// Rows of hashed n-gram input embeddings (see `ngram_bucket`): each token's input also gets the rows of the
+    /// bigram and trigram of model ids ending at it, as in the Over-Tokenized Transformer (Huang et al., 2025).
+    /// The output layer is unchanged. Missing means none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ngram_buckets: Option<usize>,
 }
 
 /// `rope_scaling` from a Hugging Face config: "linear" divides every frequency by `factor`; "llama3" divides
@@ -124,13 +137,15 @@ impl Config {
     pub fn params_per_layer(&self) -> usize {
         let (h, hd) = (self.hidden_size, self.head_dim());
         let attn = 2 * h * self.num_attention_heads * hd + 2 * h * self.n_kv_heads() * hd;
-        attn + 3 * h * self.intermediate_size + 2 * h
+        let gate = if self.attn_gate { self.num_attention_heads * h } else { 0 };
+        attn + gate + 3 * h * self.intermediate_size + 2 * h
     }
 
     pub fn total_params(&self) -> usize {
         let embed = self.vocab_size * self.hidden_size;
         let head = if self.tie_word_embeddings { 0 } else { embed };
-        embed + head + self.num_hidden_layers * self.params_per_layer() + self.hidden_size + self.stream_params()
+        let ngram = self.ngram_buckets.unwrap_or(0) * self.hidden_size;
+        embed + head + ngram + self.num_hidden_layers * self.params_per_layer() + self.hidden_size + self.stream_params()
     }
 }
 
@@ -153,6 +168,45 @@ pub struct Masks {
     pub attn: Vec<Option<AttnWeights>>,
     /// Replacement post-attention norm and FFN weights per layer, e.g. another layer's, from `depth`.
     pub mlp: Vec<Option<MlpWeights>>,
+    /// Low-rank updates per layer, from a package (`pack`).
+    pub lora: Vec<Option<LayerLora>>,
+}
+
+/// A low-rank update to one weight matrix, `W + scale·B·A` as LoRA adds it: `a` `[rank, in]`, `b` `[out, rank]`.
+#[derive(Clone)]
+pub struct Lora {
+    pub a: Tensor,
+    pub b: Tensor,
+    pub scale: f64,
+}
+
+impl Lora {
+    /// `y`, the matrix's own output for `x`, plus the update's.
+    fn add(&self, x: &Tensor, y: Tensor) -> Result<Tensor> {
+        let d = Linear::new(self.b.clone(), None).forward(&Linear::new(self.a.clone(), None).forward(x)?)?;
+        y + (d * self.scale)?
+    }
+}
+
+/// The LoRA updates of one layer's matrices.
+#[derive(Clone, Default)]
+pub struct LayerLora {
+    pub q: Option<Lora>,
+    pub k: Option<Lora>,
+    pub v: Option<Lora>,
+    pub o: Option<Lora>,
+    pub gate: Option<Lora>,
+    pub up: Option<Lora>,
+    pub down: Option<Lora>,
+}
+
+/// `l` applied to `x`, with `lora`'s update if there is one.
+fn lin(l: &Linear, x: &Tensor, lora: Option<&Lora>) -> Result<Tensor> {
+    let y = l.forward(x)?;
+    match lora {
+        Some(u) => u.add(x, y),
+        None => Ok(y),
+    }
 }
 
 /// Post-attention norm gain `[hidden]` and gate/up/down weights `[out, in]` as stored by Hugging Face.
@@ -175,7 +229,7 @@ pub struct AttnWeights {
 
 impl Masks {
     pub fn none(n_layers: usize) -> Self {
-        Self { ffn: vec![None; n_layers], heads: vec![None; n_layers], skip: vec![false; n_layers], added_off: Vec::new(), down: vec![None; n_layers], ffn_linear: vec![None; n_layers], attn: vec![None; n_layers], mlp: vec![None; n_layers] }
+        Self { ffn: vec![None; n_layers], heads: vec![None; n_layers], skip: vec![false; n_layers], added_off: Vec::new(), down: vec![None; n_layers], ffn_linear: vec![None; n_layers], attn: vec![None; n_layers], mlp: vec![None; n_layers], lora: vec![None; n_layers] }
     }
 }
 
@@ -355,6 +409,8 @@ struct Attention {
     k: Linear,
     v: Linear,
     o: Linear,
+    /// Per-head output gates (`Config::attn_gate`).
+    g: Option<Linear>,
     n_heads: usize,
     n_kv: usize,
     hd: usize,
@@ -368,6 +424,7 @@ impl Attention {
             k: linear_no_bias(h, nkv * hd, vb.pp("k_proj"))?,
             v: linear_no_bias(h, nkv * hd, vb.pp("v_proj"))?,
             o: linear_no_bias(nh * hd, h, vb.pp("o_proj"))?,
+            g: if cfg.attn_gate { Some(linear_no_bias(h, nh, vb.pp("g_proj"))?) } else { None },
             n_heads: nh,
             n_kv: nkv,
             hd,
@@ -385,6 +442,7 @@ impl Attention {
         mask: Option<&Tensor>,
         head_mask: Option<&Tensor>,
         weights: Option<&AttnWeights>,
+        lora: Option<&LayerLora>,
         cache: Option<&mut KvSlot>,
         grad: bool,
     ) -> Result<(Tensor, Tensor)> {
@@ -394,15 +452,21 @@ impl Attention {
         let (q_proj, k_proj, v_proj, o_proj) =
             (sq.as_ref().unwrap_or(&self.q), sk.as_ref().unwrap_or(&self.k), sv.as_ref().unwrap_or(&self.v), so.as_ref().unwrap_or(&self.o));
         let split = |y: Tensor, n: usize| y.reshape((b, t, n, self.hd))?.transpose(1, 2)?.contiguous();
-        let q = rope(&split(q_proj.forward(x)?, self.n_heads)?, cos, sin, grad)?;
-        let k = rope(&split(k_proj.forward(x)?, self.n_kv)?, cos, sin, grad)?;
-        let v = split(v_proj.forward(x)?, self.n_kv)?;
+        let up = |f: fn(&LayerLora) -> &Option<Lora>| lora.and_then(|l| f(l).as_ref());
+        let q = rope(&split(lin(q_proj, x, up(|l| &l.q))?, self.n_heads)?, cos, sin, grad)?;
+        let k = rope(&split(lin(k_proj, x, up(|l| &l.k))?, self.n_kv)?, cos, sin, grad)?;
+        let v = split(lin(v_proj, x, up(|l| &l.v))?, self.n_kv)?;
         let mut y = attend(&q, k, v, None, mask, cache, grad)?;
+        if let Some(g) = &self.g {
+            // [b, t, heads] -> [b, heads, t, 1]
+            let gate = candle_nn::ops::sigmoid(&g.forward(x)?)?.transpose(1, 2)?.unsqueeze(3)?;
+            y = y.broadcast_mul(&gate)?;
+        }
         if let Some(m) = head_mask {
             y = y.broadcast_mul(&m.reshape((1, self.n_heads, 1, 1))?)?;
         }
         let out = y.transpose(1, 2)?.reshape((b, t, self.n_heads * self.hd))?;
-        Ok((o_proj.forward(&out)?, y))
+        Ok((lin(o_proj, &out, up(|l| &l.o))?, y))
     }
 }
 
@@ -449,11 +513,36 @@ pub struct KvCache {
     slots: Vec<KvSlot>,
     /// Positions already processed.
     pub len: usize,
+    /// The last model ids of each row, oldest first, for a model with n-gram input embeddings.
+    tail: Vec<Vec<u32>>,
+    /// For a batch of left-padded prompts: `[b, 1, 1, prompt length]`, a large negative number at each row's
+    /// padding and 0 elsewhere, in the model's dtype (see [`KvCache::padded`]). Positions after it are never padding.
+    pub pad: Option<Tensor>,
 }
 
 impl KvCache {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A cache for prompts left-padded to one length, `pads[i]` positions of padding at the start of row `i`: no
+    /// position attends to them. Rotary embeddings are relative, so a row's shifted positions don't matter. The
+    /// padding is masked with a finite number, so padded positions themselves (which see only padding) stay finite.
+    pub fn padded(pads: &[usize], len: usize, dtype: DType, device: &Device) -> Result<Self> {
+        let m: Vec<f32> = pads.iter().flat_map(|&p| (0..len).map(move |j| if j < p { -1e30 } else { 0.0 })).collect();
+        let pad = Tensor::from_vec(m, (pads.len(), 1, 1, len), device)?.to_dtype(dtype)?;
+        Ok(Self { pad: Some(pad), ..Self::default() })
+    }
+
+    /// Allocates room for `capacity` positions of `b` rows in the first `slots` slots now, so the buffers never grow:
+    /// growing copies them into ones twice the size, and a GPU memory pool that keeps every freed size then holds
+    /// nearly twice the final cache.
+    pub fn reserve(&mut self, slots: usize, b: usize, cfg: &Config, capacity: usize, dtype: DType, device: &Device) -> Result<()> {
+        let shape = (b, cfg.n_kv_heads(), capacity, cfg.head_dim());
+        for i in 0..slots {
+            *self.slot(i) = Some(KvBuf { k: Tensor::zeros(shape, dtype, device)?, v: Tensor::zeros(shape, dtype, device)?, len: 0 });
+        }
+        Ok(())
     }
 
     /// Slot `i`, counting layers in the order they run (inserted layers included).
@@ -505,6 +594,8 @@ pub fn attend(
             let rep = n_heads / n_kv;
             let qg = q.reshape((b, n_kv, rep * t, hd))?;
             let weights = attention_weights(&qg, &k, scale, grad, |att| match mask {
+                // A per-row mask `[b, 1, t, len]` needs a dimension for the query heads in each group.
+                Some(m) if m.rank() == 4 => att.reshape((b, n_kv, rep, t, len))?.broadcast_add(&m.unsqueeze(1)?)?.reshape((b, n_kv, rep * t, len)),
                 Some(m) => att.reshape((b, n_kv, rep, t, len))?.broadcast_add(m)?.reshape((b, n_kv, rep * t, len)),
                 None => Ok(att),
             })?;
@@ -596,14 +687,15 @@ impl Mlp {
     }
 
     /// Returns (mlp output, neuron activations fed into down_proj). `down` replaces the down_proj weight.
-    fn forward(&self, x: &Tensor, mask: Option<&Tensor>, down: Option<&Tensor>) -> Result<(Tensor, Tensor)> {
-        let mut act = (self.gate.forward(x)?.silu()? * self.up.forward(x)?)?;
+    fn forward(&self, x: &Tensor, mask: Option<&Tensor>, down: Option<&Tensor>, lora: Option<&LayerLora>) -> Result<(Tensor, Tensor)> {
+        let up = |f: fn(&LayerLora) -> &Option<Lora>| lora.and_then(|l| f(l).as_ref());
+        let mut act = (lin(&self.gate, x, up(|l| &l.gate))?.silu()? * lin(&self.up, x, up(|l| &l.up))?)?;
         if let Some(m) = mask {
             act = act.broadcast_mul(m)?;
         }
         let out = match down {
-            Some(w) => Linear::new(w.clone(), None).forward(&act)?,
-            None => self.down.forward(&act)?,
+            Some(w) => lin(&Linear::new(w.clone(), None), &act, up(|l| &l.down))?,
+            None => lin(&self.down, &act, up(|l| &l.down))?,
         };
         Ok((out, act))
     }
@@ -619,12 +711,14 @@ pub struct LayerWeights {
     pub gate: Tensor,
     pub up: Tensor,
     pub down: Tensor,
+    /// Per-head attention output gates `[heads, hidden]`, for a model with `attn_gate`.
+    pub g: Option<Tensor>,
 }
 
 impl LayerWeights {
     /// Each tensor with its name under `model.layers.N.` in a Hugging Face checkpoint.
-    fn named(&self) -> [(&'static str, &Tensor); 9] {
-        [
+    fn named(&self) -> Vec<(&'static str, &Tensor)> {
+        let mut v = vec![
             ("input_layernorm.weight", &self.ln1),
             ("self_attn.q_proj.weight", &self.q),
             ("self_attn.k_proj.weight", &self.k),
@@ -634,12 +728,24 @@ impl LayerWeights {
             ("mlp.gate_proj.weight", &self.gate),
             ("mlp.up_proj.weight", &self.up),
             ("mlp.down_proj.weight", &self.down),
-        ]
+        ];
+        v.extend(self.g.as_ref().map(|g| ("self_attn.g_proj.weight", g)));
+        v
     }
 
     fn map(&self, mut f: impl FnMut(&str, &Tensor) -> Result<Tensor>) -> Result<Self> {
-        let [ln1, q, k, v, o, ln2, gate, up, down] = self.named().map(|(n, t)| f(n, t));
-        Ok(Self { ln1: ln1?, q: q?, k: k?, v: v?, o: o?, ln2: ln2?, gate: gate?, up: up?, down: down? })
+        Ok(Self {
+            ln1: f("input_layernorm.weight", &self.ln1)?,
+            q: f("self_attn.q_proj.weight", &self.q)?,
+            k: f("self_attn.k_proj.weight", &self.k)?,
+            v: f("self_attn.v_proj.weight", &self.v)?,
+            o: f("self_attn.o_proj.weight", &self.o)?,
+            ln2: f("post_attention_layernorm.weight", &self.ln2)?,
+            gate: f("mlp.gate_proj.weight", &self.gate)?,
+            up: f("mlp.up_proj.weight", &self.up)?,
+            down: f("mlp.down_proj.weight", &self.down)?,
+            g: self.g.as_ref().map(|g| f("self_attn.g_proj.weight", g)).transpose()?,
+        })
     }
 }
 
@@ -659,6 +765,7 @@ impl Layer {
                 k: Linear::new(w.k, None),
                 v: Linear::new(w.v, None),
                 o: Linear::new(w.o, None),
+                g: w.g.map(|g| Linear::new(g, None)),
                 n_heads: cfg.num_attention_heads,
                 n_kv: cfg.n_kv_heads(),
                 hd: cfg.head_dim(),
@@ -681,6 +788,7 @@ impl Layer {
             gate: self.mlp.gate.weight().clone(),
             up: self.mlp.up.weight().clone(),
             down: self.mlp.down.weight().clone(),
+            g: self.attn.g.as_ref().map(|g| g.weight().clone()),
         }
     }
 
@@ -701,7 +809,8 @@ impl Layer {
         let pick = |v: fn(&Masks) -> &Vec<Option<Tensor>>| masks.and_then(|(m, i)| v(m)[i].as_ref());
         let attn_in = norm(&self.ln1, h, self.eps, grad)?;
         let weights = masks.and_then(|(m, i)| m.attn[i].as_ref());
-        let (a, heads) = self.attn.forward(&attn_in, cos, sin, mask, pick(|m| &m.heads), weights, cache, grad)?;
+        let lora = masks.and_then(|(m, i)| m.lora.get(i)?.as_ref());
+        let (a, heads) = self.attn.forward(&attn_in, cos, sin, mask, pick(|m| &m.heads), weights, lora, cache, grad)?;
         let h1 = (h + a)?;
         let swap = masks.and_then(|(m, i)| m.mlp[i].as_ref());
         let x = match swap {
@@ -720,9 +829,9 @@ impl Layer {
             None => match swap {
                 Some(w) => {
                     let mlp = Mlp { gate: Linear::new(w.gate.clone(), None), up: Linear::new(w.up.clone(), None), down: Linear::new(w.down.clone(), None) };
-                    mlp.forward(&x, pick(|m| &m.ffn), pick(|m| &m.down))?
+                    mlp.forward(&x, pick(|m| &m.ffn), pick(|m| &m.down), lora)?
                 }
-                None => self.mlp.forward(&x, pick(|m| &m.ffn), pick(|m| &m.down))?,
+                None => self.mlp.forward(&x, pick(|m| &m.ffn), pick(|m| &m.down), lora)?,
             },
         };
         Ok(LayerOut { h: (&h1 + &m)?, heads, act, attn_in, ffn_pre: h1, ffn_in: x, ffn_out: m })
@@ -733,10 +842,11 @@ impl Layer {
     #[allow(clippy::too_many_arguments)]
     fn forward_slots(&self, h: &Tensor, st: &Stream, i: usize, cos: &Tensor, sin: &Tensor, mask: Option<&Tensor>, masks: &Masks, cache: Option<&mut KvSlot>, grad: bool) -> Result<Tensor> {
         let x = norm(&self.ln1, &st.read(h, 2 * i)?, self.eps, grad)?;
-        let (a, _) = self.attn.forward(&x, cos, sin, mask, masks.heads[i].as_ref(), masks.attn[i].as_ref(), cache, grad)?;
+        let lora = masks.lora.get(i).and_then(Option::as_ref);
+        let (a, _) = self.attn.forward(&x, cos, sin, mask, masks.heads[i].as_ref(), masks.attn[i].as_ref(), lora, cache, grad)?;
         let h = st.write(h, 2 * i, &a)?;
         let x = norm(&self.ln2, &st.read(&h, 2 * i + 1)?, self.eps, grad)?;
-        let (m, _) = self.mlp.forward(&x, masks.ffn[i].as_ref(), masks.down[i].as_ref())?;
+        let (m, _) = self.mlp.forward(&x, masks.ffn[i].as_ref(), masks.down[i].as_ref(), lora)?;
         st.write(&h, 2 * i + 1, &m)
     }
 }
@@ -827,6 +937,45 @@ impl Stream {
     }
 }
 
+/// The n-gram lengths a model with `ngram_buckets` adds rows for at each token: the bigram and trigram ending at it.
+pub const NGRAM_ORDERS: [usize; 2] = [2, 3];
+
+/// Model id standing in for a token before the start of the text in an n-gram.
+pub const NGRAM_START: u32 = u32::MAX;
+
+/// The row among `buckets` for the n-gram `ids` (model ids, oldest first): 32-bit FNV-1a over the n-gram's length
+/// and then each id's four little-endian bytes.
+pub fn ngram_bucket(ids: &[u32], buckets: usize) -> u32 {
+    let step = |h: u32, b: u8| (h ^ b as u32).wrapping_mul(0x0100_0193);
+    let h = ids.iter().flat_map(|id| id.to_le_bytes()).fold(step(0x811c_9dc5, ids.len() as u8), step);
+    h % buckets as u32
+}
+
+/// Hashed n-gram input embeddings for `ids` `[b, t]` (model ids) whose rows follow `tail` (each row's earlier ids,
+/// oldest first; empty without a cache): for each token, the sum of the `table` rows of the n-grams in `NGRAM_ORDERS`
+/// ending at it, `[b, t, hidden]`. Positions before the text read as `NGRAM_START`.
+fn ngram_embed(table: &Tensor, ids: &Tensor, tail: &[Vec<u32>]) -> Result<Tensor> {
+    let (b, t) = ids.dims2()?;
+    let (buckets, h) = table.dims2()?;
+    let rows = ids.to_vec2::<u32>()?;
+    let mut sum: Option<Tensor> = None;
+    for n in NGRAM_ORDERS {
+        let mut idx = Vec::with_capacity(b * t);
+        for (r, row) in rows.iter().enumerate() {
+            let before = tail.get(r).map_or(&[][..], Vec::as_slice);
+            let seq: Vec<u32> = std::iter::repeat_n(NGRAM_START, n - 1).chain(before.iter().copied()).chain(row.iter().copied()).collect();
+            let at = seq.len() - t;
+            idx.extend((at..seq.len()).map(|i| ngram_bucket(&seq[i + 1 - n..=i], buckets)));
+        }
+        let e = table.index_select(&Tensor::new(idx, table.device())?, 0)?.reshape((b, t, h))?;
+        sum = Some(match sum {
+            Some(s) => (s + e)?,
+            None => e,
+        });
+    }
+    Ok(sum.expect("at least one n-gram order"))
+}
+
 /// A layer inserted into the pretrained model, run right after original layer `after`.
 pub struct AddedLayer {
     pub after: usize,
@@ -862,6 +1011,8 @@ pub struct Model {
     pub vocab_map: Option<VocabMap>,
     /// The addressable residual stream, for a model with `stream_slots` above 1.
     pub stream: Option<Stream>,
+    /// Hashed n-gram input embeddings `[ngram_buckets, hidden]` (see `ngram_embed`).
+    ngram: Option<Tensor>,
 }
 
 impl Model {
@@ -888,6 +1039,7 @@ impl Model {
         };
 
         let stream = if cfg.slots() > 1 { Some(Stream::load(cfg, vb.pp("model.stream"))?) } else { None };
+        let ngram = cfg.ngram_buckets.map(|n| vb.get((n, cfg.hidden_size), "model.ngram_embed.weight")).transpose()?;
         let (cos, sin) = rope_tables(cfg, vb.dtype(), &device)?;
         Ok(Self {
             embed,
@@ -902,6 +1054,7 @@ impl Model {
             grad: false,
             vocab_map: None,
             stream,
+            ngram,
         })
     }
 
@@ -941,8 +1094,32 @@ impl Model {
             None => ids,
         };
         let mut h = self.embed.forward(ids)?;
+        if let Some(table) = &self.ngram {
+            let tail = cache.as_ref().map_or(&[][..], |c| c.tail.as_slice());
+            h = (h + ngram_embed(table, ids, tail)?)?;
+            if let Some(c) = cache.as_deref_mut() {
+                // Keep each row's last few ids for the n-grams of the next tokens.
+                let keep = NGRAM_ORDERS.iter().max().copied().unwrap_or(1) - 1;
+                let rows = ids.to_vec2::<u32>()?;
+                c.tail.resize(rows.len(), Vec::new());
+                for (tail, row) in c.tail.iter_mut().zip(rows) {
+                    tail.extend(row);
+                    let drop = tail.len().saturating_sub(keep);
+                    tail.drain(..drop);
+                }
+            }
+        }
         let (cos, sin) = (self.cos.narrow(0, offset, t)?, self.sin.narrow(0, offset, t)?);
-        let mask = causal_mask(t, offset, h.dtype(), &self.device)?;
+        let mut mask = causal_mask(t, offset, h.dtype(), &self.device)?;
+        if let Some(p) = cache.as_ref().and_then(|c| c.pad.as_ref()) {
+            // Padding mask over every position so far, `[b, 1, t, n]` with the causal one added.
+            let (n, (b, _, _, np)) = (offset + t, p.dims4()?);
+            let p = if n > np { Tensor::cat(&[p.clone(), Tensor::zeros((b, 1, 1, n - np), p.dtype(), p.device())?], 3)? } else { p.narrow(3, 0, n)? };
+            mask = Some(match &mask {
+                Some(c) => p.broadcast_add(c)?,
+                None => p,
+            });
+        }
         let mask = mask.as_ref();
         // Cache slots count layers in the order they run, repeats and inserted ones included.
         let mut s = 0;
@@ -986,11 +1163,25 @@ impl Model {
         if !head {
             return Ok(h);
         }
-        let logits = self.lm_head.forward(&h)?;
+        self.head(&h)
+    }
+
+    /// Logits from the final, normed residual stream.
+    fn head(&self, h: &Tensor) -> Result<Tensor> {
+        let logits = self.lm_head.forward(h)?;
         match &self.vocab_map {
             Some(m) => logits.index_select(&m.to_model, D::Minus1)?.broadcast_add(&m.bias.to_dtype(logits.dtype())?),
             None => Ok(logits),
         }
+    }
+
+    /// As `forward_cached`, but only the last position's logits `[b, vocab]`: reading a long prompt in a batch, the
+    /// logits of every position would be the biggest tensor by far (128K-token vocabularies).
+    pub fn forward_cached_last(&self, ids: &Tensor, masks: &Masks, cache: &mut KvCache) -> Result<Tensor> {
+        let t = ids.dim(1)?;
+        let h = self.forward_inner(ids, masks, None, Some(cache), false)?;
+        cache.len += t;
+        self.head(&h.narrow(1, t - 1, 1)?.squeeze(1)?.contiguous()?)
     }
 
     /// Makes `forward` take and return ids of a tokenizer with `tokenizer_vocab` tokens, when model token i is
@@ -1075,6 +1266,13 @@ impl Model {
             t.insert(p("mlp.gate_proj.weight"), rand(&[i, h], std)?);
             t.insert(p("mlp.up_proj.weight"), rand(&[i, h], std)?);
             t.insert(p("mlp.down_proj.weight"), rand(&[h, i], out_std)?);
+            if cfg.attn_gate {
+                t.insert(p("self_attn.g_proj.weight"), rand(&[nh, h], std)?);
+            }
+        }
+        if let Some(n) = cfg.ngram_buckets {
+            // Zero, so the model starts out as one without them.
+            t.insert("model.ngram_embed.weight".to_string(), Tensor::zeros((n, h), DType::F32, device)?);
         }
         let (s, n) = (cfg.slots(), 2 * cfg.num_hidden_layers);
         if s > 1 {
@@ -1106,6 +1304,11 @@ impl Model {
         self.norm = RmsNorm::new(norm.as_tensor().clone(), self.cfg.rms_norm_eps);
         vars.push(embed);
         vars.push(norm);
+        if let Some(t) = &self.ngram {
+            let v = Var::from_tensor(&t.copy()?)?;
+            self.ngram = Some(v.as_tensor().clone());
+            vars.push(v);
+        }
         Ok(vars)
     }
 
@@ -1133,6 +1336,9 @@ impl Model {
         }
         for (name, t) in self.stream.iter().flat_map(Stream::named) {
             out.insert(format!("model.stream.{name}"), t.to_dtype(DType::F32)?);
+        }
+        if let Some(t) = &self.ngram {
+            out.insert("model.ngram_embed.weight".to_string(), t.to_dtype(DType::F32)?);
         }
         candle_core::safetensors::save(&out, path)
     }
@@ -1292,6 +1498,9 @@ pub mod tests {
             layer_repeat: None,
             train_context: None,
             stream_slots: None,
+            weight_bits: None,
+            attn_gate: false,
+            ngram_buckets: None,
         }
     }
 
@@ -1377,6 +1586,27 @@ pub mod tests {
 
     fn full(model: &Model, masks: &Masks, ids: &[u32]) -> Tensor {
         model.forward(&Tensor::new(ids, &Device::Cpu).unwrap().unsqueeze(0).unwrap(), masks, None).unwrap()
+    }
+
+    /// Two prompts of different lengths, the shorter left-padded, then two tokens each through the cache: each
+    /// row's logits match running it alone.
+    #[test]
+    fn left_padded_batch_matches_rows_alone() {
+        let model = tiny_model();
+        let masks = Masks::none(3);
+        let dev = Device::Cpu;
+        let (a, b) = (ids(9), ids(5).iter().map(|x| (x + 11) % 50).collect::<Vec<u32>>());
+        let rows = [(a, 0usize, 7u32), (b, 4, 13)];
+        let x: Vec<u32> = rows.iter().flat_map(|(r, pad, _)| [vec![0; *pad], r.clone()].concat()).collect();
+        let mut cache = KvCache::padded(&[0, 4], 9, DType::F32, &dev).unwrap();
+        let first = model.forward_cached(&Tensor::from_vec(x, (2, 9), &dev).unwrap(), &masks, &mut cache).unwrap();
+        let second = model.forward_cached(&Tensor::new(&[[7u32], [13]], &dev).unwrap(), &masks, &mut cache).unwrap();
+        for (i, (r, pad, next)) in rows.iter().enumerate() {
+            let want = full(&model, &masks, &[r.clone(), vec![*next]].concat()).squeeze(0).unwrap();
+            let got = first.get(i).unwrap().narrow(0, *pad, r.len()).unwrap();
+            assert!(max_diff(&got, &want.narrow(0, 0, r.len()).unwrap()) < 1e-4);
+            assert!(max_diff(&second.get(i).unwrap(), &want.narrow(0, r.len(), 1).unwrap()) < 1e-4);
+        }
     }
 
     #[test]
@@ -1468,6 +1698,85 @@ pub mod tests {
             cfg.stream_slots = slots;
             trains_and_round_trips(&cfg);
         }
+        let mut cfg = tiny_cfg();
+        (cfg.attn_gate, cfg.ngram_buckets) = (true, Some(16));
+        trains_and_round_trips(&cfg);
+    }
+
+    /// A random model with attention gates and n-gram input rows, all at a scale where they show in the output.
+    fn gated_ngram_model() -> Model {
+        let mut cfg = tiny_cfg();
+        (cfg.attn_gate, cfg.ngram_buckets) = (true, Some(16));
+        let mut model = Model::random(&cfg, DType::F32, &Device::Cpu).unwrap();
+        for v in model.make_trainable_all().unwrap() {
+            v.set(&Tensor::randn(0f32, 0.5, v.shape(), &Device::Cpu).unwrap()).unwrap();
+        }
+        model
+    }
+
+    #[test]
+    fn cached_forward_matches_with_gates_and_ngrams() {
+        let model = gated_ngram_model();
+        let masks = Masks::none(3);
+        let ids = ids(12);
+        let want = full(&model, &masks, &ids);
+        // Chunks of one need the previous two ids from the cache for their bigram and trigram.
+        for chunks in [&[12][..], &[1; 12], &[5, 1, 6], &[2, 10]] {
+            let got = cached(&model, &masks, &ids, chunks);
+            assert!(max_diff(&want, &got) < 1e-4, "chunks {chunks:?}: {}", max_diff(&want, &got));
+        }
+        // Batched rows keep their own history.
+        let two = Tensor::new(&[[1u32, 2, 3, 4], [9, 8, 7, 6]], &Device::Cpu).unwrap();
+        let want = model.forward(&two, &masks, None).unwrap();
+        let mut cache = KvCache::new();
+        let a = model.forward_cached(&two.narrow(1, 0, 3).unwrap(), &masks, &mut cache).unwrap();
+        let b = model.forward_cached(&two.narrow(1, 3, 1).unwrap(), &masks, &mut cache).unwrap();
+        assert!(max_diff(&want, &Tensor::cat(&[a, b], 1).unwrap()) < 1e-4);
+    }
+
+    #[test]
+    fn zero_gates_halve_heads_and_zero_ngrams_change_nothing() {
+        let base = tiny_model();
+        let ids = ids(10);
+        let want = full(&base, &Masks::none(3), &ids);
+        let dev = &Device::Cpu;
+        // Zero n-gram rows: the model reads its input as one without them.
+        let mut cfg = base.cfg.clone();
+        cfg.ngram_buckets = Some(16);
+        let mut w = weights_with_copies(&base, 1);
+        w.insert("model.ngram_embed.weight".into(), Tensor::zeros((16, 32), DType::F32, dev).unwrap());
+        let zero_ng = Model::load(&cfg, VarBuilder::from_tensors(w.clone(), DType::F32, dev)).unwrap();
+        assert!(max_diff(&want, &full(&zero_ng, &Masks::none(3), &ids)) < 1e-6);
+        w.insert("model.ngram_embed.weight".into(), Tensor::randn(0f32, 1.0, (16, 32), dev).unwrap());
+        let some_ng = Model::load(&cfg, VarBuilder::from_tensors(w, DType::F32, dev)).unwrap();
+        assert!(max_diff(&want, &full(&some_ng, &Masks::none(3), &ids)) > 1e-2);
+        // Zero gate weights give every head sigmoid(0) = 1/2: the plain model with o_proj halved.
+        let mut cfg = base.cfg.clone();
+        cfg.attn_gate = true;
+        let (mut gated, mut halved) = (weights_with_copies(&base, 1), weights_with_copies(&base, 1));
+        for l in 0..3 {
+            gated.insert(format!("model.layers.{l}.self_attn.g_proj.weight"), Tensor::zeros((4, 32), DType::F32, dev).unwrap());
+            let o = format!("model.layers.{l}.self_attn.o_proj.weight");
+            halved.insert(o.clone(), (&halved[&o] * 0.5).unwrap());
+        }
+        let gated = Model::load(&cfg, VarBuilder::from_tensors(gated, DType::F32, dev)).unwrap();
+        let halved = Model::load(&base.cfg, VarBuilder::from_tensors(halved, DType::F32, dev)).unwrap();
+        let g = full(&gated, &Masks::none(3), &ids);
+        assert!(max_diff(&g, &full(&halved, &Masks::none(3), &ids)) < 1e-5);
+        assert!(max_diff(&g, &want) > 1e-2);
+    }
+
+    #[test]
+    fn ngram_buckets_hash_each_id() {
+        assert_eq!(ngram_bucket(&[1, 2], 1 << 30), ngram_bucket(&[1, 2], 1 << 30));
+        // Order, every id and the length all count.
+        let all = [ngram_bucket(&[1, 2], 1 << 30), ngram_bucket(&[2, 1], 1 << 30), ngram_bucket(&[1, 3], 1 << 30), ngram_bucket(&[0, 1, 2], 1 << 30)];
+        for i in 0..all.len() {
+            for j in 0..i {
+                assert_ne!(all[i], all[j]);
+            }
+        }
+        assert!((0..1000u32).all(|i| ngram_bucket(&[NGRAM_START, i], 37) < 37));
     }
 
     fn trains_and_round_trips(cfg: &Config) {
@@ -1490,7 +1799,7 @@ pub mod tests {
         let after = loss(&model).to_scalar::<f32>().unwrap();
         assert!(after < before * 0.5, "{before} -> {after}");
 
-        let path = std::env::temp_dir().join(format!("ap-model-{}-{}.safetensors", std::process::id(), cfg.slots()));
+        let path = std::env::temp_dir().join(format!("ap-model-{}-{}-{}.safetensors", std::process::id(), cfg.slots(), cfg.attn_gate));
         model.save(&path).unwrap();
         let back = Model::load(cfg, unsafe { VarBuilder::from_mmaped_safetensors(&[&path], DType::F32, &dev).unwrap() }).unwrap();
         assert!(max_diff(&model.forward(&x, &Masks::none(3), None).unwrap(), &back.forward(&x, &Masks::none(3), None).unwrap()) < 1e-5);

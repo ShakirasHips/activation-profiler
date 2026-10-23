@@ -22,10 +22,12 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use candle_core::{D, DType, Device, Tensor};
 use candle_nn::{AdamW, Optimizer, ParamsAdamW};
+
+use crate::muon::Muon;
 use serde::{Deserialize, Serialize};
 use tokenizers::Tokenizer;
 
-use crate::model::{Config, KvCache, Masks, Model};
+use crate::model::{AttnWeights, Config, KvCache, Masks, MlpWeights, Model};
 use crate::trigram::Trigram;
 use crate::{Common, Lcg, load_as, perplexity};
 
@@ -733,24 +735,65 @@ pub fn trigram_accuracy(t: &Trigram, cases: &[WordCase]) -> (f64, f64) {
 /// The most a student may take at int8.
 pub const BUDGET: usize = 5_000_000;
 
-/// Bytes of the model at int8 with one f32 scale per matrix row; norms and the addressable stream stay f32, plus 2
-/// bytes per vocabulary entry for the id map.
-pub fn int8_bytes(cfg: &Config) -> usize {
+/// Bytes of the model as the page stores it: int8 with one f32 scale per matrix row, or for `weight_bits` 4 the
+/// layers' matrices at 4 bits with an f16 scale per `Q4_GROUP` weights (see `round4`); norms and the addressable
+/// stream stay f32, plus 2 bytes per vocabulary entry for the id map.
+pub fn stored_bytes(cfg: &Config) -> usize {
     let (h, i, hd) = (cfg.hidden_size, cfg.intermediate_size, cfg.head_dim());
     let (nh, nkv) = (cfg.num_attention_heads, cfg.n_kv_heads());
     let mat = |rows: usize, cols: usize| rows * cols + 4 * rows;
-    let layer = mat(nh * hd, h) + 2 * mat(nkv * hd, h) + mat(h, nh * hd) + 2 * mat(i, h) + mat(h, i) + 2 * 4 * h;
+    let lmat = |rows: usize, cols: usize| if cfg.weight_bits == Some(4) { rows * cols.div_ceil(2) + 2 * rows * cols.div_ceil(Q4_GROUP) } else { mat(rows, cols) };
+    // The attention gates are small, so they stay int8.
+    let gate = if cfg.attn_gate { mat(nh, h) } else { 0 };
+    let layer = lmat(nh * hd, h) + 2 * lmat(nkv * hd, h) + lmat(h, nh * hd) + 2 * lmat(i, h) + lmat(h, i) + gate + 2 * 4 * h;
     let embed = mat(cfg.vocab_size, h) * if cfg.tie_word_embeddings { 1 } else { 2 };
-    embed + cfg.num_hidden_layers * layer + 4 * h + 2 * cfg.vocab_size + 4 * cfg.stream_params()
+    let ngram = cfg.ngram_buckets.map_or(0, |n| mat(n, h));
+    embed + ngram + cfg.num_hidden_layers * layer + 4 * h + 2 * cfg.vocab_size + 4 * cfg.stream_params()
 }
 
-/// (parameters, bytes at int8 as `int8_bytes`) of a student, with its embeddings hashed per `hash` (only the
+/// (parameters, bytes as `stored_bytes`) of a student, with its embeddings hashed per `hash` (only the
 /// shared and own rows are stored; the token strings already ship with the tokenizer).
 pub fn student_size(cfg: &Config, hash: Option<HashSpec>) -> (usize, usize) {
     let (h, v) = (cfg.hidden_size, cfg.vocab_size);
-    let Some(hs) = hash else { return (cfg.total_params(), int8_bytes(cfg)) };
+    let Some(hs) = hash else { return (cfg.total_params(), stored_bytes(cfg)) };
     let rows = hs.buckets + hs.own.min(v);
-    (cfg.total_params() - v * h + rows * h, int8_bytes(cfg) - (v * h + 4 * v) + rows * h + 4 * rows)
+    (cfg.total_params() - v * h + rows * h, stored_bytes(cfg) - (v * h + 4 * v) + rows * h + 4 * rows)
+}
+
+/// Weights per scale in a 4-bit matrix: each row is cut into groups of this many along its inputs.
+pub const Q4_GROUP: usize = 32;
+
+/// `w` `[rows, cols]` rounded as the page stores it at 4 bits: each group of `Q4_GROUP` weights along a row (the
+/// whole row if it doesn't divide) to the nearest of −7..7 times the group's scale, its largest magnitude / 7
+/// rounded to f16 (as stored).
+pub fn round4(w: &Tensor) -> candle_core::Result<Tensor> {
+    let (r, c) = w.dims2()?;
+    let g = if c % Q4_GROUP == 0 { Q4_GROUP } else { c };
+    let x = w.to_dtype(DType::F32)?.reshape((r, c / g, g))?;
+    let scale = (x.abs()?.max_keepdim(2)? / 7.0)?.to_dtype(DType::F16)?.to_dtype(DType::F32)?;
+    // A group that rounds to a zero scale is all zeros; dividing by a tiny number keeps it there.
+    let q = x.broadcast_div(&scale.maximum(1e-30f32)?)?.round()?.clamp(-7f32, 7f32)?;
+    q.broadcast_mul(&scale)?.reshape((r, c))
+}
+
+/// `round4` with the straight-through estimator: the forward pass sees the rounded weights, and the gradient
+/// reaches `w` as if there were no rounding.
+fn fake4(w: &Tensor) -> candle_core::Result<Tensor> {
+    w + (round4(w)? - w)?.detach()
+}
+
+/// Masks that replace every layer's matrices of `model` with their 4-bit rounding (`round4`), with the
+/// straight-through gradient when `train`.
+fn q4_masks(model: &Model, train: bool) -> Result<Masks> {
+    let n = model.cfg.num_hidden_layers;
+    let mut m = Masks::none(n);
+    let r = |w: &Tensor| if train { fake4(w) } else { round4(w) };
+    for i in 0..n {
+        let w = model.layer_weights(i);
+        m.attn[i] = Some(AttnWeights { q: r(&w.q)?, k: r(&w.k)?, v: r(&w.v)?, o: r(&w.o)? });
+        m.mlp[i] = Some(MlpWeights { ln2: w.ln2.clone(), gate: r(&w.gate)?, up: r(&w.up)?, down: r(&w.down)? });
+    }
+    Ok(m)
 }
 
 /// Milliseconds per generated token on the CPU, one token at a time with a KV cache, after 32 tokens of prompt.
@@ -800,6 +843,23 @@ pub struct StudentSpec {
     /// hashed embeddings.
     #[serde(default)]
     pub words: bool,
+    /// Width (hidden size), when not the shared setting: the FFN is about 2.8 times it, and heads keep the shared
+    /// head size.
+    #[serde(default)]
+    pub hidden: Option<usize>,
+    /// Stored at 4 bits per weight in the layers' matrices (`round4`), and trained that way: every check and the
+    /// saved student use the rounded weights, and from the decay on the forward pass does too.
+    #[serde(default)]
+    pub q4: bool,
+    /// A sigmoid gate on each attention head's output (`Config::attn_gate`).
+    #[serde(default)]
+    pub gate: bool,
+    /// Hashed bigram and trigram input embeddings (`Config::ngram_buckets`), of `Settings::ngram_buckets` rows.
+    #[serde(default)]
+    pub ngram: bool,
+    /// The layers' matrices are trained with Muon instead of AdamW (the rest stays on AdamW).
+    #[serde(default)]
+    pub muon: bool,
 }
 
 impl StudentSpec {
@@ -825,6 +885,21 @@ impl StudentSpec {
         if self.words {
             name.push_str(", word head");
         }
+        if let Some(h) = self.hidden {
+            name.push_str(&format!(", width {h}"));
+        }
+        if self.q4 {
+            name.push_str(", 4-bit");
+        }
+        if self.gate {
+            name.push_str(", gated attention");
+        }
+        if self.ngram {
+            name.push_str(", n-gram input");
+        }
+        if self.muon {
+            name.push_str(", Muon");
+        }
         name
     }
 
@@ -846,13 +921,35 @@ impl StudentSpec {
         if self.words {
             name.push_str("-words");
         }
+        if let Some(h) = self.hidden {
+            name.push_str(&format!("-h{h}"));
+        }
+        if self.q4 {
+            name.push_str("-q4");
+        }
+        if self.gate {
+            name.push_str("-gate");
+        }
+        if self.ngram {
+            name.push_str("-ng");
+        }
+        if self.muon {
+            name.push_str("-muon");
+        }
         name
     }
 }
 
+/// FFN size for width `hidden`: about 2.8 times it (448 at 160), in multiples of 32 so 4-bit groups fit.
+pub fn ffn_for(hidden: usize) -> usize {
+    ((hidden as f64 * 2.8 / 32.0).round() as usize).max(1) * 32
+}
+
 /// Parses `0, 1, 1/0.25, 1:hash:L12:x2`: each entry an alpha, optionally `/` the on-policy share, then options
 /// after `:` (`hash` for hashed embeddings, `L<n>` for n layers, `x<n>` to run each layer n times in a row, `s<n>`
-/// for an addressable stream of n slots, `words` for a word head, which needs `hash`). Bad entries are skipped, and on-policy is dropped for alpha 0 (plain training has no use for the teacher's
+/// for an addressable stream of n slots, `words` for a word head, which needs `hash`, `h<n>` for width n, `q4`
+/// for 4-bit weights, `gate` for gated attention, `ng` for n-gram input embeddings, `muon` to train the layers'
+/// matrices with Muon). Bad entries are skipped, and on-policy is dropped for alpha 0 (plain training has no use for the teacher's
 /// predictions).
 pub fn parse_students(s: &str) -> Vec<StudentSpec> {
     let mut out: Vec<StudentSpec> = Vec::new();
@@ -864,22 +961,28 @@ pub fn parse_students(s: &str) -> Vec<StudentSpec> {
         if !(0.0..=1.0).contains(&alpha) || !(0.0..1.0).contains(&on_policy) {
             continue;
         }
-        let (mut hash, mut layers, mut repeat, mut slots, mut words) = (false, None, None, None, false);
-        let num = |o: &str, p: char| o.strip_prefix(p).and_then(|n| n.parse::<usize>().ok());
+        let (mut hash, mut layers, mut repeat, mut slots, mut words, mut hidden, mut q4) = (false, None, None, None, false, None, false);
+        let (mut gate, mut ngram, mut muon) = (false, false, false);
+        let num = |o: &str, p: char| o.strip_prefix(p).and_then(|n| n.parse::<usize>().ok()).filter(|&n| n > 0);
         for o in opts {
-            match (o, num(o, 'L'), num(o, 'x'), num(o, 's')) {
-                ("hash", ..) => hash = true,
-                ("words", ..) => words = true,
-                (_, Some(n), ..) if n > 0 => layers = Some(n),
-                (_, _, Some(n), _) if n > 0 => repeat = (n > 1).then_some(n),
-                (.., Some(n)) if n > 0 => slots = (n > 1).then_some(n),
+            match o {
+                "hash" => hash = true,
+                "words" => words = true,
+                "q4" => q4 = true,
+                "gate" => gate = true,
+                "ng" => ngram = true,
+                "muon" => muon = true,
+                _ if num(o, 'L').is_some() => layers = num(o, 'L'),
+                _ if num(o, 'x').is_some() => repeat = num(o, 'x').filter(|&n| n > 1),
+                _ if num(o, 's').is_some() => slots = num(o, 's').filter(|&n| n > 1),
+                _ if num(o, 'h').is_some() => hidden = num(o, 'h'),
                 _ => continue 'entries,
             }
         }
         if words && !hash {
             continue;
         }
-        let spec = StudentSpec { alpha, on_policy: if alpha == 0.0 { 0.0 } else { on_policy }, hash, layers, repeat, slots, words };
+        let spec = StudentSpec { alpha, on_policy: if alpha == 0.0 { 0.0 } else { on_policy }, hash, layers, repeat, slots, words, hidden, q4, gate, ngram, muon };
         if !out.contains(&spec) {
             out.push(spec);
         }
@@ -917,6 +1020,8 @@ pub struct Settings {
     /// Shared rows and own rows of hashed embeddings (students with `hash`).
     pub hash_buckets: usize,
     pub hash_own: usize,
+    /// Rows of n-gram input embeddings (students with `ngram`).
+    pub ngram_buckets: usize,
     /// For students with a word head: words in its lexicon, its loss's weight next to the token loss, and rows
     /// for the typed prefix.
     pub lexicon: usize,
@@ -937,6 +1042,18 @@ pub struct Settings {
     /// A saved student to continue training: every student starts from its weights, shape and vocabulary (and
     /// hashed rows), and keeps them unless a check beats it. The schedule warms up again to `lr` and decays.
     pub init: Option<PathBuf>,
+    /// Real text to distill on: `real_share` of each batch is windows of it, with the teacher's predictions on
+    /// them, and the teacher writes that much less.
+    pub real: Option<PathBuf>,
+    pub real_share: f64,
+    /// Share of the steps that warm the learning rate up, and that decay it at the end to a tenth (0: cosine decay
+    /// over all the steps after the warm-up instead). Before the decay, each student is also saved as it is, in
+    /// `<folder>-stable`, to continue from without the decay's effect.
+    pub warmup: f64,
+    pub decay: f64,
+    /// Students are checked and saved as a running average of their weights, updated every step with this weight
+    /// on the past (0: the weights as they are).
+    pub ema: f64,
 }
 
 pub enum Event {
@@ -1009,14 +1126,52 @@ pub fn student_config(s: &Settings, vocab: usize) -> Config {
         layer_repeat: None,
         train_context: None,
         stream_slots: None,
+        weight_bits: None,
+        attn_gate: false,
+        ngram_buckets: None,
     }
 }
 
-/// Learning rate at `step`: linear warm-up over the first 5% of steps, then cosine decay to a tenth.
-fn lr_at(step: usize, steps: usize, lr: f64) -> f64 {
-    let warm = (steps / 20).max(1);
+/// The step at which the decay starts (`Settings::decay`), and 4-bit students start training rounded: the last
+/// fifth with the cosine schedule.
+fn decay_start(steps: usize, decay: f64) -> usize {
+    let frac = if decay > 0.0 { decay } else { 0.2 };
+    steps - ((steps as f64 * frac).round() as usize).clamp(1, steps)
+}
+
+/// The shared student config `cfg` with `spec`'s own shape: its layers, repeats, stream slots, width (heads of
+/// `head_dim`), bits, attention gates and n-gram input rows (`ngram_buckets` of them).
+pub fn spec_config(cfg: &Config, spec: &StudentSpec, head_dim: usize, ngram_buckets: usize) -> Result<Config> {
+    let mut cfg = cfg.clone();
+    cfg.num_hidden_layers = spec.layers.unwrap_or(cfg.num_hidden_layers);
+    cfg.layer_repeat = spec.repeat;
+    cfg.stream_slots = spec.slots;
+    if let Some(h) = spec.hidden {
+        if h % head_dim != 0 {
+            bail!("width {h} isn't a whole number of {head_dim}-wide heads");
+        }
+        (cfg.hidden_size, cfg.intermediate_size, cfg.num_attention_heads) = (h, ffn_for(h), h / head_dim);
+    }
+    cfg.weight_bits = spec.q4.then_some(4);
+    cfg.attn_gate = spec.gate;
+    cfg.ngram_buckets = spec.ngram.then_some(ngram_buckets);
+    Ok(cfg)
+}
+
+/// Learning rate at `step` (from 0) of `steps`: linear warm-up to `lr` over the first `warmup` of the steps, then
+/// either steady until the last `decay` of them and linearly down to a tenth (`decay` > 0), or cosine decay to a
+/// tenth.
+fn lr_at(step: usize, steps: usize, lr: f64, warmup: f64, decay: f64) -> f64 {
+    let warm = ((steps as f64 * warmup).round() as usize).max(1);
     if step < warm {
         return lr * (step + 1) as f64 / warm as f64;
+    }
+    if decay > 0.0 {
+        let start = decay_start(steps, decay).max(warm);
+        if step < start {
+            return lr;
+        }
+        return lr * (1.0 - 0.9 * (step - start + 1) as f64 / (steps - start).max(1) as f64);
     }
     let t = (step - warm) as f64 / (steps - warm).max(1) as f64;
     lr * (0.1 + 0.9 * 0.5 * (1.0 + (std::f64::consts::PI * t).cos()))
@@ -1146,9 +1301,19 @@ impl Init {
         if spec.hash != self.hash.is_some() || spec.words {
             bail!("{} can't continue as \"{}\": hashed embeddings must match the saved student, and word heads aren't supported", self.dir.display(), spec.name());
         }
-        if differs(spec.layers, c.num_hidden_layers) || differs(spec.repeat, c.repeat()) || differs(spec.slots, c.slots()) {
+        if spec.gate != c.attn_gate || spec.ngram != c.ngram_buckets.is_some() {
+            bail!("{} can't continue as \"{}\": gated attention and n-gram input embeddings must match the saved student", self.dir.display(), spec.name());
+        }
+        if differs(spec.layers, c.num_hidden_layers) || differs(spec.repeat, c.repeat()) || differs(spec.slots, c.slots()) || differs(spec.hidden, c.hidden_size) {
             let stream = if c.slots() > 1 { format!("a {}-slot stream", c.slots()) } else { "a single stream".into() };
-            bail!("{} can't continue as \"{}\": the saved student has {} layers, each run {}×, and {stream}", self.dir.display(), spec.name(), c.num_hidden_layers, c.repeat());
+            bail!(
+                "{} can't continue as \"{}\": the saved student has width {}, {} layers, each run {}×, and {stream}",
+                self.dir.display(),
+                spec.name(),
+                c.hidden_size,
+                c.num_hidden_layers,
+                c.repeat()
+            );
         }
         Ok(())
     }
@@ -1182,6 +1347,46 @@ fn new_student_model(cfg: &Config, spec: &StudentSpec, init: Option<&Init>, toke
     Ok((model, vars, emb))
 }
 
+/// A student's optimizer: AdamW for every weight, or with `StudentSpec::muon`, Muon for the layers' matrices and
+/// AdamW for the rest (embeddings, norms, gates, hashed and n-gram rows, word heads). Both get the same learning rate.
+struct Opt {
+    adam: AdamW,
+    muon: Option<Muon>,
+}
+
+impl Opt {
+    fn new(model: &Model, vars: Vec<candle_core::Var>, muon: bool, lr: f64) -> Result<Self> {
+        let wd = 0.01;
+        let matrices: std::collections::HashSet<_> = if muon {
+            (0..model.cfg.num_hidden_layers).flat_map(|i| {
+                let w = model.layer_weights(i);
+                [w.q, w.k, w.v, w.o, w.gate, w.up, w.down].map(|t| t.id())
+            }).collect()
+        } else {
+            Default::default()
+        };
+        let (m, a): (Vec<_>, Vec<_>) = vars.into_iter().partition(|v| matrices.contains(&v.as_tensor().id()));
+        let muon = if m.is_empty() { None } else { Some(Muon::new(m, lr, wd)?) };
+        Ok(Self { adam: AdamW::new(a, ParamsAdamW { lr, weight_decay: wd, ..Default::default() })?, muon })
+    }
+
+    fn set_learning_rate(&mut self, lr: f64) {
+        self.adam.set_learning_rate(lr);
+        if let Some(m) = &mut self.muon {
+            m.lr = lr;
+        }
+    }
+
+    fn backward_step(&mut self, loss: &Tensor) -> candle_core::Result<()> {
+        let grads = loss.backward()?;
+        self.adam.step(&grads)?;
+        match &mut self.muon {
+            Some(m) => m.step(&grads),
+            None => Ok(()),
+        }
+    }
+}
+
 /// What a check is ranked by: (top-3, top-1, −perplexity) when word accuracy was measured, else (−perplexity, 0, 0).
 fn check_key(ppl: f64, words: Option<(f64, f64)>) -> [f64; 3] {
     words.map_or([-ppl, 0.0, 0.0], |(t1, t3)| [t3, t1, -ppl])
@@ -1195,7 +1400,7 @@ struct Student {
     word: Option<WordHead>,
     model: Model,
     vars: Vec<candle_core::Var>,
-    opt: AdamW,
+    opt: Opt,
     /// The best check so far, compared in order: (top-3, top-1, −perplexity), or (−perplexity, 0, 0).
     best: [f64; 3],
     snapshot: Vec<Tensor>,
@@ -1205,6 +1410,70 @@ struct Student {
     avg: Option<f32>,
     /// Its own recent writing (teacher ids), for on-policy rows.
     own: std::collections::VecDeque<Vec<u32>>,
+    /// The running average of its weights (`Settings::ema`), in the order of `vars`; empty when off.
+    ema: Vec<Tensor>,
+}
+
+impl Student {
+    /// Puts `weights` (in the order of `vars`) into the model, and returns the ones it had.
+    fn swap(&mut self, weights: &[Tensor]) -> Result<Vec<Tensor>> {
+        let old = self.vars.iter().map(|v| v.as_tensor().copy()).collect::<candle_core::Result<Vec<_>>>()?;
+        for (v, t) in self.vars.iter().zip(weights) {
+            v.set(t)?;
+        }
+        if let Some(h) = &self.hash {
+            self.model.set_embeddings(h.table()?);
+        }
+        Ok(old)
+    }
+
+    /// Rounds the layers' matrices to 4 bits in place (`round4`), for a 4-bit student's saved weights.
+    fn round_to_4_bits(&mut self) -> Result<()> {
+        for i in 0..self.cfg.num_hidden_layers {
+            let w = self.model.layer_weights(i);
+            for t in [&w.q, &w.k, &w.v, &w.o, &w.gate, &w.up, &w.down] {
+                let v = self.vars.iter().find(|v| v.as_tensor().id() == t.id()).context("a layer matrix that isn't trained")?;
+                v.set(&round4(t)?)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes the student as its model holds it now to `dir`: its weights (a hashed student's table worked out,
+    /// with the rows it comes from), config with the window `seq` it trained on, the vocabulary at `vocab`, and its
+    /// word head. The model is left with the table detached, so call `swap` or set it again before training on.
+    fn save(&mut self, dir: &Path, seq: usize, hash: HashSpec, vocab: &Path) -> Result<()> {
+        std::fs::create_dir_all(dir)?;
+        if let Some(h) = &self.hash {
+            self.model.set_embeddings(h.table()?.detach());
+            h.save(hash, dir)?;
+        }
+        if let Some(w) = &self.word {
+            w.save(dir)?;
+        }
+        self.cfg.train_context = Some(seq);
+        self.model.save(&dir.join("model.safetensors"))?;
+        std::fs::write(dir.join("config.json"), serde_json::to_string_pretty(&self.cfg)?)?;
+        std::fs::copy(vocab, dir.join("vocab.json"))?;
+        Ok(())
+    }
+}
+
+/// `text` cut into pieces of about `size` bytes, at blank lines where there are any.
+fn pieces(text: &str, size: usize) -> Vec<&str> {
+    let (mut out, mut rest) = (Vec::new(), text);
+    while !rest.is_empty() {
+        let mut cut = size.min(rest.len());
+        while !rest.is_char_boundary(cut) {
+            cut += 1;
+        }
+        if cut < rest.len() {
+            cut = rest[..cut].rfind("\n\n").filter(|&i| i > 0).map_or(cut, |i| i + 2);
+        }
+        out.push(&rest[..cut]);
+        rest = &rest[cut..];
+    }
+    out
 }
 
 /// Teacher predictions kept per position: the most likely student tokens. Usually nearly all the probability.
@@ -1342,6 +1611,31 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
     let (val_text, test_text) = eval_text.split_at(mid);
     let (val_t, test_t) = (encode(&tok, val_text)?, encode(&tok, test_text)?);
 
+    // Real text to distill on, as runs of token ids (pieces of about 4 MB of text) that windows are cut from at
+    // random, so they fit any window length.
+    let real: Vec<Vec<u32>> = match &s.real {
+        Some(path) if s.real_share > 0.0 => {
+            let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+            let parts = pieces(&text, 4 << 20);
+            let longest = short.max(if s.long_steps > 0 { s.long_seq } else { 0 });
+            let mut runs = Vec::new();
+            for (i, group) in parts.chunks(16).enumerate() {
+                if stop.load(Ordering::Relaxed) {
+                    bail!("stopped");
+                }
+                on(Event::Status(format!("Tokenizing {}: piece {} of {}", path.display(), 16 * i, parts.len()), 0.01));
+                let enc = tok.encode_batch(group.to_vec(), false).map_err(anyhow::Error::msg)?;
+                runs.extend(enc.iter().map(|e| e.get_ids().to_vec()).filter(|ids| ids.len() > longest));
+            }
+            if runs.is_empty() {
+                bail!("{} has no run of text longer than a window ({longest} tokens)", path.display());
+            }
+            runs
+        }
+        _ => Vec::new(),
+    };
+    let real_share = if real.is_empty() { 0.0 } else { s.real_share };
+
     // The training text to start with, the real text for the trigram, and (online) the writer.
     let (mut buffer, mut real_texts, mut writer, mut cap) = match &s.source {
         Source::Files(files) => {
@@ -1377,6 +1671,7 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
     // Chosen from the training text, plus the real text the starting phrases come from.
     let mut streams: Vec<Vec<u32>> = buffer.iter().cloned().collect();
     streams.extend(writer.as_ref().map(|w| w.seed_ids.clone()));
+    streams.extend(real.iter().take(4).cloned());
     let mut vocab = match &init {
         Some(i) => {
             if i.vocab.teacher_ids[1..].iter().any(|&t| t as usize >= tv) {
@@ -1436,12 +1731,7 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
     let copy = |vars: &[candle_core::Var]| vars.iter().map(|v| v.as_tensor().copy()).collect::<candle_core::Result<Vec<_>>>();
     let mut students = Vec::new();
     for &spec in &s.students {
-        let mut cfg = cfg.clone();
-        if init.is_none() {
-            cfg.num_hidden_layers = spec.layers.unwrap_or(cfg.num_hidden_layers);
-            cfg.layer_repeat = spec.repeat;
-            cfg.stream_slots = spec.slots;
-        }
+        let cfg = if init.is_none() { spec_config(&cfg, &spec, s.hidden / s.heads, s.ngram_buckets)? } else { Config { weight_bits: spec.q4.then_some(4), ..cfg.clone() } };
         let (model, mut vars, hash) = new_student_model(&cfg, &spec, init.as_ref(), &tokens, hash_spec, &dev)?;
         let word = match (&hash, spec.words) {
             (Some(h), true) => {
@@ -1451,9 +1741,10 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
             }
             _ => None,
         };
-        let opt = AdamW::new(vars.clone(), ParamsAdamW { lr: s.lr, weight_decay: 0.01, ..Default::default() })?;
+        let opt = Opt::new(&model, vars.clone(), spec.muon, s.lr)?;
         let snapshot = copy(&vars)?;
-        students.push(Student { spec, cfg, hash, word, model, vars, opt, best: [f64::NEG_INFINITY; 3], snapshot, snapshot_seq: seq, avg: None, own: Default::default() });
+        let ema = if s.ema > 0.0 { vars.iter().map(|v| v.as_tensor().copy().map(|t| t.detach())).collect::<candle_core::Result<Vec<_>>>()? } else { Vec::new() };
+        students.push(Student { spec, cfg, hash, word, model, vars, opt, best: [f64::NEG_INFINITY; 3], snapshot, snapshot_seq: seq, avg: None, own: Default::default(), ema });
     }
     on(Event::Started { students: s.students.clone(), params: cfg.total_params() });
 
@@ -1463,14 +1754,18 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
     let enc_s = |t: &str| Ok(to_student(&encode(&tok, t)?));
     let mut max_ctx = seq - 5;
     let mut batch = s.batch;
+    // The teacher writes less by the share of each batch that is real text.
+    let less = |n: usize| ((n as f64 * (1.0 - real_share)).round() as usize).max(1);
     let mut fresh_now = match &s.source {
-        Source::Online { fresh, .. } => *fresh,
+        Source::Online { fresh, .. } => less(*fresh),
         Source::Files(_) => 0,
     };
+    let mut real_rng = Lcg(31);
 
     // Validation perplexity, and next-word top-1/top-3 when checkpoints are chosen by them.
+    // A 4-bit student is checked as the page would run it.
     let check = |st: &Student, max_ctx: usize| -> Result<(f64, Option<(f64, f64)>)> {
-        let none_s = Masks::none(st.cfg.num_hidden_layers);
+        let none_s = if st.spec.q4 { q4_masks(&st.model, false)? } else { Masks::none(st.cfg.num_hidden_layers) };
         let ppl = perplexity(&st.model, &val_s, &none_s, None, false)?;
         let words = if val_cases.is_empty() {
             None
@@ -1502,9 +1797,21 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
     let mut prof = Profile::new(&dev);
     prof.mark("setup")?;
     prof.sums.clear();
+    let vocab_path = s.out.join("vocab.json");
     for step in 1..=s.steps {
         if stop.load(Ordering::Relaxed) {
             break;
+        }
+        // Before the decay, each student as it is, to continue from later without the decay.
+        if s.decay > 0.0 && step == decay_start(s.steps, s.decay) + 1 && step > 1 {
+            for st in students.iter_mut() {
+                on(Event::Status(format!("Saving {} before the decay", st.spec.name()), 0.1 + 0.75 * step as f32 / s.steps as f32));
+                let dir = s.out.join(format!("{}-stable", st.spec.dir_name()));
+                st.save(&dir, seq, hash_spec, &vocab_path)?;
+                if let Some(h) = &st.hash {
+                    st.model.set_embeddings(h.table()?);
+                }
+            }
         }
         // The long-context finish: longer windows from here on, with the batch shrunk to keep the tokens per step,
         // and a fresh buffer of them (the teacher writes new ones, or the files are cut again).
@@ -1520,7 +1827,7 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
             match (&s.source, writer.as_mut()) {
                 (Source::Online { fresh, warmup, .. }, Some(w)) => {
                     w.seq = seq;
-                    fresh_now = (fresh * short / seq).max(1);
+                    fresh_now = less((fresh * short / seq).max(1));
                     cap = (cap * short / seq).max(batch);
                     let want = (warmup * short / seq).max(batch);
                     while buffer.len() < want {
@@ -1572,21 +1879,38 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
             }
         }
         prof.mark("buffers")?;
-        let pick: Vec<usize> = (0..batch).map(|_| (rng.next() * buffer.len() as f32) as usize % buffer.len()).collect();
-        let shared: Vec<&Vec<u32>> = pick.iter().map(|&i| &buffer[i]).collect();
+        // The shared rows: windows of real text first (when mixed in), then the buffer's.
+        let n_real = ((real_share * batch as f64).round() as usize).min(batch);
+        let real_rows: Vec<Vec<u32>> = (0..n_real)
+            .map(|_| {
+                let run = &real[(real_rng.next() * real.len() as f32) as usize % real.len()];
+                let at = (real_rng.next() * (run.len() - seq) as f32) as usize % (run.len() - seq + 1);
+                run[at..at + seq].to_vec()
+            })
+            .collect();
+        let pick: Vec<usize> = (0..batch - n_real).map(|_| (rng.next() * buffer.len() as f32) as usize % buffer.len()).collect();
+        let shared: Vec<&Vec<u32>> = real_rows.iter().chain(pick.iter().map(|&i| &buffer[i])).collect();
         let shared_t = to_tensor(&shared)?;
         // The teacher's predictions on the shared rows are the same for every student, so they're computed once.
-        // Text the teacher wrote was scored as it was written.
+        // Text the teacher wrote was scored as it was written; real text is scored now.
         let shared_targets = if !students.iter().any(|st| st.spec.alpha > 0.0) {
             None
         } else if scores.is_empty() {
             Some(teacher_targets(&teacher, &shared_t, &kept)?)
         } else {
-            Some(Targets::load(&pick.iter().map(|&i| &scores[i]).collect::<Vec<_>>(), &dev)?)
+            let written = (!pick.is_empty()).then(|| Targets::load(&pick.iter().map(|&i| &scores[i]).collect::<Vec<_>>(), &dev)).transpose()?;
+            let read = (n_real > 0).then(|| teacher_targets(&teacher, &to_tensor(&real_rows.iter().collect::<Vec<_>>())?, &kept)).transpose()?;
+            match (read, written) {
+                (Some(r), Some(w)) => Some(r.cat(&w)?),
+                (r, w) => r.or(w),
+            }
         };
+        // Wait for the teacher's work to finish before the students start: without it, GPU memory grew by about
+        // 200 MB a step (three students of different widths, the 1.7B teacher) until it ran out.
+        dev.synchronize()?;
         prof.mark("batch + targets to GPU")?;
         for (si, st) in students.iter_mut().enumerate() {
-            st.opt.set_learning_rate(lr_at(step - 1, s.steps, s.lr));
+            st.opt.set_learning_rate(lr_at(step - 1, s.steps, s.lr, s.warmup, s.decay));
             let n_own = if st.spec.on_policy > 0.0 && !st.own.is_empty() { ((st.spec.on_policy * batch as f64).round() as usize).min(batch - 1) } else { 0 };
             let n_shared = batch - n_own;
             let own: Vec<&Vec<u32>> = (0..n_own).map(|_| &st.own[(rng.next() * st.own.len() as f32) as usize % st.own.len()]).collect();
@@ -1594,7 +1918,8 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
             let student_ids: Vec<Vec<u32>> = rows.iter().map(|r| to_student(r)).collect();
             let sb = to_tensor(&student_ids.iter().collect::<Vec<_>>())?;
             let targets = sb.narrow(1, 1, seq - 1)?.flatten_all()?;
-            let none_s = Masks::none(st.cfg.num_hidden_layers);
+            // A 4-bit student trains through its rounding from the decay on (straight-through).
+            let none_s = if st.spec.q4 && step > decay_start(s.steps, s.decay) { q4_masks(&st.model, true)? } else { Masks::none(st.cfg.num_hidden_layers) };
             prof.mark("student ids")?;
             let input = sb.narrow(1, 0, seq - 1)?;
             st.model.grad = true;
@@ -1663,12 +1988,24 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
                 st.model.set_embeddings(h.table()?);
             }
             prof.mark("hashed table")?;
+            if !st.ema.is_empty() {
+                // Averages from the start of training, with less weight on the past at first.
+                let d = s.ema.min((1 + step) as f64 / (10 + step) as f64);
+                for (e, v) in st.ema.iter_mut().zip(&st.vars) {
+                    // Detached, or each step's average would keep the last one alive through the graph.
+                    *e = ((&*e * d)? + (v.as_tensor().detach() * (1.0 - d))?)?.detach();
+                }
+                prof.mark("average")?;
+            }
             // Report CE on the teacher's text only, so students are comparable.
             let h = hard.narrow(0, 0, n_tok_shared)?.mean_all()?.to_scalar::<f32>()?;
             let a = st.avg.map_or(h, |a| 0.95 * a + 0.05 * h);
             st.avg = Some(a);
             on(Event::Step { student: si, step, loss: a });
             if step % s.eval_every == 0 || step == s.steps {
+                crate::trim_gpu_pool(&dev);
+                // Checked (and kept) as the running average of its weights, when there is one.
+                let raw = if st.ema.is_empty() { None } else { Some(st.swap(&st.ema.clone())?) };
                 let (ppl, words) = check(st, max_ctx)?;
                 let key = check_key(ppl, words);
                 let saved = key > st.best;
@@ -1677,7 +2014,11 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
                     st.snapshot = copy(&st.vars)?;
                     st.snapshot_seq = seq;
                 }
+                if let Some(raw) = raw {
+                    st.swap(&raw)?;
+                }
                 on(Event::Eval { student: si, step, ppl, words, saved });
+                crate::trim_gpu_pool(&dev);
                 prof.mark("checks")?;
             }
         }
@@ -1715,7 +2056,7 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
     let tbytes = teacher.cfg.total_params() * teacher.unembedding().1.dtype().size_in_bytes();
     rows.push(Row { name: format!("teacher ({})", s.common.model.rsplit('/').next().unwrap_or("")), params: teacher.cfg.total_params(), bytes: tbytes, tokens: None, word_top1: t1, word_top3: t3, ms_per_token: None, beam: None, first_letter: None });
 
-    let budget = int8_bytes(&cfg);
+    let budget = stored_bytes(&cfg);
     on(Event::Status("Building the trigram baseline".into(), 0.9));
     let tri = Trigram::build(&real_texts.iter().map(String::as_str).collect::<Vec<_>>(), budget);
     let (g1, g3) = trigram_accuracy(&tri, &cases);
@@ -1728,24 +2069,17 @@ pub fn run(s: &Settings, stop: &AtomicBool, mut on: impl FnMut(Event)) -> Result
         for (v, t) in st.vars.iter().zip(&st.snapshot) {
             v.set(t)?;
         }
+        // A 4-bit student is saved rounded, so everything that loads it runs what the page runs.
+        if st.spec.q4 {
+            st.round_to_4_bits()?;
+        }
         let dir = s.out.join(st.spec.dir_name());
-        std::fs::create_dir_all(&dir)?;
         // A hashed student is saved with its table worked out, so it loads like any other, and with the rows it
-        // is computed from.
-        if let Some(h) = &st.hash {
-            st.model.set_embeddings(h.table()?.detach());
-            h.save(hash_spec, &dir)?;
-        }
-        if let Some(w) = &st.word {
-            w.save(&dir)?;
-        }
-        // The page reads as much context as the kept checkpoint trained on, and it's scored that way.
-        st.cfg.train_context = Some(st.snapshot_seq);
+        // is computed from. The page reads as much context as the kept checkpoint trained on, and it's scored
+        // that way.
+        st.save(&dir, st.snapshot_seq, hash_spec, &vocab_path)?;
         let max_ctx = st.snapshot_seq - 5;
         let (cfg, none_s) = (&st.cfg, Masks::none(st.cfg.num_hidden_layers));
-        st.model.save(&dir.join("model.safetensors"))?;
-        std::fs::write(dir.join("config.json"), serde_json::to_string_pretty(cfg)?)?;
-        std::fs::copy(s.out.join("vocab.json"), dir.join("vocab.json"))?;
         let tokens = token_metrics(&st.model, &test_s)?;
         let model = &st.model;
         let fwd_s = |ids: &Tensor| model.forward(ids, &none_s, None);
@@ -1894,6 +2228,9 @@ mod tests {
             layer_repeat: Some(2),
             train_context: None,
             stream_slots: None,
+            weight_bits: None,
+            attn_gate: false,
+            ngram_buckets: None,
         };
         let dev = Device::Cpu;
         let mut model = Model::random(&cfg, DType::F32, &dev).unwrap();
@@ -2044,10 +2381,90 @@ mod tests {
 
     #[test]
     fn lr_warms_up_then_decays() {
-        assert!(lr_at(0, 1000, 1.0) < 0.05);
-        assert!((lr_at(49, 1000, 1.0) - 1.0).abs() < 1e-9);
-        assert!(lr_at(500, 1000, 1.0) < 1.0 && lr_at(500, 1000, 1.0) > 0.4);
-        assert!((lr_at(999, 1000, 1.0) - 0.1).abs() < 0.01);
+        let cos = |step| lr_at(step, 1000, 1.0, 0.05, 0.0);
+        assert!(cos(0) < 0.05);
+        assert!((cos(49) - 1.0).abs() < 1e-9);
+        assert!(cos(500) < 1.0 && cos(500) > 0.4);
+        assert!((cos(999) - 0.1).abs() < 0.01);
+        // Warm-up, steady, then down to a tenth over the last fifth.
+        let wsd = |step| lr_at(step, 1000, 1.0, 0.05, 0.2);
+        assert!(wsd(0) < 0.05);
+        assert_eq!((wsd(49), wsd(500), wsd(799)), (1.0, 1.0, 1.0));
+        assert_eq!(decay_start(1000, 0.2), 800);
+        assert!(wsd(900) < 0.6 && wsd(900) > 0.5);
+        assert!((wsd(999) - 0.1).abs() < 1e-9);
+    }
+
+    #[test]
+    fn rounds_to_4_bits_by_groups() {
+        let dev = Device::Cpu;
+        let w = Tensor::randn(0f32, 1.0, (3, 64), &dev).unwrap();
+        let r = round4(&w).unwrap();
+        // Each group of 32 keeps at most 15 levels, its largest magnitude, and rounds again to itself.
+        for row in r.to_vec2::<f32>().unwrap() {
+            for g in row.chunks(Q4_GROUP) {
+                let mut levels: Vec<i64> = g.iter().map(|x| (x * 1e6).round() as i64).collect();
+                levels.sort();
+                levels.dedup();
+                assert!(levels.len() <= 15);
+            }
+        }
+        let max = |t: &Tensor| t.abs().unwrap().max_keepdim(1).unwrap().flatten_all().unwrap().to_vec1::<f32>().unwrap();
+        for (a, b) in max(&w.narrow(1, 0, 32).unwrap()).iter().zip(max(&r.narrow(1, 0, 32).unwrap())) {
+            assert!((a - b).abs() < 2e-3 * a, "{a} vs {b}");
+        }
+        let again = round4(&r).unwrap();
+        assert!((again - &r).unwrap().abs().unwrap().max_all().unwrap().to_scalar::<f32>().unwrap() < 1e-6);
+        // The straight-through version passes the gradient on unchanged.
+        let v = candle_core::Var::from_tensor(&w).unwrap();
+        let g = fake4(v.as_tensor()).unwrap().sum_all().unwrap().backward().unwrap();
+        assert_eq!(g.get(v.as_tensor()).unwrap().to_vec2::<f32>().unwrap(), vec![vec![1f32; 64]; 3]);
+    }
+
+    #[test]
+    fn parses_gates_ngrams_and_muon() {
+        let s = parse_students("1:hash:L4:gate:ng:muon, 1:muon, 1:hash:L4");
+        assert_eq!(s.iter().map(|s| (s.gate, s.ngram, s.muon)).collect::<Vec<_>>(), [(true, true, true), (false, false, true), (false, false, false)]);
+        assert_eq!(s[0].dir_name(), "alpha-1-hash-L4-gate-ng-muon");
+        assert_eq!(s[0].name(), "distill, hashed emb., 4 layers, gated attention, n-gram input, Muon");
+        let cfg = spec_config(&crate::model::tests::tiny_cfg(), &s[0], 8, 100).unwrap();
+        assert_eq!((cfg.attn_gate, cfg.ngram_buckets, cfg.num_hidden_layers), (true, Some(100), 4));
+        // Gates are an int8 row per head per layer; n-gram rows are int8 rows with a scale each.
+        let plain = spec_config(&crate::model::tests::tiny_cfg(), &s[2], 8, 100).unwrap();
+        assert_eq!(stored_bytes(&cfg) - stored_bytes(&plain), 4 * (4 * 32 + 4 * 4) + 100 * 32 + 4 * 100);
+        assert_eq!(cfg.total_params() - plain.total_params(), 4 * 4 * 32 + 100 * 32);
+    }
+
+    #[test]
+    fn muon_takes_the_layer_matrices_and_adam_the_rest() {
+        let mut cfg = crate::model::tests::tiny_cfg();
+        cfg.attn_gate = true;
+        let mut model = Model::random(&cfg, DType::F32, &Device::Cpu).unwrap();
+        let vars = model.make_trainable_all().unwrap();
+        let n = vars.len();
+        let opt = Opt::new(&model, vars.clone(), true, 1e-3).unwrap();
+        // q, k, v, o, gate, up and down in each of 3 layers; norms, gates and the embedding stay on AdamW.
+        assert_eq!(opt.muon.as_ref().map(|m| m.len()), Some(7 * 3));
+        assert!(Opt::new(&model, vars, false, 1e-3).unwrap().muon.is_none());
+        assert!(n > 7 * 3);
+    }
+
+    #[test]
+    fn parses_width_and_4_bits() {
+        let s = parse_students("1:hash:h192:L10:q4, 1:h0");
+        assert_eq!(s.len(), 1);
+        assert_eq!((s[0].hidden, s[0].q4, s[0].layers), (Some(192), true, Some(10)));
+        assert_eq!(s[0].dir_name(), "alpha-1-hash-L10-h192-q4");
+        assert_eq!(s[0].name(), "distill, hashed emb., 10 layers, width 192, 4-bit");
+        assert_eq!((ffn_for(160), ffn_for(192), ffn_for(256)), (448, 544, 704));
+    }
+
+    #[test]
+    fn cuts_text_into_pieces_at_blank_lines() {
+        let text = "aaaa\n\nbbbb\n\ncccc";
+        assert_eq!(pieces(text, 8), ["aaaa\n\n", "bbbb\n\n", "cccc"]);
+        assert_eq!(pieces("abcdefgh", 3), ["abc", "def", "gh"]);
+        assert_eq!(pieces("", 3), Vec::<&str>::new());
     }
 
     #[test]
@@ -2205,6 +2622,15 @@ mod tests {
         let mut cfg = crate::model::tests::tiny_cfg();
         cfg.num_hidden_layers = 0;
         // Only the tied embedding (50 x 32 bytes + 50 scales), the final norm and the id map.
-        assert_eq!(int8_bytes(&cfg), 50 * 32 + 50 * 4 + 32 * 4 + 50 * 2);
+        assert_eq!(stored_bytes(&cfg), 50 * 32 + 50 * 4 + 32 * 4 + 50 * 2);
+        // At 4 bits, a layer's matrices take half a byte per weight and 2 bytes per group of 32; the embedding stays.
+        cfg.num_hidden_layers = 1;
+        let int8 = stored_bytes(&cfg);
+        cfg.weight_bits = Some(4);
+        let (h, i, q, kv) = (32, 64, 32, 16);
+        let m8 = |r: usize, c: usize| r * c + 4 * r;
+        let m4 = |r: usize, c: usize| r * c / 2 + 2 * r * c.div_ceil(32);
+        let d = m8(q, h) + 2 * m8(kv, h) + m8(h, q) + 2 * m8(i, h) + m8(h, i) - (m4(q, h) + 2 * m4(kv, h) + m4(h, q) + 2 * m4(i, h) + m4(h, i));
+        assert_eq!(stored_bytes(&cfg), int8 - d);
     }
 }

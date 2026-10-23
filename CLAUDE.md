@@ -137,6 +137,22 @@ q/k/v/o/gate/up/down matrix of any layer, with head boundaries and the selected 
 Options can be combined. `--score mean-abs` ranks neurons by activation alone instead of the Wanda-style score.
 GPU: CUDA is built by default (needs the CUDA toolkit / `nvcc`); pass `--gpu` to use it (`gui --gpu` runs the Predict tab on the GPU). CPU-only build: `cargo build --release --no-default-features`.
 
+`--gpu-paging` (with any command, after `--gpu`) lets a run use more memory than the GPU has: every GPU
+allocation is CUDA managed memory, which the driver pages between the GPU and system RAM, so a run that doesn't
+fit slows down instead of running out of memory. It needs Linux and CUDA 13 (managed memory pools). It isn't the
+default because the managed pool reuses freed memory worse than the GPU's own pool and has no limit: training
+SmolLM2-360M with `--eval` held a steady 15.5 GB without paging, but with it filled the 24 GB GPU and took 3–4 GB
+of RAM besides, and a GUI training run took all 30 GB of RAM in 14 minutes. Per step it costs nothing measurable
+(155 against 154 ms). candle
+allocates with `cuMemAllocAsync`, which only draws from the device's own pinned pool, even with a managed pool
+made the device's current one; so `src/paging.rs` defines `cuMemAllocAsync` itself, which takes precedence over
+the driver library's since candle links the driver directly. With paging on it allocates from a managed pool that
+prefers the GPU (`cuMemAllocFromPoolAsync`), and otherwise it passes the call to the driver's own function. With
+it on, the GUI counts available RAM as free GPU memory when checking a model fits. `cargo test --release
+gpu_paging -- --ignored` checks allocations become managed; `PAGING_GB=4 cargo test --release
+gpu_paging_oversubscribes -- --ignored --nocapture` fills 4 GB more than the GPU has free and reads it back (run it
+with the GPU otherwise idle).
+
 ## Tiny next-word predictor (distillation)
 
 Distills SmolLM2-135M into a ~1MB (at int8) Llama-architecture next-word predictor. The student is an ordinary
@@ -175,6 +191,17 @@ writes 1,024 samples before training starts, then 128 fresh ones every 16 steps 
 so the students keep seeing new text instead of memorising a fixed corpus. All students train in the same loop on
 the same batches, and the teacher's predictions on each batch are computed once and shared.
 
+**Real text** (`--real data/real_train.txt --real-share 0.5`, or **Real text** in the Tiny tab): that share of every
+batch is windows cut at random from real writing, with the teacher's predictions on them worked out as the batch is
+made, and the teacher writes that much less (64 samples every 16 steps instead of 128, at 0.5). Teacher text is
+easier and more uniform than what people type, so the students otherwise never see real phrasing. The text is
+tokenized in 4 MB pieces, about two minutes for 492 MB. `python3 -I scripts/fetch_real.py data/real_train.txt 500`
+(in a virtual environment with `pyarrow` and `huggingface_hub`) builds it from Hugging Face Parquet files, reading
+row groups at random places so nothing more is downloaded than kept: about 70% general (FineWeb-Edu 172 MB,
+FineWeb 102 MB, Wikipedia 71 MB) and 30% keyboard-style (Reddit posts 101 MB, Enron emails 35 MB with quoted replies
+cut and wrapped lines joined, Reddit comments, English chat prompts from OpenAssistant, dialogues). Any document
+sharing a line with a `data/*_eval.txt` file is left out, whatever dataset it comes from. 492 MB is about 115M tokens.
+
 `--students` lists distillation weights (0 is plain next-token training). `/share` adds on-policy distillation: the
 student also writes that share of each batch itself, continuing starting phrases, and learns from the teacher's
 predictions on its own text. That way it is corrected where it actually goes wrong. Its own rows use the
@@ -211,11 +238,59 @@ text to see a student's next-word suggestions, including completions of a half-t
   compared on real text.
 - **Continuing a run** (`--init <student folder>`, or **Continue from** in the Tiny tab): every student starts from
   a saved student's weights (and hashed rows), shape and vocabulary, so the shape and vocabulary options are
-  ignored. The students listed must match it (`hash` must, and `L`/`x`/`s` if given), and word heads can't be
-  continued yet. The student is checked as loaded before training and kept unless a check beats it, so a
+  ignored. The students listed must match it (`hash` must, and `L`/`x`/`s`/`h` if given), and word heads can't be
+  continued yet. `q4` may be added to a student saved without it, to finish it at 4 bits. The student is checked as loaded before training and kept unless a check beats it, so a
   continuation can't save anything worse. The learning-rate schedule (5% warm-up, cosine decay to a tenth) starts
   again, and Adam's averages start fresh, so pass about a third of the first run's `--lr`. The teacher writes a
   fresh buffer as usual.
+- **Width** (`h<n>`, e.g. `1:hash:h192:L17`): a student's hidden size, with the FFN about 2.8 times it (in
+  multiples of 32) and as many heads as fit at the shared head size (32). It lets students of different widths at
+  the same size train side by side.
+- **4-bit weights** (`q4`, e.g. `1:hash:L26:q4`): the layers' matrices are stored at 4 bits, in groups of 32 along
+  each row with an f16 scale per group (`tiny::round4`: each weight to the nearest of −7..7 times the group's
+  largest magnitude / 7), so about 0.56 bytes a weight instead of 1; the embedding rows stay at int8. 5 MB then
+  holds about 8M parameters instead of 4.7M (26 layers at width 160, 17 at 192, 9 at 256, with a 24,576-token
+  vocabulary). Every check scores the rounded weights, so checkpoints are chosen as the page runs them, and from
+  the decay on the forward pass runs on them too, with the gradient passed straight through the rounding
+  (quantization-aware training). The saved student is rounded, and its config records `weight_bits: 4`, so the
+  size, `web-export` and the page all follow. Before training rounded, 8-bit costs nothing measurable here
+  (piccolo-2: 25.4% / 37.5% word top-1 / top-3 at f32, 25.2% / 37.9% at int8). A 26-layer student at batch 32
+  needs about 19 GB of GPU memory, too much next to the 1.7B teacher, so 4-bit runs use batch 16.
+- **Gated attention** (`gate`, e.g. `1:hash:L14:gate`): each attention head's output is multiplied by a sigmoid
+  gate worked out from the layer's input (`g_proj`, one row per head, before `o_proj`), as in Gated Attention (Qiu
+  et al., NeurIPS 2025, used in Qwen3-Next). A head can then output nothing without parking its attention on an
+  "attention sink", which the paper found removes sinks and huge activations and allows larger learning rates.
+  The paper's best gate is one per output element (as big as `q_proj`); one per head costs 800 parameters a layer
+  at width 160. The config records it as `attn_gate`.
+- **N-gram input embeddings** (`ng`, `--ngram-buckets 8192`): each token's input also gets the rows of the bigram
+  and trigram of student ids ending at it, hashed (FNV-1a over the ids' bytes, `model::ngram_bucket`) into a table
+  of their own; ids before the start of the window hash as `u32::MAX`, and a KV cache keeps each row's last two
+  ids. Only the input side grows, so the output layer, the page's main cost, is unchanged: the Over-Tokenized
+  Transformer (Huang et al., 2025) found input vocabulary worth scaling even where a bigger output vocabulary
+  hurts. The rows start at zero, so a new student starts out as one without them. 8,192 rows at width 160 are
+  1.34 MB at int8, so a student with them needs fewer layers to stay in 5 MB. The config records it as
+  `ngram_buckets`.
+- **Muon** (`muon`): the layers' q/k/v/o and FFN matrices train with Muon (`src/muon.rs`) instead of AdamW, and
+  everything else (embeddings, norms, gates, hashed and n-gram rows, word heads) stays on AdamW. Muon keeps
+  Nesterov momentum (0.95) and replaces each step's update by its polar factor (every singular value set to 1),
+  worked out with Polar Express's five minimax-optimal matrix polynomials (Amsel et al., 2025): they take every
+  singular value in [0.001, 1] to within 15% of 1, where the usual Newton–Schulz polynomial leaves some at 0.47.
+  The update is scaled by 0.2·√max(rows, cols), as in Moonshot's "Muon is Scalable" (2025), to match AdamW's
+  update size, so the same `--lr` and weight decay (0.01) serve both. Reported to reach AdamW's loss in about half
+  the steps.
+
+  `web-export` and `search --export` refuse students with gated attention or n-gram input embeddings: the page
+  doesn't run them yet. Muon changes only training, so its students export as usual. None of the three has been
+  compared on real text yet. The comparison to run: `1:hash:L14` against `1:hash:L14:muon`, `1:hash:L14:gate`, and
+  an `ng` student of the same size (`1:hash:L10:ng` with `--ngram-buckets 6912`: 6,912 rows take what 4 layers
+  do, 1.13 MB), side by side on the same batches.
+- **Schedule** (`--lr-warmup 0.05 --decay 0.2`): the learning rate warms up over the first 5% of steps, holds,
+  then falls linearly to a tenth over the last 20%. Just before the decay each student is saved as
+  `<folder>-stable`: continue from there (`--init`, with `--lr-warmup 0.01` and the same `--lr`) to train longer
+  without first undoing a decay, which is what cost the first half of piccolo-2's continuation. `--decay 0` gives
+  the old cosine schedule.
+- **Weight averaging** (`--ema 0.999`): every check, and the saved student, use a running average of the weights,
+  updated every step (with less weight on the past for the first steps), not the weights as they are.
 - **Long-context finish** (`--long-steps N --long-seq 512`): the last N steps train on longer windows, with the
   batch shrunk to keep the tokens per step (so steps cost about the same), on a fresh buffer the teacher writes at
   the switch. The student's config records the window it last trained on (`train_context`), and `web-export` sets
@@ -253,9 +328,11 @@ text to see a student's next-word suggestions, including completions of a half-t
   student reads the UNK'd version. `alpha 0` trains without the teacher, for comparison.
 - **Evaluation** uses `data/prose_eval.txt`, split like `search`: each student keeps its best checkpoint on the
   first half, and the second half is reported. A checkpoint is chosen on next-word accuracy at `--select-words`
-  places (default 1,000) in the first half: the best top-3, then top-1, then perplexity, since perplexity and
-  word accuracy can disagree. `--select-words 0` chooses by perplexity alone. Each check costs about 25 s per
-  student on an RTX 4090. Perplexity and next-token top-1/top-3 are over the student
+  places (default 5,000) in the first half: the best top-3, then top-1, then perplexity, since perplexity and
+  word accuracy can disagree. `--select-words 0` chooses by perplexity alone. The final test uses `--words` places
+  (default 5,000) in the second half. On 1,000 places, differences under about 1.5 points were noise, which is why
+  both went up from 1,000. Each check costs about 25 s per 1,000 places for a 14-layer student on an RTX 4090, so
+  the Tiny tab now checks 20 times a run instead of 40. Perplexity and next-token top-1/top-3 are over the student
   vocabulary (UNK counts as a token). Next-word top-1/top-3 is measured at places where a space is followed by a
   letter: the model proposes whole words (runs of letters) by beam search over tokens, and a word scores by the
   probability of its tokens times the probability that it ends there. The teacher is scored the same way, as a
@@ -340,13 +417,67 @@ The page has both, chosen from a **Model** menu, with a benchmark table and a se
 `selftest.json` and `trigram.bin` stay. piccolo-2 takes 240 ms to load against 15, since the page works out its
 token table.
 
+**piccolo-3** (the default until piccolo-3.1, below) was `guesser-h256.bin` with `results-h256.json`: `1:hash:h256:L9:q4:muon`, the Tiny
+tab's run into `tiny-h256/` (continued from `tiny-q4/alpha-1-hash-L9-h256-q4-stable`). Same tests as above, second
+half of `general_eval.txt`; word accuracy from `web-export --words 5000`, typing from `web/compare.mjs`, timings in
+one session on an idle machine:
+
+| Student | Size | Keystrokes saved | Typing top-1 / top-3 | Word top-1 / top-3 (5,000, page) | ms/suggestion | ms/keystroke | Load |
+|---|---|---|---|---|---|---|---|
+| piccolo-3 (`1:hash:h256:L9:q4:muon`) | 5.75 MB | **51.6%** | **23.7% / 38.3%** | **25.3% / 38.8%** | 39 | 34 | 460 ms |
+| piccolo-2 (`1:hash:L14`) | 5.5 MB | 49.9% | 22.9% / 35.7% | 23.6% / 36.9% | 23 | 19 | 240 ms |
+| piccolo-1 (10 layers, stored table) | 5.3 MB | 49.4% | 22.2% / 34.0% | - | 16 | 14 | 23 ms |
+
+4-bit costs it 0.1 point (25.4% / 38.9% at f32). It is the best on every score but the slowest: its wider rows cost
+more than piccolo-2's extra layers.
+
+**piccolo-3.1** replaced piccolo-3 on the page (same files, `guesser-h256.bin` and `results-h256.json`; the model
+menu remembers it as `piccolo-3.1`). It is the Tiny tab's run into `tiny-h256-v2/`: piccolo-3 continued from
+`tiny-h256/alpha-1-hash-L9-h256-q4-muon-stable` (just before its decay) for another 100,000 steps at the same lr
+(1.5e-3). Same tests, same shape, so the same speed:
+
+| Student | Keystrokes saved | Typing top-1 / top-3 | Word top-1 / top-3 (5,000, page) | f32 | ms/suggestion | ms/keystroke | Load |
+|---|---|---|---|---|---|---|---|
+| piccolo-3.1 | **52.1%** | **24.6% / 39.5%** | **25.5% / 39.4%** | 25.5% / 39.5% | 38.5 | 34 | 470 ms |
+| piccolo-3 | 51.6% | 23.7% / 38.3% | 25.3% / 38.8% | 25.4% / 38.9% | 39 | 34 | 460 ms |
+
+Gains of 0.2–1.2 points: on 1,000 typing words that is at the edge of noise, but the 5,000-place word top-3 (+0.6)
+agrees.
+
+**Against SmolLM2 itself.** `word-score --gpu --model <id> --eval <file> --words N` scores any model with the same
+places and word search as `web-export` (251 tokens of context, as the page reads). `general_eval.txt` comes from
+FineWeb and 2023 Wikipedia, which SmolLM2 trained on, so its scores there are inflated by documents it has seen; the
+2026 docs of this project (CLAUDE.md and the READMEs, tables and code removed) are text it can't have seen. Next
+word with nothing typed, top-1 / top-3:
+
+| Model | general_eval (5,000) | typing_eval (3,000) | this project's docs (3,000) |
+|---|---|---|---|
+| SmolLM2-1.7B | 45.1% / 63.1% | - | - |
+| SmolLM2-360M | 39.9% / 58.0% | - | - |
+| SmolLM2-135M | 36.4% / 53.7% | 31.5% / 47.6% | 21.2% / 34.0% |
+| piccolo-3.1 (page, 4-bit) | 25.5% / 39.4% | 26.3% / 40.3% | 14.1% / 23.3% |
+
+With the first letter typed, the 135M gets 65.6% / 81.7% on general_eval, 61.8% / 79.6% on typing_eval and 46.7% /
+63.6% on the docs. The gap to the 135M is smallest on keyboard-style text (5 / 7 points) and largest on the
+FineWeb/Wikipedia text it partly memorised (11 / 14).
+
 ## Browser guesser and deployment
 
 `web-export` packs a student (int8 weights and tokenizer tables) into `web/guesser.bin` and writes
 `web/selftest.json`; `node web/selftest.mjs` checks the JavaScript in `web/` against the Rust model (tokenizer,
-logits, suggestions, greedy writing). `web/README.md` describes the page; `sh web/build-matvec.sh` rebuilds the
-WebAssembly kernel. `deploy/` (local only, not in git) puts the page on S3 + CloudFront at tiny-ai.duckii.dev:
-`sh deploy/deploy.sh`, or `--delete` to remove it. `scripts/` rebuilds the downloaded training text.
+logits, suggestions, greedy writing). `web/README.md` describes the page; `sh web/build-wasm.sh` rebuilds the
+WebAssembly model from `web/guesser-wasm/` (Rust; needs `rustup target add wasm32-unknown-unknown`). `deploy/` (local only, not in git) puts the page on S3 + CloudFront at tiny-ai.duckii.dev:
+`sh deploy/deploy.sh`, or `--delete` to remove it. The deploy builds the site with `node web/build.mjs`: every
+file but `index.html` is named by a hash of its contents, with the references to it rewritten (quoted names,
+optionally after `./` or before a `?`), so it is cached for a year and only new files are uploaded; `index.html`
+and `manifest.json` (this deploy's files) are checked on every load. It then removes the files that neither this
+deploy nor the previous one uses. Builds are repeatable: the same sources give the same names. The sources import
+each other plainly, so `web/` still runs as it is (`python3 -m http.server -d web`) and in Node. `scripts/` rebuilds the downloaded training text.
+
+A 4-bit student's layer matrices are packed as `q4` blobs (two weights a byte; in each group of 32, byte j holds
+weight j and weight j + 16) with `f16` group scales, and the WebAssembly model (`matvec_rows` in `web/guesser-wasm/lib.rs`) unpacks a
+group with one 16-byte load; without SIMD, `jsMatvec4` does the same. The self-test runs both against the Rust model's rounding, which is
+the training's bit for bit.
 
 A student with hashed embeddings is packed with only the rows its table is computed from and each token's
 spelling; `guesser.js` works the table out when the page loads (in f32, in the same order as Rust, then at int8),
@@ -385,6 +516,44 @@ end-of-word mass comes out of the softmax pass, candidates are picked top-8 with
 compares against the rest of the prefix, and the output layer runs the candidates together. That brought it to
 29 ms (typing: 43 → 24 ms median per keystroke), with the self-test unchanged. A GPU (WebGPU) wouldn't help at this
 size: a step is at most 8 rows of a 4.7M-parameter model, and each GPU call has a fixed delay.
+
+The whole forward pass now runs in WebAssembly, written in Rust (`web/guesser-wasm/`, embedded in `guesser-wasm.js`
+as base64 like the C kernels it replaces). The module keeps a copy of `guesser.bin` and every sequence's keys and
+values, so a step is one call: no copying keys and values in per layer, and no JavaScript between the matrix
+products. It also does the exponentials of the search's softmax over the vocabulary (`exp_sums`). Rust's `f32::exp`
+is libm in software on wasm32, which took 12% of the time, so exponentials use a SIMD Cephes `expf` (`exp4`).
+Attention runs per head with the query and the weighted sum in registers, summing four positions' scores at once.
+`Model` stays as the plain JavaScript fallback; `WasmModel` has the same interface. Typing through 1,300
+characters of `general_eval.txt` twice (Node, median per keystroke): piccolo-1 19.7 → 14.8 ms, piccolo-2 28.2 →
+20.9 ms, with the self-test's largest logit difference 1.1e-5 (was 9.5e-6) and every suggestion unchanged. The
+matrix products are now over half the time, and they're compute-bound: with beam 8, the output layer alone is
+8 × 16,384 × 160 multiply-adds per step. Two ways to speed them up were measured, but neither is used:
+fused multiply-add (relaxed SIMD, which needs a second build for browsers without it) took 10% off, and
+int16 activations (`i32x4.dot_i16x8_s`, eight products an instruction) 18%, but those push the largest logit
+difference to 1.45e-3, over the self-test's 1e-3 (still with every suggestion identical). Kept to the output
+layer and the matrices that read RMS-normed input, int16 stays within it (8.7e-4).
+
+The page's **GPU** switch runs the model with WebGPU instead (`web/guesser-gpu.js`, `GpuModel`; the guesser's
+methods are async for it). A step is one command buffer, about ten compute passes a layer, and one readback of the
+logits wanted. The weights are the file as it is, read a 32-bit word at a time; keys and values live in a pool on
+the GPU, a fork is copied there before the next step, and the logit lens and the search's softmax stay on the CPU
+model. Matrix rows are split over 16 threads each: one thread per output left too few threads busy, and a step
+took twice as long. `node web/selftest.mjs --gpu <node_modules>` runs the self-test on the GPU with Dawn's Node
+package (`npm install --prefix <dir> webgpu`): largest logit difference 9.5e-6, every suggestion and greedy
+continuation identical, and the model view matches too (4-bit as well). On the RTX 4090 it reads a context at 0.03
+ms a token against 0.25 on the CPU (a suggestion from scratch: 25 ms against 79), but typing is slower (20 ms a
+keystroke against 15): a keystroke is about five dependent steps, each waiting for a readback. In Dawn's Node
+package that wait is 3.5 ms (median; 0.4 ms at best), because it polls; the GPU work in a step is about 1.6 ms.
+A browser's round trip wasn't measured.
+
+## Help search in the browser (`faq/`)
+
+A separate page that answers questions from an FAQ by finding the entry that answers it, in 4.7 MB:
+potion-base-8M static embeddings (Model2Vec) packed at 4 bits, with a JavaScript BERT tokenizer that matches
+Hugging Face's exactly. `faq/extract-help.mjs` turns the help centre's bundle (`data/faq`) into `faq/help.json`
+(298 topics). On 167 test questions it finds the right topic first 81.4% of the time and in the top 3 92.2%; a spelling
+corrector keeps that at 79.0% / 89.8% with two typos in every question (46.7% / 64.7% without it).
+`faq/README.md` has the commands and the comparison of models and sizes.
 
 ## What gets measured
 
@@ -444,13 +613,164 @@ layers are special: replacing layer 1's FFN with layer 0's took perplexity up by
 layer 11's FFN costs +1085%. So a continuous-depth form can't be read off a pretrained model's weights. It needs
 shared weights with per-layer corrections and retraining, or training that way from scratch.
 
+## Could a model be fetched in pieces? (`sparsity`)
+
+`sparsity --gpu --model <id> --data <text> --other <text>` keeps, for each token, only its strongest share of each
+layer's FFN neurons (|activation| × ‖down_proj column‖, chosen from the full model's own activations, so an oracle
+and an upper bound), and counts how many neurons a 256-token window and the whole text use between their tokens.
+The neurons the first three quarters of the text used then form a "topic pack" that every token is limited to, on
+held-out windows of the same text and on the second text. SmolLM2-360M, 40 windows of `general_eval.txt`, code as
+the other text:
+
+| Kept per token | Perplexity (15.10) | KL | One window uses | Whole text uses | Covers 99% of uses |
+|---|---|---|---|---|---|
+| 2% | 264,836 | 9.80 | 76% | 100% | 93% |
+| 5% | 1,318 | 4.50 | 95% | 100% | 95% |
+| 10% | 88.2 | 1.76 | 99% | 100% | 97% |
+| 20% | 23.0 | 0.43 | 100% | 100% | 98% |
+| 30% | 17.5 | 0.15 | 100% | 100% | 98% |
+| 50% | 15.4 | 0.025 | 100% | 100% | 99% |
+
+Per token, half the FFN neurons can go for 2% perplexity, so there is sparsity to save compute (as in Deja Vu or
+PowerInfer, with a predictor and the weights at hand). But a single passage already uses nearly every neuron, and
+use is spread evenly, so no topic pack is smaller than the whole FFN: fetching only the neurons a text needs
+doesn't work for this model. SmolLM2-135M gave the same picture (10% per token: 99% of neurons in one window).
+
+## Domain packages and the router (`pack-train`, `pack-eval`, `route-build`, `route`)
+
+One chat model that every user has (SmolLM2-360M-Instruct), plus small LoRA updates to all its matrices
+("packages"), each trained on one domain's conversations with the model frozen, to be streamed in as a
+conversation needs them. Several can answer together: their next-token distributions are mixed by weight
+(`src/pack.rs`). `python3 -I scripts/fetch_domains.py data/domains` writes law (Reddit legal advice), finance
+(FiQA), chit-chat (SODA) and a mixed test set. Training counts the assistant's replies only. The law rows' answers
+are several Reddit comments joined with "Answer #N:" (59% of rows), often opening with a joke, with quoted lines
+(18%), links (14%), user and subreddit names and edits, so the script keeps the first comment that is at least 250
+characters, doesn't mention Reddit, OP or moderators, doesn't swear and isn't a question back, with that markup
+and "I am not a lawyer" openers taken out (`python3 -I scripts/fetch_domains.py data/domains 12000 law` fetches
+only law again). Packages trained before this learned to write "Answer #2:" and quote the question back with
+`>`. Retrained on the cleaned text, law-r2 goes from 20.9 to 15.0 on its test half (−28%); on all 400 cleaned
+test conversations, 15.7 against 16.1 for the one trained before (base 21.5). Its answers lose the Reddit format
+but are no more often right: a 360M model with 0.6M parameters of law gets the shape of advice without the law.
+law-r8 and law-r32, below, are still from the old text.
+
+```sh
+$B pack-train --gpu --model HuggingFaceTB/SmolLM2-360M-Instruct --data data/domains/law --rank 2 --steps 5000 \
+    --batch 1 --seq-len 512 --out packs/law-r2
+$B route-build                                         # -> packs/router.json, router.safetensors, embedder.bin
+$B route "Should I put my bonus into my 401k?" "what about the tax if I take it out early"
+$B pack-publish                                        # -> cloud/site: the router and each domain's package at 4 bits
+node cloud/serve.mjs                                   # the package server, on http://localhost:8787
+$B ask --gpu --model HuggingFaceTB/SmolLM2-360M-Instruct "My landlord kept my deposit. Can he do that?"
+sh deploy/deploy-packs.sh                              # the same server on AWS; its address goes in cloud/server.txt
+```
+
+5,000 steps of one 512-token window, about 9 minutes each on an RTX 4090. Test perplexity of the assistant's
+replies, base → with the package at rank 2 / 8 / 32 (S / M / L; 0.6 / 2.4 / 9.8 MB at 4 bits): law 20.2 → 13.8 /
+13.7 / 13.6, finance 17.5 → 14.8 / 14.7 / 14.7, chit-chat 5.95 → 3.91 / 3.80 / 3.73. Size barely matters, so S is
+the one to ship, and every run's best check was its last, so they aren't finished. A step at 1,024 tokens needs
+15.5 GB: the out-of-memory errors at that length came from CUDA's memory pool growing every step, which one
+synchronize per step in `pack::train` stops.
+
+**The router** (`src/router.rs`) picks the packages: it embeds the conversation's user turns with potion-base-8M at
+4 bits (`faq/model.bin`, the static embedding model `faq/` runs in the browser), each earlier turn weighted half
+the next, and scores each domain by the cosine to its nearest of 16 centroids (spherical k-means over up to
+12,000 user turns of its training conversations). It picks the best domain and any within 0.02 of it, or none if
+the best is under the cut-off, chosen on half the test questions to separate in-domain turns from 48 hand-written
+off-topic ones (`data/domains/offtopic.txt`). A domain costs 8 KB of centroids (f16), so 1,000 packages make an
+8 MB index. The package used for a domain is its smallest one in `packs/`, except for the domains the base model
+answers by itself (`route-build --base-only chitchat`, kept by later builds): they are still routed, so a greeting
+isn't sent to law, but count as the base model in the mix. Chit-chat is one because its package made things worse.
+SODA's dialogues are between two people, so the package taught the assistant to play one: "You doing much
+tomorrow?" got "Yeah, I'm going to work." and "I'm so tired today" got "You look tired too." The base answers as
+an assistant, and the assistant-style small talk there is (`everyday-conversations`) is what SmolLM2-Instruct
+was already tuned on. The Packages tab's chat has **Pick
+packages automatically**, which shows the scores and what it picked.
+
+Right domain first, on every user turn of the held-out conversations:
+
+| Scored by | First turn (970) | Later turn alone (1,163) | Later turn with earlier ones |
+|---|---|---|---|
+| 1 centroid a domain (its mean) | 93.4% | 90.5% | 94.6% |
+| 4 centroids | 94.2% | 90.7% | 95.0% |
+| **16 centroids (saved)** | **95.1%** | 92.4% | **95.0%** |
+| every stored turn (mean of the 5 nearest) | 96.7% | 93.6% | 90.5% |
+
+These are with the f32 model. Earlier turns matter for chit-chat's short replies. At the cut-off (0.41), on the other
+half, 97.1% of in-domain turns get a package and 91.7% of off-topic questions don't; the ones that get through go to finance (a car's
+check-engine light, 0.59), whose StackExchange questions share their "how do I" phrasing. Greetings ("hi!",
+0.86) go to chit-chat. Of the 87 law-about-money and finance-about-law questions, 69 go to law, 13 to finance and
+2 to both. Subtracting the mean embedding first (to drop what every text shares) gained a point on picking the
+domain but cost the cut-off badly (75% of in-domain turns accepted), so it isn't used. With more domains, an
+off-topic question would more often have a package of its own to go to. With the 4-bit model the router uses now:
+95.3% / 93.1% / 95.0%, and a cut-off of 0.44 that 94.6% of in-domain turns pass and 91.7% of off-topic ones don't.
+
+**Serving.** `pack-publish` writes what the cloud serves into `cloud/site/`: `router/` (router.json, now listing
+each domain's package, the centroids and the embedder) and `packs/<package>-<hash>/` for the smallest package of
+each domain, at 4 bits (`pack::quantise4`: groups of 32 with an f16 scale, as `faq/` packs its model; 0.72 MB at
+rank 2). Package folders are named by a hash of their contents, so they never change once uploaded. 4 bits cost
+nothing measurable: law 14.098 → 14.103, chit-chat 3.959 → 3.960. The server is `cloud/router.mjs` (the same
+routing in JavaScript, with `faq/faq.js`'s tokenizer; on 30 questions the same pick as Rust and the same scores to
+3 decimals), run by `cloud/serve.mjs` here or by `cloud/lambda.mjs` on AWS: `POST /route` with
+`{"turns": [...]}` (the user turns, oldest first; at most 8, 8,000 characters each) answers
+`{picked: [{domain, score, name, path, files, bytes, rank}], scores, threshold, margin, ms}`, and the package files
+are served from `path`. Routing takes about 0.4 ms; loading the router, 45 ms. `deploy/deploy-packs.sh` (local
+only, like the site's) deploys `deploy/packs.yaml`: an S3 bucket, the Lambda function (Node 22, arm64, behind a
+public function URL) reading the router from the bucket and checking router.json for changes at most once a
+minute, so new packages need no new code, and one CloudFront distribution for both (`/route` to the function,
+uncached; everything else from the bucket, cached).
+
+The client is `ask` and the Packages tab's **Ask a question** section: the conversation goes to the server, the
+packages it picks that aren't in `packs-cache/` are downloaded, and the base model answers with them (equal
+weights). The section keeps a conversation, so follow-ups are routed with the earlier questions, keeps the model
+loaded between questions, and takes the server from `cloud/server.txt` once deployed (else localhost:8787).
+
+## Browser chat (`web/chat.html`)
+
+A chat page that runs SmolLM2-360M-Instruct in the browser and loads its parts as it goes: the model when the page
+asks (once; the browser keeps it), then each question goes to the router (`POST /route`) and the packages it picks
+are downloaded (0.72 MB each) and added to the model. Served by the package server, so local and deployed are the
+same: `node cloud/serve.mjs` serves it at http://localhost:8787/ next to the router and the site's files, and
+`deploy/deploy-packs.sh` uploads it to the same CloudFront address (its root).
+
+```sh
+$B chat-export --packs cloud/site/packs/law-r2-<hash> --eval data/domains/law/eval.jsonl   # -> cloud/site/models/
+node web/chat-selftest.mjs                                     # the page's model against Rust's, and its speed
+```
+
+- **The model file** (`chat-export`, `src/chat_web.rs`): `guesser.bin`'s format with the whole vocabulary, every
+  layer's matrices at 4 bits (`web::quantize`, as `tiny::round4`), the embedding (tied with the output layer) at
+  int8, the tokenizer's merges and each token's bytes: 225.6 MB, as `models/<name>-<hash>.bin` with
+  `models/base.json` naming it. On 180 law conversations, 4 bits take the base from 22.0 to 23.9 and the base
+  with the law package from 16.3 to 18.5, so the package's gain shrinks from −26% to −22.5%. Packages trained on
+  the 4-bit base would win some of that back.
+- **The forward pass** is the guesser's WebAssembly (`web/guesser-wasm/`), which already runs any Llama with
+  grouped-query attention. A sequence can now carry a LoRA update (`lora_new`, `seq_set_lora`): every projection of
+  its rows adds `scale · B (A x)`, as `model::Lora` does. Merging a package into 4-bit weights would round most of
+  it away. `web/chat-model.js` (`ChatModel`) streams the file straight into the module's memory (so it is never held
+  twice), builds the chat template's tokens as `pack::chat_prompt` does, reads published packages, and
+  `ChatSession` keeps one sequence per part of the mix (the base, or a package), runs only what is new since the
+  last turn, and mixes the parts' next-token distributions by weight, sampling as `pack::reply` does. Each sequence
+  holds 1,024 positions (84 MB of keys and values); those not in the current mix are freed.
+- **Checked against Rust** (`web/chat-selftest.mjs`, cases from `chat-export`): the tokenizer, the prompt's tokens,
+  the last logits on three conversations within 5e-5 with and without the law package, and greedy text identical.
+- **Speed** (Node, one thread, Ryzen CPU): the prompt at 47 tokens/s, writing at about 20 tokens/s; a short reply
+  from scratch takes 1.5 s. In headless Firefox, 10–18 tokens/s.
+- **The page** (`chat.html`, `chat-app.js`) shows the model's download, the packages loaded, and under each question
+  what the router picked and whether the package was downloaded or already there. `chat-worker.js` runs the model
+  off the page's thread and keeps the model and packages in the Cache API (every file is named by its contents but
+  `base.json`). `?server=` points it at another package server.
+
 ## Tests
 
 `cargo test --release` runs the unit tests on a tiny random model (no download needed). They check that cached
 generation matches the full forward pass, that an exported model gives the same outputs as the masked one and
-survives a save/load round trip, that an addressable stream reading only slot 0 is the plain model, that a
-continued student starts exactly where the saved one ended, and that the KL, top-1 and task metrics behave as
-expected.
+survives a save/load round trip, that an addressable stream reading only slot 0 is the plain model, that cached
+generation matches with attention gates and n-gram inputs, that zero gates halve every head and zero n-gram rows
+change nothing, that Polar Express brings singular values near 1 and Muon minimises a matrix loss, that a
+continued student starts exactly where the saved one ended, that a package published at 4 bits loads as its
+rounded factors, that 4-bit rounding keeps 15 levels per group and
+passes the gradient straight through, that the page's 4-bit packing gives exactly the training's rounding, that
+the schedule warms up, holds and decays, and that the KL, top-1 and task metrics behave as expected.
 
 ## Ideas for next steps
 - Recover quality after pruning with a short fine-tune or distillation.

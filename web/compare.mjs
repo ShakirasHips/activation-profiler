@@ -44,7 +44,7 @@ const time = (label, f) => { const t = performance.now(); const r = f(); console
 
 const g = time('loading guesser', () => new Guesser(buf(`${repo}/web/guesser.bin`)));
 // The student keeps its own context window and only runs new text, so it gets everything typed so far.
-predictors.push({ name: `student (guesser.bin, ${(g.bytes / 1e6).toFixed(1)} MB)`, full: true, suggest: (t) => g.suggest(t).words });
+predictors.push({ name: `student (guesser.bin, ${(g.bytes / 1e6).toFixed(1)} MB)`, full: true, suggest: async (t) => (await g.suggest(t)).words });
 const tri = time('loading trigram', () => new Trigram(buf(`${repo}/web/trigram.bin`)));
 predictors.push({ name: `trigram (trigram.bin, ${(tri.bytes / 1e6).toFixed(1)} MB)`, suggest: (t) => tri.suggest(t).words });
 
@@ -88,7 +88,7 @@ for (const p of predictors) {
     autoSpace = false;
     for (let k = 0; k < word.length; k++) {
       const t0 = performance.now();
-      const sug = (p.suggest(ctx + w[0].slice(0, k)) ?? []).slice(0, 3).map((s) => s.toLowerCase());
+      const sug = ((await p.suggest(ctx + w[0].slice(0, k))) ?? []).slice(0, 3).map((s) => s.toLowerCase());
       ms += performance.now() - t0;
       calls++;
       if (k === 0) {

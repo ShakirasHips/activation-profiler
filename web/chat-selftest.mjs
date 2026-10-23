@@ -1,0 +1,93 @@
+// Checks the browser chat's model (chat-model.js) against the Rust model on the cases `activation-profiler
+// chat-export` wrote: the tokenizer, the prompt's tokens, the last position's logits without a package and with
+// each package, and a few greedy tokens. Also times it. Run from the repository:
+//
+//   node web/chat-selftest.mjs [web/chat-selftest.json] [cloud/site]
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ChatModel, ChatSession } from './chat-model.js';
+
+const test = JSON.parse(readFileSync(process.argv[2] ?? 'web/chat-selftest.json', 'utf8'));
+const site = process.argv[3] ?? 'cloud/site';
+let t = performance.now();
+const m = ChatModel.fromBytes(readFileSync(join(site, test.model)));
+console.log(`loaded ${test.model} in ${(performance.now() - t).toFixed(0)} ms`);
+let failed = 0;
+const fail = (msg) => {
+  failed++;
+  console.log(`FAIL ${msg}`);
+};
+
+for (const c of test.tokenizer) {
+  const ids = m.encode(c.text);
+  if (ids.join() !== c.ids.join()) fail(`tokenizer ${JSON.stringify(c.text)}: ${ids} vs ${c.ids}`);
+}
+
+const packs = new Map();
+const pack = (dir) => {
+  if (!packs.has(dir)) packs.set(dir, m.loadPackage(readFileSync(join(site, dir, 'pack.json'), 'utf8'), readFileSync(join(site, dir, 'pack.q4.safetensors'))));
+  return packs.get(dir);
+};
+const maxDiff = (a, b) => a.reduce((d, x, i) => Math.max(d, Math.abs(x - b[i])), 0);
+const argmax = (l) => l.reduce((b, x, i) => (x > l[b] ? i : b), 0);
+const greedy = (lora, ids, n) => {
+  const s = m.newSeq();
+  m.setLora(s, lora);
+  const out = [];
+  let next = ids;
+  for (let i = 0; i < n; i++) {
+    const tk = argmax(m.forward(s, next));
+    out.push(tk);
+    next = [tk];
+  }
+  m.freeSeq(s);
+  return out;
+};
+
+let worst = 0;
+for (const [i, c] of test.cases.entries()) {
+  const ids = m.prompt(c.chat);
+  if (ids.join() !== c.ids.join()) fail(`case ${i + 1}: prompt tokens differ`);
+  const s = m.newSeq();
+  t = performance.now();
+  const logits = m.forward(s, c.ids);
+  const prefill = performance.now() - t;
+  m.freeSeq(s);
+  const d = maxDiff(logits, c.logits);
+  worst = Math.max(worst, d);
+  if (argmax(logits) !== argmax(c.logits)) fail(`case ${i + 1}: likeliest token ${argmax(logits)} vs ${argmax(c.logits)}`);
+  console.log(`case ${i + 1}: ${c.ids.length} tokens in ${prefill.toFixed(0)} ms (${((1000 * c.ids.length) / prefill).toFixed(1)}/s), largest logit difference ${d.toExponential(2)}`);
+  const g = greedy(null, c.ids, c.greedy.length);
+  if (g.join() !== c.greedy.join()) fail(`case ${i + 1}: greedy ${JSON.stringify(m.decode(g))} vs ${JSON.stringify(m.decode(c.greedy))}`);
+  for (const p of c.packs) {
+    const s = m.newSeq();
+    m.setLora(s, pack(p.pack));
+    const l = m.forward(s, c.ids);
+    m.freeSeq(s);
+    const d = maxDiff(l, p.logits);
+    worst = Math.max(worst, d);
+    console.log(`  with ${p.pack}: largest logit difference ${d.toExponential(2)}, base vs package ${maxDiff(logits, l).toFixed(2)}`);
+    if (argmax(l) !== argmax(p.logits)) fail(`case ${i + 1} with ${p.pack}: likeliest token differs`);
+    if (p.greedy) {
+      const g = greedy(pack(p.pack), c.ids, p.greedy.length);
+      if (g.join() !== p.greedy.join()) fail(`case ${i + 1} with ${p.pack}: greedy ${JSON.stringify(m.decode(g))} vs ${JSON.stringify(m.decode(p.greedy))}`);
+      else console.log(`  greedy with it: ${JSON.stringify(m.decode(g))}`);
+    }
+  }
+}
+if (worst > 1e-2) fail(`largest logit difference ${worst}`);
+
+// Speed of a whole reply, and that a second turn reuses the first's keys and values.
+const chat = new ChatSession(m);
+const turns = ['Hey, how are you?'];
+t = performance.now();
+let first = 0;
+const reply = await chat.reply(turns, [{ key: 'base', lora: null, weight: 1 }], { temperature: 0, maxTokens: 40, onText: () => (first ||= performance.now() - t) });
+const ms = performance.now() - t;
+console.log(`reply: ${JSON.stringify(reply)}\n  first token after ${first.toFixed(0)} ms, ${ms.toFixed(0)} ms in all`);
+t = performance.now();
+const tokens = m.encode(reply).length;
+await chat.reply([...turns, reply, 'Tell me a fun fact.'], [{ key: 'base', lora: null, weight: 1 }], { temperature: 0, maxTokens: 20 });
+console.log(`second turn: ${chat.parts.get('base').ids.length} positions kept, ${(performance.now() - t).toFixed(0)} ms for 20 tokens (first reply was ${tokens} tokens)`);
+console.log(failed ? `${failed} failed` : 'all passed');
+process.exit(failed ? 1 : 0);

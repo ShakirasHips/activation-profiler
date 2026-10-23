@@ -1,0 +1,772 @@
+//! The browser guesser's forward pass in WebAssembly SIMD: the student's layers, its keys and values, and the
+//! output layer, so a step runs in one call instead of many between JavaScript and small kernels. guesser.js
+//! (`WasmModel`) keeps the tokenizer, the word search and which sequence is which; this keeps the numbers.
+//! Build: sh ../build-wasm.sh, which writes ../guesser-wasm.js.
+//!
+//! JavaScript copies guesser.bin into memory from `alloc`, writes a description of the model (see `init`) into the
+//! `input` buffer, and calls `init`. Sequences (`seq_new`) each hold their keys and values for every layer; a
+//! beam holds only its own positions and reads the rest from the context it continues, as in guesser.js. Matrices
+//! are int8 with a scale per row, or 4-bit in groups of 32 with an f16 scale per group (`weight_bits` 4).
+//! A sequence can also carry a LoRA update (`lora_new`, `seq_set_lora`; the chat's domain packages): every
+//! projection of its rows then adds `scale · B (A x)`.
+
+use core::arch::wasm32::*;
+use std::alloc::{Layout, alloc as heap_alloc};
+
+// ------------------------------------------------------------------------------------------- kernels
+
+#[derive(Clone, Copy)]
+struct Mat {
+    /// 8 (int8 weights [n, d], f32 scale per row) or 4 (packed weights [n, d / 2], f16 scale per 32 weights).
+    bits: u32,
+    q: *const u8,
+    s: *const u8,
+    n: usize,
+    d: usize,
+}
+
+#[inline(always)]
+fn hsum(a: v128) -> f32 {
+    f32x4_extract_lane::<0>(a) + f32x4_extract_lane::<1>(a) + f32x4_extract_lane::<2>(a) + f32x4_extract_lane::<3>(a)
+}
+
+/// Four lanes each of eight int8 values as f32 (low half of `b` first).
+#[inline(always)]
+fn widen(b: v128) -> [v128; 4] {
+    let (lo, hi) = (i16x8_extend_low_i8x16(b), i16x8_extend_high_i8x16(b));
+    [
+        f32x4_convert_i32x4(i32x4_extend_low_i16x8(lo)),
+        f32x4_convert_i32x4(i32x4_extend_high_i16x8(lo)),
+        f32x4_convert_i32x4(i32x4_extend_low_i16x8(hi)),
+        f32x4_convert_i32x4(i32x4_extend_high_i16x8(hi)),
+    ]
+}
+
+/// Σ w · x over 16 values, as four lanes.
+#[inline(always)]
+unsafe fn mac16(w: &[v128; 4], x: *const f32) -> v128 {
+    unsafe {
+        let p = x as *const v128;
+        f32x4_add(
+            f32x4_add(f32x4_mul(w[0], v128_load(p)), f32x4_mul(w[1], v128_load(p.add(1)))),
+            f32x4_add(f32x4_mul(w[2], v128_load(p.add(2))), f32x4_mul(w[3], v128_load(p.add(3)))),
+        )
+    }
+}
+
+/// An f16 scale as f32 (exact; scales are never infinite or NaN).
+#[inline(always)]
+fn half(h: u16) -> f32 {
+    let (e, m) = ((h >> 10) as u32 & 31, h as u32 & 1023);
+    if e == 0 {
+        let f = m as f32 * (1.0 / 16777216.0);
+        return if h & 0x8000 != 0 { -f } else { f };
+    }
+    f32::from_bits(((h as u32 & 0x8000) << 16) | ((e + 112) << 23) | (m << 13))
+}
+
+/// `out[r, o] = Σ_c W[o, c] · x[r, c]` for `rows` rows of `x` [rows, d], `T` rows at a time so each weight is
+/// widened once for `T` products.
+unsafe fn matvec_rows<const T: usize>(m: &Mat, x: *const f32, r0: usize, out: *mut f32) {
+    let (n, d) = (m.n, m.d);
+    let xs: [*const f32; T] = core::array::from_fn(|i| unsafe { x.add((r0 + i) * d) });
+    unsafe {
+        if m.bits == 4 {
+            let groups = d / 32;
+            let (mask, eight) = (i8x16_splat(15), i8x16_splat(8));
+            for o in 0..n {
+                let w = m.q.add(o * (d / 2));
+                let s = (m.s as *const u16).add(o * groups);
+                let mut acc = [f32x4_splat(0.0); T];
+                for g in 0..groups {
+                    // Byte j holds weight j in its low four bits and weight j + 16 in its high four, each + 8.
+                    let b = v128_load(w.add(g * 16) as *const v128);
+                    let lo = widen(i8x16_sub(v128_and(b, mask), eight));
+                    let hi = widen(i8x16_sub(u8x16_shr(b, 4), eight));
+                    let sc = f32x4_splat(half(*s.add(g)));
+                    for i in 0..T {
+                        let xc = xs[i].add(g * 32);
+                        acc[i] = f32x4_add(acc[i], f32x4_mul(f32x4_add(mac16(&lo, xc), mac16(&hi, xc.add(16))), sc));
+                    }
+                }
+                for i in 0..T {
+                    *out.add((r0 + i) * n + o) = hsum(acc[i]);
+                }
+            }
+        } else {
+            let body = d - d % 16;
+            for o in 0..n {
+                let w = m.q.add(o * d) as *const i8;
+                let mut acc = [f32x4_splat(0.0); T];
+                for c in (0..body).step_by(16) {
+                    let wv = widen(v128_load(w.add(c) as *const v128));
+                    for i in 0..T {
+                        acc[i] = f32x4_add(acc[i], mac16(&wv, xs[i].add(c)));
+                    }
+                }
+                let sc = *(m.s as *const f32).add(o);
+                for i in 0..T {
+                    let mut t = hsum(acc[i]);
+                    for c in body..d {
+                        t += *w.add(c) as f32 * *xs[i].add(c);
+                    }
+                    *out.add((r0 + i) * n + o) = t * sc;
+                }
+            }
+        }
+    }
+}
+
+fn matvec(m: &Mat, x: &[f32], rows: usize, out: &mut [f32]) {
+    assert!(x.len() >= rows * m.d && out.len() >= rows * m.n && (m.bits != 4 || m.d % 32 == 0));
+    let (x, out) = (x.as_ptr(), out.as_mut_ptr());
+    let mut r = 0;
+    unsafe {
+        while r + 4 <= rows {
+            matvec_rows::<4>(m, x, r, out);
+            r += 4;
+        }
+        match rows - r {
+            3 => matvec_rows::<3>(m, x, r, out),
+            2 => matvec_rows::<2>(m, x, r, out),
+            1 => matvec_rows::<1>(m, x, r, out),
+            _ => {}
+        }
+    }
+}
+
+
+/// Row `i` of `m` as f32.
+fn mat_row(m: &Mat, i: usize, out: &mut [f32]) {
+    unsafe {
+        if m.bits == 4 {
+            let w = m.q.add(i * (m.d / 2));
+            for (c, y) in out[..m.d].iter_mut().enumerate() {
+                let (g, k) = (c / 32, c % 32);
+                let b = *w.add(g * 16 + k % 16);
+                let v = if k < 16 { b & 15 } else { b >> 4 } as f32 - 8.0;
+                *y = v * half(*(m.s as *const u16).add(i * (m.d / 32) + g));
+            }
+        } else {
+            let (w, sc) = (m.q.add(i * m.d) as *const i8, *(m.s as *const f32).add(i));
+            for (c, y) in out[..m.d].iter_mut().enumerate() {
+                *y = *w.add(c) as f32 * sc;
+            }
+        }
+    }
+}
+
+/// Σ a · b over `n` values.
+#[inline(always)]
+unsafe fn dot(a: *const f32, b: *const f32, n: usize) -> f32 {
+    unsafe {
+        let mut acc = f32x4_splat(0.0);
+        let body = n - n % 4;
+        for c in (0..body).step_by(4) {
+            acc = f32x4_add(acc, f32x4_mul(v128_load(a.add(c) as *const v128), v128_load(b.add(c) as *const v128)));
+        }
+        let mut t = hsum(acc);
+        for c in body..n {
+            t += *a.add(c) * *b.add(c);
+        }
+        t
+    }
+}
+
+/// `out += p · v` over `n` values.
+#[inline(always)]
+unsafe fn axpy(p: f32, v: *const f32, out: *mut f32, n: usize) {
+    unsafe {
+        let pv = f32x4_splat(p);
+        let body = n - n % 4;
+        for c in (0..body).step_by(4) {
+            let o = out.add(c) as *mut v128;
+            v128_store(o, f32x4_add(v128_load(o), f32x4_mul(pv, v128_load(v.add(c) as *const v128))));
+        }
+        for c in body..n {
+            *out.add(c) += p * *v.add(c);
+        }
+    }
+}
+
+/// One head's attention for one row, head size 4 · `V`: scores of query `q` against the keys of positions
+/// 0..p.len() (`at(j)`: where position j's key and value are), their softmax in `p`, and the weighted sum of values
+/// into `out`. The query and the sum stay in registers, and four positions' scores are summed together.
+#[inline(always)]
+unsafe fn attend_head<const V: usize>(q: *const f32, at: impl Fn(usize) -> (*const f32, *const f32), scale: f32, p: &mut [f32], out: *mut f32) {
+    unsafe {
+        let qv: [v128; V] = core::array::from_fn(|c| v128_load(q.add(4 * c) as *const v128));
+        let dot = |k: *const f32| {
+            let mut a = f32x4_splat(0.0);
+            for c in 0..V {
+                a = f32x4_add(a, f32x4_mul(qv[c], v128_load(k.add(4 * c) as *const v128)));
+            }
+            a
+        };
+        let n = p.len();
+        let sc = f32x4_splat(scale);
+        let mut j = 0;
+        while j + 4 <= n {
+            let [a0, a1, a2, a3] = [dot(at(j).0), dot(at(j + 1).0), dot(at(j + 2).0), dot(at(j + 3).0)];
+            // [Σa0, Σa1, Σa2, Σa3] by two rounds of pairing lanes.
+            let s01 = f32x4_add(i32x4_shuffle::<0, 4, 1, 5>(a0, a1), i32x4_shuffle::<2, 6, 3, 7>(a0, a1));
+            let s23 = f32x4_add(i32x4_shuffle::<0, 4, 1, 5>(a2, a3), i32x4_shuffle::<2, 6, 3, 7>(a2, a3));
+            let s = f32x4_add(i32x4_shuffle::<0, 1, 4, 5>(s01, s23), i32x4_shuffle::<2, 3, 6, 7>(s01, s23));
+            v128_store(p[j..].as_mut_ptr() as *mut v128, f32x4_mul(s, sc));
+            j += 4;
+        }
+        for j in j..n {
+            p[j] = hsum(dot(at(j).0)) * scale;
+        }
+        softmax(p);
+        let mut o = [f32x4_splat(0.0); V];
+        for (j, &pj) in p.iter().enumerate() {
+            let (pv, v) = (f32x4_splat(pj), at(j).1);
+            for c in 0..V {
+                o[c] = f32x4_add(o[c], f32x4_mul(pv, v128_load(v.add(4 * c) as *const v128)));
+            }
+        }
+        for c in 0..V {
+            v128_store(out.add(4 * c) as *mut v128, o[c]);
+        }
+    }
+}
+
+fn rms_norm(x: &[f32], rows: usize, d: usize, w: &[f32], eps: f32, out: &mut [f32]) {
+    for r in 0..rows {
+        let (x, out) = (&x[r * d..(r + 1) * d], &mut out[r * d..(r + 1) * d]);
+        let ss: f32 = x.iter().map(|v| v * v).sum();
+        let inv = 1.0 / (ss / d as f32 + eps).sqrt();
+        for c in 0..d {
+            out[c] = x[c] * inv * w[c];
+        }
+    }
+}
+
+/// e^x in four lanes, as Cephes' `expf` (within 2 ulp; 0 below −87): x = n·ln 2 + r, then 2^n times a polynomial
+/// in r. Rust's `f32::exp` is libm in software here, several times slower.
+#[inline(always)]
+fn exp4(x: v128) -> v128 {
+    let x = f32x4_max(f32x4_min(x, f32x4_splat(88.37)), f32x4_splat(-87.33));
+    let n = f32x4_nearest(f32x4_mul(x, f32x4_splat(core::f32::consts::LOG2_E)));
+    let r = f32x4_sub(f32x4_sub(x, f32x4_mul(n, f32x4_splat(0.693_359_4))), f32x4_mul(n, f32x4_splat(-2.121_944_4e-4)));
+    let mut p = f32x4_splat(1.987_569_1e-4);
+    for c in [1.398_199_9e-3, 8.333_452e-3, 4.166_579_6e-2, 0.166_666_65, 0.5] {
+        p = f32x4_add(f32x4_mul(p, r), f32x4_splat(c));
+    }
+    let p = f32x4_add(f32x4_add(f32x4_mul(f32x4_mul(p, r), r), r), f32x4_splat(1.0));
+    f32x4_mul(p, i32x4_shl(i32x4_add(i32x4_trunc_sat_f32x4(n), i32x4_splat(127)), 23))
+}
+
+/// `f` applied four values at a time to `x`, the last few through a padded lane.
+#[inline(always)]
+fn map4(x: &mut [f32], f: impl Fn(v128) -> v128) {
+    let mut chunks = x.chunks_exact_mut(4);
+    for c in &mut chunks {
+        let p = c.as_mut_ptr() as *mut v128;
+        unsafe { v128_store(p, f(v128_load(p))) };
+    }
+    let rest = chunks.into_remainder();
+    let mut pad = [0.0f32; 4];
+    pad[..rest.len()].copy_from_slice(rest);
+    let y = f(unsafe { v128_load(pad.as_ptr() as *const v128) });
+    unsafe { v128_store(pad.as_mut_ptr() as *mut v128, y) };
+    let n = rest.len();
+    rest.copy_from_slice(&pad[..n]);
+}
+
+/// Softmax of `p` in place.
+fn softmax(p: &mut [f32]) {
+    let max = f32x4_splat(p.iter().fold(f32::NEG_INFINITY, |m, &v| m.max(v)));
+    map4(p, |v| exp4(f32x4_sub(v, max)));
+    let inv = 1.0 / p.iter().sum::<f32>();
+    for v in p.iter_mut() {
+        *v *= inv;
+    }
+}
+
+// ------------------------------------------------------------------------------------------- model
+
+#[derive(Clone, Copy)]
+struct Layer {
+    ln1: *const f32,
+    ln2: *const f32,
+    q: Mat,
+    k: Mat,
+    v: Mat,
+    o: Mat,
+    gate: Mat,
+    up: Mat,
+    down: Mat,
+}
+
+/// One sequence's keys and values, [run, position − its start, kv_dim] each, and the update its rows use (null:
+/// none).
+pub struct Seq {
+    cap: usize,
+    k: Vec<f32>,
+    v: Vec<f32>,
+    lora: *const Lora,
+}
+
+/// A LoRA update of every layer's q, k, v, o, gate, up and down: per matrix, A [rank, in] and B [out, rank] (f32,
+/// in memory from `alloc`).
+pub struct Lora {
+    rank: usize,
+    scale: f32,
+    /// [layer][matrix] = (A, B).
+    mats: Vec<[(*const f32, *const f32); 7]>,
+}
+
+/// Adds `out[r] += scale · B (A x[r])` (x [rows, d], out [rows, n]) for the rows whose sequence has an update.
+unsafe fn lora_rows(args: &[u32], l: usize, m: usize, x: &[f32], d: usize, out: &mut [f32], n: usize) {
+    let mut t = [0f32; 64];
+    for r in 0..args.len() / 6 {
+        let s = unsafe { &*(args[6 * r + 1] as *const Seq) };
+        if s.lora.is_null() {
+            continue;
+        }
+        let lo = unsafe { &*s.lora };
+        let (a, b) = lo.mats[l][m];
+        let k = lo.rank.min(64);
+        let xr = x[r * d..].as_ptr();
+        for j in 0..k {
+            t[j] = unsafe { dot(a.add(j * d), xr, d) } * lo.scale;
+        }
+        let o = &mut out[r * n..(r + 1) * n];
+        for (i, y) in o.iter_mut().enumerate() {
+            let bi = unsafe { core::slice::from_raw_parts(b.add(i * lo.rank), k) };
+            *y += bi.iter().zip(&t[..k]).map(|(p, q)| p * q).sum::<f32>();
+        }
+    }
+}
+
+struct Model {
+    h: usize,
+    nh: usize,
+    nkv: usize,
+    hd: usize,
+    kv: usize,
+    inter: usize,
+    vocab: usize,
+    max_pos: usize,
+    eps: f32,
+    embed: Mat,
+    head: Mat,
+    norm: *const f32,
+    /// One entry per run of a layer (a stored layer appears `layer_repeat` times in a row).
+    layers: Vec<Layer>,
+    /// Rotary tables [position, hd / 2].
+    cos: Vec<f32>,
+    sin: Vec<f32>,
+    // Working memory.
+    x: Vec<f32>,
+    xn: Vec<f32>,
+    q: Vec<f32>,
+    k: Vec<f32>,
+    v: Vec<f32>,
+    att: Vec<f32>,
+    o: Vec<f32>,
+    g: Vec<f32>,
+    u: Vec<f32>,
+    p: Vec<f32>,
+    rows: Vec<f32>,
+    logits: Vec<f32>,
+    /// What one row did (`forward`'s `rec_row`): FFN activations [run, inter], the residual stream after each run
+    /// [run, h], then each head's attention [run, head, position].
+    rec: Vec<f32>,
+}
+
+fn slice<'a>(p: *const f32, n: usize) -> &'a [f32] {
+    unsafe { core::slice::from_raw_parts(p, n) }
+}
+
+impl Model {
+    /// From the description `init` documents.
+    fn new(w: &[u32]) -> Model {
+        let at = |i: usize| w[i] as usize;
+        let mat = |i: usize| Mat { bits: w[i], q: w[i + 1] as *const u8, s: w[i + 2] as *const u8, n: at(i + 3), d: at(i + 4) };
+        let (h, nh, nkv, hd, inter, vocab, stored, repeat, max_pos) = (at(0), at(1), at(2), at(3), at(4), at(5), at(6), at(7), at(8));
+        let (eps, theta) = (f32::from_bits(w[9]), f32::from_bits(w[10]));
+        let mut layers = Vec::new();
+        for l in 0..stored {
+            let b = 22 + 37 * l;
+            let ly = Layer {
+                ln1: w[b] as *const f32,
+                ln2: w[b + 1] as *const f32,
+                q: mat(b + 2),
+                k: mat(b + 7),
+                v: mat(b + 12),
+                o: mat(b + 17),
+                gate: mat(b + 22),
+                up: mat(b + 27),
+                down: mat(b + 32),
+            };
+            layers.extend(std::iter::repeat_n(ly, repeat.max(1)));
+        }
+        // As guesser.js computes them: the frequency in f32, the angle rounded to f32, its cosine in f64.
+        let half = hd / 2;
+        let (mut cos, mut sin) = (vec![0.0; max_pos * half], vec![0.0; max_pos * half]);
+        for i in 0..half {
+            let f = (1.0 / (theta as f64).powf((2 * i) as f64 / hd as f64)) as f32;
+            for p in 0..max_pos {
+                let a = (p as f32 * f) as f64;
+                cos[p * half + i] = a.cos() as f32;
+                sin[p * half + i] = a.sin() as f32;
+            }
+        }
+        Model {
+            h,
+            nh,
+            nkv,
+            hd,
+            kv: nkv * hd,
+            inter,
+            vocab,
+            max_pos,
+            eps,
+            embed: mat(12),
+            head: mat(17),
+            norm: w[11] as *const f32,
+            layers,
+            cos,
+            sin,
+            x: Vec::new(),
+            xn: Vec::new(),
+            q: Vec::new(),
+            k: Vec::new(),
+            v: Vec::new(),
+            att: Vec::new(),
+            o: Vec::new(),
+            g: Vec::new(),
+            u: Vec::new(),
+            p: Vec::new(),
+            rows: Vec::new(),
+            logits: Vec::new(),
+            rec: Vec::new(),
+        }
+    }
+
+    fn rope(&self, y: &mut [f32], pos: usize) {
+        let half = self.hd / 2;
+        let (cos, sin) = (&self.cos[pos * half..(pos + 1) * half], &self.sin[pos * half..(pos + 1) * half]);
+        for i in 0..half {
+            let (a, b) = (y[i], y[half + i]);
+            y[i] = a * cos[i] - b * sin[i];
+            y[half + i] = b * cos[i] + a * sin[i];
+        }
+    }
+
+    /// Runs one token per row (`args`: token, sequence, parent sequence or 0, the parent's start, the sequence's
+    /// start, position; six words a row) and adds their keys and values. Returns the logits of the rows in `want`,
+    /// [want, vocab]. With `rec_row` ≥ 0, fills in `rec` for that row.
+    unsafe fn forward(&mut self, args: &[u32], want: &[u32], rec_row: i32) -> &[f32] {
+        let (h, nh, hd, kv, inter) = (self.h, self.nh, self.hd, self.kv, self.inter);
+        let rows = args.len() / 6;
+        let (rep, scale) = (nh / self.nkv, 1.0 / (hd as f32).sqrt());
+        let row = |r: usize| {
+            let a = &args[6 * r..6 * r + 6];
+            (a[0] as usize, a[1] as *mut Seq, a[2] as *const Seq, a[3] as usize, a[4] as usize, a[5] as usize)
+        };
+        for (buf, n) in [
+            (&mut self.x, h),
+            (&mut self.xn, h),
+            (&mut self.q, nh * hd),
+            (&mut self.k, kv),
+            (&mut self.v, kv),
+            (&mut self.att, nh * hd),
+            (&mut self.o, h),
+            (&mut self.g, inter),
+            (&mut self.u, inter),
+        ] {
+            buf.resize(rows * n, 0.0);
+        }
+        self.p.resize(nh * self.max_pos, 0.0);
+        let runs = self.layers.len();
+        let rec = usize::try_from(rec_row).ok().filter(|&r| r < rows);
+        let rec_n = rec.map_or(0, |r| row(r).5 + 1);
+        self.rec.resize(runs * (inter + h + nh * rec_n), 0.0);
+        let attn_at = runs * (inter + h);
+
+        for r in 0..rows {
+            mat_row(&self.embed, row(r).0, &mut self.x[r * h..(r + 1) * h]);
+        }
+        for l in 0..runs {
+            let ly = self.layers[l];
+            rms_norm(&self.x, rows, h, slice(ly.ln1, h), self.eps, &mut self.xn);
+            matvec(&ly.q, &self.xn, rows, &mut self.q);
+            matvec(&ly.k, &self.xn, rows, &mut self.k);
+            matvec(&ly.v, &self.xn, rows, &mut self.v);
+            unsafe {
+                lora_rows(args, l, 0, &self.xn, h, &mut self.q, nh * hd);
+                lora_rows(args, l, 1, &self.xn, h, &mut self.k, kv);
+                lora_rows(args, l, 2, &self.xn, h, &mut self.v, kv);
+            }
+            // Rotate, then store every row's key and value before any row attends (rows of one sequence read each
+            // other's).
+            for r in 0..rows {
+                let (_, s, _, _, start, pos) = row(r);
+                let mut q = std::mem::take(&mut self.q);
+                for hh in 0..nh {
+                    self.rope(&mut q[(r * nh + hh) * hd..][..hd], pos);
+                }
+                self.q = q;
+                let mut k = std::mem::take(&mut self.k);
+                for hh in 0..self.nkv {
+                    self.rope(&mut k[(r * kv + hh * hd)..][..hd], pos);
+                }
+                self.k = k;
+                let s = unsafe { &mut *s };
+                let at = (l * s.cap + pos - start) * kv;
+                s.k[at..at + kv].copy_from_slice(&self.k[r * kv..(r + 1) * kv]);
+                s.v[at..at + kv].copy_from_slice(&self.v[r * kv..(r + 1) * kv]);
+            }
+            // Each row attends to its sequence's positions up to its own: the parent's [0, start), then its own.
+            for r in 0..rows {
+                let (_, s, parent, pstart, start, pos) = row(r);
+                let n = pos + 1;
+                let s = unsafe { &*s };
+                let at = |j: usize| -> (*const f32, *const f32) {
+                    if !parent.is_null() && j < start {
+                        let ps = unsafe { &*parent };
+                        let i = (l * ps.cap + j - pstart) * kv;
+                        (ps.k[i..].as_ptr(), ps.v[i..].as_ptr())
+                    } else {
+                        let i = (l * s.cap + j - start) * kv;
+                        (s.k[i..].as_ptr(), s.v[i..].as_ptr())
+                    }
+                };
+                let q = self.q[r * nh * hd..].as_ptr();
+                let out = &mut self.att[r * nh * hd..(r + 1) * nh * hd];
+                out.fill(0.0);
+                let out = out.as_mut_ptr();
+                for hh in 0..nh {
+                    let (q, p, out) = (unsafe { q.add(hh * hd) }, &mut self.p[hh * n..(hh + 1) * n], unsafe { out.add(hh * hd) });
+                    let kvh = (hh / rep) * hd;
+                    let at = |j: usize| {
+                        let (k, v) = at(j);
+                        unsafe { (k.add(kvh), v.add(kvh)) }
+                    };
+                    unsafe {
+                        match hd {
+                            32 => attend_head::<8>(q, at, scale, p, out),
+                            64 => attend_head::<16>(q, at, scale, p, out),
+                            _ => {
+                                for (j, pj) in p.iter_mut().enumerate() {
+                                    *pj = dot(q, at(j).0, hd) * scale;
+                                }
+                                softmax(p);
+                                for (j, &pj) in p.iter().enumerate() {
+                                    axpy(pj, at(j).1, out, hd);
+                                }
+                            }
+                        }
+                    }
+                }
+                if rec == Some(r) {
+                    let to = attn_at + l * nh * n;
+                    self.rec[to..to + nh * n].copy_from_slice(&self.p[..nh * n]);
+                }
+            }
+            matvec(&ly.o, &self.att, rows, &mut self.o);
+            unsafe { lora_rows(args, l, 3, &self.att, nh * hd, &mut self.o, h) };
+            for (x, o) in self.x.iter_mut().zip(&self.o) {
+                *x += o;
+            }
+            rms_norm(&self.x, rows, h, slice(ly.ln2, h), self.eps, &mut self.xn);
+            matvec(&ly.gate, &self.xn, rows, &mut self.g);
+            matvec(&ly.up, &self.xn, rows, &mut self.u);
+            unsafe {
+                lora_rows(args, l, 4, &self.xn, h, &mut self.g, inter);
+                lora_rows(args, l, 5, &self.xn, h, &mut self.u, inter);
+            }
+            // SiLU(gate) · up.
+            let one = f32x4_splat(1.0);
+            map4(&mut self.g, |g| f32x4_div(g, f32x4_add(one, exp4(f32x4_neg(g)))));
+            for (g, u) in self.g.iter_mut().zip(&self.u) {
+                *g *= u;
+            }
+            if let Some(r) = rec {
+                self.rec[l * inter..(l + 1) * inter].copy_from_slice(&self.g[r * inter..(r + 1) * inter]);
+            }
+            matvec(&ly.down, &self.g, rows, &mut self.o);
+            unsafe { lora_rows(args, l, 6, &self.g, inter, &mut self.o, h) };
+            for (x, o) in self.x.iter_mut().zip(&self.o) {
+                *x += o;
+            }
+            if let Some(r) = rec {
+                let to = runs * inter + l * h;
+                self.rec[to..to + h].copy_from_slice(&self.x[r * h..(r + 1) * h]);
+            }
+        }
+        // The output layer for all wanted rows at once.
+        self.rows.resize(want.len() * h, 0.0);
+        for (i, &r) in want.iter().enumerate() {
+            let r = r as usize;
+            rms_norm(&self.x[r * h..(r + 1) * h], 1, h, slice(self.norm, h), self.eps, &mut self.rows[i * h..(i + 1) * h]);
+        }
+        self.logits.resize(want.len() * self.vocab, 0.0);
+        matvec(&self.head, &self.rows, want.len(), &mut self.logits);
+        &self.logits
+    }
+}
+
+// ------------------------------------------------------------------------------------------- exports
+
+struct State {
+    input: Vec<u32>,
+    model: Option<Model>,
+}
+
+static mut STATE: State = State { input: Vec::new(), model: None };
+
+fn state() -> &'static mut State {
+    // One thread, and JavaScript calls one export at a time.
+    unsafe { &mut *(&raw mut STATE) }
+}
+
+fn model() -> &'static mut Model {
+    state().model.as_mut().expect("init first")
+}
+
+/// `bytes` of memory (16-byte aligned) for JavaScript, e.g. for guesser.bin.
+#[unsafe(no_mangle)]
+pub extern "C" fn alloc(bytes: usize) -> *mut u8 {
+    unsafe { heap_alloc(Layout::from_size_align_unchecked(bytes.max(1), 16)) }
+}
+
+/// A buffer of `words` 32-bit values for JavaScript to fill before a call that reads it (`init`, `forward`,
+/// `head_logits`). It moves when it grows.
+#[unsafe(no_mangle)]
+pub extern "C" fn input(words: usize) -> *mut u32 {
+    let b = &mut state().input;
+    b.resize(words, 0);
+    b.as_mut_ptr()
+}
+
+/// Sets up the model from the `input` buffer: hidden size, heads, KV heads, head size, FFN size, vocabulary,
+/// stored layers, `layer_repeat`, positions, RMSNorm ε (f32 bits), rotary θ (f32 bits), the final norm's weights,
+/// then the embedding and output matrices and each layer's two norm weights and q, k, v, o, gate, up and down
+/// matrices. A matrix is five words: bits (8 or 4), weights, scales, rows, columns. Addresses are into memory
+/// from `alloc`.
+#[unsafe(no_mangle)]
+pub extern "C" fn init() {
+    let st = state();
+    st.model = Some(Model::new(&st.input));
+}
+
+/// A sequence with room for `cap` positions of its own, in every layer.
+#[unsafe(no_mangle)]
+pub extern "C" fn seq_new(cap: usize) -> *mut Seq {
+    let m = model();
+    let n = m.layers.len() * cap * m.kv;
+    Box::into_raw(Box::new(Seq { cap, k: vec![0.0; n], v: vec![0.0; n], lora: core::ptr::null() }))
+}
+
+/// Copies the first `used` positions of `src` into `dst`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seq_copy(dst: *mut Seq, src: *const Seq, used: usize) {
+    let kv = model().kv;
+    let (dst, src) = unsafe { (&mut *dst, &*src) };
+    for l in 0..model().layers.len() {
+        let (a, b) = (l * dst.cap * kv, l * src.cap * kv);
+        dst.k[a..a + used * kv].copy_from_slice(&src.k[b..b + used * kv]);
+        dst.v[a..a + used * kv].copy_from_slice(&src.v[b..b + used * kv]);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seq_free(s: *mut Seq) {
+    drop(unsafe { Box::from_raw(s) });
+}
+
+/// A LoRA update from the `input` buffer: rank, scale (f32 bits), then for each run of a layer and each of q, k, v,
+/// o, gate, up, down the addresses of A [rank, in] and B [out, rank] (f32).
+#[unsafe(no_mangle)]
+pub extern "C" fn lora_new() -> *mut Lora {
+    let w = &state().input;
+    let (rank, scale) = (w[0] as usize, f32::from_bits(w[1]));
+    let mats = (0..model().layers.len()).map(|l| core::array::from_fn(|m| (w[2 + 14 * l + 2 * m] as *const f32, w[3 + 14 * l + 2 * m] as *const f32))).collect();
+    Box::into_raw(Box::new(Lora { rank, scale, mats }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lora_free(l: *mut Lora) {
+    drop(unsafe { Box::from_raw(l) });
+}
+
+/// Rows of `s` use `lora` from now on (null: none). Positions already run keep what they had.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seq_set_lora(s: *mut Seq, lora: *const Lora) {
+    unsafe { (*s).lora = lora };
+}
+
+/// `Model::forward` with `rows` rows of arguments, then the indices of the wanted rows, from the `input` buffer.
+/// Returns where the logits are, until the next call.
+#[unsafe(no_mangle)]
+pub extern "C" fn forward(rows: usize, rec_row: i32) -> *const f32 {
+    let st = state();
+    let (args, want) = st.input.split_at(6 * rows);
+    let m = st.model.as_mut().expect("init first");
+    unsafe { m.forward(args, want, rec_row).as_ptr() }
+}
+
+/// Where `forward` recorded its `rec_row`.
+#[unsafe(no_mangle)]
+pub extern "C" fn record() -> *const f32 {
+    model().rec.as_ptr()
+}
+
+static mut SUMS: [f32; 2] = [0.0; 2];
+
+/// For the `n` logits in the `input` buffer (as f32): Σ e^((l − max) / temperature), and the same over the tokens
+/// `mask` marks (one byte each, or 0 for none). Returns where the two sums are.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exp_sums(n: usize, max: f32, temperature: f32, mask: *const u8) -> *const f32 {
+    let l = slice(state().input.as_ptr() as *const f32, n);
+    let (max, inv) = (f32x4_splat(max), f32x4_splat(1.0 / temperature));
+    let (mut sum, mut marked) = (f32x4_splat(0.0), f32x4_splat(0.0));
+    let body = n - n % 4;
+    unsafe {
+        for i in (0..body).step_by(4) {
+            let e = exp4(f32x4_mul(f32x4_sub(v128_load(l[i..].as_ptr() as *const v128), max), inv));
+            sum = f32x4_add(sum, e);
+            if !mask.is_null() {
+                let m = u32x4_extend_low_u16x8(u16x8_extend_low_u8x16(v128_load32_zero(mask.add(i) as *const u32)));
+                marked = f32x4_add(marked, f32x4_mul(e, f32x4_convert_u32x4(m)));
+            }
+        }
+        let (mut s, mut k) = (hsum(sum), hsum(marked));
+        for i in body..n {
+            let e = f32x4_extract_lane::<0>(exp4(f32x4_splat((l[i] - f32x4_extract_lane::<0>(max)) / temperature)));
+            s += e;
+            if !mask.is_null() && *mask.add(i) != 0 {
+                k += e;
+            }
+        }
+        let sums = &mut *(&raw mut SUMS);
+        *sums = [s, k];
+        sums.as_ptr()
+    }
+}
+
+/// Logits for the hidden-size vector in the `input` buffer (as f32): through the final norm when `normalize`,
+/// else only multiplied by its weights.
+#[unsafe(no_mangle)]
+pub extern "C" fn head_logits(normalize: u32) -> *const f32 {
+    let st = state();
+    let m = st.model.as_mut().expect("init first");
+    let v = slice(st.input.as_ptr() as *const f32, m.h);
+    let norm = slice(m.norm, m.h);
+    m.rows.resize(m.h, 0.0);
+    if normalize != 0 {
+        rms_norm(v, 1, m.h, norm, m.eps, &mut m.rows);
+    } else {
+        for c in 0..m.h {
+            m.rows[c] = v[c] * norm[c];
+        }
+    }
+    m.logits.resize(m.vocab, 0.0);
+    matvec(&m.head, &m.rows, 1, &mut m.logits);
+    m.logits.as_ptr()
+}

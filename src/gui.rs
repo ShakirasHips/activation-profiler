@@ -19,6 +19,7 @@ use eframe::egui::{
 };
 use tokenizers::Tokenizer;
 
+mod pack_tab;
 mod tiny_tab;
 
 use crate::model::{AttnWeights, Config, KvCache, LayerWeights, Masks, Model};
@@ -595,6 +596,7 @@ enum Tab {
     Train,
     Compress,
     Tiny,
+    Packages,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1126,6 +1128,7 @@ struct App {
     rng: Lcg,
     train: TrainUi,
     tiny: tiny_tab::TinyUi,
+    pack: pack_tab::PackUi,
     compress: CompressUi,
     applied: Option<Applied>,
     /// Model id (or local folder) in the picker, and a model being loaded to replace this one.
@@ -1227,6 +1230,7 @@ impl App {
             },
             applied: None,
             tiny: tiny_tab::TinyUi::new(&train.files),
+            pack: pack_tab::PackUi::new(),
             train,
             model_pick: String::new(),
             local_models: local_models(std::path::Path::new(".")),
@@ -1256,6 +1260,7 @@ impl App {
             || c.export_job.is_some()
             || c.bench_job.is_some()
             || self.tiny.busy()
+            || self.pack.busy()
     }
 
     /// The model picker: a list of supported models and model folders found on disk, or any Hugging Face id
@@ -1587,6 +1592,8 @@ impl App {
             ui.selectable_value(&mut self.tab, Tab::Compress, label);
             let label = if self.tiny.busy() { "Tiny ⏵" } else { "Tiny" };
             ui.selectable_value(&mut self.tab, Tab::Tiny, label);
+            let label = if self.pack.busy() { "Packages ⏵" } else { "Packages" };
+            ui.selectable_value(&mut self.tab, Tab::Packages, label);
         });
         ui.add_space(4.0);
 
@@ -4776,6 +4783,7 @@ impl App {
         self.poll_compress();
         self.poll_export_bench();
         self.poll_tiny();
+        self.poll_pack();
         egui::Panel::left("controls").default_size(300.0).show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| self.controls(ui));
         });
@@ -4796,6 +4804,9 @@ impl App {
             }
             Tab::Tiny => {
                 egui::ScrollArea::both().id_salt("tiny-scroll").show(ui, |ui| self.tiny_tab(ui));
+            }
+            Tab::Packages => {
+                egui::ScrollArea::vertical().id_salt("pack-scroll").show(ui, |ui| self.pack_tab(ui));
             }
         });
     }

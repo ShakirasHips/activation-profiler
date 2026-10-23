@@ -140,11 +140,13 @@ dependencies = [
  "candle-nn",
  "clap",
  "eframe",
+ "half",
  "hf-hub",
  "nalgebra",
  "serde",
  "serde_json",
  "tokenizers 0.21.4",
+ "ureq",
 ]
 
 [[package]]

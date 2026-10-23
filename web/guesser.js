@@ -1,28 +1,32 @@
-// A next-word guesser in plain JavaScript: a tiny Llama distilled from a bigger model, the teacher's
-// tokenizer, and the word search, as in the GUI's "try a student". Reads guesser.bin, written by
-// `activation-profiler web-export` (src/web.rs describes the file). Runs in a page, a worker or Node.
+// A next-word guesser in JavaScript: a tiny Llama distilled from a bigger model, the teacher's tokenizer, and the
+// word search, as in the GUI's "try a student". The model runs in WebAssembly (guesser-wasm/) where it can, else
+// in plain JavaScript. Reads guesser.bin, written by `activation-profiler web-export` (src/web.rs describes the
+// file). Runs in a page, a worker or Node.
 //
-//   const g = await loadGuesser('guesser.bin');
-//   g.suggest('I\'ll see you at the ')        // → { words: [...], ms }
-//   g.continueText('I\'ll see you at the ')   // → { text: ' end of the day.', ms }
+//   const g = await loadGuesser('guesser.bin');           // { gpu: true } runs it with WebGPU where it can
+//   await g.suggest('I\'ll see you at the ')        // → { words: [...], ms }
+//   await g.continueText('I\'ll see you at the ')   // → { text: ' end of the day.', ms }
 // Both take { temperature }: above 1 flattens the model's predictions (bolder words), below 1 sharpens them.
 
-export async function loadGuesser(url) {
+export async function loadGuesser(url, { gpu = false } = {}) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`loading ${url}: ${res.status} ${res.statusText}`);
-  return new Guesser(await res.arrayBuffer());
+  const g = new Guesser(await res.arrayBuffer());
+  if (gpu) await g.useGpu();
+  return g;
 }
 
-import { MATVEC_WASM } from './matvec-wasm.js?v=6';
+import { GUESSER_WASM } from './guesser-wasm.js';
 
-const TYPES = { i8: Int8Array, u8: Uint8Array, u16: Uint16Array, u32: Uint32Array, f32: Float32Array };
+// q4: two 4-bit weights per byte (see `jsMatvec4`); f16: their group scales.
+const TYPES = { i8: Int8Array, u8: Uint8Array, u16: Uint16Array, u32: Uint32Array, f32: Float32Array, q4: Uint8Array, f16: Uint16Array };
 const MISSING = 0xffff;
 
 /**
  * The blobs of guesser.bin (at byte `at` of `buffer`) as typed arrays over it, the header's metadata, and each blob
  * as it is listed with its bytes (`entries`, for `writeFile`).
  */
-function readFile(buffer, at = 0) {
+export function readFile(buffer, at = 0) {
   const bytes = new Uint8Array(buffer, at);
   if (String.fromCharCode(...bytes.subarray(0, 4)) !== 'TNYG') throw new Error('not a guesser file');
   const len = new DataView(buffer, at).getUint32(4, true);
@@ -31,7 +35,8 @@ function readFile(buffer, at = 0) {
   const blobs = {};
   for (const b of header.blobs) {
     const n = b.shape.reduce((a, x) => a * x, 1);
-    blobs[b.name] = new TYPES[b.dtype](buffer, base + b.offset, n);
+    blobs[b.name] = new TYPES[b.dtype](buffer, base + b.offset, b.dtype === 'q4' ? n / 2 : n);
+    blobs[b.name].shape = b.shape;
   }
   const entries = header.blobs.map((b) => ({ ...b, bytes: new Uint8Array(buffer, base + b.offset, b.bytes) }));
   return { meta: header.meta, blobs, entries };
@@ -128,7 +133,7 @@ function withTable(buffer) {
 const PIECES = /'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+/gu;
 
 /** The teacher's byte-level BPE tokenizer, giving student ids (0 for tokens the student doesn't keep). */
-class Tokenizer {
+export class Tokenizer {
   constructor(blobs, teacherVocab) {
     this.byteIds = blobs['tok.byte_ids'];
     const m = blobs['tok.merges'];
@@ -224,10 +229,12 @@ class Seq {
     }
     return s;
   }
+
+  /** Nothing to give back (`WasmSeq` has). */
+  free() {}
 }
 
-/** `out[r, o] = Σ_c W[o, c] · x[r, c]` for `rows` rows of `x`, with the int8 weights and their row scales, in
- *  JavaScript (when WebAssembly SIMD isn't available; see matvec.c). */
+/** `out[r, o] = Σ_c W[o, c] · x[r, c]` for `rows` rows of `x`, with the int8 weights and their row scales. */
 function jsMatvec(W, x, rows, out) {
   const { q, s, n, d } = W;
   for (let o = 0; o < n; o++) {
@@ -264,26 +271,57 @@ function jsMatvec(W, x, rows, out) {
   }
 }
 
-/**
- * The WebAssembly version of `jsMatvec` (matvec.c), about 4× faster, with a memory holding the whole file (so
- * the weights are where it can read them) and room for the activations. Null where WebAssembly SIMD isn't
- * supported.
- */
-function wasmKernel(file, scratchFloats) {
-  try {
-    const bytes = Uint8Array.from(atob(MATVEC_WASM), (c) => c.charCodeAt(0));
-    if (!WebAssembly.validate(bytes)) return null;
-    // The kernel's stack is below 1 MB.
-    const fileAt = 1 << 20;
-    const scratchAt = Math.ceil((fileAt + file.byteLength) / 64) * 64;
-    const memory = new WebAssembly.Memory({ initial: Math.ceil((scratchAt + 4 * scratchFloats) / 65536) });
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { memory } });
-    new Uint8Array(memory.buffer, fileAt, file.byteLength).set(new Uint8Array(file));
-    const scratch = new Float32Array(memory.buffer, scratchAt, scratchFloats);
-    return { memory, fileAt, scratch, matvec: exports.matvec, scores: exports.scores, mix: exports.mix };
-  } catch {
-    return null;
+/** An f16 value (a 4-bit group's scale) as a number. */
+function fromHalf(h) {
+  const e = (h >> 10) & 31, m = h & 1023, sign = h & 0x8000 ? -1 : 1;
+  return e === 0 ? sign * m * 2 ** -24 : sign * (1 + m / 1024) * 2 ** (e - 15);
+}
+
+/** `jsMatvec` for a 4-bit matrix: in each group of 32 weights along a row, byte j holds weight j in its low four
+ *  bits and weight j + 16 in its high four, each stored + 8, and the group has one scale (`sf`, from f16). */
+function jsMatvec4(W, x, rows, out) {
+  const { q, sf, n, d } = W, groups = d / 32;
+  for (let o = 0; o < n; o++) {
+    for (let r = 0; r < rows; r++) {
+      const xo = r * d;
+      let acc = 0;
+      for (let g = 0; g < groups; g++) {
+        const b0 = o * (d / 2) + g * 16, x0 = xo + g * 32;
+        let a = 0;
+        for (let j = 0; j < 16; j++) {
+          const b = q[b0 + j];
+          a += ((b & 15) - 8) * x[x0 + j] + ((b >> 4) - 8) * x[x0 + j + 16];
+        }
+        acc += a * sf[o * groups + g];
+      }
+      out[r * n + o] = acc;
+    }
   }
+}
+
+/** Matrix `name` of guesser.bin: its weights, scales and shape. */
+function matrix(blobs, name) {
+  const q = blobs[name];
+  const s = blobs[`${name}.scale`];
+  if (!q || !s) throw new Error(`guesser.bin has no ${name}`);
+  // A 4-bit matrix (a student stored that way, `weight_bits` 4) has an f16 scale per group of 32 weights.
+  if (s instanceof Uint16Array) {
+    const [n, d] = q.shape;
+    return { bits: 4, q, s, sf: Float32Array.from(s, fromHalf), n, d };
+  }
+  return { q, s, n: s.length, d: q.length / s.length };
+}
+
+/** What neuron `j` writes into the residual stream when it fires at +1: column `j` of down-projection `D`. */
+function downColumn(D, j) {
+  if (D.bits === 4) {
+    const g = Math.floor(j / 32), k = j % 32;
+    return Float32Array.from({ length: D.n }, (_, o) => {
+      const b = D.q[o * (D.d / 2) + g * 16 + (k % 16)];
+      return ((k < 16 ? b & 15 : b >> 4) - 8) * D.sf[o * (D.d / 32) + g];
+    });
+  }
+  return Float32Array.from({ length: D.n }, (_, o) => D.q[o * D.d + j] * D.s[o]);
 }
 
 function rmsNorm(x, rows, d, w, eps, out) {
@@ -295,53 +333,35 @@ function rmsNorm(x, rows, d, w, eps, out) {
   }
 }
 
-/**
- * Floats of working memory a forward pass of up to `max_position_embeddings` rows needs, then room at the end for
- * the WebAssembly attention (`attnFloats`).
- */
+/** Floats of working memory a forward pass of up to `max_position_embeddings` rows needs. */
 function scratchFloats(c) {
   const hd = c.head_dim ?? c.hidden_size / c.num_attention_heads;
   const kv = (c.num_key_value_heads ?? c.num_attention_heads) * hd;
   const row = 4 * c.hidden_size + 2 * c.num_attention_heads * hd + 2 * kv + 2 * c.intermediate_size;
-  return c.max_position_embeddings * row + c.hidden_size + c.vocab_size + 64 + attnFloats(c);
+  return c.max_position_embeddings * row + c.hidden_size + c.vocab_size + 64;
 }
 
-/** Room for the keys and values of twice `max_position_embeddings` positions, and one row's attention scores. */
-function attnFloats(c) {
-  const hd = c.head_dim ?? c.hidden_size / c.num_attention_heads;
-  const kv = (c.num_key_value_heads ?? c.num_attention_heads) * hd;
-  return 4 * c.max_position_embeddings * kv + c.num_attention_heads * c.max_position_embeddings;
+/** The sizes both models use, from the student's config. */
+function sizes(model, c) {
+  model.h = c.hidden_size;
+  model.nh = c.num_attention_heads;
+  model.nkv = c.num_key_value_heads ?? c.num_attention_heads;
+  model.hd = c.head_dim ?? model.h / model.nh;
+  model.inter = c.intermediate_size;
+  model.vocab = c.vocab_size;
+  model.eps = c.rms_norm_eps;
+  model.maxPos = c.max_position_embeddings;
+  model.kvDim = model.nkv * model.hd;
 }
 
+/** The student in plain JavaScript, where WebAssembly SIMD isn't supported (`WasmModel` is the same, faster). */
 class Model {
-  /** `scratch`: working memory (`scratchFloats`), inside the kernel's memory when there is a `kernel`. */
-  constructor(meta, blobs, kernel, scratch) {
+  constructor(meta, blobs) {
     const c = meta.config;
-    this.kernel = kernel;
-    this.scratch = scratch;
-    this.h = c.hidden_size;
-    this.nh = c.num_attention_heads;
-    this.nkv = c.num_key_value_heads ?? c.num_attention_heads;
-    this.hd = c.head_dim ?? this.h / this.nh;
-    this.inter = c.intermediate_size;
-    this.vocab = c.vocab_size;
-    this.eps = c.rms_norm_eps;
-    this.maxPos = c.max_position_embeddings;
-    this.kvDim = this.nkv * this.hd;
-    // Scratch floats `forward` may use; the end is the attention kernel's (keys and values copied where it can
-    // read them, then scores).
-    this.work = scratch.length - attnFloats(c);
-    if (kernel?.scores && kernel.mix && this.hd % 4 === 0) {
-      const scores = this.nh * this.maxPos, kv = attnFloats(c) - scores, end = scratch.length;
-      this.kvArea = scratch.subarray(end - scores - kv, end - scores);
-      this.probs = scratch.subarray(end - scores);
-    }
-    const mat = (name) => {
-      const q = blobs[name];
-      const s = blobs[`${name}.scale`];
-      if (!q || !s) throw new Error(`guesser.bin has no ${name}`);
-      return { q, s, n: s.length, d: q.length / s.length };
-    };
+    sizes(this, c);
+    this.scratch = new Float32Array(scratchFloats(c));
+    this.work = this.scratch.length;
+    const mat = (name) => matrix(blobs, name);
     this.embed = mat('model.embed_tokens.weight');
     this.head = c.tie_word_embeddings ? this.embed : mat('lm_head.weight');
     this.norm = blobs['model.norm.weight'];
@@ -372,7 +392,7 @@ class Model {
   }
 
   matvec(W, x, rows, out) {
-    if (this.kernel && W.d % 16 === 0) this.kernel.matvec(W.q.byteOffset, W.s.byteOffset, x.byteOffset, rows, W.n, W.d, out.byteOffset);
+    if (W.bits === 4) jsMatvec4(W, x, rows, out);
     else jsMatvec(W, x, rows, out);
   }
 
@@ -392,8 +412,11 @@ class Model {
 
   /** What neuron `j` of layer `l` writes into the residual stream when it fires at +1: its down-projection column. */
   neuronOut(l, j) {
-    const D = this.layers[l].down;
-    return Float32Array.from({ length: this.h }, (_, o) => D.q[o * D.d + j] * D.s[o]);
+    return downColumn(this.layers[l].down, j);
+  }
+
+  logSoftmaxMass(logits, temperature, mask) {
+    return logSoftmaxMass(logits, temperature, mask);
   }
 
   /** Logits that adding `v` to the residual stream pushes towards, through the final norm's weights (the RMS
@@ -403,52 +426,6 @@ class Model {
     for (let c = 0; c < this.h; c++) row[c] = v[c] * this.norm[c];
     this.matvec(this.head, row, 1, logits);
     return logits.slice();
-  }
-
-  /**
-   * Layer `l`'s attention for every row with the WebAssembly kernels, as the JavaScript loop in `forward` does it:
-   * each sequence's keys and values are copied into the kernel's memory once, then each row's scores, a softmax
-   * per head here, and the weighted sum of values. False (and nothing done) if they don't fit.
-   */
-  attendWasm(l, R, seqs, pos, next, q, att, rec) {
-    const { nh, nkv, hd, kvDim, kernel } = this, rep = nh / nkv, area = this.kvArea;
-    const placed = new Map();
-    let at = 0;
-    const place = (s) => {
-      let p = placed.get(s);
-      if (p) return p;
-      const held = ((next.get(s) ?? s.len) - s.start) * kvDim;
-      if (at + 2 * held > area.length) return null;
-      area.set(s.k[l].subarray(0, held), at);
-      area.set(s.v[l].subarray(0, held), at + held);
-      p = { k: area.byteOffset + 4 * at, v: area.byteOffset + 4 * (at + held) };
-      at += 2 * held;
-      placed.set(s, p);
-      return p;
-    };
-    const rows = [];
-    for (let r = 0; r < R; r++) {
-      const s = seqs[r], own = place(s), parent = s.parent ? place(s.parent) : null;
-      if (!own || (s.parent && !parent)) return false;
-      rows.push([own, parent]);
-    }
-    const scale = 1 / Math.sqrt(hd), p = this.probs;
-    for (let r = 0; r < R; r++) {
-      const s = seqs[r], n = pos[r] + 1, [own, parent] = rows[r];
-      // Positions [0, start) are the parent's, [start, n) the sequence's own.
-      const [a, n1, b, n2] = parent ? [parent, s.start, own, n - s.start] : [own, n, own, 0];
-      kernel.scores(q.byteOffset + 4 * r * nh * hd, nh, rep, hd, kvDim, a.k, n1, b.k, n2, scale, p.byteOffset);
-      for (let hh = 0; hh < nh; hh++) {
-        const o = hh * n;
-        let max = -Infinity, sum = 0;
-        for (let j = 0; j < n; j++) if (p[o + j] > max) max = p[o + j];
-        for (let j = 0; j < n; j++) sum += (p[o + j] = Math.exp(p[o + j] - max));
-        for (let j = 0; j < n; j++) p[o + j] /= sum;
-        if (rec && r === rec.row) rec.attn[l * nh + hh] = p.slice(o, o + n);
-      }
-      kernel.mix(p.byteOffset, nh, rep, hd, kvDim, a.v, n1, b.v, n2, att.byteOffset + 4 * r * nh * hd);
-    }
-    return true;
   }
 
   newSeq(parent = null, cap = this.maxPos) {
@@ -472,7 +449,6 @@ class Model {
       if (pos[r] >= this.maxPos) throw new Error(`more than ${this.maxPos} positions`);
       if (pos[r] - s.start >= s.cap) throw new Error('sequence is full');
     }
-    // Working arrays, from the scratch memory (the kernel can only reach its own).
     let used = 0;
     const take = (n) => this.scratch.subarray(used, (used += n));
     const x = take(R * h);
@@ -506,7 +482,7 @@ class Model {
         s.v[l].set(v.subarray(r * kvDim, (r + 1) * kvDim), at);
       }
       // Each row attends to its sequence's positions up to its own: the context's, then its own.
-      if (!(this.kvArea && this.attendWasm(l, R, seqs, pos, next, q, att, rec))) for (let r = 0; r < R; r++) {
+      for (let r = 0; r < R; r++) {
         const s = seqs[r], n = pos[r] + 1;
         // Positions [from, to) are held by `owner`, from its own start.
         const parts = s.parent ? [[s.parent, 0, s.start], [s, s.start, n]] : [[s, 0, n]];
@@ -548,7 +524,7 @@ class Model {
       if (rec) rec.resid[l] = x.slice(rec.row * h, (rec.row + 1) * h);
     });
     for (const [s, n] of next) s.len = n;
-    // The output layer for all wanted rows at once (the kernel reads each weight once for four rows), when they fit.
+    // The output layer for all wanted rows at once (each weight is read once for four rows), when they fit.
     const W = want.length, V = this.vocab;
     if (W > 1 && used + W * (h + V) <= this.work) {
       const rows = take(W * h), all = take(W * V);
@@ -561,6 +537,179 @@ class Model {
       this.matvec(this.head, row, 1, logits);
       return logits.slice();
     });
+  }
+}
+
+/** A `Seq` whose keys and values are in the WebAssembly module's memory (`seq_new`); `free` gives them back. */
+class WasmSeq {
+  constructor(model, parent, cap) {
+    this.model = model;
+    this.parent = parent;
+    this.start = parent ? parent.len : 0;
+    this.len = this.start;
+    this.cap = cap;
+    this.ptr = model.wasm.seq_new(cap);
+    model.dropped?.register(this, this.ptr, this);
+  }
+
+  fork(model) {
+    const s = new WasmSeq(model, this.parent, this.cap);
+    s.start = this.start;
+    s.len = this.len;
+    model.wasm.seq_copy(s.ptr, this.ptr, this.len - this.start);
+    return s;
+  }
+
+  free() {
+    if (!this.ptr) return;
+    this.model.dropped?.unregister(this);
+    this.model.wasm.seq_free(this.ptr);
+    this.ptr = 0;
+  }
+}
+
+/**
+ * `Model` in WebAssembly SIMD (guesser-wasm/): the module holds a copy of the file, so the weights are where it can
+ * read them, and every sequence's keys and values, and runs a whole step per call. Views of its memory are made
+ * as they are needed, since it moves when the module grows it.
+ */
+class WasmModel {
+  /** Null where WebAssembly SIMD isn't supported. */
+  static create(buffer, meta, blobs) {
+    try {
+      const bytes = Uint8Array.from(atob(GUESSER_WASM), (c) => c.charCodeAt(0));
+      if (!WebAssembly.validate(bytes)) return null;
+      return new WasmModel(new WebAssembly.Instance(new WebAssembly.Module(bytes), {}).exports, buffer, meta, blobs);
+    } catch {
+      return null;
+    }
+  }
+
+  constructor(wasm, buffer, meta, blobs) {
+    const c = meta.config;
+    this.wasm = wasm;
+    sizes(this, c);
+    // Sequences that are no longer reachable without having been freed (a backstop for `free`).
+    this.dropped = typeof FinalizationRegistry === 'function' ? new FinalizationRegistry((p) => wasm.seq_free(p)) : null;
+    const file = wasm.alloc(buffer.byteLength);
+    new Uint8Array(wasm.memory.buffer, file, buffer.byteLength).set(new Uint8Array(buffer));
+    const vec = (name) => {
+      if (!blobs[name]) throw new Error(`guesser.bin has no ${name}`);
+      return file + blobs[name].byteOffset;
+    };
+    const mat = (name) => {
+      const m = matrix(blobs, name);
+      return [m.bits ?? 8, file + m.q.byteOffset, file + m.s.byteOffset, m.n, m.d];
+    };
+    const f32 = (v) => new Uint32Array(Float32Array.of(v).buffer)[0];
+    const stored = c.num_hidden_layers, rep = c.layer_repeat ?? 1;
+    const desc = [this.h, this.nh, this.nkv, this.hd, this.inter, this.vocab, stored, rep, this.maxPos, f32(this.eps), f32(c.rope_theta)];
+    desc.push(vec('model.norm.weight'), ...mat('model.embed_tokens.weight'), ...mat(c.tie_word_embeddings ? 'model.embed_tokens.weight' : 'lm_head.weight'));
+    // Down-projections stay readable here, for `neuronOut`.
+    this.layers = [];
+    for (let l = 0; l < stored; l++) {
+      const p = `model.layers.${l}.`;
+      desc.push(vec(`${p}input_layernorm.weight`), vec(`${p}post_attention_layernorm.weight`));
+      for (const m of ['self_attn.q_proj', 'self_attn.k_proj', 'self_attn.v_proj', 'self_attn.o_proj', 'mlp.gate_proj', 'mlp.up_proj', 'mlp.down_proj']) {
+        desc.push(...mat(`${p}${m}.weight`));
+      }
+      const down = matrix(blobs, `${p}mlp.down_proj.weight`);
+      for (let i = 0; i < rep; i++) this.layers.push({ down });
+    }
+    this.put(Uint32Array.from(desc));
+    wasm.init();
+  }
+
+  /** Copies `words` (Uint32Array or Float32Array) into the module's input buffer. */
+  put(words) {
+    const p = this.wasm.input(words.length);
+    new words.constructor(this.wasm.memory.buffer, p, words.length).set(words);
+  }
+
+  floats(p, n) {
+    return new Float32Array(this.wasm.memory.buffer, p, n);
+  }
+
+  newSeq(parent = null, cap = this.maxPos) {
+    return new WasmSeq(this, parent, cap);
+  }
+
+  record(row) {
+    return { row, ffn: new Float32Array(this.layers.length * this.inter), attn: [], resid: [] };
+  }
+
+  /** As `Model.forward`. */
+  forward(tokens, seqs, want, rec = null) {
+    const R = tokens.length, args = new Uint32Array(6 * R + want.length), next = new Map();
+    let recPos = 0;
+    for (let r = 0; r < R; r++) {
+      const s = seqs[r], pos = next.get(s) ?? s.len;
+      next.set(s, pos + 1);
+      if (pos >= this.maxPos) throw new Error(`more than ${this.maxPos} positions`);
+      if (pos - s.start >= s.cap) throw new Error('sequence is full');
+      if (!s.ptr || (s.parent && !s.parent.ptr)) throw new Error('sequence was freed');
+      if (s.parent?.parent) throw new Error('a sequence can only continue one without a parent');
+      args.set([tokens[r], s.ptr, s.parent?.ptr ?? 0, s.parent?.start ?? 0, s.start, pos], 6 * r);
+      if (rec && r === rec.row) recPos = pos;
+    }
+    args.set(want, 6 * R);
+    this.put(args);
+    const at = this.wasm.forward(R, rec ? rec.row : -1);
+    for (const [s, n] of next) s.len = n;
+    const V = this.vocab, out = this.floats(at, want.length * V);
+    const logits = want.map((_, i) => out.slice(i * V, (i + 1) * V));
+    if (rec) {
+      // [run, neuron], then [run, hidden], then [run, head, position].
+      const { inter, h, nh } = this, runs = this.layers.length, n = recPos + 1;
+      const m = this.floats(this.wasm.record(), runs * (inter + h + nh * n));
+      rec.ffn.set(m.subarray(0, runs * inter));
+      for (let l = 0; l < runs; l++) {
+        rec.resid[l] = m.slice(runs * inter + l * h, runs * inter + (l + 1) * h);
+        for (let hh = 0; hh < nh; hh++) {
+          const o = runs * (inter + h) + (l * nh + hh) * n;
+          rec.attn[l * nh + hh] = m.slice(o, o + n);
+        }
+      }
+    }
+    return logits;
+  }
+
+  /** As `Model.lens`. */
+  lens(v) {
+    this.put(Float32Array.from(v));
+    return this.floats(this.wasm.head_logits(1), this.vocab).slice();
+  }
+
+  /** As `Model.pushes`. */
+  pushes(v) {
+    this.put(Float32Array.from(v));
+    return this.floats(this.wasm.head_logits(0), this.vocab).slice();
+  }
+
+  neuronOut(l, j) {
+    return downColumn(this.layers[l].down, j);
+  }
+
+  /** `logSoftmaxMass` with the exponentials in the module. `mask` is copied into it the first time it's seen. */
+  logSoftmaxMass(logits, temperature, mask) {
+    const n = logits.length;
+    let at = 0;
+    if (mask) {
+      this.masks ??= new WeakMap();
+      at = this.masks.get(mask);
+      if (at === undefined) {
+        at = this.wasm.alloc(n);
+        new Uint8Array(this.wasm.memory.buffer, at, n).set(Uint8Array.from(mask, Number));
+        this.masks.set(mask, at);
+      }
+    }
+    let max = -Infinity;
+    for (let i = 0; i < n; i++) if (logits[i] > max) max = logits[i];
+    this.put(logits);
+    const [sum, marked] = this.floats(this.wasm.exp_sums(n, max, temperature, at), 2);
+    const z = Math.log(sum), lp = new Float64Array(n);
+    for (let i = 0; i < n; i++) lp[i] = (logits[i] - max) / temperature - z;
+    return { lp, mass: marked / sum };
   }
 }
 
@@ -590,6 +739,22 @@ function logSoftmaxMass(logits, temperature, mask) {
  * tokens at least `minP` times as likely as the likeliest (min-p), never UNK (id 0) or a token `banned` marks.
  * Temperature 0 takes the likeliest.
  */
+// Writing on: a small model soon loops ("the French capital, the French capital, ..."), most of all at low heat.
+// A token that would repeat a run of `ngram` tokens already in the text is ruled out, and every token used in the
+// last `window` loses `penalty` × log(1 + uses), so common words stay usable but the same ones fade.
+const REPEATS = { ngram: 4, penalty: 1, window: 128 };
+function avoidRepeats(logits, ids, { ngram, penalty, window } = REPEATS) {
+  const out = Float32Array.from(logits), n = ids.length, k = ngram - 1;
+  next: for (let i = 0; i + k < n; i++) {
+    for (let j = 0; j < k; j++) if (ids[i + j] !== ids[n - k + j]) continue next;
+    out[ids[i + k]] = -Infinity;
+  }
+  const uses = new Map();
+  for (let i = Math.max(0, n - window); i < n; i++) uses.set(ids[i], (uses.get(ids[i]) ?? 0) + 1);
+  for (const [t, u] of uses) out[t] -= penalty * Math.log1p(u);
+  return out;
+}
+
 function pick(logits, temperature, minP, banned) {
   let best = -1;
   for (let i = 1; i < logits.length; i++) if (!banned?.[i] && (best < 0 || logits[i] > logits[best])) best = i;
@@ -606,19 +771,19 @@ function pick(logits, temperature, minP, banned) {
 // ------------------------------------------------------------------------------------------- guesser
 
 export class Guesser {
-  /** `buffer`: guesser.bin. `simd: false` keeps to plain JavaScript (for checking the WebAssembly kernel). */
+  /** `buffer`: guesser.bin. `simd: false` keeps to plain JavaScript (for checking the WebAssembly model). */
   constructor(buffer, { simd = true } = {}) {
     // What was downloaded, before a hashed student's table is worked out.
     this.bytes = buffer.byteLength;
     buffer = withTable(buffer);
-    let { meta, blobs } = readFile(buffer);
-    const floats = scratchFloats(meta.config);
-    const kernel = simd ? wasmKernel(buffer, floats) : null;
-    // With the kernel, read the weights from its copy of the file.
-    if (kernel) ({ meta, blobs } = readFile(kernel.memory.buffer, kernel.fileAt));
+    const { meta, blobs } = readFile(buffer);
     this.meta = meta;
-    this.simd = kernel !== null;
-    this.model = new Model(meta, blobs, kernel, kernel ? kernel.scratch : new Float32Array(floats));
+    const wasm = simd ? WasmModel.create(buffer, meta, blobs) : null;
+    this.simd = wasm !== null;
+    this.model = wasm ?? new Model(meta, blobs);
+    this.gpu = false;
+    // Kept for `useGpu`.
+    this.file = { buffer, meta, blobs };
     this.tok = new Tokenizer(blobs, meta.teacher_vocab);
     const text = blobs['tok.text'], ends = blobs['tok.text_ends'], word = blobs['tok.word'];
     const dec = new TextDecoder();
@@ -631,15 +796,34 @@ export class Guesser {
     this.reset();
   }
 
+  /**
+   * Runs the model on the GPU from now on (guesser-gpu.js, WebGPU), keeping the CPU model for what needs no
+   * sequence. Where that isn't possible, stays on the CPU and gives the reason in `gpuError`.
+   */
+  async useGpu() {
+    try {
+      const { GpuModel } = await import('./guesser-gpu.js');
+      const { buffer, meta, blobs } = this.file;
+      this.model = await GpuModel.create(buffer, meta, blobs, this.model);
+      this.gpu = true;
+      this.reset();
+    } catch (e) {
+      this.gpuError = e.message ?? String(e);
+    }
+  }
+
   /** Forgets the text seen so far (the next suggestion reads it all again). */
   reset() {
+    this.ctx?.seq.free();
     this.ctx = null;
   }
 
   /** The student's logits after `ids` (student ids), from scratch. */
-  logitsFor(ids) {
+  async logitsFor(ids) {
     const seq = this.model.newSeq();
-    return this.model.forward(ids, ids.map(() => seq), [ids.length - 1])[0];
+    const [logits] = await this.model.forward(ids, ids.map(() => seq), [ids.length - 1]);
+    seq.free();
+    return logits;
   }
 
   /**
@@ -647,7 +831,7 @@ export class Guesser {
    * the last `meta.context` tokens; once it outgrows that, it starts again from the last `context - 64`, so it
    * isn't recomputed on every word.
    */
-  sync(text, room = 0, inspect = false) {
+  async sync(text, room = 0, inspect = false) {
     const all = this.tok.studentIds(text);
     if (!all.length) all.push(0);
     // `room` positions are left free, for writing after it.
@@ -661,21 +845,22 @@ export class Guesser {
     let same = 0;
     if (c && c.from === from) while (same < c.ids.length && same < ids.length - 1 && c.ids[same] === ids[same]) same++;
     const seq = same > 0 ? c.seq : this.model.newSeq();
+    if (c && c.seq !== seq) c.seq.free();
     seq.len = same;
     const run = ids.slice(same);
     const rec = inspect ? this.model.record(run.length - 1) : null;
-    const [logits] = this.model.forward(run, run.map(() => seq), [run.length - 1], rec);
+    const [logits] = await this.model.forward(run, run.map(() => seq), [run.length - 1], rec);
     this.ctx = { from, ids, seq, logits, rec };
   }
 
   /** The most likely next words for `typed` (the text before the cursor), completing a half-typed last word. */
-  suggest(typed, { temperature = 1, inspect = false } = {}) {
+  async suggest(typed, { temperature = 1, inspect = false } = {}) {
     const t0 = performance.now();
     const [context, prefix] = splitTyped(typed);
-    this.sync(context, 0, inspect);
+    await this.sync(context, 0, inspect);
     const view = inspect ? this.view() : undefined;
     temperature = Math.max(temperature, 0.05);
-    const found = this.searchWords(prefix, temperature);
+    const found = await this.searchWords(prefix, temperature);
     return { words: found.map((w) => w[0]), logp: found.map((w) => w[1]), temperature, view, ms: performance.now() - t0 };
   }
 
@@ -727,16 +912,17 @@ export class Guesser {
    * Writes about `words` more words after `typed`, sampled at `temperature` (see `pick`), without line breaks.
    * The text it returns starts with its own space where one is needed.
    */
-  continueText(typed, { temperature = 1, words = 8, minP = 0.05 } = {}) {
+  async continueText(typed, { temperature = 1, words = 8, minP = 0.05, repeats = REPEATS } = {}) {
     const t0 = performance.now();
     const maxTokens = Math.min(4 * words, 96);
     // A trailing space would be a token of its own, unlike anything the model learned from: each word's first
     // token carries its space.
-    this.sync(typed.replace(/\s+$/, '') || typed, maxTokens);
+    await this.sync(typed.replace(/\s+$/, '') || typed, maxTokens);
     let started = 0;
-    const stop = (out, t) => /^\s/.test(this.text[t]) && ++started > words;
+    // It also stops at the end of a document, where the teacher's text would start on something else.
+    const stop = (out, t) => this.text[t] === '<|endoftext|>' || (/^\s/.test(this.text[t]) && ++started > words);
     const c = this.ctx;
-    const { ids, logits } = this.write(c.seq, c.logits, maxTokens, temperature, minP, stop, this.lineBreaks);
+    const { ids, logits } = await this.write(c.seq, c.logits, maxTokens, temperature, minP, stop, this.lineBreaks, repeats && { ...repeats, before: c.ids });
     // The context now runs on through what was written.
     c.ids.push(...ids);
     c.logits = logits;
@@ -745,15 +931,16 @@ export class Guesser {
 
   /**
    * Up to `n` tokens written after the state `seq` with `logits` (see `pick`, and `banned`), until
-   * `stop(written, next)`; each is run, so `seq` and the logits returned are after the last one.
+   * `stop(written, next)`; each is run, so `seq` and the logits returned are after the last one. With `repeats`
+   * (settings as `REPEATS`, and `before`: the ids before `seq`'s end), it avoids repeating itself (see `avoidRepeats`).
    */
-  write(seq, logits, n, temperature, minP, stop = () => false, banned = null) {
+  async write(seq, logits, n, temperature, minP, stop = () => false, banned = null, repeats = null) {
     const ids = [];
     for (let i = 0; i < n; i++) {
-      const t = pick(logits, temperature, minP, banned);
+      const t = pick(repeats ? avoidRepeats(logits, [...repeats.before, ...ids], repeats) : logits, temperature, minP, banned);
       if (stop(ids, t)) break;
       ids.push(t);
-      [logits] = this.model.forward([t], [seq], [0]);
+      [logits] = await this.model.forward([t], [seq], [0]);
     }
     return { ids, logits };
   }
@@ -763,7 +950,7 @@ export class Guesser {
    * space then letters, followed by letter-only tokens, ending when the next token isn't one. Its score is the
    * probability of its tokens times the probability that the word ends there.
    */
-  searchWords(prefix, temperature = 1) {
+  async searchWords(prefix, temperature = 1) {
     const { words: nWords, beam, max_tokens: maxTokens } = this.search;
     const m = this.model, ctx = this.ctx;
     const spelled = (toks) => toks.map((t) => this.text[t]).join('').trimStart();
@@ -783,11 +970,11 @@ export class Guesser {
     for (let step = 0; step <= maxTokens; step++) {
       if (step > 0) {
         // Run each beam's newest token, all beams together.
-        logits = m.forward(beams.map((b) => b.toks[b.toks.length - 1]), beams.map((b) => b.seq), beams.map((_, i) => i));
+        logits = await m.forward(beams.map((b) => b.toks[b.toks.length - 1]), beams.map((b) => b.seq), beams.map((_, i) => i));
       }
       const next = [];
       beams.forEach((b, bi) => {
-        const { lp, mass: cont } = logSoftmaxMass(logits[bi], temperature, step > 0 ? this.cont : null);
+        const { lp, mass: cont } = m.logSoftmaxMass(logits[bi], temperature, step > 0 ? this.cont : null);
         const word = spelled(b.toks);
         if (step > 0) {
           const end = Math.log(Math.max(1 - cont, 1e-12));
@@ -817,8 +1004,10 @@ export class Guesser {
       if (!next.length) break;
       // Each new beam continues its parent's keys and values.
       for (const b of next) b.seq = b.from.seq ? b.from.seq.fork(m) : m.newSeq(ctx.seq, maxTokens + 1);
+      for (const b of beams) b.seq?.free();
       beams = next;
     }
+    for (const b of beams) b.seq?.free();
     return [...done].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).slice(0, nWords);
   }
 }

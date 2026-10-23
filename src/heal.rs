@@ -74,6 +74,7 @@ fn masks_for(model: &Model, m: Masks) -> Result<Masks> {
             .into_iter()
             .map(|w| w.map(|w| Ok::<_, candle_core::Error>(MlpWeights { ln2: conv(w.ln2)?, gate: conv(w.gate)?, up: conv(w.up)?, down: conv(w.down)? })).transpose())
             .collect::<candle_core::Result<Vec<_>>>()?,
+        lora: m.lora,
     })
 }
 
