@@ -117,6 +117,9 @@ enum Cmd {
     BaseTrain(BaseTrainArgs),
     /// Write a base model's replies (with each domain's package, if given) to held-out questions, for `judge`.
     PackAnswer(PackAnswerArgs),
+    /// MMLU's subjects for each domain, with the base alone and with the domain's package, and what each package
+    /// costs on MMLU in general (questions from scripts/fetch_mmlu.py).
+    PackMmlu(PackMmluArgs),
     /// Rate answers written by pack-answer from 1 to 10 with a bigger chat model, and compare the files.
     Judge(JudgeArgs),
     /// Write the browser chat's base model (front-end/chat/chat.html) into the published site: every layer at 4 bits, the
@@ -137,6 +140,17 @@ struct PackPublishArgs {
     packs: PathBuf,
     #[arg(long, default_value = "runs/site")]
     out: PathBuf,
+    /// For the packages page (packages.json): `judge`d answers of the base alone and with these packages, and
+    /// `pack-mmlu`'s results for them. Left out where missing, or older than a package.
+    #[arg(long, default_value = "runs/answers/360m.jsonl")]
+    answers_base: PathBuf,
+    #[arg(long, default_value = "runs/answers/360m-newpacks.jsonl")]
+    answers_packs: PathBuf,
+    #[arg(long, default_value = "runs/profiles/mmlu-360m.json")]
+    mmlu: PathBuf,
+    /// Publish packages that don't make the model better too (see `judge::rejection`).
+    #[arg(long)]
+    allow_worse: bool,
 }
 
 #[derive(Args)]
@@ -288,6 +302,19 @@ struct PackTrainArgs {
     /// Train against the base rounded to 4 bits, as the browser chat runs it.
     #[arg(long)]
     base_bits: Option<usize>,
+    /// Learn from this model's next-token distribution (same tokenizer as --model, e.g.
+    /// HuggingFaceTB/SmolLM2-1.7B-Instruct for the 360M).
+    #[arg(long)]
+    teacher: Option<String>,
+    /// Weight of the teacher's distribution in the loss (the rest is plain cross-entropy).
+    #[arg(long, default_value_t = 1.0)]
+    kd: f64,
+    /// Plain text to learn from too (documents separated by blank lines), e.g. data/knowledge/law.txt.
+    #[arg(long)]
+    text: Option<PathBuf>,
+    /// Share of the windows taken from --text.
+    #[arg(long, default_value_t = 0.5)]
+    text_share: f64,
 }
 
 #[derive(Args)]
@@ -337,6 +364,32 @@ struct PackAnswerArgs {
     temperature: f32,
     #[arg(long)]
     out: PathBuf,
+}
+
+#[derive(Args)]
+struct PackMmluArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Packages trained on this model; "none" for the base alone (e.g. a bigger model to compare with).
+    #[arg(long, default_value = "runs/packs")]
+    packs: String,
+    /// The subjects scripts/fetch_mmlu.py wrote.
+    #[arg(long, default_value = "data/mmlu")]
+    dir: PathBuf,
+    /// Each domain and the MMLU subjects that test it: domain=subject+subject, comma-separated. The other domains
+    /// (cars, diy, gardening, pets, travel) have no MMLU subject that fits.
+    #[arg(
+        long,
+        value_delimiter = ',',
+        default_value = "law=professional_law+jurisprudence+international_law,finance=professional_accounting+high_school_macroeconomics+high_school_microeconomics,cooking=nutrition,fitness=nutrition+anatomy,parenting=high_school_psychology"
+    )]
+    domains: Vec<String>,
+    /// At most this many questions a subject.
+    #[arg(long)]
+    max_questions: Option<usize>,
+    /// Also write the results as JSON here.
+    #[arg(long)]
+    out: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -881,7 +934,8 @@ fn main() -> Result<()> {
         Cmd::WordScore(a) => word_score(a),
         Cmd::PackTrain(a) => {
             let domain = a.domain.clone().unwrap_or_else(|| a.data.file_name().map_or("domain".into(), |n| n.to_string_lossy().into_owned()));
-            let s = pack::TrainSettings { common: a.common, domain, data: a.data, rank: a.rank, steps: a.steps, batch: a.batch, lr: a.lr, eval_every: a.eval_every, out: a.out, base_bits: a.base_bits };
+            let s = pack::TrainSettings { common: a.common, domain, data: a.data, rank: a.rank, steps: a.steps, batch: a.batch, lr: a.lr, eval_every: a.eval_every, out: a.out, base_bits: a.base_bits,
+                teacher: a.teacher, kd: a.kd, text: a.text, text_share: a.text_share };
             pack::train(&s, &std::sync::atomic::AtomicBool::new(false), &mut |e| {
                 if let pack::Event::Status(m) = e {
                     eprintln!("{m}");
@@ -904,6 +958,18 @@ fn main() -> Result<()> {
             out: a.out,
         }),
         Cmd::Judge(a) => judge::judge(&a.common, &a.files, a.batch),
+        Cmd::PackMmlu(a) => {
+            let domains = a
+                .domains
+                .iter()
+                .map(|d| {
+                    let (name, subs) = d.split_once('=').with_context(|| format!("--domains: expected domain=subject+subject, got {d:?}"))?;
+                    Ok((name.to_string(), subs.split('+').map(String::from).collect()))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let packs = (a.packs != "none").then(|| PathBuf::from(&a.packs));
+            judge::mmlu(&judge::MmluSettings { common: a.common, packs, dir: a.dir, domains, max_questions: a.max_questions, out: a.out })
+        }
         Cmd::PackEval(a) => {
             let rows = pack::eval(&a.common, &a.packs, &a.eval, a.max_conversations, &mut |m| eprintln!("{m}"))?;
             println!("\nAssistant-token perplexity on held-out conversations ({}):\n", a.common.model);
@@ -965,7 +1031,10 @@ fn main() -> Result<()> {
             distill_chat::run(&distill_chat::Settings { common: a.common, sources, system: a.system, out: a.out, batch: a.batch, max_tokens: a.max_tokens, temperature: a.temperature })
         }
         Cmd::ChatExport(a) => chat_web::export(&chat_web::ExportSettings { model: a.model, out: a.out, context: a.context, packs: a.packs, eval: a.eval, gpu: a.gpu, selftest: a.selftest }),
-        Cmd::PackPublish(a) => router::publish(&a.packs, &a.out, &mut |m| eprintln!("{m}")),
+        Cmd::PackPublish(a) => {
+            let evals = judge::CatalogSources { answers_base: a.answers_base, answers_packs: a.answers_packs, mmlu: a.mmlu };
+            router::publish(&a.packs, &a.out, &evals, a.allow_worse, &mut |m| eprintln!("{m}"))
+        }
         Cmd::Serve(a) => serve::run(&a.site, a.port),
         Cmd::Ask(a) => {
             let r = router::ask_remote(&a.server, &a.turns, &a.cache)?;
@@ -1215,10 +1284,16 @@ fn load_config(model: &str) -> Result<Config> {
     let raw = std::fs::read(model_file(model, "config.json")?)?;
     let json: serde_json::Value = serde_json::from_slice(&raw)?;
     let kind = json["model_type"].as_str().unwrap_or("unknown");
-    if kind != "llama" {
-        bail!("{model} is a {kind:?} model; only Llama-architecture models (model_type \"llama\") are supported");
+    if kind != "llama" && kind != "qwen3" {
+        bail!("{model} is a {kind:?} model; only Llama-architecture models (model_type \"llama\" or \"qwen3\") are supported");
     }
-    let cfg: Config = serde_json::from_value(json)?;
+    // Qwen3 is Llama with a norm on each head's queries and keys; biases or a sliding window would be more.
+    if json["attention_bias"].as_bool() == Some(true) || json["use_sliding_window"].as_bool() == Some(true) {
+        bail!("{model} uses attention biases or a sliding window, which aren't supported");
+    }
+    let qk_norm = kind == "qwen3";
+    let mut cfg: Config = serde_json::from_value(json)?;
+    cfg.qk_norm = qk_norm;
     if let Some(r) = cfg.rope_scaling.as_ref().filter(|r| !model::RopeScaling::SUPPORTED.contains(&r.rope_type.as_str())) {
         bail!("{model} uses {:?} rope scaling; only {} are supported", r.rope_type, model::RopeScaling::SUPPORTED.join(", "));
     }
@@ -2132,4 +2207,30 @@ fn tiny(args: TinyArgs) -> Result<()> {
     std::fs::write(settings.out.join("results.json"), serde_json::to_string_pretty(&o.rows)?)?;
     println!("\nStudents, vocabulary and results.json are in {}", settings.out.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod hf_tests {
+    use super::*;
+
+    /// The first and last positions' logits against Hugging Face transformers', from a case file
+    /// `{"model", "ids", "first", "last"}` (written in f32 with `model(ids).logits`). Run with
+    /// `HF_CASE=<file> cargo test --release matches_transformers -- --ignored`.
+    #[test]
+    #[ignore]
+    fn matches_transformers() {
+        let case: serde_json::Value = serde_json::from_slice(&std::fs::read(std::env::var("HF_CASE").unwrap()).unwrap()).unwrap();
+        let common = Common { model: case["model"].as_str().unwrap().into(), seq_len: 256, max_windows: None, gpu: false };
+        let (model, _) = load_as(&common, Some(DType::F32)).unwrap();
+        let ids: Vec<u32> = case["ids"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u32).collect();
+        let input = Tensor::new(ids.as_slice(), &model.device).unwrap().unsqueeze(0).unwrap();
+        let logits = model.forward(&input, &Masks::none(model.cfg.num_hidden_layers), None).unwrap().squeeze(0).unwrap();
+        for (row, key) in [(0, "first"), (ids.len() - 1, "last")] {
+            let ours = logits.get(row).unwrap().to_vec1::<f32>().unwrap();
+            let theirs: Vec<f32> = case[key].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
+            let diff = ours.iter().zip(&theirs).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+            println!("{key}: largest logit difference {diff:e}");
+            assert!(diff < 1e-2, "{key}: {diff}");
+        }
+    }
 }

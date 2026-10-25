@@ -1,0 +1,112 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Lets the GitHub Actions release workflow (.github/workflows/release.yml) deploy the site: GitHub's OIDC sign-in,
+  and a role that only this repository's main branch can take, allowed to update the packs-router stack and its
+  files and nothing else. No AWS keys are stored in GitHub. Created once, by hand (it is the access itself, so the
+  pipeline can't make it):
+
+    aws cloudformation deploy --region ap-southeast-2 --stack-name github-release --template-file deploy/github-oidc.yaml \
+      --capabilities CAPABILITY_NAMED_IAM
+
+  A change to packs.yaml that adds a new kind of resource needs that resource's permissions added here too.
+
+Parameters:
+  Repository:
+    Type: String
+    Default: ShakirasHips/activation-profiler
+  SiteStack:
+    Type: String
+    Default: packs-router
+  SiteRegion:
+    Type: String
+    Default: ap-southeast-2
+  CertStack:
+    Type: String
+    Default: tiny-ai-duckii-dev-cert
+  HostedZoneId:
+    Type: String
+    Default: Z092910313UC4BD39I3J7
+
+Resources:
+  GitHub:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  ReleaseRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: github-release
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Ref GitHub
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                # Only runs on main (the workflow is started by hand from the Actions tab).
+                token.actions.githubusercontent.com:sub: !Sub "repo:${Repository}:ref:refs/heads/main"
+      Policies:
+        - PolicyName: release-site
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Stacks
+                Effect: Allow
+                Action: [cloudformation:DescribeStacks, cloudformation:DescribeStackEvents, cloudformation:DescribeStackResources,
+                         cloudformation:CreateChangeSet, cloudformation:DescribeChangeSet, cloudformation:ExecuteChangeSet,
+                         cloudformation:DeleteChangeSet, cloudformation:GetTemplate, cloudformation:GetTemplateSummary]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:cloudformation:${SiteRegion}:${AWS::AccountId}:stack/${SiteStack}/*"
+                  - !Sub "arn:${AWS::Partition}:cloudformation:us-east-1:${AWS::AccountId}:stack/${CertStack}/*"
+              - Sid: Templates
+                Effect: Allow
+                Action: [cloudformation:ValidateTemplate, cloudformation:GetTemplateSummary]
+                Resource: "*"
+              - Sid: Files
+                Effect: Allow
+                Action: [s3:ListBucket, s3:GetObject, s3:PutObject, s3:DeleteObject, s3:GetBucketLocation,
+                         s3:GetBucketPolicy, s3:PutBucketPolicy, s3:GetEncryptionConfiguration, s3:GetBucketPublicAccessBlock,
+                         s3:GetBucketOwnershipControls, s3:GetBucketTagging]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${SiteStack}-bucket-*"
+                  - !Sub "arn:${AWS::Partition}:s3:::${SiteStack}-bucket-*/*"
+              - Sid: Router
+                Effect: Allow
+                Action: [lambda:GetFunction, lambda:GetFunctionConfiguration, lambda:UpdateFunctionCode,
+                         lambda:UpdateFunctionConfiguration, lambda:GetFunctionConcurrency, lambda:PutFunctionConcurrency,
+                         lambda:DeleteFunctionConcurrency, lambda:GetFunctionUrlConfig, lambda:GetPolicy, lambda:ListTags,
+                         lambda:TagResource, lambda:UntagResource]
+                Resource: !Sub "arn:${AWS::Partition}:lambda:${SiteRegion}:${AWS::AccountId}:function:${SiteStack}-*"
+              - Sid: Account
+                Effect: Allow
+                Action: [lambda:GetAccountSettings, cloudfront:ListDistributions, route53:ListHostedZonesByName, route53:GetChange]
+                Resource: "*"
+              - Sid: RouterRole
+                Effect: Allow
+                Action: [iam:GetRole, iam:PassRole]
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${SiteStack}-*"
+              - Sid: Distribution
+                Effect: Allow
+                Action: [cloudfront:GetDistribution, cloudfront:GetDistributionConfig, cloudfront:UpdateDistribution,
+                         cloudfront:CreateInvalidation, cloudfront:GetInvalidation, cloudfront:TagResource,
+                         cloudfront:DescribeFunction, cloudfront:GetFunction, cloudfront:UpdateFunction, cloudfront:PublishFunction,
+                         cloudfront:GetOriginAccessControl]
+                Resource: "*"
+              - Sid: Dns
+                Effect: Allow
+                Action: [route53:GetHostedZone, route53:ListResourceRecordSets, route53:ChangeResourceRecordSets]
+                Resource: !Sub "arn:${AWS::Partition}:route53:::hostedzone/${HostedZoneId}"
+              - Sid: Logs
+                Effect: Allow
+                Action: [logs:DescribeLogGroups, logs:PutRetentionPolicy, logs:ListTagsForResource]
+                Resource: "*"
+
+Outputs:
+  RoleArn:
+    Value: !GetAtt ReleaseRole.Arn

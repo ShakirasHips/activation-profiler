@@ -142,13 +142,14 @@ pub(crate) fn template(tok: &Tokenizer, system: &str, model: &str) -> Result<(Bo
     Ok((prompt, stop))
 }
 
-/// Writes replies to left-padded prompts.
+/// Writes replies to left-padded prompts: None for one that didn't end within `max` tokens.
 pub(crate) fn generate(model: &Model, prompts: Vec<&[u32]>, stop: &[u32], max: usize, temperature: f32) -> Result<Vec<Option<Vec<u32>>>> {
-    generate_with(model, &Masks::none(model.cfg.num_hidden_layers), prompts, stop, max, temperature)
+    let replies = generate_with(model, &Masks::none(model.cfg.num_hidden_layers), prompts, stop, max, temperature)?;
+    Ok(replies.into_iter().map(|(r, ended)| ended.then_some(r)).collect())
 }
 
-/// `generate` with `masks` (a package, say) on the model.
-pub(crate) fn generate_with(model: &Model, none: &Masks, prompts: Vec<&[u32]>, stop: &[u32], max: usize, temperature: f32) -> Result<Vec<Option<Vec<u32>>>> {
+/// `generate` with `masks` (a package, say) on the model, keeping replies that didn't end: (reply, whether it ended).
+pub(crate) fn generate_with(model: &Model, none: &Masks, prompts: Vec<&[u32]>, stop: &[u32], max: usize, temperature: f32) -> Result<Vec<(Vec<u32>, bool)>> {
     let (b, len) = (prompts.len(), prompts.iter().map(|p| p.len()).max().unwrap_or(0));
     let pads: Vec<usize> = prompts.iter().map(|p| len - p.len()).collect();
     let ids: Vec<u32> = prompts.iter().zip(&pads).flat_map(|(p, &n)| std::iter::repeat_n(stop[0], n).chain(p.iter().copied())).collect();
@@ -183,7 +184,7 @@ pub(crate) fn generate_with(model: &Model, none: &Masks, prompts: Vec<&[u32]>, s
         }
         last = model.forward_cached_last(&next.unsqueeze(1)?, none, &mut cache)?;
     }
-    Ok(out.into_iter().zip(ended).map(|(o, e)| e.then_some(o)).collect())
+    Ok(out.into_iter().zip(ended).collect())
 }
 
 /// A reply that turns the question down ("I can't provide legal advice…", "I can't help with that…"): a package

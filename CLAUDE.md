@@ -4,6 +4,8 @@ The full reference for this project: every command, how each method works, and r
 short public description.
 
 `docs/architecture.md` diagrams the deployed system (AWS stacks, the router, how a question and a package travel).
+Every release goes through GitHub: `sh deploy/bundle-site.sh` attaches the site's large files to a GitHub Release, and
+the **Release** workflow (run by hand from the Actions tab, on main) deploys that commit with the newest bundle.
 Update it in the same change as anything that adds, removes or rewires a service, bucket, endpoint or deploy step.
 
 ## Layout
@@ -15,14 +17,15 @@ Everything runs from this folder; every path in commands and defaults is relativ
 | `back-end/profiler/` | The Rust tool, `activation-profiler`: every command, the GUI, and the local server (`serve`). |
 | `back-end/router-core/`, `router-server/` | The package router: its scoring (serde only), and its HTTP service as an axum app. |
 | `back-end/router-lambda/` | That app as the AWS Lambda function (its own workspace; builds for arm64). |
-| `front-end/guesser/` | The next-word guesser page (tiny-ai.duckii.dev), its WebAssembly model (`guesser-wasm/`, Rust) and checks. |
+| `front-end/guesser/` | The next-word guesser page (tiny-ai.duckii.dev/guesser/), its WebAssembly model (`guesser-wasm/`, Rust) and checks. |
 | `front-end/chat/` | The browser chat page; it imports the guesser's model code and the embedder. |
+| `front-end/packages/` | The packages page: every published package and its scores, and a box that routes a question. |
 | `front-end/embedder/` | The router's embedding model (`model.bin`) and its reader, run on the device. |
 | `front-end/viewer/` | The profile report's HTML template (`report` builds it in). |
 | `data/` | Training and evaluation text, domain conversations, the teacher's answers and its scripts. |
 | `scripts/` | Downloads that rebuild `data/`. |
 | `docs/` | `architecture.md`. |
-| `deploy/` | Local only, not in git: the AWS templates and deploy scripts. |
+| `deploy/` | The AWS templates and deploy scripts, which the release workflow (`.github/workflows/release.yml`) runs. |
 | `runs/` | Everything the tools write, not in git: `profiles/`, `tiny/` (students), `models/`, `packs/` (the packages publishing uses), `packs-cache/`, `site/` (what gets served), `answers/`, `logs/`. |
 
 The root `Cargo.toml` is the workspace (`back-end/profiler`, `router-core`, `router-server`); `cargo build --release`
@@ -491,12 +494,13 @@ FineWeb/Wikipedia text it partly memorised (11 / 14).
 `web-export` packs a student (int8 weights and tokenizer tables) into `front-end/guesser/guesser.bin` and writes
 `front-end/guesser/selftest.json`; `node front-end/guesser/selftest.mjs` checks the JavaScript in `front-end/guesser/` against the Rust model (tokenizer,
 logits, suggestions, greedy writing). `front-end/README.md` describes the pages; `sh front-end/guesser/build-wasm.sh` rebuilds the
-WebAssembly model from `front-end/guesser/guesser-wasm/` (Rust; needs `rustup target add wasm32-unknown-unknown`). `deploy/` (local only, not in git) puts the page on S3 + CloudFront at tiny-ai.duckii.dev:
-`sh deploy/deploy.sh`, or `--delete` to remove it. The deploy builds the site with `node front-end/guesser/build.mjs`: every
+WebAssembly model from `front-end/guesser/guesser-wasm/` (Rust; needs `rustup target add wasm32-unknown-unknown`). The release workflow puts the page online at tiny-ai.duckii.dev/guesser/, as part of the whole site
+(`deploy/deploy-packs.sh`, below). The deploy builds the page with `node front-end/guesser/build.mjs`: every
 file but `index.html` is named by a hash of its contents, with the references to it rewritten (quoted names,
 optionally after `./` or before a `?`), so it is cached for a year and only new files are uploaded; `index.html`
-and `manifest.json` (this deploy's files) are checked on every load. It then removes the files that neither this
-deploy nor the previous one uses. Builds are repeatable: the same sources give the same names. The sources import
+and `manifest.json` (this deploy's files) are checked on every load. It then removes the files under `guesser/`
+that neither this deploy nor the previous one uses (keeping `guesser.js` and the kernels the chat imports by their
+own names). Builds are repeatable: the same sources give the same names. The sources import
 each other plainly, so `front-end/guesser/` still runs as it is (`python3 -m http.server -d front-end/guesser`) and in Node. `scripts/` rebuilds the downloaded training text.
 
 A 4-bit student's layer matrices are packed as `q4` blobs (two weights a byte; in each group of 32, byte j holds
@@ -680,7 +684,7 @@ $B route "Should I put my bonus into my 401k?" "what about the tax if I take it 
 $B pack-publish                                        # -> runs/site: the router and each domain's package at 4 bits
 $B serve                                               # the package server, on http://localhost:8787
 $B ask --gpu --model HuggingFaceTB/SmolLM2-360M-Instruct "My landlord kept my deposit. Can he do that?"
-sh deploy/deploy-packs.sh                              # the same server on AWS; its address goes in runs/server.txt
+sh deploy/bundle-site.sh "new law package"             # attach runs/site to a GitHub Release; then Actions > Release
 ```
 
 5,000 steps of one 512-token window, about 9 minutes each on an RTX 4090. Test perplexity of the assistant's
@@ -812,6 +816,108 @@ smalltalk have no package, so both columns are the base alone there: their gaps 
 6.13) are the sampling noise of 40 answers at temperature 0.7. On the old Reddit law test text the new law package is worse than the base (25.1
 against 22.0 perplexity), because it learned to answer like the teacher instead.
 
+**Knowledge: MMLU** (`pack-mmlu`). The judge rates answers; MMLU checks what a model knows, on a standard test
+with published scores. `python3 -I scripts/fetch_mmlu.py data/mmlu` writes all 57 subjects' test questions
+(14,042) through Hugging Face's dataset API, plus `general.jsonl` (10 per subject), in the cloze form Hugging Face
+reports SmolLM2's MMLU in (the answer's text is scored after "Question: ... Answer:"; small models pick letters at
+about chance). `pack-mmlu` scores each domain's subjects with the base alone and with its package, and each
+package on the general set, as `bench --tasks` scores (acc / length-normalised acc_norm). Only five domains have
+subjects that fit: law (professional_law, jurisprudence, international_law), finance (professional_accounting, high
+school macro- and microeconomics), cooking (nutrition), fitness (nutrition, anatomy) and parenting (high school
+psychology). `--packs none` scores a model alone, to compare with a bigger one on the same questions.
+
+```sh
+$B pack-mmlu --gpu --model HuggingFaceTB/SmolLM2-360M-Instruct --out runs/profiles/mmlu-360m.json   # about 12 min
+$B pack-mmlu --gpu --model unsloth/Llama-3.1-8B-Instruct --packs none --out runs/profiles/mmlu-8b.json
+```
+
+SmolLM2-360M-Instruct, acc / acc_norm (chance is 25%):
+
+| Domain | Questions | Base | With its package | General (570) with it |
+|---|---|---|---|---|
+| law | 1,763 | 23.0% / 28.7% | 22.9% / 27.7% | 29.8% / 32.8% |
+| finance | 910 | 29.3% / 32.1% | 28.9% / 31.5% | 31.6% / 32.1% |
+| cooking | 306 | 27.1% / 35.9% | 27.1% / 35.0% | 31.1% / 32.6% |
+| fitness | 441 | 28.6% / 34.5% | 29.3% / 33.3% | 30.0% / 32.6% |
+| parenting | 545 | 35.0% / 35.6% | 38.3% / 37.4% | 31.4% / 33.2% |
+| general | 570 | 29.5% / 32.8% | | |
+
+The packages change what the model knows by about a point either way, within the noise (one standard error is
+1–2 points at these sizes); parenting's +3.3 / +1.8 is the most, and at the edge of it. Nor do they cost general
+knowledge (32.1–33.2% against 32.8%). So they teach how to answer (what the judge rated +0.33), not facts: 1.09M
+parameters on teacher answers don't add knowledge to a 360M model. Law is barely over chance either way, since
+professional_law's questions are long bar-exam cases.
+
+**Packages that know more** (`pack-train --teacher --text`). Two changes aimed at knowledge, not style:
+`--teacher HuggingFaceTB/SmolLM2-1.7B-Instruct` trains on the teacher's whole next-token distribution (KL to it,
+`--kd` its weight against plain cross-entropy; the teacher must share the base's tokenizer), and `--text
+data/knowledge/<domain>.txt --text-share 0.5` takes half of each batch from plain domain text, every token
+counted. `runs/venv/bin/python -I scripts/fetch_domain_text.py data/knowledge 20` writes 20 MB a domain from
+FineWeb-Edu: documents where at least 1.5% of the words are the domain's terms (from 8 different ones, and twice
+any other domain's), leaving out any that shares a 13-word run with an MMLU test question (22 of about 30,000).
+`pack.json` records the teacher and text.
+
+How much the teachers know first (MMLU cloze, acc_norm; `pack-mmlu --packs none`): the 1.7B is barely ahead of
+the 360M on law and finance, so there was little to pass on there; cooking, fitness and parenting have 6–10 points
+of room.
+
+| | 360M | 1.7B-Instruct | Llama-3.1-8B-Instruct |
+|---|---|---|---|
+| law | 28.7% | 29.4% | 34.7% |
+| finance | 32.1% | 34.6% | 44.5% |
+| cooking (nutrition) | 35.9% | 42.2% | 47.4% |
+| fitness (nutrition, anatomy) | 34.5% | 41.3% | 49.9% |
+| parenting (hs psychology) | 35.6% | 42.9% | 59.4% |
+| general (570) | 32.8% | 36.0% | 51.4% |
+
+The judge rates the 8B's own answers 7.94 (it is judging itself, so that is flattered), against 6.72 for the 360M
+alone and 7.05 with its packages.
+
+Results, 360M with the package, acc / acc_norm (test perplexity on the 8B's answers in brackets; the shipped
+packages get −15%):
+
+| | law | finance | general with it |
+|---|---|---|---|
+| base | 23.0% / 28.7% | 29.3% / 32.1% | 29.5% / 32.8% |
+| shipped (rank 2, the answers' tokens) | 22.9% / 27.7% | 28.9% / 31.5% | 29.8–31.6% / 32.1–32.8% |
+| A: rank 2, the 1.7B's distribution on the answers (`runs/packs-kd`) | 23.1% / 27.9% (−5%) | 28.6% / 31.5% (−0.6%) | 29.1–30.0% / 32.6–34.6% |
+| B: rank 8, plus half domain text, 10,000 steps (`runs/packs-kd-b`) | 24.2% / 28.0% (−6.6%) | 30.1% / 33.3% (−1.9%) | 30.0–30.2% / 32.6–33.5% |
+
+A changes nothing. B gains about a point on finance, half the 1.7B's lead but within noise (one standard error
+is about 1.5 points). Both fit the 8B's answers worse than the shipped packages, since they learn the 1.7B's
+distribution instead.
+
+B on the three domains where the 1.7B knows more (`runs/logs/kd-b2.sh`, `runs/profiles/mmlu-kd-b2.json`):
+
+| | cooking (306) | fitness (441) | parenting (545) | general with it |
+|---|---|---|---|---|
+| base | 27.1% / 35.9% | 28.6% / 34.5% | 35.0% / 35.6% | 29.5% / 32.8% |
+| shipped | 27.1% / 35.0% | 29.3% / 33.3% | 38.3% / 37.4% | 31.1–31.4% / 32.6–33.2% |
+| B (test ppl −2.5% / −3.5% / −4.4%) | 28.4% / 36.9% | 27.9% / 36.5% | **39.1% / 39.4%** | 28.9–30.2% / 32.1–32.5% |
+| 1.7B-Instruct (ceiling) | 31.4% / 42.2% | 34.0% / 41.3% | 45.3% / 42.9% | 35.6% / 36.0% |
+
+Every B package is ahead of the base on acc_norm (+1.0, +2.0, +3.8), where the shipped ones were behind on two.
+Parenting's +3.8 / +4.1 is about two standard errors and half the 1.7B's lead; cooking and fitness are within
+noise. General knowledge drops by up to 0.7 points, also within noise.
+
+Judged on the same 40 questions a domain (`runs/logs/judge-kd-b.sh`, `runs/answers/360m-kd-b.jsonl`), B is ahead
+of the base everywhere but behind the shipped packages except on law:
+
+| | law | finance | cooking | fitness | parenting | mean |
+|---|---|---|---|---|---|---|
+| base | 6.41 | 6.20 | 6.69 | 7.15 | 7.32 | 6.75 |
+| shipped | 6.73 | **7.25** | **6.96** | **7.38** | **7.76** | **7.22** |
+| B | **6.74** | 6.72 | 6.76 | 7.22 | 7.45 | 6.98 |
+
+So B passes the gate but trades answer quality for knowledge: it learns the 1.7B's way of answering, not the
+8B's. The shipped packages stay published.
+
+**Publishing only what helps.** `pack-publish` holds back a package (its domain is then answered by the base
+model) unless its test perplexity is lower than the base's, the judge rates its answers higher on the same
+questions, and it isn't more than two standard errors worse on MMLU, on its subjects or in general
+(`judge::rejection`; results older than the package are ignored). `--allow-worse` publishes it anyway. All ten
+shipped packages pass.
+
 **Serving.** `pack-publish` writes what the cloud serves into `runs/site/`: `router/` (router.json, now listing
 each domain's package, the centroids, and the embedder as `embedder-<hash>.bin`) and `packs/<package>-<hash>/` for the smallest package of
 each domain, at 4 bits (`pack::quantise4`: groups of 32 with an f16 scale, as `front-end/embedder/pack-model.mjs` packs the embedder; 0.72 MB at
@@ -846,18 +952,45 @@ on every load) and the embedder (4.2 MB, named by its contents, so kept for good
 conversations the page's way gives the same picks through `serve` as Rust routing locally. Scoring takes about
 0.1 ms. The local server logs only what it picked. A package download still tells the server the topic, the first time; after that
 it comes from the cache. A vector isn't the text, but potion's is a weighted average of word vectors, so roughly
-which words were used can be recovered from it. `deploy/deploy-packs.sh` (local
-only, like the site's) deploys `deploy/packs.yaml`: an S3 bucket, the Lambda function (provided.al2023, arm64,
+which words were used can be recovered from it. **Releasing.** `deploy/bundle-site.sh` runs `pack-publish`, packs `runs/site/` (about 230 MB, nearly all the chat model)
+into `site.tar` and attaches it to a new GitHub Release, `site-<date>-<time>`; nothing goes live. The **Release**
+workflow (`.github/workflows/release.yml`) is started by hand from the Actions tab, on main only: it builds the
+router's Lambda function and the guesser from that commit, unpacks the newest bundle (or the one named) into
+`runs/site/`, signs in to AWS through GitHub's OIDC as the `github-release` role, deploys with
+`PUBLISH=0 sh deploy/deploy-packs.sh`, and checks the pages answer. The role (`deploy/github-oidc.yaml`, stack
+`github-release`, made once by hand) can only be taken by this repository's main branch and only update the site's
+stack, bucket, function, distribution and DNS records; a template change that adds another kind of resource needs
+its permissions added there. No AWS keys are stored in GitHub; the role's ARN is the repository variable
+`AWS_ROLE_ARN`. Releases don't take the site down: new files go up under new names before anything names them.
+
+`deploy/deploy-packs.sh` deploys the whole site, `deploy/packs.yaml`: an S3 bucket, the Lambda function (provided.al2023, arm64,
 128 MB, behind a public function URL) and one CloudFront distribution for both (`/route` to the function,
-uncached; everything else from the bucket, cached). The router ships inside the function's zip, so the function
+uncached; everything else from the bucket, cached), at `DOMAIN` (default tiny-ai.duckii.dev, with its Route 53
+records and the certificate from `deploy/cert.yaml`'s stack in us-east-1; `DOMAIN=` leaves it at CloudFront's own
+address). The chat is at `/`, the packages page at `/packages/` and the guesser at `/guesser/`; a CloudFront
+function opens a folder's `index.html`, since S3 has none. Each page has the same bar at the top linking all three.
+The guesser was a stack of its own until 2026-10-26; moving the address to this stack took the site down for about
+20 minutes, since CloudFront gives an address to one distribution only (the script stops if another holds it), and
+the old distribution had to be deleted first. The router ships inside the function's zip, so the function
 reads nothing and its role only writes logs. Each deploy uploads the files first, then the zip as
 `lambda/router-<hash>.zip`, and points the stack at it (`CodeKey`), so the function never names a package that
 isn't uploaded yet. The first deploy creates the stack with a Node placeholder function, since the bucket has to
 exist before the zip can go in it and CloudFormation takes inline code only for Node and Python. Like every file
 in the bucket, the zip can be read through CloudFront; it holds nothing that isn't public already. The function is capped at `MAX_CONCURRENCY` copies at once
-(default 10, reserved concurrency) where the account's Lambda limit leaves room for that. An account limited to 10
-in all is capped by that already, and AWS won't reserve the last 10, so then nothing is reserved. The deploy
+(default 10, reserved concurrency) where the account's Lambda limit leaves room for that: AWS keeps 100 unreserved,
+or all of it on new accounts limited to 10 or 50 (this one is 50), which then cap it themselves, so nothing is
+reserved. The deploy
 publishes from `runs/packs/`.
+
+**The packages page** (`front-end/packages/`, at `/packages/`)
+shows what is published. `pack-publish` also writes `runs/site/packages.json`: every routed domain with its
+package (size, rank, training tokens and steps, router centroids), its test perplexity from `pack.json`, the
+judge's mean rating with and without it (`--answers-base runs/answers/360m.jsonl`, `--answers-packs
+runs/answers/360m-newpacks.jsonl`, with the first three judged questions as examples, not chosen ones) and its
+MMLU subjects (`--mmlu runs/profiles/mmlu-360m.json`). A result older than a package's `pack.json` rated an
+earlier one, so it is left out for that package; base-only domains get no "with" ratings. The page also routes a
+typed question as the chat does (embedded in the page, vectors only) and draws every domain's score against the
+cut-off.
 
 The client is `ask` and the Packages tab's **Ask a question** section: the conversation is embedded here (the
 server's embedder is downloaded into `runs/packs-cache/router/`) and its vectors go to the server, the packages it picks
@@ -872,7 +1005,7 @@ asks (once; the browser keeps it), then each question is embedded on the device,
 (`POST /route`), and the packages it picks
 are downloaded (0.72 MB each) and added to the model. Served by the package server, so local and deployed are the
 same: `activation-profiler serve` serves it at http://localhost:8787/ next to the router and the site's files, and
-`deploy/deploy-packs.sh` uploads it to the same CloudFront address (its root).
+`deploy/deploy-packs.sh` uploads it to the site's root.
 
 ```sh
 $B chat-export --packs runs/site/packs/law-r2-<hash> --eval data/domains/law/eval.jsonl   # -> runs/site/models/

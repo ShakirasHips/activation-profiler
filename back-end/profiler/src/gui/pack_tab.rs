@@ -209,6 +209,10 @@ impl App {
             eval_every: (p.steps / 10).max(50),
             out: p.out().into(),
             base_bits: None,
+            teacher: None,
+            kd: 1.0,
+            text: None,
+            text_share: 0.0,
         };
         let p = &mut self.pack;
         p.run = TrainRun { steps: s.steps, out: s.out.clone(), ..Default::default() };

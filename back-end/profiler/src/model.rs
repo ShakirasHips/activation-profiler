@@ -1,4 +1,4 @@
-//! A minimal Llama-architecture transformer (Llama, SmolLM, Qwen2-style without biases)
+//! A minimal Llama-architecture transformer (Llama, SmolLM, Qwen2-style without biases, Qwen3)
 //! written so every FFN neuron, attention head and layer can be both observed and masked.
 
 use std::collections::HashMap;
@@ -50,6 +50,10 @@ pub struct Config {
     /// The output layer is unchanged. Missing means none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ngram_buckets: Option<usize>,
+    /// Each head's queries and keys go through an RMSNorm of their own (`q_norm`, `k_norm`, over the head's
+    /// dimensions) before the rotation, as in Qwen3. Set when a Qwen3 config is loaded.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub qk_norm: bool,
 }
 
 /// `rope_scaling` from a Hugging Face config: "linear" divides every frequency by `factor`; "llama3" divides
@@ -411,6 +415,9 @@ struct Attention {
     o: Linear,
     /// Per-head output gates (`Config::attn_gate`).
     g: Option<Linear>,
+    /// Per-head query and key norms (`Config::qk_norm`).
+    qk_norm: Option<(RmsNorm, RmsNorm)>,
+    eps: f64,
     n_heads: usize,
     n_kv: usize,
     hd: usize,
@@ -425,6 +432,12 @@ impl Attention {
             v: linear_no_bias(h, nkv * hd, vb.pp("v_proj"))?,
             o: linear_no_bias(nh * hd, h, vb.pp("o_proj"))?,
             g: if cfg.attn_gate { Some(linear_no_bias(h, nh, vb.pp("g_proj"))?) } else { None },
+            qk_norm: if cfg.qk_norm {
+                Some((rms_norm(hd, cfg.rms_norm_eps, vb.pp("q_norm"))?, rms_norm(hd, cfg.rms_norm_eps, vb.pp("k_norm"))?))
+            } else {
+                None
+            },
+            eps: cfg.rms_norm_eps,
             n_heads: nh,
             n_kv: nkv,
             hd,
@@ -453,8 +466,11 @@ impl Attention {
             (sq.as_ref().unwrap_or(&self.q), sk.as_ref().unwrap_or(&self.k), sv.as_ref().unwrap_or(&self.v), so.as_ref().unwrap_or(&self.o));
         let split = |y: Tensor, n: usize| y.reshape((b, t, n, self.hd))?.transpose(1, 2)?.contiguous();
         let up = |f: fn(&LayerLora) -> &Option<Lora>| lora.and_then(|l| f(l).as_ref());
-        let q = rope(&split(lin(q_proj, x, up(|l| &l.q))?, self.n_heads)?, cos, sin, grad)?;
-        let k = rope(&split(lin(k_proj, x, up(|l| &l.k))?, self.n_kv)?, cos, sin, grad)?;
+        let (mut q, mut k) = (split(lin(q_proj, x, up(|l| &l.q))?, self.n_heads)?, split(lin(k_proj, x, up(|l| &l.k))?, self.n_kv)?);
+        if let Some((qn, kn)) = &self.qk_norm {
+            (q, k) = (norm(qn, &q, self.eps, grad)?, norm(kn, &k, self.eps, grad)?);
+        }
+        let (q, k) = (rope(&q, cos, sin, grad)?, rope(&k, cos, sin, grad)?);
         let v = split(lin(v_proj, x, up(|l| &l.v))?, self.n_kv)?;
         let mut y = attend(&q, k, v, None, mask, cache, grad)?;
         if let Some(g) = &self.g {
@@ -713,6 +729,8 @@ pub struct LayerWeights {
     pub down: Tensor,
     /// Per-head attention output gates `[heads, hidden]`, for a model with `attn_gate`.
     pub g: Option<Tensor>,
+    /// Query and key norm weights `[head_dim]` each, for a model with `qk_norm`.
+    pub qk_norm: Option<(Tensor, Tensor)>,
 }
 
 impl LayerWeights {
@@ -730,6 +748,9 @@ impl LayerWeights {
             ("mlp.down_proj.weight", &self.down),
         ];
         v.extend(self.g.as_ref().map(|g| ("self_attn.g_proj.weight", g)));
+        if let Some((q, k)) = &self.qk_norm {
+            v.extend([("self_attn.q_norm.weight", q), ("self_attn.k_norm.weight", k)]);
+        }
         v
     }
 
@@ -745,6 +766,10 @@ impl LayerWeights {
             up: f("mlp.up_proj.weight", &self.up)?,
             down: f("mlp.down_proj.weight", &self.down)?,
             g: self.g.as_ref().map(|g| f("self_attn.g_proj.weight", g)).transpose()?,
+            qk_norm: match &self.qk_norm {
+                Some((q, k)) => Some((f("self_attn.q_norm.weight", q)?, f("self_attn.k_norm.weight", k)?)),
+                None => None,
+            },
         })
     }
 }
@@ -766,6 +791,8 @@ impl Layer {
                 v: Linear::new(w.v, None),
                 o: Linear::new(w.o, None),
                 g: w.g.map(|g| Linear::new(g, None)),
+                qk_norm: w.qk_norm.map(|(q, k)| (RmsNorm::new(q, cfg.rms_norm_eps), RmsNorm::new(k, cfg.rms_norm_eps))),
+                eps: cfg.rms_norm_eps,
                 n_heads: cfg.num_attention_heads,
                 n_kv: cfg.n_kv_heads(),
                 hd: cfg.head_dim(),
@@ -789,6 +816,7 @@ impl Layer {
             up: self.mlp.up.weight().clone(),
             down: self.mlp.down.weight().clone(),
             g: self.attn.g.as_ref().map(|g| g.weight().clone()),
+            qk_norm: self.attn.qk_norm.as_ref().map(|(q, k)| (q.weight().clone(), k.weight().clone())),
         }
     }
 
@@ -1269,6 +1297,10 @@ impl Model {
             if cfg.attn_gate {
                 t.insert(p("self_attn.g_proj.weight"), rand(&[nh, h], std)?);
             }
+            if cfg.qk_norm {
+                t.insert(p("self_attn.q_norm.weight"), Tensor::ones(hd, DType::F32, device)?);
+                t.insert(p("self_attn.k_norm.weight"), Tensor::ones(hd, DType::F32, device)?);
+            }
         }
         if let Some(n) = cfg.ngram_buckets {
             // Zero, so the model starts out as one without them.
@@ -1506,6 +1538,7 @@ pub mod tests {
             weight_bits: None,
             attn_gate: false,
             ngram_buckets: None,
+            qk_norm: false,
         }
     }
 

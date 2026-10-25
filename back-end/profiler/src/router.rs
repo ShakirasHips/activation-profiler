@@ -567,14 +567,24 @@ fn fnv64(b: &[u8]) -> u64 {
 /// centroids and the embedder) and `packs/<package>-<hash>/` (pack.json and pack.q4.safetensors) for the
 /// smallest package of each domain. Package folders are named by their contents, so they never change once
 /// uploaded; router.json is the one file to check for updates.
-pub fn publish(packs: &Path, out: &Path, on: &mut dyn FnMut(String)) -> Result<()> {
+/// `allow_worse`: publish packages `judge::rejection` would hold back (their domains are otherwise answered by the
+/// base model).
+pub fn publish(packs: &Path, out: &Path, evals: &crate::judge::CatalogSources, allow_worse: bool, on: &mut dyn FnMut(String)) -> Result<()> {
     let f: RouterFile = serde_json::from_slice(&std::fs::read(packs.join("router.json")).with_context(|| format!("no router in {}: run `route-build`", packs.display()))?)?;
     let mut packages = BTreeMap::new();
+    let mut dirs = BTreeMap::new();
     for (d, dir) in packages_for(packs, &f.domains, &f.settings.base_only) {
         let Some(dir) = dir else {
             on(format!("{d}: answered by the base model alone"));
             continue;
         };
+        if let Some(why) = crate::judge::rejection(&d, &dir, evals) {
+            if !allow_worse {
+                on(format!("{d}: {} not published, since it doesn't make the model better ({why}); the base model answers", dir.display()));
+                continue;
+            }
+            on(format!("{d}: {} published although {why} (--allow-worse)", dir.display()));
+        }
         let (pack, info) = pack::Package::load(&dir, &Device::Cpu)?;
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
         let tmp = out.join("packs").join(format!("{name}.tmp"));
@@ -588,7 +598,8 @@ pub fn publish(packs: &Path, out: &Path, on: &mut dyn FnMut(String)) -> Result<(
         std::fs::rename(&tmp, &dest)?;
         let total = bytes.len() + std::fs::metadata(dest.join("pack.json"))?.len() as usize;
         on(format!("{d}: {name} at 4 bits, {:.2} MB -> {path}", total as f64 / 1e6));
-        packages.insert(d, Published { name, path, files: vec!["pack.json".into(), "pack.q4.safetensors".into()], bytes: total, rank: info.rank });
+        packages.insert(d.clone(), Published { name, path, files: vec!["pack.json".into(), "pack.q4.safetensors".into()], bytes: total, rank: info.rank });
+        dirs.insert(d, dir);
     }
     // Package folders no domain uses any more (replaced, or now answered by the base model).
     let used: HashSet<String> = packages.values().map(|p| p.path.clone()).collect();
@@ -614,7 +625,11 @@ pub fn publish(packs: &Path, out: &Path, on: &mut dyn FnMut(String)) -> Result<(
     }
     std::fs::write(r.join(&embedder), bytes)?;
     let settings = Settings { embedder, ..f.settings.clone() };
-    std::fs::write(r.join("router.json"), serde_json::to_string_pretty(&RouterFile { packages, settings, ..f })?)?;
+    let f = RouterFile { packages, settings, ..f };
+    std::fs::write(r.join("router.json"), serde_json::to_string_pretty(&f)?)?;
+    // The packages page's data: what each package is and how it scored.
+    let catalog = crate::judge::catalog(&f, &f.packages, &dirs, evals)?;
+    std::fs::write(out.join("packages.json"), serde_json::to_string_pretty(&catalog)?)?;
     on(format!("Wrote {}", out.display()));
     Ok(())
 }

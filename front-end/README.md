@@ -4,7 +4,7 @@ Plain JavaScript with no libraries or framework; the sources run as they are. Th
 (compiled from Rust in `guesser/guesser-wasm/`, falling back to plain JavaScript) or with WebGPU. Paths below are
 relative to this folder; the commands run from the repository's root.
 
-## `guesser/`: the next-word guesser (tiny-ai.duckii.dev)
+## `guesser/`: the next-word guesser (tiny-ai.duckii.dev/guesser/)
 
 A tiny student (from `activation-profiler tiny`) suggesting the next word as you type, entirely in the page.
 
@@ -19,7 +19,7 @@ A tiny student (from `activation-profiler tiny`) suggesting the next word as you
 | `guesser.bin`, `guesser-l14.bin`, `guesser-h256.bin` | The students (piccolo-1, -2 and -3.1) and their tokenizer tables, written by `web-export`. |
 | `trigram.bin`, `trigram.js`, `results*.json` | A word trigram of the same size, shown next to the model when comparing, and each model's scores. |
 | `selftest.json`, `selftest.mjs` | Cases from the Rust implementation, and the check against them. Not needed to serve the page. |
-| `build.mjs` | Writes the site into `dist/` with every file but `index.html` named by a hash of its contents, and the references rewritten, so browsers can keep files for good. `deploy/deploy.sh` runs it. |
+| `build.mjs` | Writes the site into `dist/` with every file but `index.html` named by a hash of its contents, and the references rewritten, so browsers can keep files for good. `deploy/deploy-packs.sh` (in the release workflow) runs it and uploads the result under `guesser/`. |
 | `compare.mjs` | Compares the guesser and trigram with published JavaScript word predictors by simulated typing (see the file). |
 
 ```sh
@@ -57,6 +57,15 @@ http://localhost:8787/), which serves it with its model, packages and router; se
 ```sh
 node front-end/chat/chat-selftest.mjs
 ```
+
+## `packages/`: the packages page
+
+`index.html` and `packages.js`, at `/packages/`, linked from every page's top bar. It
+lists every published package from the server's `packages.json` (written by `activation-profiler pack-publish`):
+its size and training, and how it scores against the base model alone, on the judge's ratings, perplexity on
+held-out answers and, where a subject fits, MMLU, with three judged example answers each. A box routes a question
+as the chat does: embedded in the page with `../embedder/`, only its vectors sent to `POST /route`, and every
+domain's score drawn against the cut-off.
 
 ## `embedder/`: the router's embedding model
 

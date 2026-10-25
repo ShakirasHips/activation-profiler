@@ -280,8 +280,8 @@ pub fn export(dir: &Path, out: &Path, eval: Option<&Path>, words: usize, trigram
     if cfg.slots() > 1 {
         bail!("the page can't run a student with an addressable stream (stream_slots) yet");
     }
-    if cfg.attn_gate || cfg.ngram_buckets.is_some() {
-        bail!("the page can't run a student with gated attention or n-gram input embeddings yet");
+    if cfg.attn_gate || cfg.ngram_buckets.is_some() || cfg.qk_norm {
+        bail!("the page can't run a model with gated attention, n-gram input embeddings or query/key norms (Qwen3) yet");
     }
     let vocab: tiny::Vocab = serde_json::from_slice(&std::fs::read(dir.join("vocab.json"))?)?;
     let (teacher, tok) = crate::student_teacher(dir, &vocab)?;

@@ -29,12 +29,14 @@
     --user: #1f2e29;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 680px; margin: 0 auto; padding: 32px 16px 24px; min-height: 100vh; display: flex; flex-direction: column; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    min-height: 100vh; display: flex; flex-direction: column; }
+  main { width: 100%; max-width: 680px; margin: 0 auto; padding: 32px 16px 24px; flex: 1; display: flex; flex-direction: column; }
   header { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
   .duck { margin: 0; font: 16px/1.15 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--accent); flex: none; }
   h1 { font-size: 1.5rem; margin: 0 0 4px; letter-spacing: -0.01em; }
   .lede { color: var(--muted); margin: 0; }
+  .lede a { white-space: nowrap; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
   .status { padding: 12px 14px; display: grid; gap: 8px; margin-bottom: 16px; font-size: 0.9rem; }
   .status .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -65,9 +67,16 @@
   .foot input[type=range] { accent-color: var(--accent); width: 90px; }
   .error { color: var(--error); }
   a { color: var(--accent); }
+  .topnav { background: var(--card); border-bottom: 1px solid var(--line); }
+  .topnav div { max-width: 680px; margin: 0 auto; padding: 8px 16px; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .topnav .brand { font-weight: 700; color: var(--text); margin-right: 10px; }
+  .topnav a { padding: 3px 12px; border-radius: 999px; text-decoration: none; color: var(--text); font-size: 0.9rem; }
+  .topnav a:hover { background: var(--chip-hover); }
+  .topnav a[aria-current] { background: var(--accent); color: var(--accent-text); font-weight: 600; }
 </style>
 </head>
 <body>
+<nav class="topnav" aria-label="Pages"><div><span class="brand">tiny-ai</span><a href="/" aria-current="page">Chat</a><a href="/packages/index.html">Packages</a><a href="/guesser/index.html">Guesser</a></div></nav>
 <main>
   <header>
     <pre class="duck" aria-hidden="true">  __

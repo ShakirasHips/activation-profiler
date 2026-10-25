@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use candle_core::{DType, Device, Tensor};
 use serde_json::{Value, json};
 use tokenizers::Tokenizer;
@@ -54,6 +54,9 @@ fn token_bytes(tok: &Tokenizer, vocab: usize) -> Vec<Vec<u8>> {
 
 pub fn export(s: &ExportSettings) -> Result<()> {
     let cfg = crate::load_config(&s.model)?;
+    if cfg.qk_norm {
+        bail!("the page can't run query/key norms (Qwen3) yet");
+    }
     let tj: Value = serde_json::from_slice(&std::fs::read(crate::model_file(&s.model, "tokenizer.json")?)?)?;
     let tok = Tokenizer::from_file(crate::model_file(&s.model, "tokenizer.json")?).map_err(anyhow::Error::msg)?;
     let (byte_ids, merges) = web::bpe_tables(&tj)?;
@@ -134,7 +137,7 @@ pub fn export(s: &ExportSettings) -> Result<()> {
     for (i, turns) in CHATS.iter().enumerate() {
         // Users' turns only; the assistant's between them are left empty, as a short test.
         let chat: Vec<String> = turns.iter().enumerate().flat_map(|(j, t)| if j + 1 < turns.len() { vec![t.to_string(), "OK.".into()] } else { vec![t.to_string()] }).collect();
-        let prompt = pack::chat_prompt(&chat);
+        let prompt = pack::chat_prompt(&tok, &chat);
         let ids = tok.encode(prompt.as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec();
         let mut with = Vec::new();
         for (d, m) in &packs {

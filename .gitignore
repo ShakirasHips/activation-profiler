@@ -12,8 +12,6 @@
 /data/typing_eval.txt
 /data/temp_*.txt
 
-# Personal hosting setup (S3 + CloudFront for tiny-ai.duckii.dev); kept locally
-/deploy/
 /front-end/guesser/guesser-wasm/target
 /front-end/guesser/dist
 
@@ -29,3 +27,5 @@
 
 /back-end/router-lambda/target/
 /back-end/router-lambda/function.zip
+/data/mmlu/
+/data/knowledge/

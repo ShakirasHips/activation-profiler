@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tiny-ai packages</title>
+<meta name="application-name" content="tiny-ai packages">
+<meta property="og:title" content="tiny-ai packages">
+<meta property="og:description" content="The add-on packages the tiny-ai chat pulls in by subject: what each one is, how it scores, and which one a question would get.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 50 50'%3E%3Cstyle%3Etext{font:bold 10.4px ui-monospace,Menlo,Consolas,'DejaVu Sans Mono',monospace;fill:%232f6f5e;white-space:pre}%40media (prefers-color-scheme:dark){text{fill:%236fbfa6}}%3C/style%3E%3Ctext x='1' y='13'%3E  __%3C/text%3E%3Ctext x='1' y='24'%3E%26lt;(o )___%3C/text%3E%3Ctext x='1' y='35'%3E ( ._%26gt; /%3C/text%3E%3Ctext x='1' y='46'%3E  %60---'%3C/text%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #ffffff; --text: #1d1c1a; --muted: #6d6a64; --line: #e3e0da;
+    --chip: #efede8; --chip-hover: #e4e1da; --accent: #2f6f5e; --accent-text: #ffffff; --error: #b3261e;
+    --user: #e7f0ec; --base: #b9b5ad; --good: #2f6f5e; --bad: #b3261e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #161615; --card: #20201e; --text: #ecebe7; --muted: #9c9991; --line: #33322f;
+      --chip: #2b2b28; --chip-hover: #363632; --accent: #6fbfa6; --accent-text: #10201b; --error: #f2b8b5;
+      --user: #1f2e29; --base: #5c5a55; --good: #6fbfa6; --bad: #f2b8b5;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #161615; --card: #20201e; --text: #ecebe7; --muted: #9c9991; --line: #33322f;
+    --chip: #2b2b28; --chip-hover: #363632; --accent: #6fbfa6; --accent-text: #10201b; --error: #f2b8b5;
+    --user: #1f2e29; --base: #5c5a55; --good: #6fbfa6; --bad: #f2b8b5;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 32px 16px 48px; }
+  header { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
+  .duck { margin: 0; font: 16px/1.15 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--accent); flex: none; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.1rem; margin: 32px 0 10px; }
+  .lede { color: var(--muted); margin: 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+  .muted { color: var(--muted); }
+  .small { font-size: 0.85rem; }
+  .error { color: var(--error); }
+  a { color: var(--accent); }
+  .num { font-variant-numeric: tabular-nums; }
+
+  .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+  .stat { padding: 12px 14px; }
+  .stat .v { font-size: 1.35rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .stat .k { color: var(--muted); font-size: 0.82rem; }
+  .note { margin: 10px 2px 0; font-size: 0.88rem; color: var(--muted); }
+
+  .try { padding: 14px; display: grid; gap: 10px; }
+  .try form { display: flex; gap: 8px; }
+  .try input { flex: 1; min-width: 0; font: inherit; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  button { font: inherit; border: 0; border-radius: 8px; padding: 6px 14px; background: var(--chip); color: var(--text); cursor: pointer; }
+  button:hover { background: var(--chip-hover); }
+  button.primary { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .bars { display: grid; grid-template-columns: max-content 1fr 3.2em; gap: 4px 10px; align-items: center; font-size: 0.88rem; }
+  .bars .name { text-align: right; }
+  .bars .name.pick { font-weight: 650; }
+  .track { position: relative; height: 12px; border-radius: 3px; background: var(--chip); }
+  .track .fill { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--base); }
+  .track .fill.pick { background: var(--accent); }
+  .track .cut { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text); opacity: 0.55; }
+  .verdict { font-size: 0.92rem; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
+  .pack { padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  /* Open examples get the full width, so the row beside them keeps its height. */
+  .pack:has(details[open]) { grid-column: 1 / -1; }
+  .ex .both { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+  .pack h3 { margin: 0; font-size: 1.05rem; text-transform: capitalize; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .chip { background: var(--chip); border-radius: 999px; padding: 1px 9px; font-size: 0.78rem; font-weight: 500; text-transform: none; color: var(--muted); }
+  .metric { display: grid; gap: 3px; }
+  .metric .row { display: flex; justify-content: space-between; gap: 8px; font-size: 0.88rem; }
+  .metric .row .k { color: var(--muted); }
+  .metric .row .num { white-space: nowrap; }
+  .delta { font-weight: 650; font-variant-numeric: tabular-nums; }
+  .delta.up { color: var(--good); }
+  .delta.down { color: var(--bad); }
+  .pair { position: relative; height: 8px; border-radius: 4px; background: var(--chip); }
+  .pair div { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 4px; }
+  .pair .b { background: var(--base); }
+  .pair .w { background: var(--accent); height: 4px; top: 2px; }
+  .facts { font-size: 0.8rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 12px; }
+  details { font-size: 0.88rem; }
+  summary { cursor: pointer; color: var(--accent); }
+  .ex { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
+  .ex .q { font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 6px; }
+  .ex .a { white-space: pre-wrap; overflow-wrap: anywhere; padding: 6px 9px; border-radius: 8px; background: var(--bg); margin-top: 4px; }
+  .ex .a.with { background: var(--user); }
+  .ex .lbl { font-size: 0.76rem; color: var(--muted); display: flex; justify-content: space-between; }
+  .baseonly { padding: 12px 14px; font-size: 0.9rem; }
+  .legend { display: flex; gap: 14px; font-size: 0.8rem; color: var(--muted); margin-bottom: 10px; flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .topnav { background: var(--card); border-bottom: 1px solid var(--line); }
+  .topnav div { max-width: 960px; margin: 0 auto; padding: 8px 16px; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .topnav .brand { font-weight: 700; color: var(--text); margin-right: 10px; }
+  .topnav a { padding: 3px 12px; border-radius: 999px; text-decoration: none; color: var(--text); font-size: 0.9rem; }
+  .topnav a:hover { background: var(--chip-hover); }
+  .topnav a[aria-current] { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="Pages"><div><span class="brand">tiny-ai</span><a href="/">Chat</a><a href="/packages/index.html" aria-current="page">Packages</a><a href="/guesser/index.html">Guesser</a></div></nav>
+<main>
+  <header>
+    <pre class="duck" aria-hidden="true">  __
+&lt;(o )___
+ ( ._&gt; /
+  `---'</pre>
+    <div>
+      <h1>Packages</h1>
+      <p class="lede">The small add-ons the chat model pulls in by subject. Each one is a LoRA update to every layer,
+        trained on a bigger model's answers in its domain.</p>
+    </div>
+  </header>
+
+  <section class="summary" id="summary" aria-live="polite"><div class="card stat"><div class="k">Loading…</div></div></section>
+  <p class="note" id="note"></p>
+
+  <h2>Which package would a question get?</h2>
+  <section class="card try">
+    <form id="try-form">
+      <input id="try-q" placeholder="Ask anything, e.g. How do I stop my sourdough being so dense?" aria-label="A question to route">
+      <button class="primary" id="try-go">Route</button>
+    </form>
+    <div class="small muted">The question is embedded in this page; only its vector goes to the router, as in the chat.</div>
+    <div id="try-out" aria-live="polite"></div>
+  </section>
+
+  <h2>Packages</h2>
+  <div class="legend"><span><i style="background:var(--base)"></i>base model alone</span><span><i style="background:var(--accent)"></i>with the package</span></div>
+  <section class="grid" id="grid"></section>
+
+  <h2>Answered by the base model</h2>
+  <section class="card baseonly" id="baseonly"></section>
+</main>
+<script type="module" src="packages.js"></script>
+</body>
+</html>

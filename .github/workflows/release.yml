@@ -1,0 +1,79 @@
+# Releases the site (tiny-ai.duckii.dev): the chat, the packages page, the guesser and the router. Run by hand
+# from the Actions tab (Release > Run workflow), on main only. It deploys the code of that commit with the large
+# files of a site bundle, a GitHub Release that deploy/bundle-site.sh made (the newest unless one is named).
+# Signs in to AWS through GitHub's OIDC as the role deploy/github-oidc.yaml defines; no keys are stored here.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle:
+        description: "Site bundle to deploy (a site-... release); empty for the newest"
+        required: false
+        default: ""
+
+permissions:
+  id-token: write
+  contents: read
+
+# One release at a time; a second waits for the first.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Main only
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Releases run from main, not ${GITHUB_REF}"
+          exit 1
+
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: back-end/router-lambda
+
+      - name: Tools
+        run: sudo apt-get install -y --no-install-recommends brotli
+
+      # Into runs/site, where pack-publish writes it locally, so the deploy reads it from the same place.
+      - name: Site bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ inputs.bundle }}
+        run: |
+          TAG=${BUNDLE:-$(gh release list --limit 100 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("site-"))] | sort_by(.createdAt) | last | .tagName // empty')}
+          if [ -z "$TAG" ]; then
+            echo "::error::No site bundle; make one with sh deploy/bundle-site.sh"
+            exit 1
+          fi
+          echo "Deploying bundle $TAG"
+          gh release download "$TAG" --pattern site.tar --dir "$RUNNER_TEMP"
+          mkdir -p runs/site
+          tar -xf "$RUNNER_TEMP/site.tar" -C runs/site
+          echo "### Bundle \`$TAG\` at ${GITHUB_SHA::7}" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ap-southeast-2
+
+      - name: Deploy
+        run: PUBLISH=0 sh deploy/deploy-packs.sh
+
+      - name: Check
+        run: |
+          for p in / /packages/ /guesser/ /router/router.json /models/base.json; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "https://tiny-ai.duckii.dev$p")
+            echo "$p $code"
+            [ "$code" = 200 ] || { echo "::error::$p answered $code"; exit 1; }
+          done

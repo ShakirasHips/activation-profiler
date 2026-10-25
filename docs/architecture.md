@@ -1,57 +1,59 @@
 # Architecture
 
 How the deployed parts fit together: the AWS infrastructure, the one backend service (the router), and how
-packages get from training to users. CLAUDE.md has the details behind each box. `deploy/` (the templates and
-scripts named here) is local only, not in git.
+packages get from training to users. CLAUDE.md has the details behind each box. `deploy/` holds the templates and
+scripts named here.
 
 Keep this up to date: change it in the same commit as anything that adds, removes or rewires a service, a bucket,
 an endpoint or a deploy step.
 
 ## Infrastructure
 
-Two independent CloudFormation stacks, both in ap-southeast-2 (the certificate is in us-east-1, where CloudFront
-needs it). The account has a $100/month cost budget with email alerts.
+One CloudFormation stack in ap-southeast-2 serves the whole site at tiny-ai.duckii.dev, with its certificate in a
+second stack in us-east-1, where CloudFront needs it. The chat is at `/`, the packages page at `/packages/` and the
+guesser at `/guesser/`, and each has the same bar at the top linking all three. Until 2026-10-26 the guesser had a
+stack of its own. The account has a $100/month cost budget with email alerts.
 
 ```mermaid
 flowchart LR
   subgraph device["User's device"]
     page["Chat page<br/>front-end/chat/"]
+    pkpage["Packages page<br/>front-end/packages/"]
+    pkpage --> embed
     worker["Worker<br/>chat-worker.js"]
     embed["Embedder<br/>front-end/embedder/"]
     llm["SmolLM2-360M, 4-bit<br/>WebAssembly or WebGPU"]
     cache[("Cache API<br/>model, packages, embedder")]
-    guesser["Next-word guesser page"]
+    guesser["Next-word guesser page<br/>front-end/guesser/"]
     page <--> worker
     worker --> embed
     worker --> llm
     worker <--> cache
   end
 
-  subgraph packs["Stack packs-router (deploy/packs.yaml, deploy-packs.sh) — not deployed now"]
-    cf1["CloudFront"]
+  subgraph packs["Stack packs-router (deploy/packs.yaml, deploy-packs.sh)"]
+    dns["Route 53<br/>tiny-ai.duckii.dev"]
+    cf1["CloudFront<br/>+ folder-index function"]
     fn["Lambda router, Rust<br/>router-server's axum app via lambda_http<br/>provided.al2023 arm64, max 10 at once<br/>router files inside its zip"]
     furl["Function URL"]
-    s3a[("S3 bucket<br/>chat/ guesser/ embedder/<br/>models/ packs/ router/ lambda/")]
+    s3a[("S3 bucket<br/>chat/ packages/ guesser/ (hashed names) embedder/<br/>models/ packs/ router/ lambda/<br/>packages.json")]
     logs[("CloudWatch logs<br/>14 days")]
     cf1 -- "POST /route<br/>uncached" --> furl --> fn
     cf1 -- "everything else<br/>cached, via OAC" --> s3a
     s3a -. "lambda/router-HASH.zip<br/>(CodeKey, at deploy)" .-> fn
+    dns --> cf1
     fn --> logs
   end
 
-  subgraph site["Stacks tiny-ai-duckii-dev-site / -cert (deploy/site.yaml, cert.yaml, deploy.sh) — live"]
-    dns["Route 53<br/>tiny-ai.duckii.dev"]
-    acm["ACM certificate<br/>us-east-1"]
-    cf2["CloudFront"]
-    s3b[("S3 bucket<br/>front-end/guesser/dist, hashed names")]
-    dns --> cf2
-    acm -.-> cf2
-    cf2 -- "via OAC" --> s3b
+  subgraph certs["Stack tiny-ai-duckii-dev-cert (deploy/cert.yaml), us-east-1"]
+    acm["ACM certificate"]
   end
+  acm -.-> cf1
 
   worker -- "vectors only" --> cf1
   worker -- "page, model, packages,<br/>router.json, embedder" --> cf1
-  guesser --> dns
+  pkpage -- "packages.json, router.json;<br/>POST /route (vectors only)" --> cf1
+  guesser -- "page, models" --> cf1
 ```
 
 The router is the only code that runs on a server, and it is Rust: `back-end/router-server`, one axum app for
@@ -61,7 +63,9 @@ the vectors the device sends against the domains' centroids (about 0.1 ms) and n
 text. Its router.json and centroids ship inside its zip, so it reads nothing from S3 and its role only writes
 logs. Everything else is static files: the 226 MB
 model, the 0.72 MB packages and the 4.2 MB embedder are named by their contents and cached for good, while
-`router.json`, `models/base.json` and the page's files are checked on every load.
+`router.json`, `models/base.json`, `packages.json` and the pages' files are checked on every load. The packages
+page (`/packages/`) lists the published packages from `packages.json`, which
+`pack-publish` writes with each package's scores, and routes a question the way the chat does.
 
 Locally, `activation-profiler serve` (`back-end/profiler/src/serve.rs`) stands in for the whole packs-router
 stack at http://localhost:8787: the same axum app for `/route`, with `tower-http` serving the files CloudFront
@@ -103,13 +107,28 @@ flowchart LR
   train --> packsdir[("runs/packs/<br/>packages + router")]
   domains[("data/domains/*<br/>user turns")] --> rb["route-build<br/>16 centroids a domain, cut-off"]
   rb --> packsdir
-  packsdir --> pub["pack-publish<br/>4-bit, hashed folders"]
+  packsdir --> pub["pack-publish<br/>4-bit, hashed folders,<br/>packages.json"]
+  evals[("runs/answers/ (judged)<br/>runs/profiles/mmlu-360m.json")] --> pub
   export["chat-export<br/>4-bit base model"] --> site[("runs/site/")]
   pub --> site
   site --> serve["activation-profiler serve<br/>local"]
   site --> lam["back-end/router-lambda/build.sh<br/>bootstrap + router, zipped"]
-  site --> deploy["deploy/deploy-packs.sh<br/>files to S3, then the zip + stack"]
+  site --> deploy["Release workflow → deploy/deploy-packs.sh<br/>files to S3, then the zip + stack"]
   lam --> deploy
+```
+
+Releases run in GitHub Actions: `deploy/bundle-site.sh` attaches `runs/site/` to a GitHub Release
+(`site-<date>-<time>`), and the Release workflow, started by hand on main, unpacks the newest bundle, builds the
+Lambda zip and the guesser from that commit, signs in through GitHub's OIDC as the `github-release` role
+(`deploy/github-oidc.yaml`, limited to the site's stack and its resources) and runs `deploy-packs.sh` with
+`PUBLISH=0`.
+
+```mermaid
+flowchart LR
+  local["This machine<br/>pack-publish → runs/site"] -- "deploy/bundle-site.sh" --> rel[("GitHub Release<br/>site-DATE-TIME / site.tar")]
+  main["main branch"] --> wf["Release workflow<br/>(Run workflow, by hand)"]
+  rel --> wf
+  wf -- "OIDC → role github-release" --> aws["deploy-packs.sh<br/>S3, Lambda zip, stack"]
 ```
 
 `deploy-packs.sh` uploads only what is new (package folders and models by name), then the router's files, then

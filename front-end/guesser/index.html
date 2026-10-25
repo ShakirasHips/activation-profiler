@@ -112,9 +112,16 @@
   .table tr.picked td { font-weight: 600; }
   .table tr.picked td:first-child::before { content: "▸ "; color: var(--accent); }
     kbd { font: 0.8rem ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  .topnav { background: var(--card); border-bottom: 1px solid var(--line); }
+  .topnav div { max-width: 640px; margin: 0 auto; padding: 8px 16px; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .topnav .brand { font-weight: 700; color: var(--text); margin-right: 10px; }
+  .topnav a { padding: 3px 12px; border-radius: 999px; text-decoration: none; color: var(--text); font-size: 0.9rem; }
+  .topnav a:hover { background: var(--chip-hover); }
+  .topnav a[aria-current] { background: var(--accent); color: var(--accent-text); font-weight: 600; }
 </style>
 </head>
 <body>
+<nav class="topnav" aria-label="Pages"><div><span class="brand">tiny-ai</span><a href="/">Chat</a><a href="/packages/index.html">Packages</a><a href="/guesser/index.html" aria-current="page">Guesser</a></div></nav>
 <main>
   <header>
 <pre class="duck" aria-hidden="true">   __

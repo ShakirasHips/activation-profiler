@@ -300,8 +300,8 @@ impl CompactModel {
         if model.stream.is_some() {
             bail!("a model with an addressable stream (stream_slots) can't be exported");
         }
-        if model.cfg.attn_gate || model.cfg.ngram_buckets.is_some() {
-            bail!("a model with gated attention or n-gram input embeddings can't be exported");
+        if model.cfg.attn_gate || model.cfg.ngram_buckets.is_some() || model.cfg.qk_norm {
+            bail!("a model with gated attention, n-gram input embeddings or query/key norms (Qwen3) can't be exported");
         }
         if masks.mlp.iter().any(Option::is_some) {
             bail!("export can't save layers whose FFN was replaced by another one");

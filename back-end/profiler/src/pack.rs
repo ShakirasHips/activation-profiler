@@ -4,7 +4,7 @@
 //! mixed by weight.
 //!
 //! Conversations are JSONL, one `{"messages": [{"role", "content"}, ...]}` per line, written with the model's chat
-//! template (SmolLM2-Instruct's `<|im_start|>role\n...<|im_end|>\n`, with its default system prompt). The loss and
+//! template (`<|im_start|>role\n...<|im_end|>\n`; see `Template`). The loss and
 //! every score count only the assistant's replies.
 //!
 //! A package folder holds `pack.safetensors` (`layers.{i}.{q,k,v,o,gate,up,down}.{a,b}`) and `pack.json`. A
@@ -25,6 +25,25 @@ use crate::model::{KvCache, LayerLora, Lora, Masks, Model};
 use crate::{Common, Lcg, load_as};
 
 pub const SYSTEM: &str = "You are a helpful AI assistant named SmolLM, trained by Hugging Face";
+
+/// The chat template's parts that differ between bases (both use `<|im_start|>role\n...<|im_end|>\n`):
+/// SmolLM2-Instruct adds its default system prompt; Qwen3 has none, and starts every reply with an empty
+/// thinking block, which is how its template turns thinking off.
+pub struct Template {
+    pub system: Option<&'static str>,
+    pub reply_start: &'static str,
+}
+
+impl Template {
+    /// Qwen3's when the tokenizer has `<think>`, else SmolLM2's.
+    pub fn of(tok: &Tokenizer) -> Self {
+        if tok.token_to_id("<think>").is_some() {
+            Self { system: None, reply_start: "<think>\n\n</think>\n\n" }
+        } else {
+            Self { system: Some(SYSTEM), reply_start: "" }
+        }
+    }
+}
 /// The frozen model runs in bf16 (half the memory of f32, so 512-token windows fit a 24 GB GPU while training);
 /// the packages' own factors stay f32 and are rounded to it on the way in, as QLoRA trains.
 const COMPUTE: DType = DType::BF16;
@@ -51,6 +70,7 @@ pub struct Chat {
 pub fn read_chats(path: &Path, tok: &Tokenizer, max_len: usize, max_n: Option<usize>) -> Result<Vec<Chat>> {
     let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let enc = |s: &str| -> Result<Vec<u32>> { Ok(tok.encode(s, false).map_err(anyhow::Error::msg)?.get_ids().to_vec()) };
+    let tpl = Template::of(tok);
     let mut chats = Vec::new();
     for line in text.lines().filter(|l| !l.trim().is_empty()).take(max_n.unwrap_or(usize::MAX)) {
         let c: Conversation = serde_json::from_str(line).with_context(|| format!("a line of {}", path.display()))?;
@@ -61,12 +81,12 @@ pub fn read_chats(path: &Path, tok: &Tokenizer, max_len: usize, max_n: Option<us
             ids.extend(t);
             Ok(())
         };
-        if c.messages.first().is_none_or(|m| m.role != "system") {
-            push(&format!("<|im_start|>system\n{SYSTEM}<|im_end|>\n"), false)?;
+        if let Some(sys) = tpl.system.filter(|_| c.messages.first().is_none_or(|m| m.role != "system")) {
+            push(&format!("<|im_start|>system\n{sys}<|im_end|>\n"), false)?;
         }
         for m in &c.messages {
             let assistant = m.role == "assistant";
-            push(&format!("<|im_start|>{}\n", m.role), false)?;
+            push(&format!("<|im_start|>{}\n{}", m.role, if assistant { tpl.reply_start } else { "" }), false)?;
             push(&format!("{}<|im_end|>", m.content), assistant)?;
             push("\n", false)?;
         }
@@ -228,6 +248,11 @@ pub struct PackInfo {
     /// The base was rounded to this many bits while training (and for `base_ppl` and `ppl`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_bits: Option<usize>,
+    /// The model whose distribution it learned from, and the plain text it read besides conversations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teacher: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 /// Mean negative log-likelihood per scored token of each window, and the token count, for logits `[b, t, V]`.
@@ -286,6 +311,41 @@ pub struct TrainSettings {
     /// Train against the base with its layers rounded to this many bits (4: as the browser chat runs it, see
     /// `rounded_base`), so the package learns to make up for the rounding too.
     pub base_bits: Option<usize>,
+    /// Learn from this model's next-token distribution (it must share the base's tokenizer, e.g.
+    /// SmolLM2-1.7B-Instruct for the 360M) instead of from the training text's tokens alone.
+    pub teacher: Option<String>,
+    /// Weight of the teacher's distribution in the loss; the rest is plain next-token cross-entropy.
+    pub kd: f64,
+    /// Plain text to learn from too (documents separated by blank lines, every token counted), e.g.
+    /// `data/knowledge/<domain>.txt`, as this share of the windows.
+    pub text: Option<PathBuf>,
+    pub text_share: f64,
+}
+
+/// `path`'s documents (separated by blank lines), each followed by `<|endoftext|>`, cut into windows of `len`
+/// tokens with every token counted.
+fn text_windows(path: &Path, tok: &Tokenizer, len: usize, eos: u32) -> Result<Vec<Chat>> {
+    let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let docs: Vec<&str> = text.split("\n\n").map(str::trim).filter(|d| !d.is_empty()).collect();
+    let mut ids = Vec::new();
+    for chunk in docs.chunks(512) {
+        for e in tok.encode_batch(chunk.to_vec(), false).map_err(anyhow::Error::msg)? {
+            ids.extend_from_slice(e.get_ids());
+            ids.push(eos);
+        }
+    }
+    Ok(ids.chunks_exact(len).map(|w| Chat { ids: w.to_vec(), scored: vec![true; len] }).collect())
+}
+
+/// Mean KL divergence from the teacher's next-token distribution to the student's over the scored positions,
+/// for logits `[b, t, V]` of both.
+fn masked_kl(student: &Tensor, teacher: &Tensor, scored: &Tensor) -> Result<Tensor> {
+    let t = scored.dim(1)?;
+    let s = candle_nn::ops::log_softmax(&student.narrow(1, 0, t - 1)?.to_dtype(DType::F32)?, D::Minus1)?;
+    let q = candle_nn::ops::log_softmax(&teacher.narrow(1, 0, t - 1)?.to_dtype(DType::F32)?, D::Minus1)?;
+    let kl = (q.exp()? * (q - s)?)?.sum(D::Minus1)?;
+    let w = scored.narrow(1, 1, t - 1)?;
+    Ok(((kl * &w)?.sum_all()? / w.sum_all()?)?)
 }
 
 /// Masks that replace every layer's matrices of `model` with their 4-bit rounding (`tiny::round4`, the browser
@@ -316,6 +376,25 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
     let train = read_chats(&s.data.join("train.jsonl"), &tok, seq, None)?;
     let train_tokens: usize = train.iter().map(|c| c.scored.iter().filter(|&&x| x).count()).sum();
     let windows = pack_windows(&train, seq, pad);
+    let text = match &s.text {
+        Some(p) => {
+            let w = text_windows(p, &tok, seq, pad)?;
+            on(format!("{}: {} windows of text ({:.1}M tokens), {:.0}% of each batch", p.display(), w.len(), (w.len() * seq) as f64 / 1e6, 100.0 * s.text_share));
+            w
+        }
+        None => Vec::new(),
+    };
+    let teacher = match &s.teacher {
+        Some(id) => {
+            on(format!("Loading the teacher {id} in bf16"));
+            let (t, ttok) = load_as(&Common { model: id.clone(), ..s.common.clone() }, Some(COMPUTE))?;
+            if ttok.get_vocab_size(true) != tok.get_vocab_size(true) || t.cfg.vocab_size != model.cfg.vocab_size {
+                bail!("the teacher {id} doesn't share {}'s tokenizer", s.common.model);
+            }
+            Some(t)
+        }
+        None => None,
+    };
     let eval = read_chats(&s.data.join("eval.jsonl"), &tok, seq, None)?;
     let (val, test) = eval.split_at(eval.len() / 2);
     on(format!("{}: {} conversations ({train_tokens} reply tokens) in {} windows of {seq}; {} + {} held out", s.domain, train.len(), windows.len(), val.len(), test.len()));
@@ -353,7 +432,12 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
         // Linear warm-up, then linear decay to a tenth.
         let lr = if step <= warm { s.lr * step as f64 / warm as f64 } else { s.lr * (1.0 - 0.9 * (step - warm) as f64 / (s.steps - warm).max(1) as f64) };
         opt.set_learning_rate(lr);
-        let pick: Vec<&Chat> = (0..s.batch).map(|_| &windows[(rng.next() * windows.len() as f32) as usize % windows.len()]).collect();
+        let pick: Vec<&Chat> = (0..s.batch)
+            .map(|_| {
+                let from = if !text.is_empty() && (rng.next() as f64) < s.text_share { &text } else { &windows };
+                &from[(rng.next() * from.len() as f32) as usize % from.len()]
+            })
+            .collect();
         let ids = Tensor::new(pick.iter().map(|w| w.ids.clone()).collect::<Vec<_>>(), &dev)?;
         let scored = Tensor::new(pick.iter().map(|w| w.scored.iter().map(|&x| x as u8 as f32).collect::<Vec<_>>()).collect::<Vec<_>>(), &dev)?;
         let masks = on_base(pack.masks(nl, COMPUTE)?);
@@ -361,7 +445,13 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
         let logits = model.forward(&ids, &masks, None)?;
         model.grad = false;
         let (nll, n) = masked_nll(&logits, &ids, &scored)?;
-        let loss = (nll / n)?;
+        let loss = match &teacher {
+            Some(t) => {
+                let kl = masked_kl(&logits, &t.forward(&ids, &Masks::none(t.cfg.num_hidden_layers), None)?.detach(), &scored)?;
+                ((kl * s.kd)? + ((nll / n)? * (1.0 - s.kd))?)?
+            }
+            None => (nll / n)?,
+        };
         opt.backward_step(&loss)?;
         // Without waiting for the GPU here, the memory pool doesn't reuse the step's freed blocks but reserves
         // new ones: at 1,024 tokens a step uses 11.8 GB, yet the pool grew by 0.5–1.7 GB a step until it ran out.
@@ -403,6 +493,8 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
         base_ppl,
         ppl,
         base_bits: s.base_bits,
+        teacher: s.teacher.clone(),
+        text: s.text.as_ref().map(|p| p.display().to_string()),
     };
     pack.save(&s.out, &info)?;
     ev(Event::Status(format!("Test half: perplexity {base_ppl:.3} -> {ppl:.3} ({:+.1}%), best step {}; saved {}", 100.0 * (ppl / base_ppl - 1.0), best.1, s.out.display())));
@@ -425,9 +517,10 @@ pub fn list(dir: &Path) -> Vec<(PathBuf, PackInfo)> {
     found
 }
 
-/// The base model for packages, loaded as they run, with its tokenizer.
+/// The base model for packages, loaded as they run (bf16 on the GPU; f32 on the CPU, which has no bf16 matmul),
+/// with its tokenizer.
 pub fn load_base(common: &Common) -> Result<(Model, Tokenizer)> {
-    load_as(common, Some(COMPUTE))
+    load_as(common, Some(if common.gpu { COMPUTE } else { DType::F32 }))
 }
 
 /// The masks of the package in `dir`, for `model`.
@@ -436,17 +529,18 @@ pub fn load_masks(model: &Model, dir: &Path) -> Result<Masks> {
     if info.layers != model.cfg.num_hidden_layers {
         bail!("{} was trained on {}, with {} layers", dir.display(), info.base, info.layers);
     }
-    pack.masks(model.cfg.num_hidden_layers, COMPUTE)
+    pack.masks(model.cfg.num_hidden_layers, model.dtype())
 }
 
 /// `chat` (user and assistant turns alternating, user first) with the chat template, ready for the assistant's
 /// next reply.
-pub fn chat_prompt(chat: &[String]) -> String {
-    let mut prompt = format!("<|im_start|>system\n{SYSTEM}<|im_end|>\n");
+pub fn chat_prompt(tok: &Tokenizer, chat: &[String]) -> String {
+    let tpl = Template::of(tok);
+    let mut prompt = tpl.system.map_or(String::new(), |s| format!("<|im_start|>system\n{s}<|im_end|>\n"));
     for (i, t) in chat.iter().enumerate() {
-        prompt += &format!("<|im_start|>{}\n{t}<|im_end|>\n", if i % 2 == 0 { "user" } else { "assistant" });
+        prompt += &if i % 2 == 0 { format!("<|im_start|>user\n{t}<|im_end|>\n") } else { format!("<|im_start|>assistant\n{}{t}<|im_end|>\n", tpl.reply_start) };
     }
-    prompt + "<|im_start|>assistant\n"
+    prompt + "<|im_start|>assistant\n" + tpl.reply_start
 }
 
 /// Writes the assistant's next reply in `chat` (the turns so far, user first and alternating, ending with the
@@ -456,7 +550,7 @@ pub fn chat_prompt(chat: &[String]) -> String {
 /// and calls `on` with the reply so far after every token. Stops at the end of the reply or after `max_tokens`.
 #[allow(clippy::too_many_arguments)]
 pub fn reply(model: &Model, tok: &Tokenizer, mix: &[(&Masks, f64)], chat: &[String], max_tokens: usize, temperature: f64, seed: u64, stop: &AtomicBool, on: &mut dyn FnMut(&str)) -> Result<String> {
-    let prompt = chat_prompt(chat);
+    let prompt = chat_prompt(tok, chat);
     let ids = tok.encode(prompt.as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec();
     let end = [tok.token_to_id("<|im_end|>"), tok.token_to_id("<|endoftext|>")];
     let total: f64 = mix.iter().map(|m| m.1).sum::<f64>().max(1e-9);
@@ -606,7 +700,7 @@ mod tests {
         for (_, b) in pack.factors.iter().flatten() {
             b.set(&Tensor::randn(0f32, 0.3, b.shape(), &dev).unwrap()).unwrap();
         }
-        let info = PackInfo { domain: "t".into(), base: "t".into(), layers: model.cfg.num_hidden_layers, rank: 3, scale: pack.scale, params: pack.params(), bytes_4bit: 0, train_tokens: 0, steps: 0, base_ppl: 0.0, ppl: 0.0, base_bits: None };
+        let info = PackInfo { domain: "t".into(), base: "t".into(), layers: model.cfg.num_hidden_layers, rank: 3, scale: pack.scale, params: pack.params(), bytes_4bit: 0, train_tokens: 0, steps: 0, base_ppl: 0.0, ppl: 0.0, base_bits: None, teacher: None, text: None };
         let dir = std::env::temp_dir().join(format!("q4-pack-{}", std::process::id()));
         pack.save_q4(&dir, &info).unwrap();
         let (back, _) = Package::load(&dir, &dev).unwrap();
