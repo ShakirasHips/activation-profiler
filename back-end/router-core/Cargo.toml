@@ -1,0 +1,9 @@
+[package]
+name = "router-core"
+version = "0.1.0"
+edition = "2024"
+description = "The package router's scoring and its files, shared by the profiler, its local server and the Lambda function"
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"

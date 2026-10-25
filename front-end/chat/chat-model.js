@@ -1,0 +1,361 @@
+// The chat's model in the browser: a chat-tuned Llama (SmolLM2-360M-Instruct) in WebAssembly SIMD
+// (guesser-wasm/), read from the file `activation-profiler chat-export` writes (back-end/profiler/src/chat_web.rs), with domain
+// packages (LoRA updates, `activation-profiler pack-publish`) added as a conversation needs them. Runs in a page,
+// a worker or Node. With `useGpu()`, the model runs with WebGPU instead (chat-gpu.js), from the same file.
+//
+//   const m = await ChatModel.load('models/….bin', { onProgress: (got, total) => … });
+//   const law = m.loadPackage(packJson, packSafetensors);
+//   const chat = new ChatSession(m);
+//   await chat.reply(['My landlord kept my deposit…'], [{ key: 'law', lora: law, weight: 1 }], { onText });
+import { GUESSER_WASM } from '../guesser/guesser-wasm.js';
+import { readFile, Tokenizer } from '../guesser/guesser.js';
+import { ChatGpu } from './chat-gpu.js';
+
+const MATRICES = ['self_attn.q_proj', 'self_attn.k_proj', 'self_attn.v_proj', 'self_attn.o_proj', 'mlp.gate_proj', 'mlp.up_proj', 'mlp.down_proj'];
+const PACK_MATRICES = ['q', 'k', 'v', 'o', 'gate', 'up', 'down'];
+// Prompt tokens run through the model per call: enough rows to use the 4-row kernels, little scratch memory.
+const CHUNK = 64;
+const CONTEXT = 1024;
+
+function instantiate() {
+  const bytes = Uint8Array.from(atob(GUESSER_WASM), (c) => c.charCodeAt(0));
+  if (!WebAssembly.validate(bytes)) throw new Error('this browser lacks WebAssembly SIMD');
+  return new WebAssembly.Instance(new WebAssembly.Module(bytes), {}).exports;
+}
+
+function fromHalf(h) {
+  const e = (h >> 10) & 31, m = h & 1023, s = h & 0x8000 ? -1 : 1;
+  return e === 0 ? s * m * 2 ** -24 : s * (1 + m / 1024) * 2 ** (e - 15);
+}
+
+/** The tensors of a safetensors file: { name: { dtype, shape, bytes (Uint8Array) } }. */
+function readSafetensors(buffer) {
+  const bytes = new Uint8Array(buffer.buffer ?? buffer, buffer.byteOffset ?? 0, buffer.byteLength);
+  const len = Number(new DataView(bytes.buffer, bytes.byteOffset).getBigUint64(0, true));
+  const header = JSON.parse(new TextDecoder().decode(bytes.subarray(8, 8 + len)));
+  const out = {};
+  for (const [name, t] of Object.entries(header)) {
+    if (name === '__metadata__') continue;
+    out[name] = { dtype: t.dtype, shape: t.shape, bytes: bytes.slice(8 + len + t.data_offsets[0], 8 + len + t.data_offsets[1]) };
+  }
+  return out;
+}
+
+/** A published package's factor (`Package::save_q4`): 4 bits, two a byte, low nibble first, + 8, f16 scale per 32. */
+function factor(t, name) {
+  const q = t[name], s = t[`${name}.scale`], shape = t[`${name}.shape`];
+  if (!q || !s || !shape) throw new Error(`package has no ${name}`);
+  const [rows, cols] = new Uint32Array(shape.bytes.buffer);
+  const scales = new Uint16Array(s.bytes.buffer), w = new Float32Array(rows * cols);
+  for (let i = 0; i < w.length; i++) w[i] = (((q.bytes[i >> 1] >> ((i & 1) * 4)) & 15) - 8) * fromHalf(scales[i >> 5]);
+  return { rows, cols, w };
+}
+
+export class ChatModel {
+  /** Downloads the model straight into the WebAssembly module's memory, calling `onProgress(bytes, total)`. */
+  static async load(url, { onProgress = () => {}, fetchFn = fetch } = {}) {
+    const wasm = instantiate();
+    const res = await fetchFn(url);
+    if (!res.ok) throw new Error(`loading ${url}: ${res.status} ${res.statusText}`);
+    const total = Number(res.headers.get('content-length')) || 0;
+    const reader = res.body.getReader();
+    let file = 0, got = 0;
+    const chunks = [];
+    // With its length known (and nothing compressed), each piece goes where it belongs, so the file is never held
+    // twice; otherwise the pieces are kept and copied in at the end.
+    const direct = total > 0 && !res.headers.get('content-encoding');
+    if (direct) file = wasm.alloc(total);
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (direct && got + value.length <= total) new Uint8Array(wasm.memory.buffer, file + got, value.length).set(value);
+      else chunks.push(value);
+      got += value.length;
+      onProgress(got, total || got);
+    }
+    if (!direct || got !== total) {
+      const all = direct ? [new Uint8Array(wasm.memory.buffer, file, total).slice(), ...chunks] : chunks;
+      file = wasm.alloc(got);
+      let at = 0;
+      for (const c of all) {
+        new Uint8Array(wasm.memory.buffer, file + at, c.length).set(c);
+        at += c.length;
+      }
+    }
+    return new ChatModel(wasm, file, got);
+  }
+
+  /** From the file's bytes (Node, tests). */
+  static fromBytes(bytes) {
+    const wasm = instantiate();
+    const file = wasm.alloc(bytes.byteLength);
+    new Uint8Array(wasm.memory.buffer, file, bytes.byteLength).set(new Uint8Array(bytes.buffer ?? bytes, bytes.byteOffset ?? 0, bytes.byteLength));
+    return new ChatModel(wasm, file, bytes.byteLength);
+  }
+
+  constructor(wasm, file, bytes) {
+    this.wasm = wasm;
+    this.file = file;
+    this.fileBytes = bytes;
+    this.gpu = null;
+    // Views of the module's memory last only until it grows: take addresses, and copy what is kept.
+    const { meta, blobs } = readFile(wasm.memory.buffer, file);
+    const c = meta.config;
+    this.meta = meta;
+    this.config = c;
+    this.chat = meta.chat;
+    this.vocab = c.vocab_size;
+    this.layers = c.num_hidden_layers;
+    // Each conversation copy holds every layer's keys and values for its whole context (84 MB for the 360M model
+    // at 1,024 positions), so the page keeps less than the model can read.
+    this.context = Math.min(c.max_position_embeddings, CONTEXT);
+    const copy = (name) => {
+      const b = blobs[name].slice();
+      b.shape = blobs[name].shape;
+      return b;
+    };
+    this.tokenizer = new Tokenizer({ 'tok.byte_ids': copy('tok.byte_ids'), 'tok.merges': copy('tok.merges'), 'tok.teacher_ids': copy('tok.teacher_ids') }, this.vocab);
+    this.bytes = copy('tok.bytes');
+    this.ends = copy('tok.bytes_ends');
+    const vec = (name) => blobs[name].byteOffset;
+    const mat = (name) => {
+      const q = blobs[name], s = blobs[`${name}.scale`];
+      return s instanceof Uint16Array ? [4, q.byteOffset, s.byteOffset, q.shape[0], q.shape[1]] : [8, q.byteOffset, s.byteOffset, s.length, q.length / s.length];
+    };
+    const f32 = (v) => new Uint32Array(Float32Array.of(v).buffer)[0];
+    const hd = c.head_dim ?? c.hidden_size / c.num_attention_heads;
+    this.desc = { h: c.hidden_size, inter: c.intermediate_size, kv: (c.num_key_value_heads ?? c.num_attention_heads) * hd, q: c.num_attention_heads * hd };
+    const desc = [c.hidden_size, c.num_attention_heads, c.num_key_value_heads ?? c.num_attention_heads, hd, c.intermediate_size, this.vocab, this.layers, 1, this.context, f32(c.rms_norm_eps), f32(c.rope_theta)];
+    desc.push(vec('model.norm.weight'), ...mat('model.embed_tokens.weight'), ...mat(c.tie_word_embeddings ? 'model.embed_tokens.weight' : 'lm_head.weight'));
+    for (let l = 0; l < this.layers; l++) {
+      const p = `model.layers.${l}.`;
+      desc.push(vec(`${p}input_layernorm.weight`), vec(`${p}post_attention_layernorm.weight`));
+      for (const m of MATRICES) desc.push(...mat(`${p}${m}.weight`));
+    }
+    this.put(Uint32Array.from(desc));
+    wasm.init();
+  }
+
+  /** Moves the model to the GPU (WebGPU): sequences and packages made after this run there. Throws where it can't. */
+  async useGpu() {
+    const { meta, blobs } = readFile(this.wasm.memory.buffer, this.file);
+    this.gpu = await ChatGpu.create(this.wasm.memory, this.file, this.fileBytes, meta, blobs, this.context);
+  }
+
+  /** Back to the CPU. Sequences and packages made on the GPU can't be used after: free the sequences first. */
+  dropGpu() {
+    this.gpu?.destroy();
+    this.gpu = null;
+  }
+
+  put(words) {
+    const p = this.wasm.input(words.length);
+    new words.constructor(this.wasm.memory.buffer, p, words.length).set(words);
+  }
+
+  encode(text) {
+    return this.tokenizer.teacherIds(text);
+  }
+
+  /** The conversation (user and assistant turns alternating, user first) as the chat template writes it, ready
+   *  for the assistant's reply: the tokens `pack::chat_prompt` gives. */
+  prompt(chat) {
+    const { im_start: s, im_end: e, system } = this.chat;
+    const ids = [s, ...this.encode(`system\n${system}`), e, ...this.encode('\n')];
+    chat.forEach((t, i) => ids.push(s, ...this.encode(`${i % 2 ? 'assistant' : 'user'}\n${t}`), e, ...this.encode('\n')));
+    ids.push(s, ...this.encode('assistant\n'));
+    return ids;
+  }
+
+  /** The text of `ids` (special tokens left out). */
+  decode(ids) {
+    const parts = ids.map((t) => this.bytes.subarray(t ? this.ends[t - 1] : 0, this.ends[t]));
+    const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      all.set(p, at);
+      at += p.length;
+    }
+    return new TextDecoder().decode(all);
+  }
+
+  newSeq(cap = this.context) {
+    if (this.gpu) return { gpu: this.gpu.newSeq(cap), len: 0, cap, lora: null };
+    return { ptr: this.wasm.seq_new(cap), len: 0, cap, lora: null };
+  }
+
+  freeSeq(s) {
+    if (s.gpu) this.gpu.freeSeq(s.gpu);
+    else this.wasm.seq_free(s.ptr);
+    s.ptr = 0;
+  }
+
+  setLora(s, lora) {
+    if (s.gpu) s.gpu.lora = lora ? lora.gpu : null;
+    else this.wasm.seq_set_lora(s.ptr, lora ? lora.ptr : 0);
+    s.lora = lora;
+  }
+
+  /** Runs `tokens` on `s` from its position `s.len`; returns the logits after the last (a copy), or on the GPU a
+   *  promise of them. */
+  forward(s, tokens) {
+    if (s.len + tokens.length > s.cap) throw new Error(`more than ${s.cap} positions`);
+    if (s.gpu) return this.forwardGpu(s, tokens);
+    let logits = null;
+    for (let i = 0; i < tokens.length; i += CHUNK) {
+      const part = tokens.slice(i, i + CHUNK), last = i + CHUNK >= tokens.length;
+      const args = new Uint32Array(6 * part.length + (last ? 1 : 0));
+      part.forEach((t, r) => args.set([t, s.ptr, 0, 0, 0, s.len + r], 6 * r));
+      if (last) args[6 * part.length] = part.length - 1;
+      this.put(args);
+      const at = this.wasm.forward(part.length, -1);
+      s.len += part.length;
+      if (last) logits = new Float32Array(this.wasm.memory.buffer, at, this.vocab).slice();
+    }
+    return logits;
+  }
+
+  async forwardGpu(s, tokens) {
+    let logits = null;
+    // The GPU's sequence keeps its own position; s.len may have been moved back to reuse a prefix.
+    s.gpu.len = s.len;
+    for (let i = 0; i < tokens.length; i += CHUNK) logits = await this.gpu.forward(s.gpu, tokens.slice(i, i + CHUNK));
+    s.len += tokens.length;
+    return logits;
+  }
+
+  /** A published package (its pack.json text and pack.q4.safetensors), ready for `setLora`. */
+  loadPackage(json, safetensors) {
+    const info = typeof json === 'string' ? JSON.parse(json) : json;
+    if (info.layers !== this.layers) throw new Error(`package for ${info.layers} layers, model has ${this.layers}`);
+    const t = readSafetensors(safetensors);
+    if (this.gpu) {
+      const factors = Array.from({ length: this.layers }, (_, l) => PACK_MATRICES.map((m) => ({ a: factor(t, `layers.${l}.${m}.a`), b: factor(t, `layers.${l}.${m}.b`) })));
+      return { gpu: this.gpu.loadPackage(info.rank, info.scale, factors), info, bytes: safetensors.byteLength };
+    }
+    const desc = [info.rank, new Uint32Array(Float32Array.of(info.scale).buffer)[0]];
+    const ptrs = [];
+    for (let l = 0; l < this.layers; l++) {
+      for (const m of PACK_MATRICES) {
+        for (const f of ['a', 'b']) {
+          const { w } = factor(t, `layers.${l}.${m}.${f}`);
+          const p = this.wasm.alloc(w.length * 4);
+          new Float32Array(this.wasm.memory.buffer, p, w.length).set(w);
+          desc.push(p);
+          ptrs.push(p);
+        }
+      }
+    }
+    this.put(Uint32Array.from(desc));
+    return { ptr: this.wasm.lora_new(), info, bytes: safetensors.byteLength };
+  }
+}
+
+/** Sampling as `pack::reply` does: among tokens at least a twentieth as likely as the best, by p^(1/temperature). */
+function pick(probs, temperature, rand) {
+  let best = 0;
+  for (let i = 1; i < probs.length; i++) if (probs[i] > probs[best]) best = i;
+  if (temperature <= 0) return best;
+  const floor = probs[best] / 20, w = [];
+  let sum = 0;
+  for (let i = 0; i < probs.length; i++) {
+    if (probs[i] >= floor) {
+      const x = probs[i] ** (1 / temperature);
+      w.push([i, x]);
+      sum += x;
+    }
+  }
+  let r = rand() * sum;
+  for (const [i, x] of w) if ((r -= x) <= 0) return i;
+  return w[w.length - 1][0];
+}
+
+function softmax(l) {
+  let m = -Infinity;
+  for (const x of l) m = Math.max(m, x);
+  const p = new Float32Array(l.length);
+  let s = 0;
+  for (let i = 0; i < l.length; i++) s += p[i] = Math.exp(l[i] - m);
+  for (let i = 0; i < l.length; i++) p[i] /= s;
+  return p;
+}
+
+/**
+ * A conversation with the model and any mix of packages: one sequence of keys and values per part of the mix
+ * (`key`: 'base' or a package's name), each kept between replies, so a turn only runs what is new since the last.
+ */
+export class ChatSession {
+  constructor(model) {
+    this.model = model;
+    this.parts = new Map();
+  }
+
+  /** The sequence for `key`, run up to `ids` minus the last token (whose logits the caller wants). */
+  part(key, lora, ids) {
+    let p = this.parts.get(key);
+    if (!p) {
+      p = { seq: this.model.newSeq(), ids: [] };
+      this.parts.set(key, p);
+    }
+    if (p.seq.lora !== lora) {
+      this.model.setLora(p.seq, lora);
+      p.ids = [];
+    }
+    let same = 0;
+    while (same < p.ids.length && same < ids.length - 1 && p.ids[same] === ids[same]) same++;
+    p.seq.len = same;
+    p.ids = ids.slice(0, same);
+    return p;
+  }
+
+  /**
+   * The assistant's next reply in `chat` (turns alternating, user first, ending with the user's), from the
+   * next-token distributions of `mix` ([{ key, lora (or null for the base), weight }]) averaged by weight.
+   * `onText(text so far)` after every token; `shouldStop()` is checked between tokens. Resolves to the reply.
+   */
+  async reply(chat, mix, { temperature = 0.7, maxTokens = 300, onText = () => {}, shouldStop = () => false, rand = Math.random } = {}) {
+    const m = this.model;
+    const ids = m.prompt(chat);
+    if (ids.length + 8 > m.context) throw new Error('the conversation is too long');
+    const total = mix.reduce((s, x) => s + x.weight, 0) || 1;
+    // A sequence holds every layer's keys and values for the whole context, so only those of this mix are kept.
+    for (const [key, p] of this.parts) {
+      if (!mix.some((x) => x.key === key)) {
+        m.freeSeq(p.seq);
+        this.parts.delete(key);
+      }
+    }
+    const parts = mix.map((x) => ({ ...x, p: this.part(x.key, x.lora, ids) }));
+    let next = parts.map((x) => ids.slice(x.p.ids.length));
+    const out = [];
+    for (let n = 0; n < maxTokens && ids.length + out.length < m.context; n++) {
+      if (shouldStop()) break;
+      let probs = null;
+      for (const [i, x] of parts.entries()) {
+        const p = softmax(await m.forward(x.p.seq, next[i]));
+        x.p.ids.push(...next[i]);
+        if (!probs) probs = new Float32Array(p.length);
+        for (let j = 0; j < p.length; j++) probs[j] += (p[j] * x.weight) / total;
+      }
+      const t = pick(probs, temperature, rand);
+      if (m.chat.stop.includes(t)) break;
+      out.push(t);
+      next = parts.map(() => [t]);
+      onText(m.decode(out));
+      // Lets messages (a Stop) in between tokens.
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    return m.decode(out);
+  }
+
+  /** Forgets every part's keys and values (a new conversation keeps the sequences). */
+  reset() {
+    for (const p of this.parts.values()) p.ids = [];
+  }
+
+  /** Frees every part's sequence; the session can't be used after. */
+  close() {
+    for (const p of this.parts.values()) this.model.freeSeq(p.seq);
+    this.parts.clear();
+  }
+}

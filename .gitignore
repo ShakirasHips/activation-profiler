@@ -1,11 +1,8 @@
 /target
 
-# Models and outputs the tools write
+# Everything the tools write: profiles, tiny students, models, packages, the published site, logs
+/runs/
 *.safetensors
-/tiny*/
-/*.json
-/*.log
-/report.html
 
 # Large, generated or downloaded training text (scripts/ rebuilds the downloaded sets)
 /data/*_seeds.txt
@@ -17,15 +14,11 @@
 
 # Personal hosting setup (S3 + CloudFront for tiny-ai.duckii.dev); kept locally
 /deploy/
-/web/guesser-wasm/target
-/web/dist
+/front-end/guesser/guesser-wasm/target
+/front-end/guesser/dist
 
-# Domain packages: trained, published (pack-publish) and downloaded (ask); the deployed server's address
-/packs/
-/packs-cache/
-/cloud/site/
-/cloud/server.txt
-/web/chat-selftest.json
+# The chat page's check against Rust (chat-export writes it next to the model)
+/front-end/chat/chat-selftest.json
 
 # Downloaded domain conversations (scripts/fetch_domains.py) and the teacher's answers (data/teacher/run.sh); the
 # hand-written off-topic questions and the small-talk instructions stay
@@ -34,14 +27,5 @@
 /data/teacher/*/
 /data/teacher/*.log
 
-# A help centre's content (faq/extract-help.mjs reads it), not ours to publish
-/data/faq
-/faq.zip
-/faq/help.json
-/faq/help-eval.json
-/faq/help-search.html
-
-/models/
-/packs-*/
-/answers/
-/logs/
+/back-end/router-lambda/target/
+/back-end/router-lambda/function.zip

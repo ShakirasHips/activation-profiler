@@ -1,26 +1,10 @@
-[package]
-name = "activation-profiler"
-version = "0.1.0"
-edition = "2024"
-
-[dependencies]
-anyhow = "1.0.104"
-candle-core = "0.11"
-candle-nn = "0.11"
-clap = { version = "4.6.7", features = ["derive"] }
-eframe = "0.36.2"
-half = "2.7.1"
-hf-hub = "0.4"
-nalgebra = "0.35.0"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
-tokenizers = "0.21"
-ureq = "2.12"
-
-[features]
-# CUDA is on by default (needs the CUDA toolkit / nvcc). CPU-only build: cargo build --release --no-default-features
-default = ["cuda"]
-cuda = ["candle-core/cuda", "candle-nn/cuda"]
+# The Rust back-end: the profiler (every command, the GUI and the local server) and the router's crates. The
+# router's Lambda function (back-end/router-lambda) and the guesser's WebAssembly (front-end/guesser/guesser-wasm)
+# are workspaces of their own: they build for other targets. Build from here: cargo build --release, which leaves
+# the binary at ./target/release/activation-profiler. Commands run from this folder (their paths are relative to it).
+[workspace]
+resolver = "3"
+members = ["back-end/profiler", "back-end/router-core", "back-end/router-server"]
 
 [profile.release]
 debug = false

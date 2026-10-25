@@ -1,0 +1,2135 @@
+mod attn;
+mod bench;
+mod chat_web;
+mod depth;
+mod distill_chat;
+mod export;
+mod gui;
+mod heal;
+mod judge;
+mod linearize;
+mod merge;
+mod metrics;
+mod model;
+mod muon;
+#[cfg(feature = "cuda")]
+mod pack;
+mod paging;
+mod router;
+mod search;
+mod serve;
+mod sparsity;
+mod tiny;
+mod train;
+mod trigram;
+mod web;
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use candle_core::{DType, Device, Tensor};
+use candle_nn::VarBuilder;
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use serde::{Deserialize, Serialize};
+use tokenizers::Tokenizer;
+
+use model::{Config, LayerStats, Masks, Model};
+
+/// The mascot, at the top of `--help`.
+const DUCK: &str = r"
+      __
+    <(o )___
+     ( ._> /
+      `---'";
+
+#[derive(Parser)]
+#[command(about = "Profile which neurons, heads and layers of an LLM actually fire on your data, then prune them")]
+#[command(before_help = DUCK)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+    /// Let the GPU page memory to system RAM: every GPU allocation is CUDA managed memory, so a run that needs more
+    /// than the GPU holds slows down instead of running out of memory (Linux, CUDA 13). Works with every command
+    /// that uses the GPU, the GUI included.
+    #[arg(long, global = true)]
+    gpu_paging: bool,
+}
+
+/// Set from `--gpu-paging` before any GPU is opened.
+static GPU_PAGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Run calibration text through the model and record activation statistics.
+    Profile(ProfileArgs),
+    /// Prune using a saved profile and measure the perplexity hit.
+    Ablate(AblateArgs),
+    /// Build an interactive heatmap (one HTML file) from one or more profiles.
+    Report(ReportArgs),
+    /// Open a desktop explorer: the layer stack, the weights, and how units connect through them.
+    Gui(GuiArgs),
+    /// Insert new layers into the model and train only them on your text; the original weights stay frozen.
+    Train(TrainArgs),
+    /// Merge groups of FFN neurons that fire together into one neuron each, and compare against pruning.
+    Merge(MergeArgs),
+    /// Fit a linear map to each layer's FFN, then replace the most linear FFNs and measure the hit.
+    Linearize(LinearizeArgs),
+    /// Compress attention: head pruning, head pruning with an o_proj refit, and low-rank q/k/v/o.
+    Attn(AttnArgs),
+    /// Test whether the layers change smoothly with depth: swap FFNs between layers, match their neurons,
+    /// and replace each layer's FFN with the average of its neighbours.
+    Depth(DepthArgs),
+    /// Try every combination of merge, linearize and attention compression; report the best models.
+    Search(SearchArgs),
+    /// Compare a model saved by `search --export` with its original: size, quality and speed.
+    Bench(BenchArgs),
+    /// Have the teacher write a training corpus for `tiny`, continuing snippets of real text.
+    TinyCorpus(TinyCorpusArgs),
+    /// Distill the teacher into a tiny (~1MB at int8) Llama next-word predictor and compare it with plain
+    /// training and a trigram model of the same size.
+    Tiny(TinyArgs),
+    /// Export a tiny student to run in a web page (front-end/guesser/): its int8 weights and tokenizer in one file, and
+    /// cases the page's JavaScript is checked against.
+    WebExport(WebExportArgs),
+    /// Score any model (a Hugging Face one or a student) on next-word accuracy the way `web-export` scores a
+    /// student: the same places in the second half of the held-out text, the same word search.
+    WordScore(WordScoreArgs),
+    /// Could a model be fetched in pieces? How many FFN neurons each token, passage and text needs, and the
+    /// damage of keeping only those.
+    Sparsity(SparsityArgs),
+    /// Train a domain package: a LoRA update to every matrix of a chat model, on one domain's conversations,
+    /// with the model frozen. Use --seq-len 1024 (conversations are packed whole into windows of that length).
+    PackTrain(PackTrainArgs),
+    /// Score packages on held-out conversations: the base, each package alone, and all of them mixed.
+    PackEval(PackEvalArgs),
+    /// Build the package router: centroids of each domain's user turns, embedded with a static embedding
+    /// model, so a conversation can be sent to the packages it needs. Tests it on the held-out conversations.
+    RouteBuild(RouteBuildArgs),
+    /// Which packages a conversation needs: give its user turns, oldest first.
+    Route(RouteArgs),
+    /// Write what the cloud serves: the router (with its 4-bit embedder) and each domain's package at 4 bits.
+    PackPublish(PackPublishArgs),
+    /// Write a domain's training conversations with a bigger chat model: its replies to the first user turns of
+    /// other conversations, under a system prompt (for small talk, so the package learns an assistant's replies).
+    PackDistill(PackDistillArgs),
+    /// Fine-tune every weight of a chat model on several domains' conversations together (e.g. data/teacher/*), as
+    /// a base for packages: a Hugging Face folder that --model takes.
+    BaseTrain(BaseTrainArgs),
+    /// Write a base model's replies (with each domain's package, if given) to held-out questions, for `judge`.
+    PackAnswer(PackAnswerArgs),
+    /// Rate answers written by pack-answer from 1 to 10 with a bigger chat model, and compare the files.
+    Judge(JudgeArgs),
+    /// Write the browser chat's base model (front-end/chat/chat.html) into the published site: every layer at 4 bits, the
+    /// embedding at int8, the whole tokenizer, and cases front-end/chat/chat-selftest.mjs checks the page against.
+    ChatExport(ChatExportArgs),
+    /// Ask a question through a package server (`serve`, or the deployed router): it picks the packages,
+    /// any not downloaded yet are fetched into the cache, and the base model answers with them.
+    Ask(AskArgs),
+    /// Serve the published site (the chat page, its model, the packages) and the router's POST /route here, as the
+    /// cloud does, on http://localhost:<port>.
+    Serve(ServeArgs),
+}
+
+#[derive(Args)]
+struct PackPublishArgs {
+    /// Folder with router.json and the packages.
+    #[arg(long, default_value = "runs/packs")]
+    packs: PathBuf,
+    #[arg(long, default_value = "runs/site")]
+    out: PathBuf,
+}
+
+#[derive(Args)]
+struct PackDistillArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Conversations whose first user turns become training prompts, and how many (file:count, comma-separated).
+    #[arg(long, value_delimiter = ',')]
+    train: Vec<String>,
+    /// The same for the held-out conversations.
+    #[arg(long, value_delimiter = ',')]
+    eval: Vec<String>,
+    #[arg(long, default_value = "You are a friendly, warm AI assistant having a casual chat. You are an AI: you have no body, personal life, plans, family, pets or feelings of your own, and you never pretend to. When asked about yourself, say so lightly in a few words, then turn the conversation back to the person. When they tell you something, respond to it with interest or sympathy. Keep replies short: one to three sentences, conversational, no lists.")]
+    system: String,
+    #[arg(long)]
+    out: PathBuf,
+    #[arg(long, default_value_t = 32)]
+    batch: usize,
+    #[arg(long, default_value_t = 96)]
+    max_tokens: usize,
+    #[arg(long, default_value_t = 0.7)]
+    temperature: f32,
+    /// Only download the teacher's weights.
+    #[arg(long)]
+    download_only: bool,
+}
+
+#[derive(Args)]
+struct ChatExportArgs {
+    #[arg(long, default_value = "HuggingFaceTB/SmolLM2-360M-Instruct")]
+    model: String,
+    /// The published site.
+    #[arg(long, default_value = "runs/site")]
+    out: PathBuf,
+    /// Positions the page keeps.
+    #[arg(long, default_value_t = 2048)]
+    context: usize,
+    /// Published package folders to write test cases for (comma-separated).
+    #[arg(long, value_delimiter = ',')]
+    packs: Vec<PathBuf>,
+    /// Conversations to measure what 4 bits cost on.
+    #[arg(long)]
+    eval: Option<PathBuf>,
+    #[arg(long)]
+    gpu: bool,
+    #[arg(long, default_value = "front-end/chat/chat-selftest.json")]
+    selftest: PathBuf,
+}
+
+#[derive(Args)]
+struct ServeArgs {
+    /// The published site (pack-publish and chat-export write it).
+    #[arg(long, default_value = "runs/site")]
+    site: PathBuf,
+    #[arg(long, default_value_t = 8787)]
+    port: u16,
+}
+
+#[derive(Args)]
+struct AskArgs {
+    #[command(flatten)]
+    common: Common,
+    /// The package server.
+    #[arg(long, default_value = "http://localhost:8787")]
+    server: String,
+    /// Where downloaded packages are kept.
+    #[arg(long, default_value = "runs/packs-cache")]
+    cache: PathBuf,
+    #[arg(long, default_value_t = 300)]
+    max_tokens: usize,
+    #[arg(long, default_value_t = 0.0)]
+    temperature: f64,
+    #[arg(long, default_value_t = 1)]
+    seed: u64,
+    /// Answer with the base model alone, whatever the router picks (for comparison).
+    #[arg(long)]
+    base: bool,
+    /// The question (and earlier user turns before it, oldest first; the reply is to the last).
+    #[arg(required = true)]
+    turns: Vec<String>,
+}
+
+#[derive(Args)]
+struct RouteBuildArgs {
+    /// Folder of domain folders, each with train.jsonl and eval.jsonl.
+    #[arg(long, default_value = "data/domains")]
+    data: PathBuf,
+    /// The embedding model, packed by front-end/embedder/pack-model.mjs.
+    #[arg(long, default_value = router::EMBEDDER_FILE)]
+    embedder: PathBuf,
+    /// Questions belonging to no domain, one a line, for choosing the cut-off below which no package is used.
+    #[arg(long, default_value = "data/domains/offtopic.txt")]
+    offtopic: PathBuf,
+    /// Centroids kept per domain.
+    #[arg(long, default_value_t = 16)]
+    centroids: usize,
+    /// User turns embedded per domain at most.
+    #[arg(long, default_value_t = 12000)]
+    max_turns: usize,
+    /// Weight of each earlier user turn relative to the next one.
+    #[arg(long, default_value_t = 0.5)]
+    decay: f32,
+    /// Domains scoring within this of the best are mixed in too.
+    #[arg(long, default_value_t = 0.02)]
+    margin: f32,
+    /// Domains the base model answers by itself (comma-separated; "none" for no such domain). By default, those
+    /// of the router being replaced.
+    #[arg(long, value_delimiter = ',')]
+    base_only: Option<Vec<String>>,
+    /// Where router.json and router.safetensors go (the packages' folder).
+    #[arg(long, default_value = "runs/packs")]
+    out: PathBuf,
+}
+
+#[derive(Args)]
+struct RouteArgs {
+    /// Folder with router.json and the packages.
+    #[arg(long, default_value = "runs/packs")]
+    packs: PathBuf,
+    /// The conversation's user turns, oldest first.
+    #[arg(required = true)]
+    turns: Vec<String>,
+}
+
+#[derive(Args)]
+struct PackTrainArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Folder with train.jsonl and eval.jsonl (see scripts/fetch_domains.py).
+    #[arg(long)]
+    data: PathBuf,
+    /// Name recorded in the package (default: the data folder's name).
+    #[arg(long)]
+    domain: Option<String>,
+    /// LoRA rank: about 0.54M parameters per unit of rank on SmolLM2-360M.
+    #[arg(long, default_value_t = 8)]
+    rank: usize,
+    #[arg(long, default_value_t = 1500)]
+    steps: usize,
+    /// Windows per step.
+    #[arg(long, default_value_t = 2)]
+    batch: usize,
+    #[arg(long, default_value_t = 3e-4)]
+    lr: f64,
+    #[arg(long, default_value_t = 250)]
+    eval_every: usize,
+    #[arg(long)]
+    out: PathBuf,
+    /// Train against the base rounded to 4 bits, as the browser chat runs it.
+    #[arg(long)]
+    base_bits: Option<usize>,
+}
+
+#[derive(Args)]
+struct BaseTrainArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Folders with train.jsonl and eval.jsonl, comma-separated.
+    #[arg(long, value_delimiter = ',')]
+    data: Vec<PathBuf>,
+    #[arg(long, default_value_t = 6000)]
+    steps: usize,
+    /// Windows per step.
+    #[arg(long, default_value_t = 8)]
+    batch: usize,
+    #[arg(long, default_value_t = 1e-4)]
+    lr: f64,
+    #[arg(long, default_value_t = 500)]
+    eval_every: usize,
+    /// Held-out conversations read per domain (half validation, half test).
+    #[arg(long, default_value_t = 200)]
+    held_out: usize,
+    /// Continue a run saved at --model that stopped after this many steps (same --data, --batch, --steps, --lr).
+    #[arg(long, default_value_t = 0)]
+    resume_step: usize,
+    #[arg(long)]
+    out: PathBuf,
+}
+
+#[derive(Args)]
+struct PackAnswerArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Domain folders with eval.jsonl (questions from its test half), comma-separated.
+    #[arg(long, value_delimiter = ',')]
+    data: Vec<PathBuf>,
+    /// Packages trained on this model: each domain uses its smallest one here.
+    #[arg(long)]
+    packs: Option<PathBuf>,
+    #[arg(long, default_value_t = 40)]
+    per_domain: usize,
+    /// Held-out conversations base-train read per domain, whose second half is the test half.
+    #[arg(long, default_value_t = 200)]
+    held_out: usize,
+    #[arg(long, default_value_t = 400)]
+    max_tokens: usize,
+    #[arg(long, default_value_t = 0.7)]
+    temperature: f32,
+    #[arg(long)]
+    out: PathBuf,
+}
+
+#[derive(Args)]
+struct JudgeArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Answer files from pack-answer; each gets its scores written in.
+    files: Vec<PathBuf>,
+    #[arg(long, default_value_t = 16)]
+    batch: usize,
+}
+
+#[derive(Args)]
+struct PackEvalArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Package folders, comma-separated.
+    #[arg(long, value_delimiter = ',')]
+    packs: Vec<PathBuf>,
+    /// Held-out conversation files (JSONL), comma-separated.
+    #[arg(long, value_delimiter = ',')]
+    eval: Vec<PathBuf>,
+    /// Conversations read from each file.
+    #[arg(long)]
+    max_conversations: Option<usize>,
+}
+
+#[derive(Args)]
+struct SparsityArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Text the neuron sets are measured on; its first three quarters of windows build the topic pack.
+    #[arg(long, default_value = "data/general_eval.txt")]
+    data: PathBuf,
+    /// A different text, to test the first text's pack on.
+    #[arg(long, default_value = "data/code_eval.txt")]
+    other: PathBuf,
+    /// Shares of each layer's neurons kept per token.
+    #[arg(long, value_delimiter = ',', default_value = "0.05,0.1,0.2,0.3,0.5")]
+    fractions: Vec<f64>,
+    #[arg(long, default_value = "runs/profiles/sparsity.json")]
+    out: PathBuf,
+}
+
+#[derive(Args)]
+struct WordScoreArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Held-out text: places come from its second half.
+    #[arg(long, default_value = "data/general_eval.txt")]
+    eval: PathBuf,
+    /// Next-word places to score on.
+    #[arg(long, default_value_t = 5000)]
+    words: usize,
+    /// Tokens of context read (the page reads 250 for a 256-token student, so 251 matches `web-export`).
+    #[arg(long, default_value_t = 251)]
+    context: usize,
+}
+
+#[derive(Args)]
+struct WebExportArgs {
+    /// A student saved by `tiny` (its folder).
+    #[arg(long, default_value = "runs/tiny/tiny-5mb/alpha-1")]
+    student: PathBuf,
+    /// The folder the page is in.
+    #[arg(long, default_value = "front-end/guesser")]
+    out: PathBuf,
+    /// Held-out text: test cases come from it, and next-word accuracy at f32 and int8 is compared on its
+    /// second half (as `tiny` reports it). Without it, only a short built-in sample is used for test cases.
+    #[arg(long)]
+    eval: Option<PathBuf>,
+    /// Next-word places to compare on.
+    #[arg(long, default_value_t = 1000)]
+    words: usize,
+    /// Text to build the comparison word trigram from (the same size as the student), comma-separated.
+    #[arg(long, value_delimiter = ',', default_value = "data/general_seeds.txt,data/typing_seeds.txt,data/tiny_corpus.txt")]
+    trigram_text: Vec<PathBuf>,
+}
+
+#[derive(Args)]
+struct TinyCorpusArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Real text to take the opening of each sample from (not the held-out text).
+    #[arg(long, default_value = "data/prose_calib.txt")]
+    seeds: PathBuf,
+    #[arg(long, default_value = "data/tiny_corpus.txt")]
+    out: PathBuf,
+    /// Tokens to generate (about 4 bytes of text each).
+    #[arg(long, default_value_t = 1_500_000)]
+    tokens: usize,
+    /// Samples generated in parallel.
+    #[arg(long, default_value_t = 64)]
+    batch: usize,
+    /// Tokens per sample, after its seed.
+    #[arg(long, default_value_t = 256)]
+    len: usize,
+    /// Tokens of real text each sample continues.
+    #[arg(long, default_value_t = 24)]
+    seed_len: usize,
+}
+
+#[derive(Args)]
+struct TinyArgs {
+    /// The teacher, its window length (also the student's training window) and the device.
+    #[command(flatten)]
+    common: Common,
+    /// Starting phrases: the teacher writes the training text as the students train, continuing random 8-32-token
+    /// snippets of this file. Use your calibration text, never the held-out text.
+    #[arg(long, default_value = "data/prose_calib.txt")]
+    seeds: PathBuf,
+    /// Train on these fixed text files instead of having the teacher write (e.g. one from `tiny-corpus`).
+    #[arg(long, value_delimiter = ',')]
+    train: Vec<String>,
+    /// New samples (each one window) the teacher writes every --every steps.
+    #[arg(long, default_value_t = 128)]
+    fresh: usize,
+    #[arg(long, default_value_t = 16)]
+    every: usize,
+    /// Most samples kept for training; the oldest go first.
+    #[arg(long, default_value_t = 8192)]
+    buffer: usize,
+    /// Samples the teacher writes before training starts (the vocabulary is chosen from them).
+    #[arg(long, default_value_t = 1024)]
+    warmup: usize,
+    /// Held-out text: the first half picks the checkpoint, the second half is reported.
+    #[arg(long, default_value = "data/prose_eval.txt")]
+    eval: PathBuf,
+    /// Student vocabulary size, UNK included.
+    #[arg(long, default_value_t = 8192)]
+    vocab: usize,
+    #[arg(long, default_value_t = 2)]
+    layers: usize,
+    #[arg(long, default_value_t = 64)]
+    hidden: usize,
+    #[arg(long, default_value_t = 4)]
+    heads: usize,
+    #[arg(long, default_value_t = 2)]
+    kv_heads: usize,
+    #[arg(long, default_value_t = 172)]
+    intermediate: usize,
+    #[arg(long, default_value_t = 3000)]
+    steps: usize,
+    #[arg(long, default_value_t = 32)]
+    batch: usize,
+    #[arg(long, default_value_t = 3e-3)]
+    lr: f64,
+    /// Students trained side by side: distillation weights (0 = plain next-token training), each optionally
+    /// followed by `/` and the share of each batch the student writes itself (on-policy), e.g. 0,1,1/0.25. Options
+    /// after `:` change one student's shape: `hash` computes its embeddings from the tokens' spelling, `L<n>` gives
+    /// it n layers, `x<n>` runs each layer n times in a row with the same weights, `s<n>` gives it an addressable
+    /// residual stream of n slots that each block reads from and writes to by content, `words` adds a word head that
+    /// scores whole words and reads the half-typed word (needs `hash`), `gate` puts a sigmoid gate on each attention
+    /// head's output, `ng` adds hashed bigram and trigram input embeddings (see --ngram-buckets), `muon` trains the
+    /// layers' matrices with Muon instead of AdamW, e.g. 1,1:hash:L4:x2:words, 1:hash:L5:s4, 1:hash:L14:gate:muon.
+    #[arg(long, default_value = "0, 1, 1/0.25")]
+    students: String,
+    /// Shared rows of hashed embeddings (students given `:hash`): every token's vector is built from rows for
+    /// its hashed character n-grams, so the vocabulary can be large without the model growing.
+    #[arg(long, default_value_t = 4096)]
+    hash_buckets: usize,
+    /// The most frequent tokens (UNK included) also get a row of their own in hashed embeddings.
+    #[arg(long, default_value_t = 1024)]
+    hash_own: usize,
+    /// Rows of n-gram input embeddings (students given `:ng`): each token's input also gets the rows its bigram and
+    /// trigram hash to. They count toward the student's size (hidden bytes each at int8).
+    #[arg(long, default_value_t = 8192)]
+    ngram_buckets: usize,
+    /// Words a word head (students given `:words`) can suggest: the commonest in the training text.
+    #[arg(long, default_value_t = 32768)]
+    lexicon: usize,
+    /// Weight of a word head's loss next to the token loss.
+    #[arg(long, default_value_t = 1.0)]
+    word_weight: f64,
+    /// Rows for the half-typed word's features in a word head.
+    #[arg(long, default_value_t = 4096)]
+    prefix_buckets: usize,
+    /// Window length for a long-context finish (see --long-steps); the batch shrinks to keep the tokens per step.
+    #[arg(long, default_value_t = 512)]
+    long_seq: usize,
+    /// Train the last this many steps on --long-seq-token windows, so the student can read more context (0: none).
+    #[arg(long, default_value_t = 0)]
+    long_steps: usize,
+    #[arg(long, default_value_t = 250)]
+    eval_every: usize,
+    /// Next-word places in the validation half that each student's checkpoint is chosen on: the best top-3, then
+    /// top-1, then perplexity. 0 chooses by validation perplexity alone.
+    #[arg(long, default_value_t = 5000)]
+    select_words: usize,
+    /// Where each student is saved (one folder per alpha), with the vocabulary and the results.
+    #[arg(long, default_value = "runs/tiny/tiny")]
+    out: PathBuf,
+    /// Next-word cases to evaluate on.
+    #[arg(long, default_value_t = 5000)]
+    words: usize,
+    /// Continue training a saved student (its folder, e.g. tiny-l14/alpha-1-hash-L14): every student starts from its
+    /// weights, shape and vocabulary, and the shape and vocabulary options are ignored. It is checked as loaded
+    /// first and kept unless a check beats it. The schedule warms up to --lr again, so pass about a third of the
+    /// first run's (0.001 after the default 0.003).
+    #[arg(long)]
+    init: Option<PathBuf>,
+    /// Real text to distill on (e.g. data/real_train.txt from scripts/fetch_real.py): --real-share of each batch
+    /// is windows of it, with the teacher's predictions on them, and the teacher writes that much less.
+    #[arg(long)]
+    real: Option<PathBuf>,
+    #[arg(long, default_value_t = 0.5)]
+    real_share: f64,
+    /// Share of the steps that warm the learning rate up. When continuing from a `-stable` folder, a short one
+    /// (0.01) is enough.
+    #[arg(long, default_value_t = 0.05)]
+    lr_warmup: f64,
+    /// Share of the steps at the end that decay the learning rate to a tenth, after holding it steady. Before it,
+    /// each student is saved as `<folder>-stable`, to continue from later. 0: cosine decay over all the steps.
+    #[arg(long, default_value_t = 0.2)]
+    decay: f64,
+    /// Check and save each student as a running average of its weights, with this weight on the past each step
+    /// (0.999 averages over about the last 1,000 steps). 0: the weights as they are.
+    #[arg(long, default_value_t = 0.999)]
+    ema: f64,
+}
+
+#[derive(Args)]
+struct BenchArgs {
+    /// Directory written by `search --export`.
+    dir: PathBuf,
+    /// Held-out text for perplexity, KL divergence and top-1 agreement against the original.
+    #[arg(long)]
+    eval: Option<PathBuf>,
+    /// Multiple-choice questions, one JSON object per line: {"context", "choices", "answer"}
+    /// (HellaSwag's own `ctx`/`endings`/`label` files work as they are).
+    #[arg(long)]
+    tasks: Option<PathBuf>,
+    /// Use at most this many questions from --tasks.
+    #[arg(long)]
+    max_questions: Option<usize>,
+    /// Tokens per eval window, and per sequence in the prefill timing.
+    #[arg(long, default_value_t = 256)]
+    seq_len: usize,
+    /// Cap on number of eval windows.
+    #[arg(long)]
+    max_windows: Option<usize>,
+    /// Sequences per batch in the prefill timing.
+    #[arg(long, default_value_t = 8)]
+    batch: usize,
+    /// Tokens generated (one at a time, with the KV cache) in the decode timing.
+    #[arg(long, default_value_t = 256)]
+    decode: usize,
+    /// Run on the GPU in bf16 (default: CPU, f32).
+    #[arg(long)]
+    gpu: bool,
+}
+
+#[derive(Args)]
+struct GuiArgs {
+    /// Profiles written by `profile`; the first is shown, the rest can be picked or compared against.
+    /// Without any, --model is opened with a saved profile from this folder, or profiled on data/.
+    profiles: Vec<PathBuf>,
+    /// Model to open when no profiles are given (other models can be picked in the GUI).
+    #[arg(long, default_value = "HuggingFaceTB/SmolLM2-135M")]
+    model: String,
+    /// Keep the model on the GPU in bf16 for everything (requires building with --features cuda), instead of
+    /// in f32 in RAM. Needed for big models: an 8B model takes 16 GB of GPU memory.
+    #[arg(long)]
+    gpu: bool,
+    /// Layers trained with `train`, shown in the sidebar and switchable on and off in the Predict tab.
+    #[arg(long)]
+    added: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct TrainArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Text to train the new layers on.
+    #[arg(long)]
+    data: PathBuf,
+    /// Held-out text (different from --data) checked during training; the layers are saved at the
+    /// step where its perplexity is lowest, before they start memorising the training text.
+    #[arg(long)]
+    eval: Option<PathBuf>,
+    /// Check --eval every this many steps.
+    #[arg(long, default_value_t = 20)]
+    eval_every: usize,
+    /// Insert a new layer right after each of these layers, e.g. 9,19. Overrides --add.
+    #[arg(long, value_delimiter = ',')]
+    after: Vec<usize>,
+    /// Number of new layers, spread evenly through the model.
+    #[arg(long, default_value_t = 2)]
+    add: usize,
+    /// Training steps (one batch each). With --eval the best step is kept, so extra steps only cost time.
+    #[arg(long, default_value_t = 100)]
+    steps: usize,
+    /// Windows per batch. Batch 4 at 256 tokens peaks around 13 GB of GPU memory on SmolLM2-135M.
+    #[arg(long, default_value_t = 4)]
+    batch: usize,
+    /// AdamW learning rate.
+    #[arg(long, default_value_t = 2e-4)]
+    lr: f64,
+    /// Where to write the trained layers (open them with `gui --added`).
+    #[arg(long, default_value = "runs/added.safetensors")]
+    out: PathBuf,
+}
+
+#[derive(Args)]
+struct MergeArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Calibration text: the merged weights are fitted to the activations it produces.
+    #[arg(long)]
+    data: PathBuf,
+    /// Text file to measure perplexity on (use different text than the calibration data).
+    #[arg(long)]
+    eval: PathBuf,
+    /// Neurons per group; each group becomes one neuron.
+    #[arg(long, default_value_t = 4)]
+    size: usize,
+    /// Groups to merge in every layer. Give several to sweep, e.g. 32,64,128.
+    #[arg(long, value_delimiter = ',', default_values_t = [32, 64, 128, 256])]
+    groups: Vec<usize>,
+}
+
+#[derive(Args)]
+struct LinearizeArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Calibration text the linear maps are fitted on.
+    #[arg(long)]
+    data: PathBuf,
+    /// Text file to measure perplexity on (use different text than the calibration data).
+    #[arg(long)]
+    eval: PathBuf,
+    /// Ranks of the linear maps; `full` is a full matrix.
+    #[arg(long, value_delimiter = ',', default_values_t = ["full".to_string(), "256".into(), "128".into(), "64".into()])]
+    ranks: Vec<String>,
+    /// How many FFNs to replace, most linear first.
+    #[arg(long, value_delimiter = ',', default_values_t = [1, 2, 4, 8])]
+    layers: Vec<usize>,
+}
+
+/// "full" or a number; full is any rank of at least the hidden size.
+fn parse_rank(s: &str) -> Option<usize> {
+    let s = s.trim();
+    if s.eq_ignore_ascii_case("full") { Some(usize::MAX) } else { s.parse().ok() }
+}
+
+#[derive(Args)]
+struct AttnArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Calibration text the choices and fits are based on.
+    #[arg(long)]
+    data: PathBuf,
+    /// Text file to measure perplexity on (use different text than the calibration data).
+    #[arg(long)]
+    eval: PathBuf,
+    /// Heads removed per layer; low rank is set to remove the same number of parameters.
+    #[arg(long, value_delimiter = ',', default_values_t = [1, 2, 3, 4])]
+    heads: Vec<usize>,
+}
+
+#[derive(Args)]
+struct DepthArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Calibration text: neurons of adjacent layers are matched on the activations it produces.
+    #[arg(long)]
+    data: PathBuf,
+    /// Text file to measure errors and perplexity on (use different text than the calibration data).
+    #[arg(long)]
+    eval: PathBuf,
+    /// Where to write the full results.
+    #[arg(long, default_value = "runs/profiles/depth.json")]
+    out: PathBuf,
+    /// Skip the perplexity runs (four per inner layer), keeping only the output errors.
+    #[arg(long)]
+    no_ppl: bool,
+}
+
+#[derive(Args)]
+struct SearchArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Calibration text every method is fitted on.
+    #[arg(long)]
+    data: PathBuf,
+    /// Held-out text, split into a validation half (for choosing) and a test half (for reporting).
+    #[arg(long)]
+    eval: PathBuf,
+    /// FFN neuron groups of 4 merged per layer to try (0 = none).
+    #[arg(long, value_delimiter = ',', default_values_t = [0, 32, 64, 128])]
+    groups: Vec<usize>,
+    /// Rank of the linear FFN stand-ins.
+    #[arg(long, default_value_t = 64)]
+    lin_rank: usize,
+    /// Numbers of FFNs to replace with linear maps to try (0 = none).
+    #[arg(long, value_delimiter = ',', default_values_t = [0, 1, 2, 4])]
+    lin_layers: Vec<usize>,
+    /// Attention heads removed per layer to try, each with refit and with low rank (0 = none).
+    #[arg(long, value_delimiter = ',', default_values_t = [0, 1, 2, 3])]
+    heads: Vec<usize>,
+    /// Pick the smallest model whose validation perplexity rises by at most this many percent.
+    #[arg(long, default_value_t = 10.0)]
+    max_increase: f64,
+    /// Where to write every candidate as JSON.
+    #[arg(long, default_value = "runs/profiles/search.json")]
+    out: PathBuf,
+    /// Then heal the picked model with this many fine-tuning steps (distillation from the original; 0 = skip).
+    #[arg(long, default_value_t = 0)]
+    heal: usize,
+    /// Learning rate for healing.
+    #[arg(long, default_value_t = 2e-5)]
+    heal_lr: f64,
+    /// Save the picked (and healed) model here with the removed parts physically taken out, for `bench`.
+    #[arg(long)]
+    export: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct ReportArgs {
+    /// Profiles written by `profile`; give two or more to compare them.
+    #[arg(required = true)]
+    profiles: Vec<PathBuf>,
+    #[arg(long, default_value = "runs/profiles/report.html")]
+    out: PathBuf,
+}
+
+#[derive(Args, Clone)]
+struct Common {
+    /// Hugging Face model id, or a local folder in the same layout (Llama-architecture models: SmolLM2, Llama,
+    /// TinyLlama, ...).
+    #[arg(long, default_value = "HuggingFaceTB/SmolLM2-135M")]
+    model: String,
+    /// Tokens per window.
+    #[arg(long, default_value_t = 256)]
+    seq_len: usize,
+    /// Cap on number of windows read from the data file.
+    #[arg(long)]
+    max_windows: Option<usize>,
+    /// Use the GPU (requires building with --features cuda).
+    #[arg(long)]
+    gpu: bool,
+}
+
+#[derive(Args)]
+struct ProfileArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Calibration text file.
+    #[arg(long)]
+    data: PathBuf,
+    /// Where to write the profile.
+    #[arg(long, default_value = "runs/profiles/profile.json")]
+    out: PathBuf,
+}
+
+#[derive(Args)]
+struct AblateArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Profile written by `profile`.
+    #[arg(long, default_value = "runs/profiles/profile.json")]
+    profile: PathBuf,
+    /// Text file to measure perplexity on (use different text than the calibration data).
+    #[arg(long)]
+    eval: PathBuf,
+    /// Fraction of FFN neurons to remove from every layer (0.0 - 1.0).
+    #[arg(long, default_value_t = 0.0)]
+    ffn_prune: f32,
+    /// How to score FFN neurons.
+    #[arg(long, value_enum, default_value_t = Score::Wanda)]
+    score: Score,
+    /// Number of attention heads to remove across the whole model (lowest scores first).
+    #[arg(long, default_value_t = 0)]
+    head_prune: usize,
+    /// Layers to drop entirely, e.g. 12,13,14.
+    #[arg(long, value_delimiter = ',')]
+    drop_layers: Vec<usize>,
+    /// Drop this many layers with the lowest Block Influence (never the first or last layer).
+    #[arg(long, default_value_t = 0)]
+    drop_auto: usize,
+    /// Ignore the profile and pick what to prune at random (a control for comparison).
+    #[arg(long)]
+    random: bool,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Score {
+    /// |activation| RMS times the neuron's down_proj column norm (Wanda-style).
+    Wanda,
+    /// Mean absolute activation only.
+    MeanAbs,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Profile {
+    model: String,
+    data: String,
+    tokens: usize,
+    perplexity: f64,
+    layers: Vec<LayerProfile>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct LayerProfile {
+    block_influence: f32,
+    ffn_mean_abs: Vec<f32>,
+    ffn_rms: Vec<f32>,
+    ffn_max: Vec<f32>,
+    ffn_wanda: Vec<f32>,
+    head_rms: Vec<f32>,
+    head_score: Vec<f32>,
+}
+
+fn main() -> Result<()> {
+    // candle's CPU ops use one thread per logical core by default. On a 32-thread machine that made
+    // single-token decoding 8x slower than one thread, and 8 threads was fastest for batched work too.
+    if std::env::var_os("RAYON_NUM_THREADS").is_none() {
+        let n = std::thread::available_parallelism().map_or(8, |n| n.get().min(8));
+        // SAFETY: nothing else is running yet, so no other thread can be reading the environment.
+        unsafe { std::env::set_var("RAYON_NUM_THREADS", n.to_string()) };
+    }
+    let cli = Cli::parse();
+    GPU_PAGING.store(cli.gpu_paging, std::sync::atomic::Ordering::Relaxed);
+    match cli.cmd {
+        Cmd::Profile(args) => profile(args),
+        Cmd::Ablate(args) => ablate(args),
+        Cmd::Report(args) => report(args),
+        Cmd::Gui(args) => gui(args),
+        Cmd::Train(args) => {
+            ensure_parent(&args.out)?;
+            train(args)
+        }
+        Cmd::Merge(args) => merge(args),
+        Cmd::Linearize(args) => linearize(args),
+        Cmd::Attn(args) => attn(args),
+        Cmd::Depth(args) => depth(args),
+        Cmd::Search(args) => search(args),
+        Cmd::Bench(args) => bench(args),
+        Cmd::TinyCorpus(args) => tiny_corpus(args),
+        Cmd::Tiny(args) => tiny(args),
+        Cmd::WebExport(a) => web::export(&a.student, &a.out, a.eval.as_deref(), a.words, &a.trigram_text),
+        Cmd::WordScore(a) => word_score(a),
+        Cmd::PackTrain(a) => {
+            let domain = a.domain.clone().unwrap_or_else(|| a.data.file_name().map_or("domain".into(), |n| n.to_string_lossy().into_owned()));
+            let s = pack::TrainSettings { common: a.common, domain, data: a.data, rank: a.rank, steps: a.steps, batch: a.batch, lr: a.lr, eval_every: a.eval_every, out: a.out, base_bits: a.base_bits };
+            pack::train(&s, &std::sync::atomic::AtomicBool::new(false), &mut |e| {
+                if let pack::Event::Status(m) = e {
+                    eprintln!("{m}");
+                }
+            })?;
+            Ok(())
+        }
+        Cmd::BaseTrain(a) => {
+            let s = pack::BaseSettings { common: a.common, data: a.data, steps: a.steps, batch: a.batch, lr: a.lr, eval_every: a.eval_every, held_out: a.held_out, resume_step: a.resume_step, out: a.out };
+            pack::train_base(&s, &std::sync::atomic::AtomicBool::new(false), &mut |m| eprintln!("{m}"))
+        }
+        Cmd::PackAnswer(a) => judge::answer(&judge::AnswerSettings {
+            common: a.common,
+            data: a.data,
+            packs: a.packs,
+            per_domain: a.per_domain,
+            held_out: a.held_out,
+            max_tokens: a.max_tokens,
+            temperature: a.temperature,
+            out: a.out,
+        }),
+        Cmd::Judge(a) => judge::judge(&a.common, &a.files, a.batch),
+        Cmd::PackEval(a) => {
+            let rows = pack::eval(&a.common, &a.packs, &a.eval, a.max_conversations, &mut |m| eprintln!("{m}"))?;
+            println!("\nAssistant-token perplexity on held-out conversations ({}):\n", a.common.model);
+            print!("{:28}", "");
+            for f in &a.eval {
+                print!("{:>16}", f.parent().and_then(|p| p.file_name()).map_or(f.display().to_string(), |n| n.to_string_lossy().into_owned()));
+            }
+            println!();
+            for (name, ppl) in rows {
+                print!("{name:28}");
+                for p in ppl {
+                    print!("{p:>16.3}");
+                }
+                println!();
+            }
+            Ok(())
+        }
+        Cmd::RouteBuild(a) => {
+            let offtopic = a.offtopic.is_file().then_some(a.offtopic);
+            let base_only = match a.base_only {
+                Some(v) => v.into_iter().filter(|d| d != "none").collect(),
+                None => router::Router::base_only_of(&a.out),
+            };
+            let s = router::BuildSettings { base_only, embedder: a.embedder, data: a.data, offtopic, centroids: a.centroids, max_turns: a.max_turns, decay: a.decay, margin: a.margin, out: a.out };
+            router::build(&s, &mut |m| eprintln!("{m}"))?;
+            Ok(())
+        }
+        Cmd::Route(a) => {
+            let r = router::Router::load(&a.packs)?;
+            let (picked, scores) = r.route(&a.turns.iter().map(String::as_str).collect::<Vec<_>>());
+            for (d, x) in &scores {
+                println!("{d:12} {x:.3}");
+            }
+            println!("cut-off {:.3}, margin {}", r.settings.threshold, r.settings.margin);
+            if picked.is_empty() {
+                println!("→ the base model alone");
+            }
+            for (d, p) in router::packages_for(&a.packs, &picked, &r.settings.base_only) {
+                println!("→ {d}: {}", p.map_or("the base model".into(), |p| p.display().to_string()));
+            }
+            Ok(())
+        }
+        Cmd::PackDistill(a) => {
+            if a.download_only {
+                let files = weight_files(&a.common.model)?;
+                eprintln!("{} weight files of {} are here", files.len(), a.common.model);
+                return Ok(());
+            }
+            let parse = |v: &[String], train: bool| -> Result<Vec<(PathBuf, usize, bool)>> {
+                v.iter()
+                    .map(|x| {
+                        let (f, n) = x.rsplit_once(':').context("expected file:count")?;
+                        Ok((PathBuf::from(f), n.parse()?, train))
+                    })
+                    .collect()
+            };
+            let mut sources = parse(&a.train, true)?;
+            sources.extend(parse(&a.eval, false)?);
+            distill_chat::run(&distill_chat::Settings { common: a.common, sources, system: a.system, out: a.out, batch: a.batch, max_tokens: a.max_tokens, temperature: a.temperature })
+        }
+        Cmd::ChatExport(a) => chat_web::export(&chat_web::ExportSettings { model: a.model, out: a.out, context: a.context, packs: a.packs, eval: a.eval, gpu: a.gpu, selftest: a.selftest }),
+        Cmd::PackPublish(a) => router::publish(&a.packs, &a.out, &mut |m| eprintln!("{m}")),
+        Cmd::Serve(a) => serve::run(&a.site, a.port),
+        Cmd::Ask(a) => {
+            let r = router::ask_remote(&a.server, &a.turns, &a.cache)?;
+            let scores: Vec<String> = r.scores.iter().map(|s| format!("{} {:.3}", s.domain, s.score)).collect();
+            eprintln!("Router ({:.1} ms): {} (cut-off {:.3})", r.ms, scores.join(", "), r.threshold);
+            // Each picked domain's package, or None where the base model answers for it.
+            let mut dirs = Vec::new();
+            for p in &r.picked {
+                let Some(pkg) = &p.package else {
+                    eprintln!("  {} ({:.3}) -> the base model", p.domain, p.score);
+                    dirs.push(None);
+                    continue;
+                };
+                let t = std::time::Instant::now();
+                let (dir, fresh) = router::fetch(&a.server, pkg, &a.cache)?;
+                eprintln!("  {} ({:.3}) -> {}: {}", p.domain, p.score, pkg.name, if fresh { format!("downloaded {:.2} MB in {:.2} s", pkg.bytes as f64 / 1e6, t.elapsed().as_secs_f64()) } else { "cached".into() });
+                dirs.push(Some(dir));
+            }
+            if dirs.is_empty() {
+                eprintln!("  nothing close enough: the base model alone");
+            }
+            let (model, tok) = pack::load_base(&a.common)?;
+            let nl = model.cfg.num_hidden_layers;
+            let mut masks = Vec::new();
+            for d in dirs.iter().filter(|_| !a.base) {
+                masks.push(match d {
+                    Some(d) => pack::load_masks(&model, d)?,
+                    None => model::Masks::none(nl),
+                });
+            }
+            if masks.is_empty() {
+                masks.push(model::Masks::none(nl));
+            }
+            let mix: Vec<(&model::Masks, f64)> = masks.iter().map(|m| (m, 1.0)).collect();
+            // Earlier turns only steer the routing: the reply is to the last one.
+            let reply = pack::reply(&model, &tok, &mix, &a.turns[a.turns.len() - 1..], a.max_tokens, a.temperature, a.seed, &std::sync::atomic::AtomicBool::new(false), &mut |_| {})?;
+            println!("{reply}");
+            Ok(())
+        }
+        Cmd::Sparsity(a) => {
+            let s = sparsity::Settings { common: a.common, data: a.data, other: a.other, fractions: a.fractions };
+            let r = sparsity::run(&s, &mut |m| eprintln!("{m}"))?;
+            write_out(&a.out, serde_json::to_string_pretty(&r)?)?;
+            Ok(())
+        }
+    }
+}
+
+fn device(gpu: bool) -> Result<Device> {
+    if gpu {
+        let dev = Device::cuda_if_available(0)?;
+        if !dev.is_cuda() {
+            bail!("--gpu given but CUDA is unavailable; rebuild with `--features cuda` (needs nvcc)");
+        }
+        tune_cuda(&dev)?;
+        Ok(dev)
+    } else {
+        Ok(Device::Cpu)
+    }
+}
+
+/// Creates the folder `path` goes in (outputs default to folders under runs/, which a fresh checkout lacks).
+fn ensure_parent(path: &Path) -> Result<()> {
+    if let Some(d) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(d).with_context(|| format!("creating {}", d.display()))?;
+    }
+    Ok(())
+}
+
+/// Writes an output file, creating its folder first.
+fn write_out(path: &Path, contents: impl AsRef<[u8]>) -> Result<()> {
+    ensure_parent(path)?;
+    std::fs::write(path, contents).with_context(|| format!("writing {}", path.display()))
+}
+
+/// Makes CUDA allocation cheap for the many short-lived tensors of a training step (experiment toggles:
+/// TINY_KEEP_EVENTS, TINY_POOL_TRIM), and turns on paging with `--gpu-paging`.
+#[cfg(feature = "cuda")]
+fn tune_cuda(dev: &Device) -> Result<()> {
+    use candle_core::cuda::cudarc::driver::{result, sys};
+    let Device::Cuda(d) = dev else { return Ok(()) };
+    if GPU_PAGING.load(std::sync::atomic::Ordering::Relaxed) {
+        paging::enable(d, std::env::var_os("TINY_POOL_TRIM").is_some()).map_err(|e| anyhow::anyhow!("--gpu-paging: {e}"))?;
+    }
+    if std::env::var_os("TINY_KEEP_EVENTS").is_none() {
+        // Event tracking orders work across streams with two CUDA events per allocation, recorded on every
+        // launch. candle runs everything on one stream, so it only costs time.
+        unsafe { d.disable_event_tracking() };
+    }
+    if std::env::var_os("TINY_POOL_TRIM").is_none() {
+        // The memory pool would hand freed memory back to the driver at every synchronisation, so each step
+        // would allocate from scratch again; keep it instead.
+        let ctx = d.cuda_stream().context().clone();
+        unsafe {
+            if let Ok(pool) = result::device::get_default_mem_pool(ctx.cu_device()) {
+                let mut keep = u64::MAX;
+                let _ = result::mem_pool::set_attribute(pool, sys::CUmemPool_attribute::CU_MEMPOOL_ATTR_RELEASE_THRESHOLD, &mut keep as *mut u64 as *mut _);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "cuda"))]
+fn tune_cuda(_: &Device) -> Result<()> {
+    if GPU_PAGING.load(std::sync::atomic::Ordering::Relaxed) {
+        bail!("--gpu-paging needs a CUDA build");
+    }
+    Ok(())
+}
+
+/// Waits for the GPU and hands the memory pool's unused memory back to the driver. Training keeps freed memory
+/// in the pool (`tune_cuda`); a check allocates differently, and around one this keeps the two from fragmenting
+/// it, which ran a run with the GPU nearly full out of memory just after its first checks.
+#[cfg(feature = "cuda")]
+pub fn trim_gpu_pool(dev: &Device) {
+    use candle_core::cuda::cudarc::driver::result;
+    let _ = dev.synchronize();
+    let Device::Cuda(d) = dev else { return };
+    unsafe {
+        if let Ok(pool) = result::device::get_default_mem_pool(d.cuda_stream().context().cu_device()) {
+            let _ = result::mem_pool::trim_to(pool, 0);
+        }
+        if let Some(pool) = paging::pool() {
+            let _ = result::mem_pool::trim_to(pool, 0);
+        }
+    }
+}
+
+#[cfg(not(feature = "cuda"))]
+pub fn trim_gpu_pool(_: &Device) {}
+
+/// The GPU memory pool's bytes in use by tensors and reserved from the driver (in use plus kept free), for
+/// telling a leak (in use grows) from fragmentation (only reserved grows).
+#[cfg(feature = "cuda")]
+pub fn gpu_pool_usage(dev: &Device) -> Option<(u64, u64)> {
+    use candle_core::cuda::cudarc::driver::{result, sys};
+    let Device::Cuda(d) = dev else { return None };
+    unsafe {
+        let pool = paging::pool().or_else(|| result::device::get_default_mem_pool(d.cuda_stream().context().cu_device()).ok())?;
+        let (mut used, mut reserved) = (0u64, 0u64);
+        result::mem_pool::get_attribute(pool, sys::CUmemPool_attribute::CU_MEMPOOL_ATTR_USED_MEM_CURRENT, &mut used as *mut u64 as *mut _).ok()?;
+        result::mem_pool::get_attribute(pool, sys::CUmemPool_attribute::CU_MEMPOOL_ATTR_RESERVED_MEM_CURRENT, &mut reserved as *mut u64 as *mut _).ok()?;
+        Some((used, reserved))
+    }
+}
+
+#[cfg(not(feature = "cuda"))]
+pub fn gpu_pool_usage(_: &Device) -> Option<(u64, u64)> {
+    None
+}
+
+/// Has the GPU memory pool hand back what it holds beyond `bytes` at every synchronisation, instead of keeping
+/// everything freed (`tune_cuda`).
+#[cfg(feature = "cuda")]
+pub fn cap_gpu_pool(dev: &Device, bytes: u64) {
+    use candle_core::cuda::cudarc::driver::{result, sys};
+    let Device::Cuda(d) = dev else { return };
+    unsafe {
+        let pool = paging::pool().or_else(|| result::device::get_default_mem_pool(d.cuda_stream().context().cu_device()).ok());
+        if let Some(pool) = pool {
+            let mut keep = bytes;
+            let _ = result::mem_pool::set_attribute(pool, sys::CUmemPool_attribute::CU_MEMPOOL_ATTR_RELEASE_THRESHOLD, &mut keep as *mut u64 as *mut _);
+        }
+    }
+}
+
+#[cfg(not(feature = "cuda"))]
+pub fn cap_gpu_pool(_: &Device, _: u64) {}
+
+/// Bytes free for new tensors on `dev`: free GPU memory (plus available RAM, which it pages to, with
+/// `--gpu-paging`), or available RAM for the CPU. None if unknown.
+fn free_memory(dev: &Device) -> Option<usize> {
+    match dev {
+        #[cfg(feature = "cuda")]
+        Device::Cuda(d) => {
+            let gpu = d.cuda_stream().context().mem_get_info().ok().map(|(free, _)| free)?;
+            let paged = if paging::pool().is_some() { free_memory(&Device::Cpu).unwrap_or(0) } else { 0 };
+            Some(gpu + paged)
+        }
+        Device::Cpu => {
+            let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+            let kb: usize = info.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?.trim().trim_end_matches("kB").trim().parse().ok()?;
+            Some(kb * 1024)
+        }
+        #[allow(unreachable_patterns)]
+        _ => None,
+    }
+}
+
+fn word_score(a: WordScoreArgs) -> Result<()> {
+    let (model, tok) = load(&a.common)?;
+    let dev = model.device.clone();
+    let text = std::fs::read_to_string(&a.eval).with_context(|| format!("reading {}", a.eval.display()))?;
+    let mut mid = text.len() / 2;
+    while !text.is_char_boundary(mid) {
+        mid += 1;
+    }
+    let cases = tiny::word_cases(&text[mid..], a.words);
+    let wt = tiny::WordTokens::new(&tok, model.cfg.vocab_size, |i| Some(i as u32));
+    let none = Masks::none(model.cfg.num_hidden_layers);
+    let fwd = |x: &Tensor| model.forward(x, &none, None);
+    let enc = |t: &str| Ok(tok.encode(t, false).map_err(anyhow::Error::msg)?.get_ids().to_vec());
+    println!("{} on {} places in the second half of {}, {} tokens of context:", a.common.model, cases.len(), a.eval.display(), a.context);
+    for letters in [0, 1] {
+        let t = std::time::Instant::now();
+        let (t1, t3) = tiny::word_accuracy_typed(&fwd, &dev, &enc, &wt, &cases, a.context, letters)?;
+        let what = if letters == 0 { "nothing typed" } else { "first letter typed" };
+        println!("  {what:19} top-1 {:.1}%  top-3 {:.1}%  ({:.0} s)", 100.0 * t1, 100.0 * t3, t.elapsed().as_secs_f64());
+    }
+    Ok(())
+}
+
+fn load(common: &Common) -> Result<(Model, Tokenizer)> {
+    load_as(common, None)
+}
+
+/// Whether `model` names a folder on disk rather than a Hugging Face id.
+fn is_local(model: &str) -> bool {
+    Path::new(model).is_dir()
+}
+
+/// One of `model`'s files: from its folder when it is a local one, else from Hugging Face (downloaded once).
+fn model_file(model: &str, file: &str) -> Result<PathBuf> {
+    if is_local(model) {
+        let p = Path::new(model).join(file);
+        if !p.is_file() {
+            bail!("{} not found", p.display());
+        }
+        return Ok(p);
+    }
+    let repo = hf_hub::api::sync::Api::new()?.model(model.to_string());
+    repo.get(file).with_context(|| format!("fetching {file} of {model} from Hugging Face"))
+}
+
+fn load_config(model: &str) -> Result<Config> {
+    let dir = Path::new(model);
+    if export::CompactModel::is_compact_dir(dir) {
+        bail!("{model} is a model saved by `search --export`; only `bench` can run it");
+    }
+    if tiny::is_student(dir) {
+        return Ok(serde_json::from_slice(&std::fs::read(dir.join("config.json"))?)?);
+    }
+    if is_local(model) && !dir.join("config.json").is_file() {
+        bail!("{model} is a folder but has no config.json; a model folder needs config.json, tokenizer.json and model.safetensors");
+    }
+    let raw = std::fs::read(model_file(model, "config.json")?)?;
+    let json: serde_json::Value = serde_json::from_slice(&raw)?;
+    let kind = json["model_type"].as_str().unwrap_or("unknown");
+    if kind != "llama" {
+        bail!("{model} is a {kind:?} model; only Llama-architecture models (model_type \"llama\") are supported");
+    }
+    let cfg: Config = serde_json::from_value(json)?;
+    if let Some(r) = cfg.rope_scaling.as_ref().filter(|r| !model::RopeScaling::SUPPORTED.contains(&r.rope_type.as_str())) {
+        bail!("{model} uses {:?} rope scaling; only {} are supported", r.rope_type, model::RopeScaling::SUPPORTED.join(", "));
+    }
+    Ok(cfg)
+}
+
+/// Loads the model in `dtype`, or by default bf16 on the GPU and f32 on the CPU.
+fn load_as(common: &Common, dtype: Option<DType>) -> Result<(Model, Tokenizer)> {
+    if tiny::is_student(Path::new(&common.model)) {
+        return load_student(common, dtype);
+    }
+    let dev = device(common.gpu)?;
+    let model = common.model.as_str();
+    let cfg = load_config(model)?;
+    let tokenizer = Tokenizer::from_file(model_file(model, "tokenizer.json")?).map_err(anyhow::Error::msg)?;
+    let weights = weight_files(model)?;
+    let dtype = dtype.unwrap_or(if dev.is_cuda() { DType::BF16 } else { DType::F32 });
+    let vb = unsafe { VarBuilder::from_mmaped_safetensors(&weights, dtype, &dev)? };
+    Ok((Model::load(&cfg, vb)?, tokenizer))
+}
+
+/// The safetensors files holding `model`'s weights, downloading any not cached yet.
+fn weight_files(model: &str) -> Result<Vec<PathBuf>> {
+    if let Ok(p) = model_file(model, "model.safetensors") {
+        return Ok(vec![p]);
+    }
+    let index: serde_json::Value = serde_json::from_slice(&std::fs::read(model_file(model, "model.safetensors.index.json")?)?)?;
+    let mut files: Vec<String> =
+        index["weight_map"].as_object().context("bad safetensors index")?.values().filter_map(|v| v.as_str().map(String::from)).collect();
+    files.sort();
+    files.dedup();
+    files.iter().map(|f| model_file(model, f)).collect()
+}
+
+/// Checks that `model` can be loaded and downloads its files, without loading the weights. Returns the
+/// bytes of weights loading will need in bf16, for checking they fit.
+fn prefetch(model: &str) -> Result<usize> {
+    let cfg = load_config(model)?;
+    if !tiny::is_student(Path::new(model)) {
+        model_file(model, "tokenizer.json")?;
+        weight_files(model)?;
+    }
+    Ok(2 * cfg.total_params())
+}
+
+/// One model per tokenizer family the GUI offers, for finding the teacher of students saved before
+/// `Vocab::teacher` was recorded.
+const TEACHER_FAMILIES: [&str; 2] = ["HuggingFaceTB/SmolLM2-135M", "TinyLlama/TinyLlama-1.1B-Chat-v1.0"];
+
+/// Ordinary English and shell-manual text: a student's vocabulary covers most of it in its teacher's tokenizer,
+/// and little of it in any other.
+const SAMPLE_TEXT: &str = "The shell reads its input from a file, from a string, or from the user's terminal. \
+    It breaks the input into words and operators, then expands them and runs the command. When the command \
+    finishes, the shell waits for the next line. This is the way most people use a computer every day: they \
+    type a short instruction, look at what comes back, and decide what to do next. You can set options in a \
+    configuration file, and the program will read them when it starts.\n\n";
+
+/// The teacher a student was distilled from (its id or folder) and that teacher's tokenizer. Students that
+/// don't record it get the tokenizer family whose encoding of sample text their vocabulary covers best.
+fn student_teacher(dir: &Path, vocab: &tiny::Vocab) -> Result<(String, Tokenizer)> {
+    // get_vocab_size(true) rebuilds the whole vocabulary, so ask once per tokenizer.
+    let fits = |tok: &Tokenizer| {
+        let size = tok.get_vocab_size(true);
+        vocab.teacher_ids[1..].iter().all(|&t| (t as usize) < size)
+    };
+    if let Some(t) = &vocab.teacher {
+        let tok = Tokenizer::from_file(model_file(t, "tokenizer.json")?).map_err(anyhow::Error::msg)?;
+        if !fits(&tok) {
+            bail!("{} has tokens outside {t}'s tokenizer", dir.display());
+        }
+        return Ok((t.clone(), tok));
+    }
+    let mut best: Option<(f64, &str, Tokenizer)> = None;
+    for family in TEACHER_FAMILIES {
+        let Ok(tok) = model_file(family, "tokenizer.json").and_then(|f| Tokenizer::from_file(f).map_err(anyhow::Error::msg)) else { continue };
+        if !fits(&tok) {
+            continue;
+        }
+        let ids = tok.encode(SAMPLE_TEXT, false).map_err(anyhow::Error::msg)?.get_ids().to_vec();
+        let coverage = vocab.coverage(&[ids], &vocab.table(tok.get_vocab_size(true)));
+        if best.as_ref().is_none_or(|b| coverage > b.0) {
+            best = Some((coverage, family, tok));
+        }
+    }
+    match best {
+        Some((c, family, tok)) if c >= 0.6 => Ok((family.to_string(), tok)),
+        _ => bail!("{} doesn't record its teacher, and no known tokenizer ({}) matches its vocabulary", dir.display(), TEACHER_FAMILIES.join(", ")),
+    }
+}
+
+/// Loads a tiny student saved by `tiny` with its teacher's tokenizer; the model maps the tokenizer's ids to
+/// its own smaller vocabulary, so it runs on text like any other model.
+fn load_student(common: &Common, dtype: Option<DType>) -> Result<(Model, Tokenizer)> {
+    let dev = device(common.gpu)?;
+    let dir = Path::new(&common.model);
+    let cfg = load_config(&common.model)?;
+    let vocab: tiny::Vocab = serde_json::from_slice(&std::fs::read(dir.join("vocab.json"))?)?;
+    let (_, tokenizer) = student_teacher(dir, &vocab)?;
+    let dtype = dtype.unwrap_or(if dev.is_cuda() { DType::BF16 } else { DType::F32 });
+    let vb = unsafe { VarBuilder::from_mmaped_safetensors(&[dir.join("model.safetensors")], dtype, &dev)? };
+    let mut model = Model::load(&cfg, vb)?;
+    model.set_vocab_map(vocab.tokenizer_ids(), tokenizer.get_vocab_size(true))?;
+    Ok((model, tokenizer))
+}
+
+fn windows(path: &Path, tokenizer: &Tokenizer, common: &Common) -> Result<Vec<Vec<u32>>> {
+    let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let ids = tokenizer.encode(text, false).map_err(anyhow::Error::msg)?.get_ids().to_vec();
+    let mut out: Vec<Vec<u32>> = ids.chunks(common.seq_len).filter(|c| c.len() >= 16).map(<[u32]>::to_vec).collect();
+    if let Some(n) = common.max_windows {
+        out.truncate(n);
+    }
+    if out.is_empty() {
+        bail!("{} has too little text", path.display());
+    }
+    Ok(out)
+}
+
+fn perplexity(
+    model: &Model,
+    windows: &[Vec<u32>],
+    masks: &Masks,
+    mut rec: Option<&mut [LayerStats]>,
+    progress: bool,
+) -> Result<f64> {
+    let (mut nll, mut n) = (0.0f64, 0usize);
+    for (i, w) in windows.iter().enumerate() {
+        let ids = Tensor::new(w.as_slice(), &model.device)?.unsqueeze(0)?;
+        let logits = model.forward(&ids, masks, rec.as_deref_mut())?.squeeze(0)?;
+        let logits = logits.narrow(0, 0, w.len() - 1)?.to_dtype(DType::F32)?;
+        let targets = Tensor::new(&w[1..], &model.device)?;
+        let loss = candle_nn::loss::cross_entropy(&logits, &targets)?.to_scalar::<f32>()?;
+        nll += loss as f64 * (w.len() - 1) as f64;
+        n += w.len() - 1;
+        if progress {
+            eprint!("\r  window {}/{}  ", i + 1, windows.len());
+        }
+    }
+    if progress {
+        eprintln!();
+    }
+    Ok((nll / n as f64).exp())
+}
+
+fn profile(args: ProfileArgs) -> Result<()> {
+    let (model, tokenizer) = load(&args.common)?;
+    let data = windows(&args.data, &tokenizer, &args.common)?;
+    eprintln!("Profiling {} on {} windows from {}", args.common.model, data.len(), args.data.display());
+
+    let report = build_profile(&model, &data, &args.common.model, &args.data.display().to_string(), true)?;
+    print_summary(&report);
+    write_out(&args.out, serde_json::to_string(&report)?)?;
+    eprintln!("\nWrote {}", args.out.display());
+    Ok(())
+}
+
+/// Runs `data` through `model`, recording activations, and summarises them as a profile.
+fn build_profile(model: &Model, data: &[Vec<u32>], model_id: &str, data_label: &str, progress: bool) -> Result<Profile> {
+    let cfg = &model.cfg;
+    let mut stats = vec![LayerStats::new(cfg); cfg.num_hidden_layers];
+    let ppl = perplexity(model, data, &Masks::none(cfg.num_hidden_layers), Some(&mut stats), progress)?;
+
+    let layers = stats
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let n = s.tokens as f64;
+            let rms: Vec<f32> = s.ffn_sq_sum.iter().map(|x| (x / n).sqrt() as f32).collect();
+            let head_rms: Vec<f32> =
+                s.head_sq_sum.iter().map(|x| (x / (n * cfg.head_dim() as f64)).sqrt() as f32).collect();
+            let wanda = rms.iter().zip(model.down_col_norms(i)?).map(|(a, w)| a * w).collect();
+            let head_score = head_rms.iter().zip(model.o_head_norms(i)?).map(|(a, w)| a * w).collect();
+            Ok(LayerProfile {
+                block_influence: (s.bi_sum / n) as f32,
+                ffn_mean_abs: s.ffn_abs_sum.iter().map(|x| (x / n) as f32).collect(),
+                ffn_rms: rms,
+                ffn_max: s.ffn_max.clone(),
+                ffn_wanda: wanda,
+                head_rms,
+                head_score,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    Ok(Profile { model: model_id.to_string(), data: data_label.to_string(), tokens: stats[0].tokens, perplexity: ppl, layers })
+}
+
+fn print_summary(p: &Profile) {
+    println!("\n{} | {} tokens | perplexity {:.2}\n", p.model, p.tokens, p.perplexity);
+    // FFN columns: what share of the layer's total neuron importance the weakest half and the top 1% hold.
+    // A low bottom-half share means lots of cheap-to-prune neurons; a high top-1% share means a few critical ones.
+    println!("layer  block-infl  ffn: bottom50%  top1%   heads: weakest(score)  strongest(score)");
+    for (i, l) in p.layers.iter().enumerate() {
+        let mut s = l.ffn_wanda.clone();
+        s.sort_by(f32::total_cmp);
+        let (n, total) = (s.len(), s.iter().sum::<f32>());
+        let bottom = 100.0 * s[..n / 2].iter().sum::<f32>() / total;
+        let top = 100.0 * s[n - n / 100..].iter().sum::<f32>() / total;
+        let (lo, hi) = argminmax(&l.head_score);
+        println!(
+            "{i:>5}  {:>10.4}  {bottom:>12.1}%  {top:>5.1}%   h{lo:<3}({:>7.3})        h{hi:<3}({:>7.3})",
+            l.block_influence, l.head_score[lo], l.head_score[hi],
+        );
+    }
+    let mut order: Vec<usize> = (1..p.layers.len() - 1).collect();
+    order.sort_by(|&a, &b| p.layers[a].block_influence.total_cmp(&p.layers[b].block_influence));
+    println!("\nLayers changing the residual stream least (drop candidates): {:?}", &order[..order.len().min(6)]);
+}
+
+
+fn argminmax(v: &[f32]) -> (usize, usize) {
+    let lo = (0..v.len()).min_by(|&a, &b| v[a].total_cmp(&v[b])).unwrap();
+    let hi = (0..v.len()).max_by(|&a, &b| v[a].total_cmp(&v[b])).unwrap();
+    (lo, hi)
+}
+
+/// Tiny deterministic RNG so random baselines are reproducible without another dependency.
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> f32 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 40) as f32 / (1u64 << 24) as f32
+    }
+}
+
+fn ablate(args: AblateArgs) -> Result<()> {
+    let p: Profile = serde_json::from_slice(&std::fs::read(&args.profile)?)
+        .with_context(|| format!("reading {}; run `profile` first", args.profile.display()))?;
+    if p.model != args.common.model {
+        bail!("profile is for {}, but --model is {}", p.model, args.common.model);
+    }
+    let (model, tokenizer) = load(&args.common)?;
+    let cfg = model.cfg.clone();
+    let n_layers = cfg.num_hidden_layers;
+    let data = windows(&args.eval, &tokenizer, &args.common)?;
+    let mut rng = Lcg(42);
+    // With --random every score is replaced by noise, so the same selection logic picks at random.
+    let mut score = |s: f32| if args.random { rng.next() } else { s };
+
+    let mut masks = Masks::none(n_layers);
+    let mut removed = 0usize;
+
+    let mut drop = args.drop_layers.clone();
+    if args.drop_auto > 0 {
+        let mut order: Vec<(usize, f32)> =
+            (1..n_layers - 1).map(|i| (i, score(p.layers[i].block_influence))).collect();
+        order.sort_by(|a, b| a.1.total_cmp(&b.1));
+        drop.extend(order.iter().take(args.drop_auto).map(|&(i, _)| i));
+    }
+    drop.sort();
+    drop.dedup();
+    for &i in &drop {
+        if i >= n_layers {
+            bail!("layer {i} out of range (model has {n_layers})");
+        }
+        masks.skip[i] = true;
+        removed += cfg.params_per_layer();
+    }
+
+    if args.ffn_prune > 0.0 {
+        let k = (args.ffn_prune.clamp(0.0, 1.0) * cfg.intermediate_size as f32) as usize;
+        for i in (0..n_layers).filter(|i| !masks.skip[*i]) {
+            let s = match args.score {
+                Score::Wanda => &p.layers[i].ffn_wanda,
+                Score::MeanAbs => &p.layers[i].ffn_mean_abs,
+            };
+            let mut order: Vec<(usize, f32)> = s.iter().map(|&x| score(x)).enumerate().collect();
+            order.sort_by(|a, b| a.1.total_cmp(&b.1));
+            let mut m = vec![1f32; cfg.intermediate_size];
+            for &(j, _) in &order[..k] {
+                m[j] = 0.0;
+            }
+            masks.ffn[i] = Some(Tensor::new(m, &model.device)?.to_dtype(model_dtype(&model))?);
+            removed += k * cfg.params_per_neuron();
+        }
+    }
+
+    if args.head_prune > 0 {
+        // Raw head scores grow with depth along with the residual stream, so rank each head
+        // relative to the mean head of its own layer; otherwise the early layers get wiped out.
+        let mut all: Vec<(usize, usize, f32)> = (0..n_layers)
+            .filter(|i| !masks.skip[*i])
+            .flat_map(|i| {
+                let s = &p.layers[i].head_score;
+                let mean = s.iter().sum::<f32>() / s.len() as f32;
+                s.iter().enumerate().map(move |(h, &x)| (i, h, x / mean)).collect::<Vec<_>>()
+            })
+            .map(|(i, h, s)| (i, h, score(s)))
+            .collect();
+        all.sort_by(|a, b| a.2.total_cmp(&b.2));
+        let mut hm = vec![vec![1f32; cfg.num_attention_heads]; n_layers];
+        for &(i, h, _) in all.iter().take(args.head_prune) {
+            hm[i][h] = 0.0;
+            removed += cfg.params_per_head();
+        }
+        for (i, m) in hm.into_iter().enumerate() {
+            if m.contains(&0.0) {
+                masks.heads[i] = Some(Tensor::new(m, &model.device)?.to_dtype(model_dtype(&model))?);
+            }
+        }
+    }
+
+    eprintln!("Comparing with the original on {} ({} windows)", args.eval.display(), data.len());
+    let none = Masks::none(n_layers);
+    let cmp = metrics::compare(&data, &model.device, |ids| model.forward(ids, &none, None), |ids| model.forward(ids, &masks, None))?;
+    let (base, pruned) = (cmp.base_ppl, cmp.ppl);
+
+    println!("\nselection:        {}", if args.random { "RANDOM (control)" } else { "profile-guided" });
+    if !drop.is_empty() {
+        println!("dropped layers:   {drop:?}");
+    }
+    println!(
+        "params removed:   {:.1}M of {:.1}M ({:.1}%)",
+        removed as f64 / 1e6,
+        cfg.total_params() as f64 / 1e6,
+        100.0 * removed as f64 / cfg.total_params() as f64
+    );
+    println!("perplexity:       {base:.2} -> {pruned:.2}  ({:+.1}%)", 100.0 * (pruned / base - 1.0));
+    println!("vs original:      KL {:.3} nats/token, same top-1 token {:.1}% of the time", cmp.kl, 100.0 * cmp.top1);
+    Ok(())
+}
+
+fn model_dtype(model: &Model) -> DType {
+    if model.device.is_cuda() { DType::BF16 } else { DType::F32 }
+}
+
+const VIEWER: &str = include_str!("../../../front-end/viewer/template.html");
+
+fn report(args: ReportArgs) -> Result<()> {
+    // Three decimals keeps the file small; scores are only compared on a log color scale.
+    let round = |v: &[f32]| v.iter().map(|x| (*x as f64 * 1000.0).round() / 1000.0).collect::<Vec<_>>();
+    let profiles = args
+        .profiles
+        .iter()
+        .map(|path| {
+            let p: Profile = serde_json::from_slice(&std::fs::read(path)?)
+                .with_context(|| format!("reading {}", path.display()))?;
+            Ok(serde_json::json!({
+                "name": path.file_stem().map(|s| s.to_string_lossy()).unwrap_or_default(),
+                "model": p.model,
+                "data": p.data,
+                "tokens": p.tokens,
+                "perplexity": p.perplexity,
+                "bi": p.layers.iter().map(|l| l.block_influence).collect::<Vec<_>>(),
+                "ffn": p.layers.iter().map(|l| round(&l.ffn_wanda)).collect::<Vec<_>>(),
+                "heads": p.layers.iter().map(|l| round(&l.head_score)).collect::<Vec<_>>(),
+            }))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    // `</` inside the inline JSON would end the <script> element early.
+    let data = serde_json::to_string(&profiles)?.replace("</", "<\\/");
+    let html = format!(
+        "<!doctype html>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n{}",
+        VIEWER.replace("__PROFILES__", &data)
+    );
+    write_out(&args.out, html)?;
+    println!("Wrote {} ({} profiles). Open it in a browser.", args.out.display(), profiles.len());
+    Ok(())
+}
+
+fn gui(args: GuiArgs) -> Result<()> {
+    if args.profiles.is_empty() {
+        if args.added.is_some() {
+            bail!("--added needs the profiles of the model it was trained on");
+        }
+        let l = gui::load_model(&args.model, args.gpu, &mut |s| eprintln!("{s}"))?;
+        return gui::run(l.profiles, l.model, l.tok);
+    }
+    let mut profiles = Vec::new();
+    for path in &args.profiles {
+        let p: Profile = serde_json::from_slice(&std::fs::read(path)?)
+            .with_context(|| format!("reading {}", path.display()))?;
+        let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        profiles.push((name, p));
+    }
+    let model_id = profiles[0].1.model.clone();
+    if let Some((name, p)) = profiles.iter().find(|(_, p)| p.model != model_id) {
+        bail!("{name} profiles {}, but the first profile is for {model_id}", p.model);
+    }
+    eprintln!("Loading {model_id} weights{}...", if args.gpu { " onto the GPU" } else { "" });
+    let common = Common { model: model_id, seq_len: 256, max_windows: None, gpu: args.gpu };
+    let (mut model, tokenizer) = load(&common)?;
+    if let Some(path) = &args.added {
+        model.load_added(path).with_context(|| format!("loading {}", path.display()))?;
+    }
+    gui::run(profiles, model, tokenizer)
+}
+
+fn merge(args: MergeArgs) -> Result<()> {
+    let settings = merge::Settings {
+        common: args.common,
+        data: args.data,
+        eval: args.eval,
+        size: args.size,
+        counts: args.groups,
+    };
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let o = merge::run(&settings, &stop, |e| match e {
+        merge::Event::Status(s, _) => eprintln!("{s}"),
+        merge::Event::Base(_) | merge::Event::Row(_) => {}
+    })?;
+    let cfg = load_config(&settings.common.model)?;
+    let (base, size) = (o.base, settings.size);
+    println!("\n{} | groups of {size} -> 1 | baseline perplexity {base:.2}", settings.common.model);
+    println!("err = FFN output error on the calibration text (mean over layers, % of output energy)");
+    println!("KL = divergence from the original's predictions (nats/token); top-1 = same most likely token as the original\n");
+    print!("groups/layer  neurons gone  params gone ");
+    for m in merge::METHODS {
+        print!(" | {:^42}", m.name());
+    }
+    println!();
+    for r in &o.rows {
+        let params = (r.removed * cfg.params_per_neuron() * cfg.num_hidden_layers) as f64;
+        print!(
+            "{:>12}  {:>5} ({:>4.1}%)  {:>9.1}% ",
+            r.groups,
+            r.removed,
+            100.0 * r.removed as f64 / cfg.intermediate_size as f64,
+            100.0 * params / cfg.total_params() as f64
+        );
+        for m in 0..merge::METHODS.len() {
+            print!(" | {:>7.2} {:>+6.0}% e{:>4.1} KL {:.3} top-1 {:>4.1}%", r.ppl[m], 100.0 * (r.ppl[m] / base - 1.0), r.err[m], r.kl[m], 100.0 * r.top1[m]);
+        }
+        println!();
+    }
+    Ok(())
+}
+
+fn linearize(args: LinearizeArgs) -> Result<()> {
+    let mut ranks = Vec::new();
+    for r in &args.ranks {
+        ranks.push(parse_rank(r).with_context(|| format!("bad rank {r:?}: use a number or `full`"))?);
+    }
+    let settings = linearize::Settings { common: args.common, data: args.data, eval: args.eval, ranks, layers: args.layers };
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let o = linearize::run(&settings, &stop, |e| {
+        if let linearize::Event::Status(s, _) = e {
+            eprintln!("{s}");
+        }
+    })?;
+    let cfg = load_config(&settings.common.model)?;
+    let rank_name = |r: usize| if r >= cfg.hidden_size { "full".to_string() } else { format!("r{r}") };
+    println!("\n{} | baseline perplexity {:.2}", settings.common.model, o.base);
+    println!("\nPer layer: FFN output variance a linear map misses (1 - R², positions after the first),");
+    println!("and calibration perplexity with only that layer's FFN replaced (original {:.2})", o.calib_base);
+    print!("layer");
+    for &r in &o.ranks {
+        print!("  {:>16}", rank_name(r));
+    }
+    println!();
+    for l in 0..o.layer_err.len() {
+        print!("{l:>5}");
+        for ri in 0..o.ranks.len() {
+            print!("  {:>5.1}% {:>9.2}", o.layer_err[l][ri], o.layer_ppl[l][ri]);
+        }
+        println!();
+    }
+    println!("\nreplaced FFNs, least damaging first");
+    println!("rank   layers  params gone   perplexity           KL   top-1   replaced");
+    for r in &o.rows {
+        println!(
+            "{:<5}  {:>6}  {:>10.1}%   {:>7.2} ({:>+5.0}%)  {:>5.3}  {:>5.1}%  {:?}",
+            rank_name(r.rank),
+            r.replaced.len(),
+            100.0 * r.params_removed as f64 / cfg.total_params() as f64,
+            r.ppl,
+            100.0 * (r.ppl / o.base - 1.0),
+            r.kl,
+            100.0 * r.top1,
+            r.replaced
+        );
+    }
+    Ok(())
+}
+
+fn depth(args: DepthArgs) -> Result<()> {
+    let s = depth::Settings { common: args.common, data: args.data, eval: args.eval, ppl: !args.no_ppl };
+    let r = depth::run(&s, &mut |m| eprintln!("{m}"))?;
+    write_out(&args.out, serde_json::to_string_pretty(&r)?)?;
+    let nl = r.swap.len();
+    let mean3 = |c: [f64; 3]| c.iter().sum::<f64>() / 3.0;
+    let base = r.base_ppl.map_or(String::new(), |p| format!(" | baseline perplexity {p:.2}"));
+    println!("\n{} | {} held-out tokens{base} | full results in {}", r.model, r.tokens, args.out.display());
+
+    println!("\nSwap error: layer l's FFN output (row) computed by layer j's FFN (column) from layer l's input,");
+    println!("% of the output's energy. 0 = identical, 100 = no better than no FFN, + = over 999.\n");
+    print!("    ");
+    for j in 0..nl {
+        print!("{j:>4}");
+    }
+    println!();
+    for (l, row) in r.swap.iter().enumerate() {
+        print!("{l:>4}");
+        for &e in row {
+            if e > 999.0 { print!("   +") } else { print!("{e:>4.0}") }
+        }
+        println!();
+    }
+
+    println!("\nAdjacent layers. swap: error of the next layer's FFN standing in for this one, as is / with the best");
+    println!("single scale. |corr|: activation correlation of neurons matched one to one on the calibration text, of");
+    println!("neurons with the same index, and of each neuron's best partner. cos: gate/up/down weight similarity.\n");
+    println!("layers    swap as is / scaled    |corr| matched  same index  best   >0.5    cos matched      cos by index");
+    for p in &r.pairs {
+        let (l, c, u) = (p.layer, p.cos_aligned, p.cos_unaligned);
+        println!(
+            "{:>3}->{:<3} {:>8.0}% {:>8.0}%      {:>10.3} {:>11.3} {:>5.3} {:>5.0}%    {:.2}/{:.2}/{:.2}   {:.2}/{:.2}/{:.2}",
+            l, l + 1, r.swap[l][l + 1], r.swap_scaled[l][l + 1], p.corr_matched, p.corr_same_index, p.corr_best, 100.0 * p.strong,
+            c[0], c[1], c[2], u[0], u[1], u[2]
+        );
+    }
+
+    println!("\nInner layers: the FFN replaced by the previous layer's, the next layer's, or the mean of both");
+    println!("(neurons matched by index or by correlation). err: output error as above. cos: weight similarity to");
+    println!("the layer's own (mean of gate/up/down). Perplexity change and KL (nats/token) on the held-out text.\n");
+    print!("layer |        err: prev   next  mean idx  mean matched |  cos: prev  mean idx  mean matched");
+    if s.ppl {
+        print!(" | no FFN        prev          mean idx      mean matched");
+    }
+    println!();
+    for i in &r.inner {
+        let l = i.layer;
+        print!(
+            "{l:>5} | {:>14.0}% {:>5.0}% {:>8.0}% {:>12.0}% | {:>10.2} {:>9.2} {:>13.2}",
+            r.swap[l][l - 1], r.swap[l][l + 1], i.err_mean_naive, i.err_mean_aligned,
+            mean3(i.cos_prev), mean3(i.cos_mean_naive), mean3(i.cos_mean_aligned)
+        );
+        for c in [i.drop, i.prev, i.mean_naive, i.mean_aligned].into_iter().flatten() {
+            print!(" | {:>+6.1}% {:.3}", 100.0 * (c.ppl / c.base_ppl - 1.0), c.kl);
+        }
+        println!();
+    }
+    Ok(())
+}
+
+fn attn(args: AttnArgs) -> Result<()> {
+    let settings = attn::Settings { common: args.common, data: args.data, eval: args.eval, heads: args.heads };
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let o = attn::run(&settings, &stop, |e| {
+        if let attn::Event::Status(s, _) = e {
+            eprintln!("{s}");
+        }
+    })?;
+    let cfg = load_config(&settings.common.model)?;
+    let attn_total = attn::attn_params(&cfg) * cfg.num_hidden_layers;
+    println!("\n{} | baseline perplexity {:.2}", settings.common.model, o.base);
+    println!("err = attention output error on the calibration text (mean over layers, % of output energy)");
+    println!("KL = divergence from the original's predictions (nats/token); top-1 = same most likely token as the original\n");
+    print!("heads/layer  attn params gone  model params gone ");
+    for m in attn::METHODS {
+        print!(" | {:^42}", m.name());
+    }
+    println!();
+    for r in &o.rows {
+        print!(
+            "{:>11}  {:>15.1}%  {:>16.1}% ",
+            r.heads,
+            100.0 * r.params_removed as f64 / attn_total as f64,
+            100.0 * r.params_removed as f64 / cfg.total_params() as f64
+        );
+        for m in 0..attn::METHODS.len() {
+            let err = r.err.get(m).map_or("      ".to_string(), |e| format!("e{e:>4.1}"));
+            print!(" | {:>7.2} {:>+6.0}% {err} KL {:.3} top-1 {:>4.1}%", r.ppl[m], 100.0 * (r.ppl[m] / o.base - 1.0), r.kl[m], 100.0 * r.top1[m]);
+        }
+        println!();
+    }
+    Ok(())
+}
+
+fn search(args: SearchArgs) -> Result<()> {
+    let settings = search::Settings {
+        common: args.common,
+        data: args.data,
+        eval: args.eval,
+        groups: args.groups,
+        lin_rank: args.lin_rank,
+        lin_layers: args.lin_layers,
+        heads: args.heads,
+    };
+    let cfg = load_config(&settings.common.model)?;
+    let pct = |p: usize| 100.0 * p as f64 / cfg.total_params() as f64;
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let o = search::run(&settings, &stop, |e| match e {
+        search::Event::Status(s, _) if !s.starts_with("Candidate") => eprintln!("{s}"),
+        search::Event::Candidate(c) => {
+            eprintln!("  validation ppl {:>7.2}  -{:>4.1}% params  {}", c.val_ppl, pct(c.params_removed), c.describe())
+        }
+        _ => {}
+    })?;
+    println!(
+        "\n{} | {} candidates | original perplexity {:.2} (validation) / {:.2} (test)",
+        settings.common.model,
+        o.candidates.len(),
+        o.base_val,
+        o.base_test
+    );
+    println!("\nPareto-optimal models (nothing else is both smaller and better on validation):");
+    println!("params gone   validation          test                 KL    top-1   configuration");
+    let mut front: Vec<&search::Candidate> = o.candidates.iter().filter(|c| c.pareto).collect();
+    front.sort_by_key(|c| c.params_removed);
+    for c in &front {
+        let test = c.test_ppl.map_or("     -".into(), |t| format!("{t:>6.2} ({:>+5.1}%)", 100.0 * (t / o.base_test - 1.0)));
+        let kl = c.test_kl.map_or("    -".into(), |k| format!("{k:>5.3}"));
+        let top1 = c.test_top1.map_or("    -".into(), |t| format!("{:>5.1}%", 100.0 * t));
+        println!(
+            "{:>10.1}%   {:>6.2} ({:>+5.1}%)   {test:<18}  {kl}  {top1}  {}",
+            pct(c.params_removed),
+            c.val_ppl,
+            100.0 * (c.val_ppl / o.base_val - 1.0),
+            c.describe()
+        );
+    }
+    match o.best_within(args.max_increase / 100.0) {
+        Some(c) => println!(
+            "\nBest within +{}% validation perplexity: {} -> {:.1}% fewer params, test perplexity {}",
+            args.max_increase,
+            c.describe(),
+            pct(c.params_removed),
+            c.test_ppl.map_or("-".into(), |t| format!("{t:.2} ({:+.1}%)", 100.0 * (t / o.base_test - 1.0)))
+        ),
+        None => println!("\nNo candidate stays within +{}% validation perplexity.", args.max_increase),
+    }
+    write_out(&args.out, serde_json::to_string_pretty(&o.candidates)?)?;
+    println!("Wrote all {} candidates to {}", o.candidates.len(), args.out.display());
+
+    let Some(pick) = o.best_within(args.max_increase / 100.0) else { return Ok(()) };
+    if args.heal == 0 {
+        if let Some(dir) = &args.export {
+            // Masks from an f32 copy: in bf16, low-rank weights can't be told apart from full-rank ones.
+            let common = Common { gpu: false, ..settings.common.clone() };
+            let (model, _) = load_as(&common, Some(DType::F32))?;
+            let masks = o.masks(&model, pick)?;
+            eprintln!("\nExporting to {}", dir.display());
+            println!("{} Try: activation-profiler bench {} --eval <text> --gpu", export_model(&model, &masks, &settings.common.model, dir)?, dir.display());
+        }
+        return Ok(());
+    }
+    println!("\nHealing: {}", pick.describe());
+    let (model, _) = load(&settings.common)?;
+    let masks = o.masks(&model, pick)?;
+    drop(model);
+    let heal_settings = heal::Settings {
+        common: settings.common.clone(),
+        data: settings.data.clone(),
+        eval: settings.eval.clone(),
+        steps: args.heal,
+        batch: 4,
+        lr: args.heal_lr,
+        eval_every: 25,
+    };
+    let steps = args.heal;
+    let h = heal::run(&heal_settings, masks, &stop, |e| match e {
+        heal::Event::Status(s) => eprintln!("{s}"),
+        heal::Event::Started { trainable, base, before, .. } => eprintln!(
+            "Fine-tuning {:.1}M weights; validation perplexity original {base:.2}, compressed {before:.2}",
+            trainable as f64 / 1e6
+        ),
+        heal::Event::Step { step, loss } => eprint!("\r  step {step}/{steps}  training ppl {:.2}  ", (loss as f64).exp()),
+        heal::Event::Eval { ppl, saved, .. } => eprintln!("validation ppl {ppl:.2}{}", if saved { " (best, kept)" } else { "" }),
+    })?;
+    let (base, before, after) = h.test;
+    println!(
+        "\nTest perplexity: original {base:.2} | compressed {before:.2} ({:+.1}%) | healed {after:.2} ({:+.1}%), best at step {}",
+        100.0 * (before / base - 1.0),
+        100.0 * (after / base - 1.0),
+        h.best.1
+    );
+    let (cb, ca) = h.test_cmp;
+    println!(
+        "Against the original: KL {:.3} -> {:.3} nats/token, same top-1 token {:.1}% -> {:.1}%",
+        cb.kl,
+        ca.kl,
+        100.0 * cb.top1,
+        100.0 * ca.top1
+    );
+    if let Some(dir) = &args.export {
+        eprintln!("\nExporting to {}", dir.display());
+        println!("{} Try: activation-profiler bench {} --eval <text> --gpu", export_model(&h.model, &h.masks, &settings.common.model, dir)?, dir.display());
+    }
+    Ok(())
+}
+
+/// Saves `model` run with `masks` as a physically smaller model in `dir`; returns a line saying how big it is.
+fn export_model(model: &Model, masks: &Masks, model_id: &str, dir: &Path) -> Result<String> {
+    let compact = export::CompactModel::from_masked(model, masks, model_id)?;
+    save_compact(&compact, model.cfg.total_params(), dir)
+}
+
+/// Saves a built compressed model (with its original's tokenizer) in `dir`; `before` is the original's size.
+fn save_compact(compact: &export::CompactModel, before: usize, dir: &Path) -> Result<String> {
+    compact.save(dir, DType::BF16, Some(&model_file(&compact.spec.source, "tokenizer.json")?))?;
+    let after = compact.params();
+    let size = std::fs::metadata(dir.join("model.safetensors"))?.len();
+    Ok(format!(
+        "Exported {} layers to {}: {:.1}M -> {:.1}M params ({:.1}% fewer), {:.0} MB in bf16.",
+        compact.cfg.num_hidden_layers,
+        dir.display(),
+        before as f64 / 1e6,
+        after as f64 / 1e6,
+        100.0 * (1.0 - after as f64 / before as f64),
+        size as f64 / 1e6,
+    ))
+}
+
+fn train(args: TrainArgs) -> Result<()> {
+    if !args.common.gpu {
+        eprintln!("Training on the CPU will be slow; pass --gpu to use CUDA.");
+    }
+    if args.eval.is_none() {
+        eprintln!("No --eval text given: saving after the last step, with no check for over-training.");
+    }
+    let n_layers = load_config(&args.common.model)?.num_hidden_layers;
+    let after = if args.after.is_empty() { train::spread(n_layers, args.add) } else { args.after.clone() };
+    let (n_added, after_desc) = (after.len(), format!("{after:?}"));
+    let (data, eval, out, steps) = (args.data.clone(), args.eval.clone(), args.out.clone(), args.steps);
+    let settings = train::Settings {
+        common: args.common,
+        data: args.data,
+        eval: args.eval,
+        after,
+        steps: args.steps,
+        batch: args.batch,
+        lr: args.lr,
+        eval_every: args.eval_every,
+        out: args.out,
+    };
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let o = train::run(&settings, &stop, |e| match e {
+        train::Event::Status(s) => eprintln!("{s}"),
+        train::Event::Started { trainable, windows, .. } => eprintln!(
+            "Added {n_added} layers (after {after_desc}): {:.1}M trainable params, the rest stay frozen. Training on {windows} windows from {}",
+            trainable as f64 / 1e6,
+            data.display()
+        ),
+        train::Event::Step { step, loss } => eprint!("\r  step {step}/{steps}  training loss {loss:.3} (ppl {:.2})  ", loss.exp()),
+        train::Event::Eval { ppl, saved, .. } => {
+            eprintln!("held-out ppl {ppl:.2} ({})", if saved { "best so far, saved" } else { "worse than best" })
+        }
+    })?;
+    eprintln!();
+    match (o.base, o.best) {
+        (Some(base), Some((ppl, step))) if step > 0 => println!(
+            "\nperplexity on {}:  {base:.2} -> {ppl:.2}  ({:+.1}%), best at step {step}; saved those weights",
+            eval.as_ref().unwrap().display(),
+            100.0 * (ppl / base - 1.0)
+        ),
+        (Some(base), _) => println!(
+            "\nTraining never beat the original model on {} (perplexity {base:.2}); saved the last step anyway. \
+             Try a lower --lr, fewer --steps or more training text.",
+            eval.as_ref().unwrap().display()
+        ),
+        (None, _) => {}
+    }
+    println!(
+        "Wrote {} ({n_added} layers, {:.1} MB). Try them with: activation-profiler gui <profile.json> --added {}",
+        out.display(),
+        o.trainable as f64 * 4.0 / 1e6,
+        out.display()
+    );
+    Ok(())
+}
+
+fn bench(args: BenchArgs) -> Result<()> {
+    let settings = bench::Settings {
+        dir: args.dir,
+        eval: args.eval,
+        tasks: args.tasks,
+        max_questions: args.max_questions,
+        seq_len: args.seq_len,
+        max_windows: args.max_windows,
+        batch: args.batch,
+        decode: args.decode,
+        gpu: args.gpu,
+    };
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let r = bench::run(&settings, &stop, |bench::Event::Status(s, _)| eprintln!("{s}"))?;
+    println!("\n{} -> {} ({})\n", r.source, settings.dir.display(), r.device);
+    println!("{:<18}  {:>12}  {:>12}", "", "original", "compressed");
+    for row in r.rows() {
+        println!("{:<18}  {:>12}  {:>12}  {}", row.0, row.1, row.2, row.3);
+    }
+    println!("\nPer layer:");
+    for (i, l) in r.layer_lines.iter().enumerate() {
+        println!("  {i:>3}  {l}");
+    }
+    Ok(())
+}
+
+fn tiny_corpus(args: TinyCorpusArgs) -> Result<()> {
+    let settings = tiny::CorpusSettings {
+        common: args.common,
+        seeds: args.seeds,
+        out: args.out,
+        tokens: args.tokens,
+        batch: args.batch,
+        len: args.len,
+        seed_len: args.seed_len,
+    };
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let bytes = tiny::generate(&settings, &stop, |s, _| eprint!("\r{s}   "))?;
+    eprintln!();
+    println!("Wrote {} ({:.1} MB)", settings.out.display(), bytes as f64 / 1e6);
+    Ok(())
+}
+
+fn tiny(args: TinyArgs) -> Result<()> {
+    let source = if args.train.is_empty() {
+        tiny::Source::Online { seeds: args.seeds, fresh: args.fresh, every: args.every, buffer: args.buffer, warmup: args.warmup }
+    } else {
+        tiny::Source::Files(args.train.iter().map(PathBuf::from).collect())
+    };
+    let students = tiny::parse_students(&args.students);
+    if students.is_empty() {
+        bail!("--students has no valid entries (alphas between 0 and 1, e.g. 0,1,1/0.25)");
+    }
+    let settings = tiny::Settings {
+        common: args.common,
+        source,
+        eval: args.eval,
+        vocab: args.vocab,
+        layers: args.layers,
+        hidden: args.hidden,
+        heads: args.heads,
+        kv_heads: args.kv_heads,
+        intermediate: args.intermediate,
+        steps: args.steps,
+        batch: args.batch,
+        lr: args.lr,
+        students,
+        hash_buckets: args.hash_buckets,
+        hash_own: args.hash_own,
+        ngram_buckets: args.ngram_buckets,
+        lexicon: args.lexicon,
+        word_weight: args.word_weight,
+        prefix_buckets: args.prefix_buckets,
+        long_seq: args.long_seq,
+        long_steps: args.long_steps,
+        eval_every: args.eval_every,
+        select_words: args.select_words,
+        out: args.out,
+        words: args.words,
+        init: args.init,
+        real: args.real,
+        real_share: args.real_share,
+        warmup: args.lr_warmup,
+        decay: args.decay,
+        ema: args.ema,
+    };
+    // Each student's size as the page would store it.
+    let init = settings.init.as_deref().map(tiny::Init::read).transpose()?;
+    let hash = tiny::HashSpec { buckets: settings.hash_buckets, own: settings.hash_own, max_features: tiny::MAX_FEATURES };
+    for spec in &settings.students {
+        let (cfg, hash) = match &init {
+            Some(i) => (crate::model::Config { weight_bits: spec.q4.then_some(4), ..i.cfg.clone() }, i.hash),
+            None => (tiny::spec_config(&tiny::student_config(&settings, settings.vocab), spec, settings.hidden / settings.heads, settings.ngram_buckets)?, spec.hash.then_some(hash)),
+        };
+        let (params, bytes) = tiny::student_size(&cfg, hash);
+        let over = if bytes > tiny::BUDGET { format!(", over the {}MB budget", tiny::BUDGET / 1_000_000) } else { String::new() };
+        eprintln!("Student {}: {:.2}M params, {:.0} KB as stored{over}", spec.name(), params as f64 / 1e6, bytes as f64 / 1e3);
+    }
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let o = tiny::run(&settings, &stop, |e| match e {
+        tiny::Event::Status(s, _) => eprintln!("{s}"),
+        tiny::Event::Started { students, .. } => {
+            eprintln!("Training {} students side by side:", students.len());
+            for (i, s) in students.iter().enumerate() {
+                eprintln!("  [{i}] {}", s.name());
+            }
+        }
+        tiny::Event::Eval { student, step, ppl, words, saved } => {
+            let w = words.map_or(String::new(), |(t1, t3)| format!(", next word top-1 {:.1}% top-3 {:.1}%", 100.0 * t1, 100.0 * t3));
+            eprintln!("  [{student}] step {step}: validation perplexity {ppl:.2}{w}{}", if saved { " (best, kept)" } else { "" })
+        }
+        tiny::Event::Step { .. } => {}
+    })?;
+    println!(
+        "\nVocabulary {} tokens (covers {:.1}% of training tokens, {:.1}% of test tokens) | {:.2}M training tokens | {} next-word cases | {:.1} min\n",
+        o.vocab,
+        100.0 * o.coverage.0,
+        100.0 * o.coverage.1,
+        o.corpus_tokens as f64 / 1e6,
+        o.word_cases,
+        o.seconds / 60.0
+    );
+    println!("{:<48} {:>8} {:>9} {:>8} {:>7} {:>7} {:>8} {:>8} {:>9}", "variant", "params", "size", "ppl", "tok@1", "tok@3", "word@1", "word@3", "ms/token");
+    for r in &o.rows {
+        let size = if r.bytes >= 10_000_000 { format!("{:.0} MB", r.bytes as f64 / 1e6) } else { format!("{:.0} KB", r.bytes as f64 / 1e3) };
+        let params = if r.params == 0 { "-".to_string() } else { format!("{:.2}M", r.params as f64 / 1e6) };
+        let (ppl, t1, t3) = r.tokens.map_or(("-".into(), "-".into(), "-".into()), |t| {
+            (format!("{:.2}", t.ppl), format!("{:.1}%", 100.0 * t.top1), format!("{:.1}%", 100.0 * t.top3))
+        });
+        let ms = r.ms_per_token.map_or("-".into(), |m| format!("{m:.2}"));
+        println!(
+            "{:<48} {params:>8} {size:>9} {ppl:>8} {t1:>7} {t3:>7} {:>7.1}% {:>7.1}% {ms:>9}",
+            r.name,
+            100.0 * r.word_top1,
+            100.0 * r.word_top3
+        );
+    }
+    let pct = |(a, b): (f64, f64)| format!("{:.1}% / {:.1}%", 100.0 * a, 100.0 * b);
+    for r in o.rows.iter().filter(|r| r.beam.is_some()) {
+        println!("  {}: words above from its word head; by beam search over tokens {}", r.name, pct(r.beam.unwrap()));
+    }
+    for r in &o.rows {
+        if let Some((f, beam)) = r.first_letter {
+            let b = beam.map_or(String::new(), |b| format!(" (beam search {})", pct(b)));
+            println!("  {}: with the first letter typed, word top-1 / top-3 {}{b}", r.name, pct(f));
+        }
+    }
+    std::fs::write(settings.out.join("results.json"), serde_json::to_string_pretty(&o.rows)?)?;
+    println!("\nStudents, vocabulary and results.json are in {}", settings.out.display());
+    Ok(())
+}

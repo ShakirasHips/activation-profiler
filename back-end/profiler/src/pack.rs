@@ -1,0 +1,798 @@
+//! Domain packages: small LoRA updates to every matrix of a shared chat model, trained on one domain's
+//! conversations while the model itself stays frozen, so a user downloads the model once and then only the
+//! packages they need. Several packages can answer together: each gives its next-token distribution and they are
+//! mixed by weight.
+//!
+//! Conversations are JSONL, one `{"messages": [{"role", "content"}, ...]}` per line, written with the model's chat
+//! template (SmolLM2-Instruct's `<|im_start|>role\n...<|im_end|>\n`, with its default system prompt). The loss and
+//! every score count only the assistant's replies.
+//!
+//! A package folder holds `pack.safetensors` (`layers.{i}.{q,k,v,o,gate,up,down}.{a,b}`) and `pack.json`. A
+//! published one (`save_q4`, what users download) holds `pack.q4.safetensors` instead: each factor at 4 bits (see
+//! `quantise4`), with its shape.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use anyhow::{Context, Result, bail};
+use candle_core::{D, DType, Device, Tensor, Var};
+use candle_nn::{AdamW, Optimizer, ParamsAdamW};
+use serde::{Deserialize, Serialize};
+use tokenizers::Tokenizer;
+
+use crate::model::{KvCache, LayerLora, Lora, Masks, Model};
+use crate::{Common, Lcg, load_as};
+
+pub const SYSTEM: &str = "You are a helpful AI assistant named SmolLM, trained by Hugging Face";
+/// The frozen model runs in bf16 (half the memory of f32, so 512-token windows fit a 24 GB GPU while training);
+/// the packages' own factors stay f32 and are rounded to it on the way in, as QLoRA trains.
+const COMPUTE: DType = DType::BF16;
+const MATRICES: [&str; 7] = ["q", "k", "v", "o", "gate", "up", "down"];
+
+#[derive(Deserialize)]
+struct Message {
+    role: String,
+    content: String,
+}
+
+#[derive(Deserialize)]
+struct Conversation {
+    messages: Vec<Message>,
+}
+
+/// A conversation as token ids, and which of them the loss counts (the assistant's replies and their end mark).
+pub struct Chat {
+    pub ids: Vec<u32>,
+    pub scored: Vec<bool>,
+}
+
+/// Reads conversations from `path` and writes each with the chat template, at most `max_len` tokens.
+pub fn read_chats(path: &Path, tok: &Tokenizer, max_len: usize, max_n: Option<usize>) -> Result<Vec<Chat>> {
+    let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let enc = |s: &str| -> Result<Vec<u32>> { Ok(tok.encode(s, false).map_err(anyhow::Error::msg)?.get_ids().to_vec()) };
+    let mut chats = Vec::new();
+    for line in text.lines().filter(|l| !l.trim().is_empty()).take(max_n.unwrap_or(usize::MAX)) {
+        let c: Conversation = serde_json::from_str(line).with_context(|| format!("a line of {}", path.display()))?;
+        let (mut ids, mut scored) = (Vec::new(), Vec::new());
+        let mut push = |s: &str, score: bool| -> Result<()> {
+            let t = enc(s)?;
+            scored.extend(std::iter::repeat_n(score, t.len()));
+            ids.extend(t);
+            Ok(())
+        };
+        if c.messages.first().is_none_or(|m| m.role != "system") {
+            push(&format!("<|im_start|>system\n{SYSTEM}<|im_end|>\n"), false)?;
+        }
+        for m in &c.messages {
+            let assistant = m.role == "assistant";
+            push(&format!("<|im_start|>{}\n", m.role), false)?;
+            push(&format!("{}<|im_end|>", m.content), assistant)?;
+            push("\n", false)?;
+        }
+        ids.truncate(max_len);
+        scored.truncate(max_len);
+        if scored.iter().any(|&s| s) {
+            chats.push(Chat { ids, scored });
+        }
+    }
+    if chats.is_empty() {
+        bail!("{} has no conversations with an assistant reply", path.display());
+    }
+    Ok(chats)
+}
+
+/// Conversations packed whole into windows of `len` tokens (the rest padded and not scored).
+fn pack_windows(chats: &[Chat], len: usize, pad: u32) -> Vec<Chat> {
+    let mut out = Vec::new();
+    let mut cur = Chat { ids: Vec::new(), scored: Vec::new() };
+    for c in chats {
+        if !cur.ids.is_empty() && cur.ids.len() + c.ids.len() > len {
+            out.push(std::mem::replace(&mut cur, Chat { ids: Vec::new(), scored: Vec::new() }));
+        }
+        cur.ids.extend(&c.ids);
+        cur.scored.extend(&c.scored);
+    }
+    if !cur.ids.is_empty() {
+        out.push(cur);
+    }
+    for w in &mut out {
+        w.scored.resize(len, false);
+        w.ids.resize(len, pad);
+    }
+    out
+}
+
+/// A package's LoRA factors per layer and matrix, as trainable variables.
+pub struct Package {
+    pub scale: f64,
+    /// `factors[layer][matrix]` = (a `[rank, in]`, b `[out, rank]`).
+    pub factors: Vec<Vec<(Var, Var)>>,
+}
+
+impl Package {
+    /// A new package for `model`: `a` random, `b` zero, so it starts as no change at all.
+    pub fn new(model: &Model, rank: usize, dev: &Device) -> Result<Self> {
+        let mut factors = Vec::new();
+        for l in 0..model.cfg.num_hidden_layers {
+            let w = model.layer_weights(l);
+            let mut layer = Vec::new();
+            for m in [&w.q, &w.k, &w.v, &w.o, &w.gate, &w.up, &w.down] {
+                let (out, inp) = m.dims2()?;
+                let a = Var::from_tensor(&(Tensor::randn(0f32, 1.0, (rank, inp), dev)? / (inp as f64).sqrt())?)?;
+                let b = Var::from_tensor(&Tensor::zeros((out, rank), DType::F32, dev)?)?;
+                layer.push((a, b));
+            }
+            factors.push(layer);
+        }
+        // LoRA's alpha / rank with alpha = 2·rank.
+        Ok(Self { scale: 2.0, factors })
+    }
+
+    pub fn params(&self) -> usize {
+        self.factors.iter().flatten().map(|(a, b)| a.elem_count() + b.elem_count()).sum()
+    }
+
+    pub fn vars(&self) -> Vec<Var> {
+        self.factors.iter().flatten().flat_map(|(a, b)| [a.clone(), b.clone()]).collect()
+    }
+
+    /// The masks that apply this package (in `dtype`, the model's).
+    pub fn masks(&self, n_layers: usize, dtype: DType) -> Result<Masks> {
+        let mut masks = Masks::none(n_layers);
+        for (l, layer) in self.factors.iter().enumerate() {
+            let u = |j: usize| -> Result<Option<Lora>> {
+                let (a, b) = &layer[j];
+                Ok(Some(Lora { a: a.as_tensor().to_dtype(dtype)?, b: b.as_tensor().to_dtype(dtype)?, scale: self.scale }))
+            };
+            masks.lora[l] = Some(LayerLora { q: u(0)?, k: u(1)?, v: u(2)?, o: u(3)?, gate: u(4)?, up: u(5)?, down: u(6)? });
+        }
+        Ok(masks)
+    }
+
+    pub fn save(&self, dir: &Path, info: &PackInfo) -> Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let mut t = HashMap::new();
+        for (l, layer) in self.factors.iter().enumerate() {
+            for (m, (a, b)) in MATRICES.iter().zip(layer) {
+                t.insert(format!("layers.{l}.{m}.a"), a.as_tensor().copy()?);
+                t.insert(format!("layers.{l}.{m}.b"), b.as_tensor().copy()?);
+            }
+        }
+        candle_core::safetensors::save(&t, dir.join("pack.safetensors"))?;
+        std::fs::write(dir.join("pack.json"), serde_json::to_string_pretty(info)?)?;
+        Ok(())
+    }
+
+    /// Writes the package as it is published: `pack.json`, and every factor at 4 bits in `pack.q4.safetensors`
+    /// (`<name>` the packed weights, U8; `<name>.scale` the group scales, F16; `<name>.shape`, U32).
+    pub fn save_q4(&self, dir: &Path, info: &PackInfo) -> Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let mut t = HashMap::new();
+        for (l, layer) in self.factors.iter().enumerate() {
+            for (m, (a, b)) in MATRICES.iter().zip(layer) {
+                for (f, v) in [("a", a), ("b", b)] {
+                    let (r, c) = v.as_tensor().dims2()?;
+                    let (q, scales) = quantise4(&v.as_tensor().flatten_all()?.to_vec1::<f32>()?);
+                    let k = format!("layers.{l}.{m}.{f}");
+                    t.insert(format!("{k}.scale"), Tensor::from_vec(scales.clone(), scales.len(), &Device::Cpu)?);
+                    t.insert(format!("{k}.shape"), Tensor::new(&[r as u32, c as u32], &Device::Cpu)?);
+                    t.insert(k, Tensor::from_vec(q.clone(), q.len(), &Device::Cpu)?);
+                }
+            }
+        }
+        candle_core::safetensors::save(&t, dir.join("pack.q4.safetensors"))?;
+        std::fs::write(dir.join("pack.json"), serde_json::to_string_pretty(info)?)?;
+        Ok(())
+    }
+
+    /// Loads a package folder, trained (`pack.safetensors`) or published (`pack.q4.safetensors`).
+    pub fn load(dir: &Path, dev: &Device) -> Result<(Self, PackInfo)> {
+        let info: PackInfo = serde_json::from_slice(&std::fs::read(dir.join("pack.json")).with_context(|| format!("{} isn't a package", dir.display()))?)?;
+        let q4 = !dir.join("pack.safetensors").is_file() && dir.join("pack.q4.safetensors").is_file();
+        let t = candle_core::safetensors::load(dir.join(if q4 { "pack.q4.safetensors" } else { "pack.safetensors" }), &Device::Cpu)?;
+        let tensor = |k: &str| t.get(k).with_context(|| format!("{} has no {k}", dir.display()));
+        let get = |k: String| -> Result<Var> {
+            let x = if q4 {
+                let shape = tensor(&format!("{k}.shape"))?.to_vec1::<u32>()?;
+                let scales = tensor(&format!("{k}.scale"))?.to_vec1::<half::f16>()?;
+                let n = (shape[0] * shape[1]) as usize;
+                Tensor::from_vec(dequantise4(&tensor(&k)?.to_vec1::<u8>()?, &scales, n), (shape[0] as usize, shape[1] as usize), dev)?
+            } else {
+                tensor(&k)?.to_dtype(DType::F32)?.to_device(dev)?
+            };
+            Ok(Var::from_tensor(&x)?)
+        };
+        let factors = (0..info.layers)
+            .map(|l| MATRICES.iter().map(|m| Ok((get(format!("layers.{l}.{m}.a"))?, get(format!("layers.{l}.{m}.b"))?))).collect::<Result<Vec<_>>>())
+            .collect::<Result<Vec<_>>>()?;
+        Ok((Self { scale: info.scale, factors }, info))
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct PackInfo {
+    pub domain: String,
+    pub base: String,
+    pub layers: usize,
+    pub rank: usize,
+    pub scale: f64,
+    pub params: usize,
+    /// Bytes at 4 bits (with an f16 scale per 32), as it would be streamed.
+    pub bytes_4bit: usize,
+    pub train_tokens: usize,
+    pub steps: usize,
+    /// Assistant-token perplexity on the held-out conversations' test half: the base alone and with the package.
+    pub base_ppl: f64,
+    pub ppl: f64,
+    /// The base was rounded to this many bits while training (and for `base_ppl` and `ppl`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_bits: Option<usize>,
+}
+
+/// Mean negative log-likelihood per scored token of each window, and the token count, for logits `[b, t, V]`.
+fn masked_nll(logits: &Tensor, ids: &Tensor, scored: &Tensor) -> Result<(Tensor, Tensor)> {
+    let t = ids.dim(1)?;
+    let logp = candle_nn::ops::log_softmax(&logits.narrow(1, 0, t - 1)?.to_dtype(DType::F32)?, D::Minus1)?.contiguous()?;
+    let targets = ids.narrow(1, 1, t - 1)?.contiguous()?.unsqueeze(2)?;
+    let nll = logp.gather(&targets, 2)?.squeeze(2)?.neg()?;
+    let w = scored.narrow(1, 1, t - 1)?;
+    Ok(((nll * &w)?.sum_all()?, w.sum_all()?))
+}
+
+/// Log-probabilities of each scored next token of `chat` under `masks` (one entry per scored token).
+pub fn token_logps(model: &Model, masks: &Masks, chat: &Chat) -> Result<Vec<f32>> {
+    let dev = &model.device;
+    let ids = Tensor::new(chat.ids.as_slice(), dev)?.unsqueeze(0)?;
+    let logits = model.forward(&ids, masks, None)?.squeeze(0)?;
+    let t = chat.ids.len();
+    let logp = candle_nn::ops::log_softmax(&logits.narrow(0, 0, t - 1)?.to_dtype(DType::F32)?, D::Minus1)?;
+    let targets = Tensor::new(&chat.ids[1..], dev)?.unsqueeze(1)?;
+    let lp = logp.gather(&targets, 1)?.squeeze(1)?.to_vec1::<f32>()?;
+    Ok(lp.into_iter().zip(&chat.scored[1..]).filter(|(_, s)| **s).map(|(l, _)| l).collect())
+}
+
+/// Assistant-token perplexity of `chats` under `masks`.
+pub fn perplexity(model: &Model, masks: &Masks, chats: &[Chat]) -> Result<f64> {
+    let (mut nll, mut n) = (0f64, 0usize);
+    for c in chats {
+        let lp = token_logps(model, masks, c)?;
+        nll -= lp.iter().map(|&x| x as f64).sum::<f64>();
+        n += lp.len();
+    }
+    Ok((nll / n.max(1) as f64).exp())
+}
+
+/// Progress of `train`.
+pub enum Event {
+    Status(String),
+    Started { trainable: usize, windows: usize, base: f64 },
+    /// Smoothed training loss.
+    Step { step: usize, loss: f32 },
+    /// Validation perplexity, and whether it is the best so far (kept).
+    Eval { step: usize, ppl: f64, saved: bool },
+}
+
+pub struct TrainSettings {
+    pub common: Common,
+    pub domain: String,
+    pub data: PathBuf,
+    pub rank: usize,
+    pub steps: usize,
+    pub batch: usize,
+    pub lr: f64,
+    pub eval_every: usize,
+    pub out: PathBuf,
+    /// Train against the base with its layers rounded to this many bits (4: as the browser chat runs it, see
+    /// `rounded_base`), so the package learns to make up for the rounding too.
+    pub base_bits: Option<usize>,
+}
+
+/// Masks that replace every layer's matrices of `model` with their 4-bit rounding (`tiny::round4`, the browser
+/// chat's, `web::quantize`), in the model's dtype.
+pub fn rounded_base(model: &Model) -> Result<Masks> {
+    use crate::model::{AttnWeights, MlpWeights};
+    let n = model.cfg.num_hidden_layers;
+    let mut m = Masks::none(n);
+    let r = |w: &Tensor| -> Result<Tensor> { Ok(crate::tiny::round4(w)?.to_dtype(w.dtype())?) };
+    for i in 0..n {
+        let w = model.layer_weights(i);
+        m.attn[i] = Some(AttnWeights { q: r(&w.q)?, k: r(&w.k)?, v: r(&w.v)?, o: r(&w.o)? });
+        m.mlp[i] = Some(MlpWeights { ln2: w.ln2.clone(), gate: r(&w.gate)?, up: r(&w.up)?, down: r(&w.down)? });
+    }
+    Ok(m)
+}
+
+/// Trains a package on `data/train.jsonl`, keeping the checkpoint best on the first half of `data/eval.jsonl`
+/// and reporting the second half.
+pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) -> Result<PackInfo> {
+    let mut on = |m: String| ev(Event::Status(m));
+    on(format!("Loading {} in bf16", s.common.model));
+    let (mut model, tok) = load_as(&s.common, Some(COMPUTE))?;
+    let dev = model.device.clone();
+    let nl = model.cfg.num_hidden_layers;
+    let seq = s.common.seq_len;
+    let pad = tok.token_to_id("<|endoftext|>").unwrap_or(0);
+    let train = read_chats(&s.data.join("train.jsonl"), &tok, seq, None)?;
+    let train_tokens: usize = train.iter().map(|c| c.scored.iter().filter(|&&x| x).count()).sum();
+    let windows = pack_windows(&train, seq, pad);
+    let eval = read_chats(&s.data.join("eval.jsonl"), &tok, seq, None)?;
+    let (val, test) = eval.split_at(eval.len() / 2);
+    on(format!("{}: {} conversations ({train_tokens} reply tokens) in {} windows of {seq}; {} + {} held out", s.domain, train.len(), windows.len(), val.len(), test.len()));
+
+    let pack = Package::new(&model, s.rank, &dev)?;
+    let base = match s.base_bits {
+        None => None,
+        Some(4) => Some(rounded_base(&model)?),
+        Some(b) => bail!("--base-bits {b}: only 4 is supported"),
+    };
+    // The package's masks on the base it trains against.
+    let on_base = |mut m: Masks| -> Masks {
+        if let Some(b) = &base {
+            (m.attn, m.mlp) = (b.attn.clone(), b.mlp.clone());
+        }
+        m
+    };
+    let none = on_base(Masks::none(nl));
+    let base_val = perplexity(&model, &none, val)?;
+    on(format!("Rank {}: {} parameters ({:.2} MB at 4 bits). Base perplexity on the validation half {base_val:.3}", s.rank, pack.params(), bytes_4bit(pack.params()) as f64 / 1e6));
+    ev(Event::Started { trainable: pack.params(), windows: windows.len(), base: base_val });
+
+    let vars = pack.vars();
+    let mut opt = AdamW::new(vars.clone(), ParamsAdamW { lr: s.lr, weight_decay: 0.0, ..Default::default() })?;
+    let copy = |vars: &[Var]| vars.iter().map(|v| v.as_tensor().copy()).collect::<candle_core::Result<Vec<_>>>();
+    let mut best = (base_val, 0usize);
+    let mut snapshot = copy(&vars)?;
+    let mut rng = Lcg(29);
+    let (mut avg, mut steps_run) = (None::<f64>, 0);
+    let warm = (s.steps / 20).max(1);
+    for step in 1..=s.steps {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        // Linear warm-up, then linear decay to a tenth.
+        let lr = if step <= warm { s.lr * step as f64 / warm as f64 } else { s.lr * (1.0 - 0.9 * (step - warm) as f64 / (s.steps - warm).max(1) as f64) };
+        opt.set_learning_rate(lr);
+        let pick: Vec<&Chat> = (0..s.batch).map(|_| &windows[(rng.next() * windows.len() as f32) as usize % windows.len()]).collect();
+        let ids = Tensor::new(pick.iter().map(|w| w.ids.clone()).collect::<Vec<_>>(), &dev)?;
+        let scored = Tensor::new(pick.iter().map(|w| w.scored.iter().map(|&x| x as u8 as f32).collect::<Vec<_>>()).collect::<Vec<_>>(), &dev)?;
+        let masks = on_base(pack.masks(nl, COMPUTE)?);
+        model.grad = true;
+        let logits = model.forward(&ids, &masks, None)?;
+        model.grad = false;
+        let (nll, n) = masked_nll(&logits, &ids, &scored)?;
+        let loss = (nll / n)?;
+        opt.backward_step(&loss)?;
+        // Without waiting for the GPU here, the memory pool doesn't reuse the step's freed blocks but reserves
+        // new ones: at 1,024 tokens a step uses 11.8 GB, yet the pool grew by 0.5–1.7 GB a step until it ran out.
+        dev.synchronize()?;
+        let l = loss.to_scalar::<f32>()? as f64;
+        avg = Some(avg.map_or(l, |a| 0.95 * a + 0.05 * l));
+        steps_run = step;
+        if step % 20 == 0 {
+            ev(Event::Step { step, loss: avg.unwrap() as f32 });
+            ev(Event::Status(format!("step {step}/{}: loss {:.4} (ppl {:.3})", s.steps, avg.unwrap(), avg.unwrap().exp())));
+        }
+        if step % s.eval_every == 0 || step == s.steps {
+            let ppl = perplexity(&model, &on_base(pack.masks(nl, COMPUTE)?), val)?;
+            let saved = ppl < best.0;
+            if saved {
+                best = (ppl, step);
+                snapshot = copy(&vars)?;
+            }
+            ev(Event::Eval { step, ppl, saved });
+            ev(Event::Status(format!("  validation perplexity {ppl:.3} (base {base_val:.3}){}", if saved { ", kept" } else { "" })));
+        }
+    }
+    for (v, t) in vars.iter().zip(snapshot) {
+        v.set(&t)?;
+    }
+    ev(Event::Status("Measuring the test half".into()));
+    let base_ppl = perplexity(&model, &none, test)?;
+    let ppl = perplexity(&model, &on_base(pack.masks(nl, COMPUTE)?), test)?;
+    let info = PackInfo {
+        domain: s.domain.clone(),
+        base: s.common.model.clone(),
+        layers: nl,
+        rank: s.rank,
+        scale: pack.scale,
+        params: pack.params(),
+        bytes_4bit: bytes_4bit(pack.params()),
+        train_tokens,
+        steps: steps_run,
+        base_ppl,
+        ppl,
+        base_bits: s.base_bits,
+    };
+    pack.save(&s.out, &info)?;
+    ev(Event::Status(format!("Test half: perplexity {base_ppl:.3} -> {ppl:.3} ({:+.1}%), best step {}; saved {}", 100.0 * (ppl / base_ppl - 1.0), best.1, s.out.display())));
+    Ok(info)
+}
+
+/// The packages in `dir` (folders holding a pack.json), sorted by name.
+pub fn list(dir: &Path) -> Vec<(PathBuf, PackInfo)> {
+    let mut found: Vec<(PathBuf, PackInfo)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let info = serde_json::from_slice(&std::fs::read(p.join("pack.json")).ok()?).ok()?;
+            Some((p, info))
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+/// The base model for packages, loaded as they run, with its tokenizer.
+pub fn load_base(common: &Common) -> Result<(Model, Tokenizer)> {
+    load_as(common, Some(COMPUTE))
+}
+
+/// The masks of the package in `dir`, for `model`.
+pub fn load_masks(model: &Model, dir: &Path) -> Result<Masks> {
+    let (pack, info) = Package::load(dir, &model.device)?;
+    if info.layers != model.cfg.num_hidden_layers {
+        bail!("{} was trained on {}, with {} layers", dir.display(), info.base, info.layers);
+    }
+    pack.masks(model.cfg.num_hidden_layers, COMPUTE)
+}
+
+/// `chat` (user and assistant turns alternating, user first) with the chat template, ready for the assistant's
+/// next reply.
+pub fn chat_prompt(chat: &[String]) -> String {
+    let mut prompt = format!("<|im_start|>system\n{SYSTEM}<|im_end|>\n");
+    for (i, t) in chat.iter().enumerate() {
+        prompt += &format!("<|im_start|>{}\n{t}<|im_end|>\n", if i % 2 == 0 { "user" } else { "assistant" });
+    }
+    prompt + "<|im_start|>assistant\n"
+}
+
+/// Writes the assistant's next reply in `chat` (the turns so far, user first and alternating, ending with the
+/// user's) with the chat template, from the next-token distributions of every
+/// `(masks, weight)` in `mix` averaged by weight (one entry: that package, or the base with `Masks::none`).
+/// Samples at `temperature` (0: always the likeliest) among tokens at least a twentieth as likely as the best,
+/// and calls `on` with the reply so far after every token. Stops at the end of the reply or after `max_tokens`.
+#[allow(clippy::too_many_arguments)]
+pub fn reply(model: &Model, tok: &Tokenizer, mix: &[(&Masks, f64)], chat: &[String], max_tokens: usize, temperature: f64, seed: u64, stop: &AtomicBool, on: &mut dyn FnMut(&str)) -> Result<String> {
+    let prompt = chat_prompt(chat);
+    let ids = tok.encode(prompt.as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec();
+    let end = [tok.token_to_id("<|im_end|>"), tok.token_to_id("<|endoftext|>")];
+    let total: f64 = mix.iter().map(|m| m.1).sum::<f64>().max(1e-9);
+    let mut caches: Vec<KvCache> = mix.iter().map(|_| KvCache::new()).collect();
+    let mut rng = Lcg(seed);
+    let (mut out, mut next) = (Vec::new(), ids);
+    for _ in 0..max_tokens {
+        if stop.load(Ordering::Relaxed) || out.len() + next.len() >= model.cfg.max_position_embeddings {
+            break;
+        }
+        let input = Tensor::new(next.as_slice(), &model.device)?.unsqueeze(0)?;
+        let mut probs: Option<Tensor> = None;
+        for ((masks, w), cache) in mix.iter().zip(&mut caches) {
+            let logits = model.forward_cached(&input, masks, cache)?.squeeze(0)?;
+            let last = logits.get(logits.dim(0)? - 1)?.to_dtype(DType::F32)?;
+            let p = (candle_nn::ops::softmax_last_dim(&last)? * (w / total))?;
+            probs = Some(match probs {
+                Some(acc) => (acc + p)?,
+                None => p,
+            });
+        }
+        let probs = probs.context("nothing to mix")?.to_vec1::<f32>()?;
+        let best = probs.iter().copied().fold(0f32, f32::max);
+        let t = if temperature <= 0.0 {
+            probs.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map_or(0, |(i, _)| i as u32)
+        } else {
+            let w: Vec<f64> = probs.iter().map(|&p| if p >= best / 20.0 { (p as f64).powf(1.0 / temperature) } else { 0.0 }).collect();
+            let mut r = rng.next() as f64 * w.iter().sum::<f64>();
+            let mut pick = 0;
+            for (i, x) in w.iter().enumerate() {
+                r -= x;
+                if *x > 0.0 && r <= 0.0 {
+                    pick = i;
+                    break;
+                }
+            }
+            pick as u32
+        };
+        if end.contains(&Some(t)) {
+            break;
+        }
+        out.push(t);
+        next = vec![t];
+        on(&tok.decode(&out, false).map_err(anyhow::Error::msg)?);
+    }
+    Ok(tok.decode(&out, false).map_err(anyhow::Error::msg)?)
+}
+
+/// Weights per f16 scale at 4 bits.
+const Q4_GROUP: usize = 32;
+
+/// 4-bit rounding as packages are streamed: each group of 32 consecutive weights shares an f16 scale (its largest
+/// magnitude / 7), and each weight becomes the nearest of −7..7 times it, two a byte, low nibble first, plus 8
+/// (as `front-end/embedder/pack-model.mjs` packs its model).
+pub fn quantise4(x: &[f32]) -> (Vec<u8>, Vec<half::f16>) {
+    let mut q = vec![0u8; x.len().div_ceil(2)];
+    let mut scales = Vec::with_capacity(x.len().div_ceil(Q4_GROUP));
+    for (g, group) in x.chunks(Q4_GROUP).enumerate() {
+        let h = half::f16::from_f32(group.iter().fold(0f32, |m, v| m.max(v.abs())) / 7.0);
+        scales.push(h);
+        let scale = h.to_f32();
+        for (j, &v) in group.iter().enumerate() {
+            let i = g * Q4_GROUP + j;
+            let level = if scale > 0.0 { (v / scale).round().clamp(-7.0, 7.0) as i32 } else { 0 };
+            q[i / 2] |= ((level + 8) as u8) << ((i % 2) * 4);
+        }
+    }
+    (q, scales)
+}
+
+pub fn dequantise4(q: &[u8], scales: &[half::f16], n: usize) -> Vec<f32> {
+    (0..n).map(|i| (((q[i / 2] >> ((i % 2) * 4)) & 15) as i32 - 8) as f32 * scales[i / Q4_GROUP].to_f32()).collect()
+}
+
+fn bytes_4bit(params: usize) -> usize {
+    params / 2 + params / 32 * 2
+}
+
+/// Assistant-token perplexity of each eval file under the base, each package alone, and all packages mixed with
+/// equal weights (next-token distributions averaged). Returns rows of (name, perplexity per file).
+pub fn eval(common: &Common, packs: &[PathBuf], files: &[PathBuf], max_n: Option<usize>, on: &mut dyn FnMut(String)) -> Result<Vec<(String, Vec<f64>)>> {
+    let (model, tok) = load_as(common, Some(COMPUTE))?;
+    let dev = model.device.clone();
+    let nl = model.cfg.num_hidden_layers;
+    let sets = files.iter().map(|f| read_chats(f, &tok, common.seq_len, max_n)).collect::<Result<Vec<_>>>()?;
+    let mut loaded = Vec::new();
+    for p in packs {
+        let (pack, info) = Package::load(p, &dev)?;
+        if info.base != common.model {
+            bail!("{} was trained on {}, not {}", p.display(), info.base, common.model);
+        }
+        loaded.push((info.domain.clone(), pack.masks(nl, COMPUTE)?));
+    }
+    let mut rows: Vec<(String, Vec<f64>)> = Vec::new();
+    // Per file, per masks: every scored token's log-probability, kept for the mixtures.
+    let mut lps: Vec<Vec<Vec<f32>>> = vec![Vec::new(); sets.len()];
+    let mut all_masks = vec![("base".to_string(), Masks::none(nl))];
+    all_masks.extend(loaded);
+    for (name, masks) in &all_masks {
+        on(format!("Scoring {name}"));
+        let mut row = Vec::new();
+        for (fi, set) in sets.iter().enumerate() {
+            let mut v = Vec::new();
+            for c in set {
+                v.extend(token_logps(&model, masks, c)?);
+            }
+            row.push((-v.iter().map(|&x| x as f64).sum::<f64>() / v.len() as f64).exp());
+            lps[fi].push(v);
+        }
+        rows.push((name.clone(), row));
+    }
+    if all_masks.len() > 2 {
+        // Every package mixed with equal weights: what a router that can't tell them apart would give.
+        let k = all_masks.len() - 1;
+        let mut row = Vec::new();
+        for per in &lps {
+            let n = per[0].len();
+            let mut nll = 0f64;
+            for t in 0..n {
+                let m = (1..=k).map(|j| per[j][t] as f64).fold(f64::MIN, f64::max);
+                let s: f64 = (1..=k).map(|j| (per[j][t] as f64 - m).exp()).sum();
+                nll -= m + (s / k as f64).ln();
+            }
+            row.push((nll / n as f64).exp());
+        }
+        rows.push((format!("all {k} mixed equally"), row));
+    }
+    Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::tests::tiny_model;
+    use crate::model::{AttnWeights, MlpWeights};
+
+    fn max_diff(a: &Tensor, b: &Tensor) -> f32 {
+        (a - b).unwrap().abs().unwrap().flatten_all().unwrap().max(0).unwrap().to_scalar::<f32>().unwrap()
+    }
+
+    /// A published package loads as its factors rounded to 4 bits, with at most 15 levels per group.
+    #[test]
+    fn q4_package_round_trip() {
+        let model = tiny_model();
+        let dev = Device::Cpu;
+        let pack = Package::new(&model, 3, &dev).unwrap();
+        for (_, b) in pack.factors.iter().flatten() {
+            b.set(&Tensor::randn(0f32, 0.3, b.shape(), &dev).unwrap()).unwrap();
+        }
+        let info = PackInfo { domain: "t".into(), base: "t".into(), layers: model.cfg.num_hidden_layers, rank: 3, scale: pack.scale, params: pack.params(), bytes_4bit: 0, train_tokens: 0, steps: 0, base_ppl: 0.0, ppl: 0.0, base_bits: None };
+        let dir = std::env::temp_dir().join(format!("q4-pack-{}", std::process::id()));
+        pack.save_q4(&dir, &info).unwrap();
+        let (back, _) = Package::load(&dir, &dev).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        for ((a0, b0), (a1, b1)) in pack.factors.iter().flatten().zip(back.factors.iter().flatten()) {
+            for (x, y) in [(a0, a1), (b0, b1)] {
+                assert_eq!(x.shape(), y.shape());
+                let (x, y) = (x.as_tensor().flatten_all().unwrap().to_vec1::<f32>().unwrap(), y.as_tensor().flatten_all().unwrap().to_vec1::<f32>().unwrap());
+                for (gx, gy) in x.chunks(Q4_GROUP).zip(y.chunks(Q4_GROUP)) {
+                    let max = gx.iter().fold(0f32, |m, v| m.max(v.abs()));
+                    assert!(gx.iter().zip(gy).all(|(a, b)| (a - b).abs() <= max / 14.0 * 1.01 + 1e-6), "off by more than half a level");
+                    let levels: std::collections::HashSet<i32> = gy.iter().map(|v| (v / (max / 7.0)).round() as i32).collect();
+                    assert!(levels.len() <= 15);
+                }
+            }
+        }
+    }
+
+    /// A new package changes nothing, and a trained one equals the base with its updates merged in.
+    #[test]
+    fn package_is_its_merged_weights() {
+        let model = tiny_model();
+        let dev = Device::Cpu;
+        let nl = model.cfg.num_hidden_layers;
+        let ids = Tensor::new(&[[3u32, 7, 1, 20, 4, 9]], &dev).unwrap();
+        let base = model.forward(&ids, &Masks::none(nl), None).unwrap();
+        let pack = Package::new(&model, 2, &dev).unwrap();
+        assert!(max_diff(&base, &model.forward(&ids, &pack.masks(nl, DType::F32).unwrap(), None).unwrap()) == 0.0);
+
+        for (_, b) in pack.factors.iter().flatten() {
+            b.set(&Tensor::randn(0f32, 0.3, b.shape(), &dev).unwrap()).unwrap();
+        }
+        let with = model.forward(&ids, &pack.masks(nl, DType::F32).unwrap(), None).unwrap();
+        let mut merged = Masks::none(nl);
+        for l in 0..nl {
+            let w = model.layer_weights(l);
+            let m = |j: usize, w: &Tensor| -> Tensor {
+                let (a, b) = &pack.factors[l][j];
+                (w + (b.as_tensor().matmul(a.as_tensor()).unwrap() * pack.scale).unwrap()).unwrap()
+            };
+            merged.attn[l] = Some(AttnWeights { q: m(0, &w.q), k: m(1, &w.k), v: m(2, &w.v), o: m(3, &w.o) });
+            merged.mlp[l] = Some(MlpWeights { ln2: w.ln2.clone(), gate: m(4, &w.gate), up: m(5, &w.up), down: m(6, &w.down) });
+        }
+        let reference = model.forward(&ids, &merged, None).unwrap();
+        assert!(max_diff(&base, &with) > 1e-2, "the update should change the output");
+        assert!(max_diff(&with, &reference) < 1e-4, "LoRA path differs from merged weights by {}", max_diff(&with, &reference));
+    }
+}
+
+/// Settings for `train_base`.
+pub struct BaseSettings {
+    pub common: Common,
+    /// Folders with train.jsonl and eval.jsonl, one per domain.
+    pub data: Vec<PathBuf>,
+    pub steps: usize,
+    pub batch: usize,
+    pub lr: f64,
+    pub eval_every: usize,
+    /// Held-out conversations per domain, split into a validation half (choosing the checkpoint) and a test half.
+    pub held_out: usize,
+    /// Steps a run saved at `common.model` has done already: the windows they drew are skipped and the
+    /// learning-rate schedule goes on from there (with a short warm-up, as Adam starts afresh).
+    pub resume_step: usize,
+    pub out: PathBuf,
+}
+
+/// Fine-tunes every weight of a chat model on the conversations of all the `s.data` domains together (windows drawn
+/// at random, so each domain counts by its size), in f32 with AdamW. Keeps the checkpoint with the lowest geometric
+/// mean of the domains' validation perplexities, reports each domain's test half before and after, and saves a
+/// Hugging Face folder (`model.safetensors`, the original's `config.json` and `tokenizer.json`) any command loads.
+pub fn train_base(s: &BaseSettings, stop: &AtomicBool, on: &mut dyn FnMut(String)) -> Result<()> {
+    on(format!("Loading {} in f32", s.common.model));
+    let (mut model, tok) = load_as(&s.common, Some(DType::F32))?;
+    let dev = model.device.clone();
+    let nl = model.cfg.num_hidden_layers;
+    let seq = s.common.seq_len;
+    let pad = tok.token_to_id("<|endoftext|>").unwrap_or(0);
+    let (mut train, mut val, mut test, mut names) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for d in &s.data {
+        let name = d.file_name().map_or(d.display().to_string(), |n| n.to_string_lossy().into_owned());
+        let t = read_chats(&d.join("train.jsonl"), &tok, seq, None)?;
+        let mut e = read_chats(&d.join("eval.jsonl"), &tok, seq, Some(s.held_out))?;
+        let te = e.split_off(e.len() / 2);
+        on(format!("  {name}: {} conversations, {} + {} held out", t.len(), e.len(), te.len()));
+        train.extend(t);
+        val.push(e);
+        test.push(te);
+        names.push(name);
+    }
+    // Shuffled before packing, so a window mixes domains as the steps will.
+    let mut rng = Lcg(31);
+    for i in (1..train.len()).rev() {
+        train.swap(i, (rng.next() * (i + 1) as f32) as usize % (i + 1));
+    }
+    let windows = pack_windows(&train, seq, pad);
+    let none = Masks::none(nl);
+    // Checks run each conversation at its own length; trimmed around, so they don't fragment the training's pool.
+    let mean_ppl = |model: &Model, sets: &[Vec<Chat>]| -> Result<(f64, Vec<f64>)> {
+        crate::trim_gpu_pool(&dev);
+        let p = sets.iter().map(|c| perplexity(model, &none, c)).collect::<Result<Vec<f64>>>()?;
+        crate::trim_gpu_pool(&dev);
+        Ok(((p.iter().map(|x| x.ln()).sum::<f64>() / p.len() as f64).exp(), p))
+    };
+    let (base_val, _) = mean_ppl(&model, &val)?;
+    let (_, base_test) = mean_ppl(&model, &test)?;
+    let vars = model.make_trainable_all()?;
+    let params: usize = vars.iter().map(|v| v.elem_count()).sum();
+    on(format!("{} windows of {seq}; {params} trainable parameters; validation perplexity (geometric mean) {base_val:.3}", windows.len()));
+
+    let mut opt = AdamW::new(vars.clone(), ParamsAdamW { lr: s.lr, weight_decay: 0.01, ..Default::default() })?;
+    // Saved at every check that improves, so a run that stops early (or runs out of memory) keeps its best model.
+    let save = |model: &Model| -> Result<()> {
+        std::fs::create_dir_all(&s.out)?;
+        model.save(&s.out.join("model.safetensors"))?;
+        for f in ["config.json", "tokenizer.json"] {
+            std::fs::copy(crate::model_file(&s.common.model, f)?, s.out.join(f))?;
+        }
+        Ok(())
+    };
+    let copy = |vars: &[Var]| vars.iter().map(|v| v.as_tensor().copy()).collect::<candle_core::Result<Vec<_>>>();
+    let (mut best, mut snapshot) = ((base_val, 0usize), copy(&vars)?);
+    let mut avg = None::<f64>;
+    let warm = (s.steps / 20).max(1);
+    // The windows are drawn from a fixed sequence, so a resumed run would otherwise see the first run's again.
+    for _ in 0..s.resume_step * s.batch {
+        rng.next();
+    }
+    let t0 = std::time::Instant::now();
+    for step in s.resume_step + 1..=s.steps {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let lr = if step <= warm { s.lr * step as f64 / warm as f64 } else { s.lr * (1.0 - 0.9 * (step - warm) as f64 / (s.steps - warm).max(1) as f64) };
+        let lr = if s.resume_step > 0 { lr * ((step - s.resume_step) as f64 / warm as f64).min(1.0) } else { lr };
+        opt.set_learning_rate(lr);
+        let pick: Vec<&Chat> = (0..s.batch).map(|_| &windows[(rng.next() * windows.len() as f32) as usize % windows.len()]).collect();
+        let ids = Tensor::new(pick.iter().map(|w| w.ids.clone()).collect::<Vec<_>>(), &dev)?;
+        let scored = Tensor::new(pick.iter().map(|w| w.scored.iter().map(|&x| x as u8 as f32).collect::<Vec<_>>()).collect::<Vec<_>>(), &dev)?;
+        model.grad = true;
+        let logits = model.forward(&ids, &none, None)?;
+        model.grad = false;
+        let (nll, n) = masked_nll(&logits, &ids, &scored)?;
+        let loss = (nll / n)?;
+        opt.backward_step(&loss)?;
+        dev.synchronize()?;
+        let l = loss.to_scalar::<f32>()? as f64;
+        avg = Some(avg.map_or(l, |a| 0.98 * a + 0.02 * l));
+        // In use stays level, but the pool's reserve kept growing (from 9.6 to 18.5 GB over 14,000 steps at batch 2,
+        // fragmentation), and with another run on the GPU it ran out of memory. So after the first step it may keep
+        // only 1 GB more than that step needed.
+        if step == s.resume_step + 1 {
+            if let Some((_, reserved)) = crate::gpu_pool_usage(&dev) {
+                crate::cap_gpu_pool(&dev, reserved + (1 << 30));
+            }
+        }
+        if step % 50 == 0 {
+            let mem = crate::gpu_pool_usage(&dev).map_or(String::new(), |(u, r)| format!(", GPU pool {:.2} GB in use, {:.2} GB reserved", u as f64 / 1e9, r as f64 / 1e9));
+            on(format!("step {step}/{}: loss {:.4} (ppl {:.3}), {:.0} s{mem}", s.steps, avg.unwrap(), avg.unwrap().exp(), t0.elapsed().as_secs_f64()));
+        }
+        if step % s.eval_every == 0 || step == s.steps {
+            let (ppl, _) = mean_ppl(&model, &val)?;
+            let kept = ppl < best.0;
+            if kept {
+                best = (ppl, step);
+                snapshot = copy(&vars)?;
+                save(&model)?;
+            }
+            on(format!("  validation perplexity {ppl:.3} (base {base_val:.3}){}", if kept { ", kept" } else { "" }));
+        }
+    }
+    for (v, t) in vars.iter().zip(snapshot) {
+        v.set(&t)?;
+    }
+    let (after, per) = mean_ppl(&model, &test)?;
+    let before = (base_test.iter().map(|x| x.ln()).sum::<f64>() / base_test.len() as f64).exp();
+    on(format!("Test halves, base -> trained (best step {}):", best.1));
+    for ((n, b), a) in names.iter().zip(&base_test).zip(&per) {
+        on(format!("  {n:12} {b:8.3} -> {a:8.3} ({:+.1}%)", 100.0 * (a / b - 1.0)));
+    }
+    on(format!("  {:12} {before:8.3} -> {after:8.3} ({:+.1}%)", "mean", 100.0 * (after / before - 1.0)));
+    save(&model)?;
+    let info = serde_json::json!({
+        "from": s.common.model, "data": s.data, "steps": best.1, "resumed_at": s.resume_step, "lr": s.lr, "batch": s.batch, "seq_len": seq,
+        "test": names.iter().zip(base_test.iter().zip(&per)).map(|(n, (b, a))| (n.clone(), [*b, *a])).collect::<HashMap<_, _>>(),
+    });
+    std::fs::write(s.out.join("base-train.json"), serde_json::to_string_pretty(&info)?)?;
+    on(format!("Saved {}", s.out.display()));
+    Ok(())
+}

@@ -1,0 +1,25 @@
+[package]
+name = "router-lambda"
+version = "0.1.0"
+edition = "2024"
+description = "The package router as an AWS Lambda function (custom runtime, arm64): router-server's app behind a function URL"
+
+[[bin]]
+name = "bootstrap"
+path = "src/main.rs"
+
+[dependencies]
+router-core = { path = "../router-core" }
+router-server = { path = "../router-server" }
+# A function URL's events (payload 2.0); no TLS, so the build stays pure Rust and needs no C cross-compiler.
+lambda_http = { version = "0.17", default-features = false, features = ["apigw_http"] }
+tokio = { version = "1", features = ["macros", "rt"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+
+# Its own workspace, apart from the profiler's: it builds for aarch64-unknown-linux-musl
+# (sh back-end/router-lambda/build.sh).
+[workspace]

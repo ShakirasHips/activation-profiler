@@ -1,0 +1,70 @@
+# The browser pages
+
+Plain JavaScript with no libraries or framework; the sources run as they are. The models run in WebAssembly SIMD
+(compiled from Rust in `guesser/guesser-wasm/`, falling back to plain JavaScript) or with WebGPU. Paths below are
+relative to this folder; the commands run from the repository's root.
+
+## `guesser/`: the next-word guesser (tiny-ai.duckii.dev)
+
+A tiny student (from `activation-profiler tiny`) suggesting the next word as you type, entirely in the page.
+
+| File | What it is |
+|---|---|
+| `index.html` | The page: a suggestion bar over a text box. |
+| `app.js`, `view.js` | The page's script, and its model view (which neurons light up). |
+| `worker.js` | Runs the guesser off the page's thread. |
+| `guesser.js` | The guesser: the teacher's BPE tokenizer, the student (int8, KV cache) and the word search. The chat uses its file reader and tokenizer too. |
+| `guesser-wasm/`, `guesser-wasm.js` | The model's forward pass in Rust and its compiled form (`sh front-end/guesser/build-wasm.sh` rebuilds it; needs `rustup target add wasm32-unknown-unknown`). The chat runs the same module. |
+| `guesser-gpu.js` | The model on the GPU (WebGPU compute shaders), loaded when the page's GPU switch is on. |
+| `guesser.bin`, `guesser-l14.bin`, `guesser-h256.bin` | The students (piccolo-1, -2 and -3.1) and their tokenizer tables, written by `web-export`. |
+| `trigram.bin`, `trigram.js`, `results*.json` | A word trigram of the same size, shown next to the model when comparing, and each model's scores. |
+| `selftest.json`, `selftest.mjs` | Cases from the Rust implementation, and the check against them. Not needed to serve the page. |
+| `build.mjs` | Writes the site into `dist/` with every file but `index.html` named by a hash of its contents, and the references rewritten, so browsers can keep files for good. `deploy/deploy.sh` runs it. |
+| `compare.mjs` | Compares the guesser and trigram with published JavaScript word predictors by simulated typing (see the file). |
+
+```sh
+# Export a student (and compare its next-word accuracy at f32 and int8):
+./target/release/activation-profiler web-export --student runs/tiny/tiny-5mb/alpha-1 --eval data/general_eval.txt
+# Check the JavaScript against the Rust model (needs Node):
+node front-end/guesser/selftest.mjs
+# Serve it (pages can't load files from file:// URLs) and open http://localhost:8000:
+python3 -m http.server -d front-end/guesser 8000
+```
+
+A student trained with hashed embeddings (`tiny --students 1:hash`) ships only the rows its embedding table is
+computed from, plus each token's spelling; `guesser.js` works the table out when it loads.
+
+To put it on a website, run `node front-end/guesser/build.mjs` and copy `front-end/guesser/dist/`. Serve
+`index.html` so browsers check it on every load (`Cache-Control: no-cache`) and the rest to be kept for good
+(`max-age=31536000, immutable`): a file that changes gets a new name. The `.bin` files are 5 MB each; serve them
+compressed if you can. Builds of the same sources give the same files.
+
+## `chat/`: the browser chat
+
+A chat with SmolLM2-360M-Instruct at 4 bits in the guesser's WebAssembly, adding the domain packages the router
+picks for each question. It runs from the package server (`activation-profiler serve`, then
+http://localhost:8787/), which serves it with its model, packages and router; see CLAUDE.md's "Browser chat".
+
+| File | What it is |
+|---|---|
+| `chat.html`, `chat-app.js` | The page. Its `<base href="/chat/">` lets it be served at / as well (CloudFront's default root object). |
+| `chat-worker.js` | Runs the model off the page's thread; downloads the model and packages and keeps them in the Cache API. |
+| `chat-model.js` | The model (`ChatModel`) and a conversation over a mix of packages (`ChatSession`). |
+| `chat-gpu.js` | The model on the GPU (the guesser's WebGPU kernels plus a package's LoRA update), used when the GPU switch is on; it falls back to the CPU where WebGPU fails. |
+| `chat-route.js` | Embeds the user turns on the device with `../embedder/` and builds the request for the server's `POST /route`: only vectors, never the text. |
+| `chat-selftest.mjs` | Checks the chat's model against Rust's (`activation-profiler chat-export` writes the cases); `--gpu <node_modules>` runs it on the GPU with Dawn's Node package (`npm install --prefix <dir> webgpu`). |
+
+```sh
+node front-end/chat/chat-selftest.mjs
+```
+
+## `embedder/`: the router's embedding model
+
+`model.bin` is potion-base-8M (Model2Vec, a static embedding model) at 4 bits, and `embedder.js` reads it and
+embeds text, with a BERT tokenizer that matches Hugging Face's exactly. The chat embeds the conversation with it;
+the profiler's router reads the same file (`route-build`), and `pack-publish` publishes a copy named by its
+contents. `pack-model.mjs` packs a Model2Vec model into that file.
+
+## `viewer/`
+
+`template.html`, the profile report's page, which `activation-profiler report` fills in.

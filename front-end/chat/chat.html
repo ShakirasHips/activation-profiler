@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Served at / too (CloudFront's default root object), so links resolve from this folder either way. -->
+<base href="/chat/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tiny-ai chat</title>
+<meta name="application-name" content="tiny-ai chat">
+<meta property="og:title" content="tiny-ai chat">
+<meta property="og:description" content="A small chat model running in your browser, pulling in add-on packages for the subject you ask about.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 50 50'%3E%3Cstyle%3Etext{font:bold 10.4px ui-monospace,Menlo,Consolas,'DejaVu Sans Mono',monospace;fill:%232f6f5e;white-space:pre}%40media (prefers-color-scheme:dark){text{fill:%236fbfa6}}%3C/style%3E%3Ctext x='1' y='13'%3E  __%3C/text%3E%3Ctext x='1' y='24'%3E%26lt;(o )___%3C/text%3E%3Ctext x='1' y='35'%3E ( ._%26gt; /%3C/text%3E%3Ctext x='1' y='46'%3E  %60---'%3C/text%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #ffffff; --text: #1d1c1a; --muted: #6d6a64; --line: #e3e0da;
+    --chip: #efede8; --chip-hover: #e4e1da; --accent: #2f6f5e; --accent-text: #ffffff; --error: #b3261e;
+    --user: #e7f0ec;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #161615; --card: #20201e; --text: #ecebe7; --muted: #9c9991; --line: #33322f;
+      --chip: #2b2b28; --chip-hover: #363632; --accent: #6fbfa6; --accent-text: #10201b; --error: #f2b8b5;
+      --user: #1f2e29;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #161615; --card: #20201e; --text: #ecebe7; --muted: #9c9991; --line: #33322f;
+    --chip: #2b2b28; --chip-hover: #363632; --accent: #6fbfa6; --accent-text: #10201b; --error: #f2b8b5;
+    --user: #1f2e29;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 32px 16px 24px; min-height: 100vh; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
+  .duck { margin: 0; font: 16px/1.15 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--accent); flex: none; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .lede { color: var(--muted); margin: 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+  .status { padding: 12px 14px; display: grid; gap: 8px; margin-bottom: 16px; font-size: 0.9rem; }
+  .status .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .status .label { color: var(--muted); min-width: 5.5em; }
+  .meter { flex: 1; min-width: 120px; height: 6px; border-radius: 3px; background: var(--chip); overflow: hidden; }
+  .meter div { height: 100%; width: 0; background: var(--accent); transition: width 0.2s; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { background: var(--chip); border-radius: 999px; padding: 1px 10px; font-size: 0.85rem; }
+  .chip.new { background: var(--accent); color: var(--accent-text); }
+  button { font: inherit; border: 0; border-radius: 8px; padding: 6px 14px; background: var(--chip); color: var(--text); cursor: pointer; }
+  button:hover { background: var(--chip-hover); }
+  button.primary { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  #log { flex: 1; display: flex; flex-direction: column; gap: 14px; margin-bottom: 16px; }
+  .empty { color: var(--muted); text-align: center; padding: 24px 8px; }
+  .empty .try { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; margin-top: 10px; }
+  .msg { max-width: 88%; padding: 10px 14px; border-radius: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .msg.user { align-self: flex-end; background: var(--user); border-bottom-right-radius: 4px; }
+  .msg.bot { align-self: flex-start; background: var(--card); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+  .msg.bot.waiting { color: var(--muted); }
+  .route { align-self: flex-start; font-size: 0.8rem; color: var(--muted); margin: -8px 0 0 4px; }
+  .route b { color: var(--text); font-weight: 600; }
+  .meta { font-size: 0.75rem; color: var(--muted); margin-top: 4px; }
+  form { display: flex; gap: 8px; align-items: flex-end; position: sticky; bottom: 12px; padding: 8px; }
+  textarea { flex: 1; font: inherit; resize: none; border: 0; background: transparent; color: var(--text); padding: 6px 8px; max-height: 160px; outline: none; }
+  .foot { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: var(--muted); font-size: 0.8rem; margin-top: 10px; }
+  .foot label { display: flex; align-items: center; gap: 6px; }
+  .foot input[type=range] { accent-color: var(--accent); width: 90px; }
+  .error { color: var(--error); }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <pre class="duck" aria-hidden="true">  __
+&lt;(o )___
+ ( ._&gt; /
+  `---'</pre>
+    <div>
+      <h1>tiny-ai chat</h1>
+      <p class="lede">A 360M-parameter chat model in your browser. Ask about law, money, cooking, travel, gardening, DIY,
+        fitness, pets, cars or parenting and it pulls in a small package trained on that subject.</p>
+    </div>
+  </header>
+
+  <section class="card status" aria-live="polite">
+    <div class="row"><span class="label">Model</span><span id="model-text">Checking the server…</span>
+      <div class="meter" id="meter" hidden><div></div></div>
+      <button id="load" class="primary" hidden>Download</button></div>
+    <div class="row"><span class="label">Packages</span><span class="chips" id="packs"><span class="chip" style="background:none;padding:0;color:var(--muted)">none yet: they load as questions need them</span></span></div>
+  </section>
+
+  <section id="log" aria-live="polite">
+    <div class="empty" id="empty">Try one of these, or ask your own.
+      <div class="try">
+        <button type="button">Hey, how are you?</button>
+        <button type="button">My landlord kept my deposit. Can he do that?</button>
+        <button type="button">How do I stop my sourdough being so dense?</button>
+        <button type="button">Should I pay off my car loan early?</button>
+      </div>
+    </div>
+  </section>
+
+  <form class="card" id="form">
+    <textarea id="input" rows="1" placeholder="Ask a question" aria-label="Your message"></textarea>
+    <button id="send" class="primary" type="submit">Send</button>
+    <button id="stop" type="button" hidden>Stop</button>
+  </form>
+  <div class="foot">
+    <span>Your questions go to the router to pick packages; the model itself runs on your device.</span>
+    <span style="display:flex;gap:12px;align-items:center">
+      <label id="gpu-l" hidden title="Run the model on your graphics card with WebGPU"><input id="gpu" type="checkbox"> GPU</label>
+      <label>Temperature <input id="temp" type="range" min="0" max="1.2" step="0.1" value="0.7"> <span id="temp-v">0.7</span></label>
+      <button id="new" type="button">New chat</button>
+    </span>
+  </div>
+</main>
+<script type="module" src="chat-app.js"></script>
+</body>
+</html>

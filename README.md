@@ -29,6 +29,9 @@ cargo build --release                      # CUDA by default; CPU only: --no-def
 ./target/release/activation-profiler gui --gpu
 ```
 
+The Rust code is in `back-end/` (the tool, and the domain-package router), the browser pages are in `front-end/`,
+and everything the tools write goes to `runs/`.
+
 ## Results
 
 ### A 5 MB next-word guesser
