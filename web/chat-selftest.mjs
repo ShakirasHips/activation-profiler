@@ -2,16 +2,28 @@
 // chat-export` wrote: the tokenizer, the prompt's tokens, the last position's logits without a package and with
 // each package, and a few greedy tokens. Also times it. Run from the repository:
 //
-//   node web/chat-selftest.mjs [web/chat-selftest.json] [cloud/site]
+//   node web/chat-selftest.mjs [web/chat-selftest.json] [cloud/site] [--gpu <node_modules>]
+//
+// With --gpu, the model runs on the GPU (chat-gpu.js) with WebGPU from Dawn's Node package, installed there with
+// `npm install --prefix <dir> webgpu`.
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { ChatModel, ChatSession } from './chat-model.js';
 
-const test = JSON.parse(readFileSync(process.argv[2] ?? 'web/chat-selftest.json', 'utf8'));
-const site = process.argv[3] ?? 'cloud/site';
+const gpuAt = process.argv.indexOf('--gpu');
+const args = process.argv.slice(2).filter((_, i) => gpuAt < 0 || (i + 2 !== gpuAt && i + 2 !== gpuAt + 1));
+if (gpuAt > 0) {
+  const webgpu = createRequire(join(process.argv[gpuAt + 1], 'x.js'))('webgpu');
+  Object.assign(globalThis, webgpu.globals);
+  Object.defineProperty(globalThis, 'navigator', { value: { gpu: webgpu.create([]) } });
+}
+const test = JSON.parse(readFileSync(args[0] ?? 'web/chat-selftest.json', 'utf8'));
+const site = args[1] ?? 'cloud/site';
 let t = performance.now();
 const m = ChatModel.fromBytes(readFileSync(join(site, test.model)));
-console.log(`loaded ${test.model} in ${(performance.now() - t).toFixed(0)} ms`);
+if (gpuAt > 0) await m.useGpu();
+console.log(`loaded ${test.model} in ${(performance.now() - t).toFixed(0)} ms${m.gpu ? ', on the GPU' : ''}`);
 let failed = 0;
 const fail = (msg) => {
   failed++;
@@ -30,13 +42,13 @@ const pack = (dir) => {
 };
 const maxDiff = (a, b) => a.reduce((d, x, i) => Math.max(d, Math.abs(x - b[i])), 0);
 const argmax = (l) => l.reduce((b, x, i) => (x > l[b] ? i : b), 0);
-const greedy = (lora, ids, n) => {
+const greedy = async (lora, ids, n) => {
   const s = m.newSeq();
   m.setLora(s, lora);
   const out = [];
   let next = ids;
   for (let i = 0; i < n; i++) {
-    const tk = argmax(m.forward(s, next));
+    const tk = argmax(await m.forward(s, next));
     out.push(tk);
     next = [tk];
   }
@@ -50,26 +62,26 @@ for (const [i, c] of test.cases.entries()) {
   if (ids.join() !== c.ids.join()) fail(`case ${i + 1}: prompt tokens differ`);
   const s = m.newSeq();
   t = performance.now();
-  const logits = m.forward(s, c.ids);
+  const logits = await m.forward(s, c.ids);
   const prefill = performance.now() - t;
   m.freeSeq(s);
   const d = maxDiff(logits, c.logits);
   worst = Math.max(worst, d);
   if (argmax(logits) !== argmax(c.logits)) fail(`case ${i + 1}: likeliest token ${argmax(logits)} vs ${argmax(c.logits)}`);
   console.log(`case ${i + 1}: ${c.ids.length} tokens in ${prefill.toFixed(0)} ms (${((1000 * c.ids.length) / prefill).toFixed(1)}/s), largest logit difference ${d.toExponential(2)}`);
-  const g = greedy(null, c.ids, c.greedy.length);
+  const g = await greedy(null, c.ids, c.greedy.length);
   if (g.join() !== c.greedy.join()) fail(`case ${i + 1}: greedy ${JSON.stringify(m.decode(g))} vs ${JSON.stringify(m.decode(c.greedy))}`);
   for (const p of c.packs) {
     const s = m.newSeq();
     m.setLora(s, pack(p.pack));
-    const l = m.forward(s, c.ids);
+    const l = await m.forward(s, c.ids);
     m.freeSeq(s);
     const d = maxDiff(l, p.logits);
     worst = Math.max(worst, d);
     console.log(`  with ${p.pack}: largest logit difference ${d.toExponential(2)}, base vs package ${maxDiff(logits, l).toFixed(2)}`);
     if (argmax(l) !== argmax(p.logits)) fail(`case ${i + 1} with ${p.pack}: likeliest token differs`);
     if (p.greedy) {
-      const g = greedy(pack(p.pack), c.ids, p.greedy.length);
+      const g = await greedy(pack(p.pack), c.ids, p.greedy.length);
       if (g.join() !== p.greedy.join()) fail(`case ${i + 1} with ${p.pack}: greedy ${JSON.stringify(m.decode(g))} vs ${JSON.stringify(m.decode(p.greedy))}`);
       else console.log(`  greedy with it: ${JSON.stringify(m.decode(g))}`);
     }

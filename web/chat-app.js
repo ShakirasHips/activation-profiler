@@ -74,7 +74,8 @@ function ask(text) {
 function startLoad() {
   if (ready) return;
   setModel(`Downloading the model (${mb(base?.bytes ?? 0)}, once)…`, { meter: 0 });
-  send({ type: 'load' });
+  $('gpu').disabled = true;
+  send({ type: 'load', gpu: $('gpu').checked });
 }
 
 worker.onmessage = ({ data: m }) => {
@@ -86,7 +87,9 @@ worker.onmessage = ({ data: m }) => {
     setModel(`Downloading the model: ${mb(m.got)} of ${mb(m.total)}`, { meter: m.got / m.total });
   } else if (m.type === 'ready') {
     ready = true;
-    setModel(`${base.model.split('/').pop()}, ready (${(m.ms / 1000).toFixed(1)} s to load). Context ${m.context} tokens.`);
+    const where = m.gpu ? 'on the GPU' : m.gpuError ? `on the CPU (no GPU: ${m.gpuError})` : 'on the CPU';
+    setModel(`${base.model.split('/').pop()}, ready ${where} (${(m.ms / 1000).toFixed(1)} s to load). Context ${m.context} tokens.`);
+    $('gpu').checked = m.gpu;
     if (current?.reply.classList.contains('waiting')) current.reply.textContent = '…';
   } else if (m.type === 'route' && current?.id === m.id) {
     const top = m.scores.slice(0, 3).map((s) => `${s.domain} ${s.score.toFixed(2)}`).join(', ');
@@ -156,5 +159,19 @@ $('new').onclick = () => {
   send({ type: 'reset' });
 };
 $('temp').oninput = () => ($('temp-v').textContent = $('temp').value);
+// The GPU switch shows where WebGPU exists, on unless turned off before (remembered in this browser).
+if (navigator.gpu) {
+  $('gpu-l').hidden = false;
+  let off = false;
+  try {
+    off = localStorage.getItem('chat-gpu') === 'off';
+  } catch {}
+  $('gpu').checked = !off;
+  $('gpu').onchange = () => {
+    try {
+      localStorage.setItem('chat-gpu', $('gpu').checked ? 'on' : 'off');
+    } catch {}
+  };
+}
 for (const b of document.querySelectorAll('.try button')) b.onclick = () => ask(b.textContent);
 send({ type: 'init', server });

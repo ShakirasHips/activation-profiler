@@ -655,3 +655,144 @@ mod tests {
         assert!(max_diff(&with, &reference) < 1e-4, "LoRA path differs from merged weights by {}", max_diff(&with, &reference));
     }
 }
+
+/// Settings for `train_base`.
+pub struct BaseSettings {
+    pub common: Common,
+    /// Folders with train.jsonl and eval.jsonl, one per domain.
+    pub data: Vec<PathBuf>,
+    pub steps: usize,
+    pub batch: usize,
+    pub lr: f64,
+    pub eval_every: usize,
+    /// Held-out conversations per domain, split into a validation half (choosing the checkpoint) and a test half.
+    pub held_out: usize,
+    /// Steps a run saved at `common.model` has done already: the windows they drew are skipped and the
+    /// learning-rate schedule goes on from there (with a short warm-up, as Adam starts afresh).
+    pub resume_step: usize,
+    pub out: PathBuf,
+}
+
+/// Fine-tunes every weight of a chat model on the conversations of all the `s.data` domains together (windows drawn
+/// at random, so each domain counts by its size), in f32 with AdamW. Keeps the checkpoint with the lowest geometric
+/// mean of the domains' validation perplexities, reports each domain's test half before and after, and saves a
+/// Hugging Face folder (`model.safetensors`, the original's `config.json` and `tokenizer.json`) any command loads.
+pub fn train_base(s: &BaseSettings, stop: &AtomicBool, on: &mut dyn FnMut(String)) -> Result<()> {
+    on(format!("Loading {} in f32", s.common.model));
+    let (mut model, tok) = load_as(&s.common, Some(DType::F32))?;
+    let dev = model.device.clone();
+    let nl = model.cfg.num_hidden_layers;
+    let seq = s.common.seq_len;
+    let pad = tok.token_to_id("<|endoftext|>").unwrap_or(0);
+    let (mut train, mut val, mut test, mut names) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for d in &s.data {
+        let name = d.file_name().map_or(d.display().to_string(), |n| n.to_string_lossy().into_owned());
+        let t = read_chats(&d.join("train.jsonl"), &tok, seq, None)?;
+        let mut e = read_chats(&d.join("eval.jsonl"), &tok, seq, Some(s.held_out))?;
+        let te = e.split_off(e.len() / 2);
+        on(format!("  {name}: {} conversations, {} + {} held out", t.len(), e.len(), te.len()));
+        train.extend(t);
+        val.push(e);
+        test.push(te);
+        names.push(name);
+    }
+    // Shuffled before packing, so a window mixes domains as the steps will.
+    let mut rng = Lcg(31);
+    for i in (1..train.len()).rev() {
+        train.swap(i, (rng.next() * (i + 1) as f32) as usize % (i + 1));
+    }
+    let windows = pack_windows(&train, seq, pad);
+    let none = Masks::none(nl);
+    // Checks run each conversation at its own length; trimmed around, so they don't fragment the training's pool.
+    let mean_ppl = |model: &Model, sets: &[Vec<Chat>]| -> Result<(f64, Vec<f64>)> {
+        crate::trim_gpu_pool(&dev);
+        let p = sets.iter().map(|c| perplexity(model, &none, c)).collect::<Result<Vec<f64>>>()?;
+        crate::trim_gpu_pool(&dev);
+        Ok(((p.iter().map(|x| x.ln()).sum::<f64>() / p.len() as f64).exp(), p))
+    };
+    let (base_val, _) = mean_ppl(&model, &val)?;
+    let (_, base_test) = mean_ppl(&model, &test)?;
+    let vars = model.make_trainable_all()?;
+    let params: usize = vars.iter().map(|v| v.elem_count()).sum();
+    on(format!("{} windows of {seq}; {params} trainable parameters; validation perplexity (geometric mean) {base_val:.3}", windows.len()));
+
+    let mut opt = AdamW::new(vars.clone(), ParamsAdamW { lr: s.lr, weight_decay: 0.01, ..Default::default() })?;
+    // Saved at every check that improves, so a run that stops early (or runs out of memory) keeps its best model.
+    let save = |model: &Model| -> Result<()> {
+        std::fs::create_dir_all(&s.out)?;
+        model.save(&s.out.join("model.safetensors"))?;
+        for f in ["config.json", "tokenizer.json"] {
+            std::fs::copy(crate::model_file(&s.common.model, f)?, s.out.join(f))?;
+        }
+        Ok(())
+    };
+    let copy = |vars: &[Var]| vars.iter().map(|v| v.as_tensor().copy()).collect::<candle_core::Result<Vec<_>>>();
+    let (mut best, mut snapshot) = ((base_val, 0usize), copy(&vars)?);
+    let mut avg = None::<f64>;
+    let warm = (s.steps / 20).max(1);
+    // The windows are drawn from a fixed sequence, so a resumed run would otherwise see the first run's again.
+    for _ in 0..s.resume_step * s.batch {
+        rng.next();
+    }
+    let t0 = std::time::Instant::now();
+    for step in s.resume_step + 1..=s.steps {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let lr = if step <= warm { s.lr * step as f64 / warm as f64 } else { s.lr * (1.0 - 0.9 * (step - warm) as f64 / (s.steps - warm).max(1) as f64) };
+        let lr = if s.resume_step > 0 { lr * ((step - s.resume_step) as f64 / warm as f64).min(1.0) } else { lr };
+        opt.set_learning_rate(lr);
+        let pick: Vec<&Chat> = (0..s.batch).map(|_| &windows[(rng.next() * windows.len() as f32) as usize % windows.len()]).collect();
+        let ids = Tensor::new(pick.iter().map(|w| w.ids.clone()).collect::<Vec<_>>(), &dev)?;
+        let scored = Tensor::new(pick.iter().map(|w| w.scored.iter().map(|&x| x as u8 as f32).collect::<Vec<_>>()).collect::<Vec<_>>(), &dev)?;
+        model.grad = true;
+        let logits = model.forward(&ids, &none, None)?;
+        model.grad = false;
+        let (nll, n) = masked_nll(&logits, &ids, &scored)?;
+        let loss = (nll / n)?;
+        opt.backward_step(&loss)?;
+        dev.synchronize()?;
+        let l = loss.to_scalar::<f32>()? as f64;
+        avg = Some(avg.map_or(l, |a| 0.98 * a + 0.02 * l));
+        // In use stays level, but the pool's reserve kept growing (from 9.6 to 18.5 GB over 14,000 steps at batch 2,
+        // fragmentation), and with another run on the GPU it ran out of memory. So after the first step it may keep
+        // only 1 GB more than that step needed.
+        if step == s.resume_step + 1 {
+            if let Some((_, reserved)) = crate::gpu_pool_usage(&dev) {
+                crate::cap_gpu_pool(&dev, reserved + (1 << 30));
+            }
+        }
+        if step % 50 == 0 {
+            let mem = crate::gpu_pool_usage(&dev).map_or(String::new(), |(u, r)| format!(", GPU pool {:.2} GB in use, {:.2} GB reserved", u as f64 / 1e9, r as f64 / 1e9));
+            on(format!("step {step}/{}: loss {:.4} (ppl {:.3}), {:.0} s{mem}", s.steps, avg.unwrap(), avg.unwrap().exp(), t0.elapsed().as_secs_f64()));
+        }
+        if step % s.eval_every == 0 || step == s.steps {
+            let (ppl, _) = mean_ppl(&model, &val)?;
+            let kept = ppl < best.0;
+            if kept {
+                best = (ppl, step);
+                snapshot = copy(&vars)?;
+                save(&model)?;
+            }
+            on(format!("  validation perplexity {ppl:.3} (base {base_val:.3}){}", if kept { ", kept" } else { "" }));
+        }
+    }
+    for (v, t) in vars.iter().zip(snapshot) {
+        v.set(&t)?;
+    }
+    let (after, per) = mean_ppl(&model, &test)?;
+    let before = (base_test.iter().map(|x| x.ln()).sum::<f64>() / base_test.len() as f64).exp();
+    on(format!("Test halves, base -> trained (best step {}):", best.1));
+    for ((n, b), a) in names.iter().zip(&base_test).zip(&per) {
+        on(format!("  {n:12} {b:8.3} -> {a:8.3} ({:+.1}%)", 100.0 * (a / b - 1.0)));
+    }
+    on(format!("  {:12} {before:8.3} -> {after:8.3} ({:+.1}%)", "mean", 100.0 * (after / before - 1.0)));
+    save(&model)?;
+    let info = serde_json::json!({
+        "from": s.common.model, "data": s.data, "steps": best.1, "resumed_at": s.resume_step, "lr": s.lr, "batch": s.batch, "seq_len": seq,
+        "test": names.iter().zip(base_test.iter().zip(&per)).map(|(n, (b, a))| (n.clone(), [*b, *a])).collect::<HashMap<_, _>>(),
+    });
+    std::fs::write(s.out.join("base-train.json"), serde_json::to_string_pretty(&info)?)?;
+    on(format!("Saved {}", s.out.display()));
+    Ok(())
+}

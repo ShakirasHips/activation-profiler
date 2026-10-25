@@ -6,6 +6,7 @@ mod distill_chat;
 mod export;
 mod gui;
 mod heal;
+mod judge;
 mod linearize;
 mod merge;
 mod metrics;
@@ -110,6 +111,13 @@ enum Cmd {
     /// Write a domain's training conversations with a bigger chat model: its replies to the first user turns of
     /// other conversations, under a system prompt (for small talk, so the package learns an assistant's replies).
     PackDistill(PackDistillArgs),
+    /// Fine-tune every weight of a chat model on several domains' conversations together (e.g. data/teacher/*), as
+    /// a base for packages: a Hugging Face folder that --model takes.
+    BaseTrain(BaseTrainArgs),
+    /// Write a base model's replies (with each domain's package, if given) to held-out questions, for `judge`.
+    PackAnswer(PackAnswerArgs),
+    /// Rate answers written by pack-answer from 1 to 10 with a bigger chat model, and compare the files.
+    Judge(JudgeArgs),
     /// Write the browser chat's base model (web/chat.html) into the published site: every layer at 4 bits, the
     /// embedding at int8, the whole tokenizer, and cases web/chat-selftest.mjs checks the page against.
     ChatExport(ChatExportArgs),
@@ -267,6 +275,65 @@ struct PackTrainArgs {
     /// Train against the base rounded to 4 bits, as the browser chat runs it.
     #[arg(long)]
     base_bits: Option<usize>,
+}
+
+#[derive(Args)]
+struct BaseTrainArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Folders with train.jsonl and eval.jsonl, comma-separated.
+    #[arg(long, value_delimiter = ',')]
+    data: Vec<PathBuf>,
+    #[arg(long, default_value_t = 6000)]
+    steps: usize,
+    /// Windows per step.
+    #[arg(long, default_value_t = 8)]
+    batch: usize,
+    #[arg(long, default_value_t = 1e-4)]
+    lr: f64,
+    #[arg(long, default_value_t = 500)]
+    eval_every: usize,
+    /// Held-out conversations read per domain (half validation, half test).
+    #[arg(long, default_value_t = 200)]
+    held_out: usize,
+    /// Continue a run saved at --model that stopped after this many steps (same --data, --batch, --steps, --lr).
+    #[arg(long, default_value_t = 0)]
+    resume_step: usize,
+    #[arg(long)]
+    out: PathBuf,
+}
+
+#[derive(Args)]
+struct PackAnswerArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Domain folders with eval.jsonl (questions from its test half), comma-separated.
+    #[arg(long, value_delimiter = ',')]
+    data: Vec<PathBuf>,
+    /// Packages trained on this model: each domain uses its smallest one here.
+    #[arg(long)]
+    packs: Option<PathBuf>,
+    #[arg(long, default_value_t = 40)]
+    per_domain: usize,
+    /// Held-out conversations base-train read per domain, whose second half is the test half.
+    #[arg(long, default_value_t = 200)]
+    held_out: usize,
+    #[arg(long, default_value_t = 400)]
+    max_tokens: usize,
+    #[arg(long, default_value_t = 0.7)]
+    temperature: f32,
+    #[arg(long)]
+    out: PathBuf,
+}
+
+#[derive(Args)]
+struct JudgeArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Answer files from pack-answer; each gets its scores written in.
+    files: Vec<PathBuf>,
+    #[arg(long, default_value_t = 16)]
+    batch: usize,
 }
 
 #[derive(Args)]
@@ -806,6 +873,21 @@ fn main() -> Result<()> {
             })?;
             Ok(())
         }
+        Cmd::BaseTrain(a) => {
+            let s = pack::BaseSettings { common: a.common, data: a.data, steps: a.steps, batch: a.batch, lr: a.lr, eval_every: a.eval_every, held_out: a.held_out, resume_step: a.resume_step, out: a.out };
+            pack::train_base(&s, &std::sync::atomic::AtomicBool::new(false), &mut |m| eprintln!("{m}"))
+        }
+        Cmd::PackAnswer(a) => judge::answer(&judge::AnswerSettings {
+            common: a.common,
+            data: a.data,
+            packs: a.packs,
+            per_domain: a.per_domain,
+            held_out: a.held_out,
+            max_tokens: a.max_tokens,
+            temperature: a.temperature,
+            out: a.out,
+        }),
+        Cmd::Judge(a) => judge::judge(&a.common, &a.files, a.batch),
         Cmd::PackEval(a) => {
             let rows = pack::eval(&a.common, &a.packs, &a.eval, a.max_conversations, &mut |m| eprintln!("{m}"))?;
             println!("\nAssistant-token perplexity on held-out conversations ({}):\n", a.common.model);
@@ -984,6 +1066,44 @@ pub fn trim_gpu_pool(dev: &Device) {
 
 #[cfg(not(feature = "cuda"))]
 pub fn trim_gpu_pool(_: &Device) {}
+
+/// The GPU memory pool's bytes in use by tensors and reserved from the driver (in use plus kept free), for
+/// telling a leak (in use grows) from fragmentation (only reserved grows).
+#[cfg(feature = "cuda")]
+pub fn gpu_pool_usage(dev: &Device) -> Option<(u64, u64)> {
+    use candle_core::cuda::cudarc::driver::{result, sys};
+    let Device::Cuda(d) = dev else { return None };
+    unsafe {
+        let pool = paging::pool().or_else(|| result::device::get_default_mem_pool(d.cuda_stream().context().cu_device()).ok())?;
+        let (mut used, mut reserved) = (0u64, 0u64);
+        result::mem_pool::get_attribute(pool, sys::CUmemPool_attribute::CU_MEMPOOL_ATTR_USED_MEM_CURRENT, &mut used as *mut u64 as *mut _).ok()?;
+        result::mem_pool::get_attribute(pool, sys::CUmemPool_attribute::CU_MEMPOOL_ATTR_RESERVED_MEM_CURRENT, &mut reserved as *mut u64 as *mut _).ok()?;
+        Some((used, reserved))
+    }
+}
+
+#[cfg(not(feature = "cuda"))]
+pub fn gpu_pool_usage(_: &Device) -> Option<(u64, u64)> {
+    None
+}
+
+/// Has the GPU memory pool hand back what it holds beyond `bytes` at every synchronisation, instead of keeping
+/// everything freed (`tune_cuda`).
+#[cfg(feature = "cuda")]
+pub fn cap_gpu_pool(dev: &Device, bytes: u64) {
+    use candle_core::cuda::cudarc::driver::{result, sys};
+    let Device::Cuda(d) = dev else { return };
+    unsafe {
+        let pool = paging::pool().or_else(|| result::device::get_default_mem_pool(d.cuda_stream().context().cu_device()).ok());
+        if let Some(pool) = pool {
+            let mut keep = bytes;
+            let _ = result::mem_pool::set_attribute(pool, sys::CUmemPool_attribute::CU_MEMPOOL_ATTR_RELEASE_THRESHOLD, &mut keep as *mut u64 as *mut _);
+        }
+    }
+}
+
+#[cfg(not(feature = "cuda"))]
+pub fn cap_gpu_pool(_: &Device, _: u64) {}
 
 /// Bytes free for new tensors on `dev`: free GPU memory (plus available RAM, which it pages to, with
 /// `--gpu-paging`), or available RAM for the CPU. None if unknown.

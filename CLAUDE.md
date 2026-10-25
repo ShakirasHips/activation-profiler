@@ -636,13 +636,16 @@ PowerInfer, with a predictor and the weights at hand). But a single passage alre
 use is spread evenly, so no topic pack is smaller than the whole FFN: fetching only the neurons a text needs
 doesn't work for this model. SmolLM2-135M gave the same picture (10% per token: 99% of neurons in one window).
 
-## Domain packages and the router (`pack-train`, `pack-eval`, `route-build`, `route`)
+## Domain packages and the router (`pack-train`, `pack-eval`, `pack-distill`, `route-build`, `route`, `base-train`, `judge`)
 
 One chat model that every user has (SmolLM2-360M-Instruct), plus small LoRA updates to all its matrices
 ("packages"), each trained on one domain's conversations with the model frozen, to be streamed in as a
 conversation needs them. Several can answer together: their next-token distributions are mixed by weight
 (`src/pack.rs`). `python3 -I scripts/fetch_domains.py data/domains` writes law (Reddit legal advice), finance
-(FiQA), chit-chat (SODA) and a mixed test set. Training counts the assistant's replies only. The law rows' answers
+(FiQA), chit-chat (SODA), eight StackExchange sites (cooking, travel, gardening, diy, fitness, pets, cars from
+mechanics, parenting), general (everyday requests from smoltalk's smol-magpie-ultra, no maths or code) and a mixed
+test set. The shipped packages are trained on a bigger model's answers to these questions instead (see "Packages
+from a teacher's answers" below). Training counts the assistant's replies only. The law rows' answers
 are several Reddit comments joined with "Answer #N:" (59% of rows), often opening with a joke, with quoted lines
 (18%), links (14%), user and subreddit names and edits, so the script keeps the first comment that is at least 250
 characters, doesn't mention Reddit, OP or moderators, doesn't swear and isn't a question back, with that markup
@@ -703,6 +706,77 @@ check-engine light, 0.59), whose StackExchange questions share their "how do I" 
 domain but cost the cut-off badly (75% of in-domain turns accepted), so it isn't used. With more domains, an
 off-topic question would more often have a package of its own to go to. With the 4-bit model the router uses now:
 95.3% / 93.1% / 95.0%, and a cut-off of 0.44 that 94.6% of in-domain turns pass and 91.7% of off-topic ones don't.
+(These numbers are for the first three domains.) The router now has 12 domains: the 10 with packages, plus
+chit-chat and general, which the base answers (`route-build --base-only chitchat,general,smalltalk`; smalltalk has
+no `train.jsonl`, so it isn't a domain). General catches everyday questions that would otherwise go to the
+nearest package. Its cut-off is 0.485: on the second half, 94.0% of in-domain turns get a package and every
+off-topic question goes to none. In-domain turns go to the right domain 89–95% of the time (general 75%,
+chit-chat 86%).
+
+**Packages from a teacher's answers.** The Reddit and StackExchange answers are short, chatty and often wrong,
+and packages trained on them made the 360M's answers worse (judge results below). So `pack-distill` has
+Llama-3.1-8B-Instruct answer each domain's questions (up to 4,000 training and 400 held-out first user turns)
+under `data/domains/teacher-system.txt` (direct, practical, under 200 words, no refusals or disclaimers), at
+temperature 0.7 with up to 400 tokens, into `data/teacher/<domain>/` (`data/teacher/run.sh`, `run2.sh` and
+`evals.sh`; refusals are left out). Small talk is done in two passes: the teacher first writes the messages people
+type from `data/domains/smalltalk/instructions-*.jsonl`, `convert_users.py` turns them into user turns, and the
+teacher answers them as a friendly assistant that doesn't pretend to have a life. Packages at rank 2 on the 360M
+(`packs/`, 5,000 steps) take test perplexity on the teacher's answers down 10–15% (law 4.22 → 3.58, cars 3.79 →
+3.26, pets 3.95 → 3.56). The old packages are in `packs-reddit/`.
+
+**Our own base** (`base-train`): every weight of a chat model fine-tuned on all the domains' teacher answers plus
+general together (f32, AdamW, windows drawn at random so each domain counts by its size, a linear decay to a tenth
+after a 5% warm-up). It keeps the checkpoint with the lowest geometric mean of the domains' validation
+perplexities, saving at every one that improves, and writes a Hugging Face folder `--model` takes. Batch 8 doesn't
+fit in 24 GB with SmolLM2-135M (the f32 logits over 49k tokens), so it ran at batch 2:
+
+```sh
+$B base-train --gpu --model HuggingFaceTB/SmolLM2-135M-Instruct --data "$DATA" --steps 24000 --batch 2 \
+    --eval-every 2000 --seq-len 512 --out models/own-135m      # DATA: data/teacher/<each domain>,data/domains/general
+$B base-train --gpu --model models/own-135m --data "$DATA" --steps 24000 --resume-step 10000 --batch 2 \
+    --eval-every 2000 --seq-len 512 --out models/own-135m-v2   # continue it from its step 10,000
+```
+
+The windows are drawn from a fixed random sequence, so continuing a saved run from scratch replays the windows
+it has already learned. Continuing own-135m that way (from step 10,000) took validation from 4.26 to 4.55 in 2,000
+steps while its training loss fell from ppl 3.5 to 2.5. `--resume-step N` (with the first run's `--steps`, `--batch`
+and `--lr`) skips the N steps' windows and continues the schedule from there, with a fresh warm-up since Adam
+starts over. Resumed from step 10,000 to 24,000, validation went 4.260 → 4.036, and the test halves fell 4.4%
+on the step-12,000 model (law 5.02 → 4.79, cars 4.25 → 3.96, general 3.73 → 3.67). That run is `models/own-135m-v2`.
+
+Its earlier runs ran out of memory at steps 7,150 (batch 4) and 11,450 (batch 2) with a package training beside
+them. Nothing leaks: the pool's memory in use stays at 6.38 GB, but what it reserves grew from 9.6 GB to 18.5 GB
+over 14,000 steps (fragmentation), since `tune_cuda` has the pool keep all freed memory. Trimming it every 250
+steps only helped for one step. So after its first step `base-train` lets the pool keep at most 1 GB more than
+that step needed (`cap_gpu_pool`, the pool's release threshold): with a 0.1 GB margin it stays at 9.43 GB for
+1,500 steps, 4% slower. The pool is also trimmed around every check, which runs conversations at their own
+lengths. The step log prints the pool's use and reserve (`gpu_pool_usage`).
+
+Judged as below, own-135m-v2 rates 6.46 against 6.12 for the step-10,000 model. It is ahead in 10 of 12
+domains (cars 5.75 → 6.44, travel 5.10 → 5.87), but still behind SmolLM2-360M-Instruct alone (6.72), let alone
+with its packages (7.05), so the browser chat stays on the 360M.
+
+**Judging the answers** (`pack-answer`, `judge`): `pack-answer` writes a candidate's replies (a base, with each
+domain's smallest package from `--packs` if given) to the first 40 questions of each domain's test half, at
+temperature 0.7. `judge` then has Llama-3.1-8B-Instruct rate each reply from 1 to 10 for the person who asked
+(correct, helpful, clear). The rating is the expected value of its next token over "1".."10", so there is no
+sampling and no rounding to whole points. Mean ratings over 12 domains × 40 questions (`data/teacher/overnight.sh`
+and its log):
+
+| Candidate | Mean | Range over domains |
+|---|---|---|
+| **SmolLM2-360M-Instruct + teacher packages (`packs/`)** | **7.05** | 6.13 (smalltalk) – 7.76 |
+| SmolLM2-360M-Instruct alone | 6.72 | 6.09 – 7.88 |
+| own-135m-v2 (step 24,000, judged later) | 6.46 | 5.79 – 7.31 |
+| own-135m (step 10,000) + its packages | 6.33 | 5.55 – 7.24 |
+| own-135m (step 10,000) | 6.12 | 5.10 – 7.37 |
+| SmolLM2-135M-Instruct | 5.84 | 4.98 – 7.38 |
+| SmolLM2-360M-Instruct + Reddit/StackExchange packages | 5.58 | 4.89 – 7.73 |
+
+The teacher packages beat the base in every domain with one (+0.16 to +1.05; finance most, travel least). General and
+smalltalk have no package, so both columns are the base alone there: their gaps (7.88 against 7.76, 6.36 against
+6.13) are the sampling noise of 40 answers at temperature 0.7. On the old Reddit law test text the new law package is worse than the base (25.1
+against 22.0 perplexity), because it learned to answer like the teacher instead.
 
 **Serving.** `pack-publish` writes what the cloud serves into `cloud/site/`: `router/` (router.json, now listing
 each domain's package, the centroids and the embedder) and `packs/<package>-<hash>/` for the smallest package of
@@ -717,7 +791,10 @@ are served from `path`. Routing takes about 0.4 ms; loading the router, 45 ms. `
 only, like the site's) deploys `deploy/packs.yaml`: an S3 bucket, the Lambda function (Node 22, arm64, behind a
 public function URL) reading the router from the bucket and checking router.json for changes at most once a
 minute, so new packages need no new code, and one CloudFront distribution for both (`/route` to the function,
-uncached; everything else from the bucket, cached).
+uncached; everything else from the bucket, cached). The function is capped at `MAX_CONCURRENCY` copies at once
+(default 10, reserved concurrency) where the account's Lambda limit leaves room for that. An account limited to 10
+in all is capped by that already, and AWS won't reserve the last 10, so then nothing is reserved. The deploy
+publishes from `packs/`.
 
 The client is `ask` and the Packages tab's **Ask a question** section: the conversation goes to the server, the
 packages it picks that aren't in `packs-cache/` are downloaded, and the base model answers with them (equal
@@ -741,8 +818,11 @@ node web/chat-selftest.mjs                                     # the page's mode
   layer's matrices at 4 bits (`web::quantize`, as `tiny::round4`), the embedding (tied with the output layer) at
   int8, the tokenizer's merges and each token's bytes: 225.6 MB, as `models/<name>-<hash>.bin` with
   `models/base.json` naming it. On 180 law conversations, 4 bits take the base from 22.0 to 23.9 and the base
-  with the law package from 16.3 to 18.5, so the package's gain shrinks from −26% to −22.5%. Packages trained on
-  the 4-bit base would win some of that back.
+  with the law package from 16.3 to 18.5, so the package's gain shrinks from −26% to −22.5%. On the teacher's
+  law answers (200 conversations), a package trained against the 4-bit base (`pack-train --base-bits 4`,
+  `packs-q4/law-r2`) wins most of that back: base 4.17 at f32 and 4.85 on the page, the shipped package 3.61 and
+  4.15 (−14%), the 4-bit-trained one 3.80 and 3.82 (−21%). It is worse at f32, which `ask` and the GUI use, so the
+  shipped packages are still trained at f32.
 - **The forward pass** is the guesser's WebAssembly (`web/guesser-wasm/`), which already runs any Llama with
   grouped-query attention. A sequence can now carry a LoRA update (`lora_new`, `seq_set_lora`): every projection of
   its rows adds `scale · B (A x)`, as `model::Lora` does. Merging a package into 4-bit weights would round most of
@@ -752,9 +832,19 @@ node web/chat-selftest.mjs                                     # the page's mode
   last turn, and mixes the parts' next-token distributions by weight, sampling as `pack::reply` does. Each sequence
   holds 1,024 positions (84 MB of keys and values); those not in the current mix are freed.
 - **Checked against Rust** (`web/chat-selftest.mjs`, cases from `chat-export`): the tokenizer, the prompt's tokens,
-  the last logits on three conversations within 5e-5 with and without the law package, and greedy text identical.
+  the last logits on three conversations within 1e-4 with and without the law package, and greedy text identical.
 - **Speed** (Node, one thread, Ryzen CPU): the prompt at 47 tokens/s, writing at about 20 tokens/s; a short reply
   from scratch takes 1.5 s. In headless Firefox, 10–18 tokens/s.
+- **GPU** (the page's **GPU** switch, shown where the browser has WebGPU, on by default and remembered; applies
+  when the model loads): `web/chat-gpu.js` (`ChatGpu`) runs the same file with the guesser's WebGPU kernels
+  (`guesser-gpu.js`), plus two kernels for a package's `scale · B (A x)` on every projection, with the factors in
+  f32 in the key/value pool. A step runs up to 64 tokens of one sequence, so its working memory is sized for that,
+  not for the context. `ChatModel.useGpu()` switches to it, and where it fails the page says why and stays on the
+  CPU. `node web/chat-selftest.mjs --gpu <node_modules>` runs the self-test on it with Dawn's Node package.
+  On the RTX 4090 (with a game using it at about 40%, so not idle), Dawn's Node package: the prompt at 860–960
+  tokens/s against 43 on one CPU thread, a 15-token reply in 175 ms (first token after 41 ms), and a second turn of
+  20 tokens in 195 ms against 1,419 ms. The largest logit difference from Rust is 3.4e-5, and every greedy reply is
+  identical. A browser's timing hasn't been measured.
 - **The page** (`chat.html`, `chat-app.js`) shows the model's download, the packages loaded, and under each question
   what the router picked and whether the package was downloaded or already there. `chat-worker.js` runs the model
   off the page's thread and keeps the model and packages in the Cache API (every file is named by its contents but

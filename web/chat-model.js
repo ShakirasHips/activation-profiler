@@ -1,7 +1,7 @@
 // The chat's model in the browser: a chat-tuned Llama (SmolLM2-360M-Instruct) in WebAssembly SIMD
 // (guesser-wasm/), read from the file `activation-profiler chat-export` writes (src/chat_web.rs), with domain
 // packages (LoRA updates, `activation-profiler pack-publish`) added as a conversation needs them. Runs in a page,
-// a worker or Node.
+// a worker or Node. With `useGpu()`, the model runs with WebGPU instead (chat-gpu.js), from the same file.
 //
 //   const m = await ChatModel.load('models/….bin', { onProgress: (got, total) => … });
 //   const law = m.loadPackage(packJson, packSafetensors);
@@ -9,6 +9,7 @@
 //   await chat.reply(['My landlord kept my deposit…'], [{ key: 'law', lora: law, weight: 1 }], { onText });
 import { GUESSER_WASM } from './guesser-wasm.js';
 import { readFile, Tokenizer } from './guesser.js';
+import { ChatGpu } from './chat-gpu.js';
 
 const MATRICES = ['self_attn.q_proj', 'self_attn.k_proj', 'self_attn.v_proj', 'self_attn.o_proj', 'mlp.gate_proj', 'mlp.up_proj', 'mlp.down_proj'];
 const PACK_MATRICES = ['q', 'k', 'v', 'o', 'gate', 'up', 'down'];
@@ -81,7 +82,7 @@ export class ChatModel {
         at += c.length;
       }
     }
-    return new ChatModel(wasm, file);
+    return new ChatModel(wasm, file, got);
   }
 
   /** From the file's bytes (Node, tests). */
@@ -89,11 +90,14 @@ export class ChatModel {
     const wasm = instantiate();
     const file = wasm.alloc(bytes.byteLength);
     new Uint8Array(wasm.memory.buffer, file, bytes.byteLength).set(new Uint8Array(bytes.buffer ?? bytes, bytes.byteOffset ?? 0, bytes.byteLength));
-    return new ChatModel(wasm, file);
+    return new ChatModel(wasm, file, bytes.byteLength);
   }
 
-  constructor(wasm, file) {
+  constructor(wasm, file, bytes) {
     this.wasm = wasm;
+    this.file = file;
+    this.fileBytes = bytes;
+    this.gpu = null;
     // Views of the module's memory last only until it grows: take addresses, and copy what is kept.
     const { meta, blobs } = readFile(wasm.memory.buffer, file);
     const c = meta.config;
@@ -132,6 +136,12 @@ export class ChatModel {
     wasm.init();
   }
 
+  /** Moves the model to the GPU (WebGPU): sequences and packages made after this run there. Throws where it can't. */
+  async useGpu() {
+    const { meta, blobs } = readFile(this.wasm.memory.buffer, this.file);
+    this.gpu = await ChatGpu.create(this.wasm.memory, this.file, this.fileBytes, meta, blobs, this.context);
+  }
+
   put(words) {
     const p = this.wasm.input(words.length);
     new words.constructor(this.wasm.memory.buffer, p, words.length).set(words);
@@ -164,22 +174,27 @@ export class ChatModel {
   }
 
   newSeq(cap = this.context) {
+    if (this.gpu) return { gpu: this.gpu.newSeq(cap), len: 0, cap, lora: null };
     return { ptr: this.wasm.seq_new(cap), len: 0, cap, lora: null };
   }
 
   freeSeq(s) {
-    this.wasm.seq_free(s.ptr);
+    if (s.gpu) this.gpu.freeSeq(s.gpu);
+    else this.wasm.seq_free(s.ptr);
     s.ptr = 0;
   }
 
   setLora(s, lora) {
-    this.wasm.seq_set_lora(s.ptr, lora ? lora.ptr : 0);
+    if (s.gpu) s.gpu.lora = lora ? lora.gpu : null;
+    else this.wasm.seq_set_lora(s.ptr, lora ? lora.ptr : 0);
     s.lora = lora;
   }
 
-  /** Runs `tokens` on `s` from its position `s.len`; returns the logits after the last (a copy). */
+  /** Runs `tokens` on `s` from its position `s.len`; returns the logits after the last (a copy), or on the GPU a
+   *  promise of them. */
   forward(s, tokens) {
     if (s.len + tokens.length > s.cap) throw new Error(`more than ${s.cap} positions`);
+    if (s.gpu) return this.forwardGpu(s, tokens);
     let logits = null;
     for (let i = 0; i < tokens.length; i += CHUNK) {
       const part = tokens.slice(i, i + CHUNK), last = i + CHUNK >= tokens.length;
@@ -194,11 +209,24 @@ export class ChatModel {
     return logits;
   }
 
+  async forwardGpu(s, tokens) {
+    let logits = null;
+    // The GPU's sequence keeps its own position; s.len may have been moved back to reuse a prefix.
+    s.gpu.len = s.len;
+    for (let i = 0; i < tokens.length; i += CHUNK) logits = await this.gpu.forward(s.gpu, tokens.slice(i, i + CHUNK));
+    s.len += tokens.length;
+    return logits;
+  }
+
   /** A published package (its pack.json text and pack.q4.safetensors), ready for `setLora`. */
   loadPackage(json, safetensors) {
     const info = typeof json === 'string' ? JSON.parse(json) : json;
     if (info.layers !== this.layers) throw new Error(`package for ${info.layers} layers, model has ${this.layers}`);
     const t = readSafetensors(safetensors);
+    if (this.gpu) {
+      const factors = Array.from({ length: this.layers }, (_, l) => PACK_MATRICES.map((m) => ({ a: factor(t, `layers.${l}.${m}.a`), b: factor(t, `layers.${l}.${m}.b`) })));
+      return { gpu: this.gpu.loadPackage(info.rank, info.scale, factors), info, bytes: safetensors.byteLength };
+    }
     const desc = [info.rank, new Uint32Array(Float32Array.of(info.scale).buffer)[0]];
     const ptrs = [];
     for (let l = 0; l < this.layers; l++) {
@@ -297,12 +325,12 @@ export class ChatSession {
     for (let n = 0; n < maxTokens && ids.length + out.length < m.context; n++) {
       if (shouldStop()) break;
       let probs = null;
-      parts.forEach((x, i) => {
-        const p = softmax(m.forward(x.p.seq, next[i]));
+      for (const [i, x] of parts.entries()) {
+        const p = softmax(await m.forward(x.p.seq, next[i]));
         x.p.ids.push(...next[i]);
         if (!probs) probs = new Float32Array(p.length);
         for (let j = 0; j < p.length; j++) probs[j] += (p[j] * x.weight) / total;
-      });
+      }
       const t = pick(probs, temperature, rand);
       if (m.chat.stop.includes(t)) break;
       out.push(t);

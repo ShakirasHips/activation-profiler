@@ -18,7 +18,8 @@ or framework; the sources run as they are, and `build.mjs` only renames files fo
 | `build.mjs` | Writes the site into `dist/` with every file but `index.html` named by a hash of its contents, and the references rewritten, so browsers can keep files for good. `deploy/deploy.sh` runs it. |
 | `compare.mjs` | Compares the guesser and trigram with published JavaScript word predictors by simulated typing (see the file). |
 | `chat.html`, `chat-app.js`, `chat-worker.js`, `chat-model.js` | A separate page: a chat with SmolLM2-360M-Instruct at 4 bits in the same WebAssembly, adding the domain packages a question's router picks. It runs from the package server (`node cloud/serve.mjs`, then http://localhost:8787/), which serves its model, packages and router; see CLAUDE.md's "Browser chat". |
-| `chat-selftest.mjs` | Checks the chat's model against Rust's (`activation-profiler chat-export` writes the cases). |
+| `chat-gpu.js` | The chat's model on the GPU (the guesser's WebGPU kernels plus a package's LoRA update), used when the chat page's GPU switch is on; it falls back to the CPU where WebGPU fails. |
+| `chat-selftest.mjs` | Checks the chat's model against Rust's (`activation-profiler chat-export` writes the cases); `--gpu <node_modules>` runs it on the GPU with Dawn's Node package (`npm install --prefix <dir> webgpu`). |
 
 ## Use
 

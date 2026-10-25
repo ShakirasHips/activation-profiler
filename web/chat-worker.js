@@ -1,7 +1,7 @@
 // The chat page's model, off the page's thread: downloads the base model when asked (kept in the browser's cache
 // after), asks the server's router which packages each question needs, downloads those not loaded yet, and writes
 // the reply token by token. Messages in: init, load, ask, stop, reset; out: base, progress, ready, route, text,
-// done, error (see chat-app.js).
+// done, error (see chat-app.js). `load` with `gpu` runs the model with WebGPU where it can.
 import { ChatModel, ChatSession } from './chat-model.js';
 
 const CACHE = 'tiny-ai-chat-v1';
@@ -39,7 +39,7 @@ async function isCached(path) {
   }
 }
 
-function load() {
+function load(gpu = false) {
   loading ??= (async () => {
     const t = performance.now();
     const { res } = await cached(base.path);
@@ -47,8 +47,17 @@ function load() {
       fetchFn: async () => res,
       onProgress: (got, total) => post({ type: 'progress', got, total: base.bytes || total }),
     });
+    // The GPU when asked for and there is one, else the CPU.
+    let gpuError = null;
+    if (gpu) {
+      try {
+        await model.useGpu();
+      } catch (e) {
+        gpuError = e.message ?? String(e);
+      }
+    }
     session = new ChatSession(model);
-    post({ type: 'ready', ms: performance.now() - t, context: model.context });
+    post({ type: 'ready', ms: performance.now() - t, context: model.context, gpu: !!model.gpu, gpuError });
   })().catch((e) => {
     loading = null;
     throw e;
@@ -107,7 +116,7 @@ self.onmessage = async ({ data: m }) => {
       base = await res.json();
       post({ type: 'base', ...base, cached: await isCached(base.path) });
     } else if (m.type === 'load') {
-      await load();
+      await load(m.gpu);
     } else if (m.type === 'ask') {
       await ask(m);
     } else if (m.type === 'stop') {

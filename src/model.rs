@@ -1426,6 +1426,11 @@ impl Model {
         self.layers[layer].weights()
     }
 
+    /// The dtype the model computes in (its embeddings').
+    pub fn dtype(&self) -> DType {
+        self.embed.embeddings().dtype()
+    }
+
     /// Token embeddings `[vocab, hidden]`.
     pub fn embeddings(&self) -> Tensor {
         self.embed.embeddings().clone()

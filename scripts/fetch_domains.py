@@ -15,6 +15,9 @@ Writes <out>/<domain>/train.jsonl and eval.jsonl, one {"messages": [{"role", "co
             StackExchange questions with their best-voted answer
             (flax-sentence-embeddings/stackexchange_titlebody_best_voted_answer_jsonl), without links and
             without answers that point at a picture, a link or another answer
+  general   everyday requests of every kind but maths and code, with Llama-3.1-405B-Instruct's answer, first
+            exchange only, at most 2,000 characters (HuggingFaceTB/smoltalk's smol-magpie-ultra): for training a
+            base model on the domains without it forgetting everything else
 and <out>/mixed/eval.jsonl: held-out law questions about money and finance questions about the law, for
 testing packages used together. Train and eval rows come from disjoint row ranges.
 """
@@ -121,6 +124,20 @@ def stackexchange(r):
     return [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
 
 
+# What a small model can answer well: no maths, code or data analysis, and nothing rated below good.
+GENERAL_SKIP = {"math", "coding", "data-analysis"}
+
+
+def general(r):
+    m = r["messages"]
+    if r.get("quality") not in ("good", "excellent") or r.get("category") in GENERAL_SKIP or len(m) < 2:
+        return None
+    q, a = clean(m[0]["content"], 1500), clean(m[1]["content"], 2000)
+    if m[0]["role"] != "user" or len(q) < 15 or len(a) < 100 or len(m[1]["content"]) > 2000:
+        return None
+    return [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
+
+
 SE = "flax-sentence-embeddings/stackexchange_titlebody_best_voted_answer_jsonl"
 SITES = {"cooking": ("cooking", 22641), "travel": ("travel", 36533), "gardening": ("gardening", 13246), "diy": ("diy", 52896),
          "fitness": ("fitness", 8297), "pets": ("pets", 6156), "cars": ("mechanics", 18613), "parenting": ("parenting", 5998)}
@@ -130,6 +147,7 @@ DOMAINS = {
     "finance": ("FinGPT/fingpt-fiqa_qa", "train", 17110, finance),
     "chitchat": ("allenai/soda", "train", 1191582, chitchat),
     **{name: (f"{SE}:{site}", "train", total, stackexchange) for name, (site, total) in SITES.items()},
+    "general": ("HuggingFaceTB/smoltalk:smol-magpie-ultra", "train", 409537, general),
 }
 MONEY = re.compile(r"\b(tax|taxes|debt|loan|mortgage|credit|bank|invest\w*|stock|bankrupt\w*|income|salary|401k|IRS)\b", re.I)
 LEGAL = re.compile(r"\b(law|legal|lawyer|attorney|court|sue|lawsuit|contract|illegal|liabl\w*|regulat\w*)\b", re.I)

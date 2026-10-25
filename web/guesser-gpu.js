@@ -4,14 +4,14 @@
 // on the GPU, and the rest (the logit lens, what a neuron pushes, the search's softmax) runs on the CPU model
 // passed in, which shares no state with this one.
 
-const NONE = 0xffffffff;
+export const NONE = 0xffffffff;
 // Words of row information per row: token, own keys (offset in the pool), parent's keys (or NONE), parent's start,
 // start, position, own capacity, parent's capacity.
-const ROW = 8;
+export const ROW = 8;
 // A dispatch's parameters: 16 words, each in its own 256-byte slot (WebGPU's alignment for dynamic offsets).
-const SLOT = 256;
+export const SLOT = 256;
 
-const shader = (maxPos) => /* wgsl */ `
+export const shader = (maxPos) => /* wgsl */ `
 struct Params { v: array<vec4<u32>, 4> }
 @group(0) @binding(0) var<storage, read> file: array<u32>;
 @group(0) @binding(1) var<storage, read_write> work: array<f32>;
@@ -312,7 +312,7 @@ class GpuSeq {
 }
 
 /** First-fit ranges of a pool of `size` floats; `grow` makes it bigger. */
-class Ranges {
+export class Ranges {
   constructor(size, grow) {
     this.size = size;
     this.grow = grow;

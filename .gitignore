@@ -40,3 +40,8 @@
 /faq/help.json
 /faq/help-eval.json
 /faq/help-search.html
+
+/models/
+/packs-*/
+/answers/
+/logs/

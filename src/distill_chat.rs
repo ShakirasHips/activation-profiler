@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use candle_core::{DType, Tensor};
 
+use tokenizers::Tokenizer;
+
 use crate::model::{KvCache, Masks, Model};
 use serde_json::json;
 
@@ -59,24 +61,7 @@ fn first_turns(path: &Path, n: usize) -> Result<Vec<String>> {
 
 pub fn run(s: &Settings) -> Result<()> {
     let (model, tok) = load_as(&s.common, Some(DType::BF16))?;
-    // The teacher's chat template: Llama 3's headers, or ChatML (SmolLM2, Qwen).
-    let llama3 = tok.token_to_id("<|start_header_id|>").is_some();
-    let (prompt, stop): (Box<dyn Fn(&str) -> String>, Vec<u32>) = if llama3 {
-        let sys = s.system.clone();
-        (
-            Box::new(move |u| format!("<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n\n{sys}<|eot_id|><|start_header_id|>user<|end_header_id|>\n\n{u}<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n")),
-            ["<|eot_id|>", "<|end_of_text|>"].iter().filter_map(|t| tok.token_to_id(t)).collect(),
-        )
-    } else {
-        let sys = s.system.clone();
-        (
-            Box::new(move |u| format!("<|im_start|>system\n{sys}<|im_end|>\n<|im_start|>user\n{u}<|im_end|>\n<|im_start|>assistant\n")),
-            ["<|im_end|>", "<|endoftext|>"].iter().filter_map(|t| tok.token_to_id(t)).collect(),
-        )
-    };
-    if stop.is_empty() {
-        bail!("{} has no end-of-turn token", s.common.model);
-    }
+    let (prompt, stop) = template(&tok, &s.system, &s.common.model)?;
     std::fs::create_dir_all(&s.out)?;
     for part in [true, false] {
         let mut prompts = Vec::new();
@@ -135,21 +120,47 @@ pub fn run(s: &Settings) -> Result<()> {
 
 /// Replies to left-padded `prompts` (token ids) until each writes a `stop` token or `max` tokens: the reply's ids
 /// without the stop token, or None if it didn't end.
-/// The teacher runs in bf16 (`run` loads it so), which the padding mask must match.
-fn generate(model: &Model, prompts: Vec<&[u32]>, stop: &[u32], max: usize, temperature: f32) -> Result<Vec<Option<Vec<u32>>>> {
+/// A chat model's prompt for one user turn under `system` (Llama 3's headers, or ChatML for SmolLM2 and Qwen), and its
+/// end-of-turn tokens.
+pub(crate) fn template(tok: &Tokenizer, system: &str, model: &str) -> Result<(Box<dyn Fn(&str) -> String>, Vec<u32>)> {
+    let llama3 = tok.token_to_id("<|start_header_id|>").is_some();
+    let sys = system.to_string();
+    let (prompt, stop): (Box<dyn Fn(&str) -> String>, Vec<u32>) = if llama3 {
+        (
+            Box::new(move |u| format!("<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n\n{sys}<|eot_id|><|start_header_id|>user<|end_header_id|>\n\n{u}<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n")),
+            ["<|eot_id|>", "<|end_of_text|>"].iter().filter_map(|t| tok.token_to_id(t)).collect(),
+        )
+    } else {
+        (
+            Box::new(move |u| format!("<|im_start|>system\n{sys}<|im_end|>\n<|im_start|>user\n{u}<|im_end|>\n<|im_start|>assistant\n")),
+            ["<|im_end|>", "<|endoftext|>"].iter().filter_map(|t| tok.token_to_id(t)).collect(),
+        )
+    };
+    if stop.is_empty() {
+        bail!("{model} has no end-of-turn token");
+    }
+    Ok((prompt, stop))
+}
+
+/// Writes replies to left-padded prompts.
+pub(crate) fn generate(model: &Model, prompts: Vec<&[u32]>, stop: &[u32], max: usize, temperature: f32) -> Result<Vec<Option<Vec<u32>>>> {
+    generate_with(model, &Masks::none(model.cfg.num_hidden_layers), prompts, stop, max, temperature)
+}
+
+/// `generate` with `masks` (a package, say) on the model.
+pub(crate) fn generate_with(model: &Model, none: &Masks, prompts: Vec<&[u32]>, stop: &[u32], max: usize, temperature: f32) -> Result<Vec<Option<Vec<u32>>>> {
     let (b, len) = (prompts.len(), prompts.iter().map(|p| p.len()).max().unwrap_or(0));
     let pads: Vec<usize> = prompts.iter().map(|p| len - p.len()).collect();
     let ids: Vec<u32> = prompts.iter().zip(&pads).flat_map(|(p, &n)| std::iter::repeat_n(stop[0], n).chain(p.iter().copied())).collect();
     let dev = &model.device;
-    let none = Masks::none(model.cfg.num_hidden_layers);
-    let mut cache = KvCache::padded(&pads, len, DType::BF16, dev)?;
-    cache.reserve(model.cfg.num_hidden_layers, b, &model.cfg, len + max, DType::BF16, dev)?;
+    let mut cache = KvCache::padded(&pads, len, model.dtype(), dev)?;
+    cache.reserve(model.cfg.num_hidden_layers, b, &model.cfg, len + max, model.dtype(), dev)?;
     let temps = Tensor::full(temperature, (b, 1), dev)?;
     // The prompt in chunks, so a batch of long prompts doesn't need all their activations at once.
     let ids = Tensor::from_vec(ids, (b, len), dev)?;
     let mut last = None;
     for at in (0..len).step_by(PREFILL_CHUNK) {
-        last = Some(model.forward_cached_last(&ids.narrow(1, at, PREFILL_CHUNK.min(len - at))?, &none, &mut cache)?);
+        last = Some(model.forward_cached_last(&ids.narrow(1, at, PREFILL_CHUNK.min(len - at))?, none, &mut cache)?);
     }
     let mut last = last.context("empty prompts")?;
     let mut out: Vec<Vec<u32>> = vec![Vec::new(); b];
@@ -170,7 +181,7 @@ fn generate(model: &Model, prompts: Vec<&[u32]>, stop: &[u32], max: usize, tempe
         if ended.iter().all(|&e| e) {
             break;
         }
-        last = model.forward_cached_last(&next.unsqueeze(1)?, &none, &mut cache)?;
+        last = model.forward_cached_last(&next.unsqueeze(1)?, none, &mut cache)?;
     }
     Ok(out.into_iter().zip(ended).map(|(o, e)| e.then_some(o)).collect())
 }
