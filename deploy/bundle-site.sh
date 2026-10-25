@@ -5,12 +5,13 @@
 # site-<date>-<time>. Nothing goes live: the workflow deploys the newest bundle when it is run, or the one named.
 #
 #   sh deploy/bundle-site.sh ["what changed"]
+#   PUBLISH=0 sh deploy/bundle-site.sh ...   # runs/site as it is, without running pack-publish again
 #
 # Needs `gh`, logged in. A bundle is about 230 MB, almost all of it the chat model.
 set -eu
 cd "$(dirname "$0")/.."
 
-./target/release/activation-profiler pack-publish --out runs/site
+[ "${PUBLISH:-1}" = 0 ] || ./target/release/activation-profiler pack-publish --out runs/site
 TAG=site-$(date -u +%Y%m%d-%H%M)
 TMP=$(mktemp -d)
 tar -cf "$TMP/site.tar" -C runs/site .
