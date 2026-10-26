@@ -40,7 +40,7 @@
   header { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
   .duck { margin: 0; font: 16px/1.15 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--accent); flex: none; width: 8ch;
     animation: bob 3.2s ease-in-out infinite; }
-  @keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
+  @keyframes bob { 0%, 100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-2px) rotate(-1.5deg); } }
   @media (prefers-reduced-motion: reduce) { .duck { animation: none; } }
   h1 { font-size: 1.5rem; margin: 0 0 4px; letter-spacing: -0.01em; }
   .lede { color: var(--muted); margin: 0; }

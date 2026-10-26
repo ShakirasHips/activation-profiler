@@ -92,35 +92,32 @@ export function pickScene() {
   return scenes[last];
 }
 
-// The page's header duck, idle: it bobs (CSS), blinks every few seconds, sometimes twice, and now and then
-// looks the other way for a moment. Both poses are 8 columns wide, so the header never shifts.
-const HEAD_LEFT = ['  __', '<(o )___', ' ( ._> /', "  `---'"];
-const HEAD_RIGHT = ['   __', '___( o)>', '\\ <_. )', " `---'"];
+// The page's header duck, idle: it bobs (CSS) and does things with its eye now and then: a blink (sometimes
+// two), a happy squint, a wide-eyed look, a sleepy droop. Only the eye changes, so the duck keeps its shape.
+const HEAD = ['  __', '<(o )___', ' ( ._> /', "  `---'"];
 
 export function idleDuck(el, still) {
-  let facing = HEAD_LEFT, eyes = 'o';
-  const show = () => (el.textContent = facing.map((l) => l.replace('o', eyes)).join('\n'));
-  const later = (f, ms) => setTimeout(f, ms);
-  const blink = (then) => {
-    eyes = '-';
-    show();
-    later(() => ((eyes = 'o'), show(), then?.()), 140);
+  const show = (eye = 'o') => (el.textContent = HEAD.map((l) => l.replace('o', eye)).join('\n'));
+  // A run of [eye, ms] steps, then back to open and a pause before the next.
+  const play = (steps) => {
+    const [eye, ms] = steps[0] ?? ['o', 0];
+    show(eye);
+    setTimeout(() => (steps.length > 1 ? play(steps.slice(1)) : (show(), next())), ms);
   };
-  const next = () => later(act, 2500 + Math.random() * 4000);
+  const moves = [
+    [8, [['-', 140]]],
+    [3, [['-', 120], ['o', 160], ['-', 120]]],
+    [2, [['^', 1100]]],
+    [2, [['O', 700], ['o', 200], ['-', 120]]],
+    [1, [['.', 500], ['_', 900], ['.', 300], ['-', 120]]],
+  ];
+  const total = moves.reduce((n, [w]) => n + w, 0);
   function act() {
     if (still.matches || document.hidden) return next();
-    const r = Math.random();
-    if (r < 0.2) {
-      // Looks the other way, blinks, and turns back.
-      facing = HEAD_RIGHT;
-      show();
-      later(() => blink(() => later(() => ((facing = HEAD_LEFT), show(), next()), 900)), 700);
-    } else if (r < 0.4) {
-      blink(() => later(() => blink(next), 160));
-    } else {
-      blink(next);
-    }
+    let r = Math.random() * total;
+    play(moves.find(([w]) => (r -= w) < 0)[1]);
   }
+  const next = () => setTimeout(act, 2500 + Math.random() * 4000);
   show();
   next();
 }
