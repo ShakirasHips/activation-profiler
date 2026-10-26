@@ -42,9 +42,11 @@ function addPack(name, fresh) {
 // The reply is followed as it is written until the reader scrolls up, and again once they scroll back
 // to the bottom. Only the reader's own input stops it, not the page's smooth scroll to a new message.
 let follow = true;
+// What is on screen: on phones, the window once the address bar has slid away is taller than clientHeight.
+const visible = () => Math.max(document.scrollingElement.clientHeight, window.innerHeight || 0);
 const atBottom = () => {
   const el = document.scrollingElement;
-  return el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  return el.scrollHeight - el.scrollTop - visible() < 40;
 };
 const scrolledByReader = () => setTimeout(() => { follow = atBottom(); }, 0);
 for (const ev of ['wheel', 'touchmove']) addEventListener(ev, scrolledByReader, { passive: true });
@@ -127,7 +129,8 @@ function typeFrame(now) {
   }
   let gliding = false;
   if (follow) {
-    const el = document.scrollingElement, end = el.scrollHeight - el.clientHeight;
+    const el = document.scrollingElement;
+    let end = el.scrollHeight - visible();
     // Picked up from where the page is if something else moved it (a new message's scroll, the reader).
     if (typing.pos === null || Math.abs(el.scrollTop - typing.pos) > 2) typing.pos = el.scrollTop;
     const s = dt / 1000;
@@ -135,6 +138,12 @@ function typeFrame(now) {
     typing.pos += typing.v * s;
     if (typing.pos >= end) Object.assign(typing, { pos: end, v: 0 });
     el.scrollTop = typing.pos;
+    // Wherever the browser stops it short is the real bottom (a phone's toolbars can make it nearer than it
+    // looks), so the spring stops there instead of winding up speed it would spend all at once on the next line.
+    if (el.scrollTop < typing.pos - 1) {
+      end = el.scrollTop;
+      Object.assign(typing, { pos: end, v: 0 });
+    }
     gliding = end - typing.pos > 0.5 || Math.abs(typing.v) > 5;
   } else {
     Object.assign(typing, { pos: null, v: 0 });
