@@ -1,6 +1,8 @@
 // The chat page (chat.html): the conversation, what the router picked for each question, and the model's
 // download. The model runs in chat-worker.js. The server (router, packages, model) is this page's own origin, or
 // `?server=` in the address.
+import { pickScene } from './duck.js';
+
 const $ = (id) => document.getElementById(id);
 const server = new URLSearchParams(location.search).get('server') ?? location.origin;
 const worker = new Worker(new URL('./chat-worker.js', import.meta.url), { type: 'module' });
@@ -51,19 +53,39 @@ let dragging = false;
 addEventListener('pointerdown', (e) => { dragging = e.target === document.documentElement; });
 addEventListener('pointerup', () => { dragging = false; });
 addEventListener('keydown', (e) => {
+  if (e.target.closest?.('textarea, input')) return; // typing the next question
   if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) scrolledByReader();
 });
 addEventListener('scroll', () => { if (dragging || atBottom()) follow = atBottom(); }, { passive: true });
 
 // Tokens arrive in bursts, so the reply is revealed a few characters a frame instead, fast enough to clear
-// what has arrived in about 150 ms, and the page glides after it rather than jumping a line at each wrap.
-const typing = { el: null, text: '', shown: 0, then: null, last: 0, frame: 0 };
+// what has arrived in about 150 ms. The page follows on a spring (position `pos`, speed `v`), which carries
+// its speed from one line to the next, so a steady reply scrolls steadily instead of in a kick per line.
+const typing = { el: null, text: '', shown: 0, then: null, last: 0, frame: 0, pos: null, v: 0 };
+const SPRING = 10; // per second; critically damped, so it settles in about half a second and never overshoots
 
-// The reply's text is its first child, a text node; the line under it comes after.
+// The reply is a text node with what is shown, then the rest of the word being revealed (and the space before
+// it) in invisible text, so a long word is laid out on the line it ends up on instead of hopping to the next
+// one when it stops fitting. The line under the reply comes after.
 function showTyped(n) {
-  const t = typing.el.firstChild;
-  if (t?.nodeType === Node.TEXT_NODE) t.data = typing.text.slice(0, n);
-  else typing.el.prepend(typing.text.slice(0, n));
+  const el = typing.el, text = typing.text;
+  let t = el.firstChild, ghost = t?.nextSibling;
+  if (t?.nodeType !== Node.TEXT_NODE) {
+    t = document.createTextNode('');
+    el.prepend(t);
+    ghost = null;
+  }
+  if (!ghost?.classList?.contains('ghost')) {
+    ghost = document.createElement('span');
+    ghost.className = 'ghost';
+    ghost.setAttribute('aria-hidden', 'true');
+    t.after(ghost);
+  }
+  let m = n;
+  while (m < text.length && /\s/.test(text[m])) m++;
+  while (m < text.length && !/\s/.test(text[m])) m++;
+  t.data = text.slice(0, n);
+  ghost.textContent = text.slice(n, m);
 }
 
 // Shows the rest of the reply being revealed at once (or drops it, for an error written over it).
@@ -105,14 +127,50 @@ function typeFrame(now) {
   }
   let gliding = false;
   if (follow) {
-    const el = document.scrollingElement;
-    const gap = el.scrollHeight - el.clientHeight - el.scrollTop;
-    if (gap > 0.5) {
-      el.scrollTop += Math.max(1, gap * Math.min(1, dt / 80));
-      gliding = true;
-    }
+    const el = document.scrollingElement, end = el.scrollHeight - el.clientHeight;
+    // Picked up from where the page is if something else moved it (a new message's scroll, the reader).
+    if (typing.pos === null || Math.abs(el.scrollTop - typing.pos) > 2) typing.pos = el.scrollTop;
+    const s = dt / 1000;
+    typing.v += (SPRING * SPRING * (end - typing.pos) - 2 * SPRING * typing.v) * s;
+    typing.pos += typing.v * s;
+    if (typing.pos >= end) Object.assign(typing, { pos: end, v: 0 });
+    el.scrollTop = typing.pos;
+    gliding = end - typing.pos > 0.5 || Math.abs(typing.v) > 5;
+  } else {
+    Object.assign(typing, { pos: null, v: 0 });
   }
   typing.frame = left > 0 || typing.then || gliding ? requestAnimationFrame(typeFrame) : 0;
+}
+
+// A duck scene plays under the reply while it is written: a different one each reply (duck.js).
+const stillDuck = matchMedia('(prefers-reduced-motion: reduce)');
+
+function startDuck(after) {
+  const el = document.createElement('pre');
+  el.className = 'pond';
+  el.setAttribute('aria-hidden', 'true');
+  const scene = pickScene();
+  let i = 1;
+  el.textContent = scene(i);
+  after.after(el);
+  const timer = setInterval(() => { if (!stillDuck.matches) el.textContent = scene(++i); }, 160);
+  // It folds away rather than vanishing, so the page doesn't snap up five lines when the reply ends.
+  return () => {
+    clearInterval(timer);
+    el.style.height = `${el.offsetHeight}px`;
+    el.getBoundingClientRect();
+    el.classList.add('gone');
+    setTimeout(() => el.remove(), 400);
+  };
+}
+
+// Until the first words arrive, the reply shows three dots rising in turn (after a label, if any).
+function waiting(el, label) {
+  const dots = document.createElement('span');
+  dots.className = 'dots';
+  dots.setAttribute('aria-label', 'writing');
+  for (let k = 0; k < 3; k++) dots.append(document.createElement('i'));
+  el.replaceChildren(...(label ? [label, ' '] : []), dots);
 }
 
 function bubble(cls, text) {
@@ -146,14 +204,15 @@ function ask(text) {
   bubble('user', text);
   const route = document.createElement('div');
   route.className = 'route';
-  route.textContent = 'Asking the router…';
+  route.textContent = $('packages').checked ? 'Asking the router…' : 'Packages off: the base model alone.';
   $('log').append(route);
-  const reply = bubble('bot waiting', ready ? '…' : 'Loading the model first…');
+  const reply = bubble('bot waiting', '');
+  waiting(reply, ready ? '' : 'Loading the model first');
   const id = nextId++;
-  current = { id, reply, route };
+  current = { id, reply, route, stopDuck: startDuck(reply) };
   setBusy(true);
   if (!ready) startLoad();
-  send({ type: 'ask', id, chat: [...chat], temperature: Number($('temp').value), maxTokens: 400 });
+  send({ type: 'ask', id, chat: [...chat], temperature: Number($('temp').value), maxTokens: 400, packages: $('packages').checked });
 }
 
 function startLoad() {
@@ -183,7 +242,9 @@ worker.onmessage = ({ data: m }) => {
     // The worker let go of the packages it had on the other device.
     loaded.clear();
     $('packs').textContent = 'none loaded on this device yet';
-    if (current?.reply.classList.contains('waiting')) current.reply.textContent = '…';
+    if (current?.reply.classList.contains('waiting')) waiting(current.reply, '');
+  } else if (m.type === 'route' && current?.id === m.id && m.off) {
+    current.route.textContent = 'Packages off: the base model alone.';
   } else if (m.type === 'route' && current?.id === m.id) {
     const top = m.scores.slice(0, 3).map((s) => `${s.domain} ${s.score.toFixed(2)}`).join(', ');
     current.route.textContent = '';
@@ -214,7 +275,11 @@ worker.onmessage = ({ data: m }) => {
     const meta = document.createElement('div');
     meta.className = 'meta';
     meta.textContent = `${m.tokens} tokens in ${(m.ms / 1000).toFixed(1)} s (${((1000 * m.tokens) / m.ms).toFixed(1)}/s)`;
-    typeTo(reply, m.text || '(no reply)', () => reply.append(meta));
+    const stopDuck = current.stopDuck;
+    typeTo(reply, m.text || '(no reply)', () => {
+      stopDuck();
+      reply.append(meta);
+    });
     chat.push(m.text);
     current = null;
     setBusy(false);
@@ -222,6 +287,7 @@ worker.onmessage = ({ data: m }) => {
   } else if (m.type === 'error') {
     const where = current?.reply ?? bubble('bot', '');
     if (typing.el === where) finishTyping(true);
+    current?.stopDuck();
     where.classList.remove('waiting');
     where.classList.add('error');
     where.textContent = m.message;
@@ -276,5 +342,22 @@ if (navigator.gpu) {
     send({ type: 'device', gpu: $('gpu').checked });
   };
 }
+// The packages switch, on unless turned off before (remembered in this browser). Off, questions skip the
+// router, so nothing leaves the device; it applies from the next question.
+const showPackages = () => {
+  $('privacy').textContent = $('packages').checked
+    ? 'Your questions go to the router to pick packages; the model itself runs on your device.'
+    : 'Packages are off: nothing leaves your device, and the base model answers alone.';
+};
+try {
+  $('packages').checked = localStorage.getItem('chat-packages') !== 'off';
+} catch {}
+showPackages();
+$('packages').onchange = () => {
+  try {
+    localStorage.setItem('chat-packages', $('packages').checked ? 'on' : 'off');
+  } catch {}
+  showPackages();
+};
 for (const b of document.querySelectorAll('.try button')) b.onclick = () => ask(b.textContent);
 send({ type: 'init', server });

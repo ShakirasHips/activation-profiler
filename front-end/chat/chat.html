@@ -29,6 +29,8 @@
     --user: #1f2e29;
   }
   * { box-sizing: border-box; }
+  /* The page follows the reply itself; the browser's scroll anchoring would jump it a line at a time. */
+  html, body { overflow-anchor: none; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
     min-height: 100vh; display: flex; flex-direction: column; }
   main { width: 100%; max-width: 680px; margin: 0 auto; padding: 32px 16px 24px; flex: 1; display: flex; flex-direction: column; }
@@ -57,9 +59,20 @@
   .msg.user { align-self: flex-end; background: var(--user); border-bottom-right-radius: 4px; }
   .msg.bot { align-self: flex-start; background: var(--card); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
   .msg.bot.waiting { color: var(--muted); }
+  .dots { display: inline-flex; gap: 4px; vertical-align: middle; height: 1em; align-items: center; }
+  .dots i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: dot 1.2s ease-in-out infinite; }
+  .dots i:nth-of-type(2) { animation-delay: 0.15s; }
+  .dots i:nth-of-type(3) { animation-delay: 0.3s; }
+  @keyframes dot { 0%, 60%, 100% { opacity: 0.3; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-4px); } }
+  @media (prefers-reduced-motion: reduce) { .dots i { animation: none; opacity: 0.6; } }
   .route { align-self: flex-start; font-size: 0.8rem; color: var(--muted); margin: -8px 0 0 4px; }
   .route b { color: var(--text); font-weight: 600; }
   .meta { font-size: 0.75rem; color: var(--muted); margin-top: 4px; }
+  .ghost { color: transparent; user-select: none; }
+  .pond.gone { height: 0 !important; margin-bottom: -14px; opacity: 0; overflow: hidden;
+    transition: height 0.35s ease, margin 0.35s ease, opacity 0.2s ease; }
+  @media (prefers-reduced-motion: reduce) { .pond.gone { transition: none; } }
+  .pond { align-self: flex-start; margin: -6px 0 0 6px; font: 0.7rem/1.15 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--muted); }
   form { display: flex; gap: 8px; align-items: flex-end; position: sticky; bottom: 12px; padding: 8px; }
   textarea { flex: 1; font: inherit; resize: none; border: 0; background: transparent; color: var(--text); padding: 6px 8px; max-height: 160px; outline: none; }
   .foot { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: var(--muted); font-size: 0.8rem; margin-top: 10px; }
@@ -114,8 +127,9 @@
     <button id="stop" type="button" hidden>Stop</button>
   </form>
   <div class="foot">
-    <span>Your questions go to the router to pick packages; the model itself runs on your device.</span>
+    <span id="privacy">Your questions go to the router to pick packages; the model itself runs on your device.</span>
     <span style="display:flex;gap:12px;align-items:center">
+      <label title="Fetch domain packages the router picks for each question; off, the base model answers alone and nothing leaves your device"><input id="packages" type="checkbox" checked> Packages</label>
       <label id="gpu-l" hidden title="Run the model on your graphics card with WebGPU"><input id="gpu" type="checkbox"> GPU</label>
       <label>Temperature <input id="temp" type="range" min="0" max="1.2" step="0.1" value="0.7"> <span id="temp-v">0.7</span></label>
       <button id="new" type="button">New chat</button>

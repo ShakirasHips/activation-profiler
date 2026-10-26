@@ -119,18 +119,23 @@ async function pack(p) {
   return { lora, status: fresh ? `downloaded ${(p.bytes / 1e6).toFixed(2)} MB in ${((performance.now() - t) / 1000).toFixed(1)} s` : 'from the cache' };
 }
 
-async function ask({ id, chat, temperature, maxTokens }) {
+async function ask({ id, chat, temperature, maxTokens, packages = true }) {
   stop = false;
   await load();
   // The oldest exchanges go when the conversation outgrows the context.
   while (chat.length > 1 && model.prompt(chat).length + maxTokens + 8 > model.context) chat = chat.slice(2);
   const users = chat.filter((_, i) => i % 2 === 0);
-  const t = performance.now();
-  const r = await routeTurns(users);
-  const routeMs = performance.now() - t;
   const picks = [];
-  for (const p of r.picked) picks.push(p.path ? { ...p, ...(await pack(p)) } : { ...p, lora: null, status: 'the base model' });
-  post({ type: 'route', id, ms: routeMs, threshold: r.threshold, scores: r.scores, picks: picks.map(({ lora, ...p }) => p) });
+  if (packages) {
+    const t = performance.now();
+    const r = await routeTurns(users);
+    const routeMs = performance.now() - t;
+    for (const p of r.picked) picks.push(p.path ? { ...p, ...(await pack(p)) } : { ...p, lora: null, status: 'the base model' });
+    post({ type: 'route', id, ms: routeMs, threshold: r.threshold, scores: r.scores, picks: picks.map(({ lora, ...p }) => p) });
+  } else {
+    // Off: no router call and no downloads; the base model answers alone.
+    post({ type: 'route', id, off: true });
+  }
   const mix = picks.length ? picks.map((p) => ({ key: p.name ?? 'base', lora: p.lora, weight: 1 })) : [{ key: 'base', lora: null, weight: 1 }];
   // Two domains answered by the base are one part.
   const seen = new Set(), unique = mix.filter((x) => !seen.has(x.key) && seen.add(x.key));

@@ -111,7 +111,7 @@ echo "Uploaded the router"
 aws s3 cp "$SITE/models/base.json" "s3://$BUCKET/models/base.json" --region "$REGION" --content-type application/json --cache-control "public, no-cache" --only-show-errors
 aws s3 cp "$SITE/packages.json" "s3://$BUCKET/packages.json" --region "$REGION" --content-type application/json --cache-control "public, no-cache" --only-show-errors
 # Under the same folders as front-end/, so the page's imports (../guesser/, ../embedder/) resolve as they do here.
-for f in chat/chat.html chat/chat-app.js chat/chat-worker.js chat/chat-model.js chat/chat-gpu.js chat/chat-route.js \
+for f in chat/chat.html chat/chat-app.js chat/duck.js chat/chat-worker.js chat/chat-model.js chat/chat-gpu.js chat/chat-route.js \
          packages/index.html packages/packages.js guesser/guesser.js guesser/guesser-gpu.js guesser/guesser-wasm.js embedder/embedder.js; do
   case "$f" in *.html) type="text/html; charset=utf-8" ;; *) type="text/javascript; charset=utf-8" ;; esac
   aws s3 cp "front-end/$f" "s3://$BUCKET/$f" --region "$REGION" --content-type "$type" --cache-control "public, no-cache" --only-show-errors
