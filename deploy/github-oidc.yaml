@@ -14,6 +14,12 @@ Parameters:
   Repository:
     Type: String
     Default: ShakirasHips/activation-profiler
+  # The repository as GitHub names it in the OIDC token's subject. This repository uses immutable subjects
+  # (owner@id/name@id; `gh api repos/<repo>/actions/oidc/customization/sub` shows the prefix), so a renamed or
+  # recreated repository with the same name can't take the role.
+  Subject:
+    Type: String
+    Default: ShakirasHips@17564617/activation-profiler@1424994328
   SiteStack:
     Type: String
     Default: packs-router
@@ -50,7 +56,7 @@ Resources:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
                 # Only runs on main (the workflow is started by hand from the Actions tab).
-                token.actions.githubusercontent.com:sub: !Sub "repo:${Repository}:ref:refs/heads/main"
+                token.actions.githubusercontent.com:sub: !Sub "repo:${Subject}:ref:refs/heads/main"
       Policies:
         - PolicyName: release-site
           PolicyDocument:
