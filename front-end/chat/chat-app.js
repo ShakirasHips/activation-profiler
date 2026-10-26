@@ -37,7 +37,86 @@ function addPack(name, fresh) {
   if (fresh) setTimeout(() => c.classList.remove('new'), 1500);
 }
 
+// The reply is followed as it is written until the reader scrolls up, and again once they scroll back
+// to the bottom. Only the reader's own input stops it, not the page's smooth scroll to a new message.
+let follow = true;
+const atBottom = () => {
+  const el = document.scrollingElement;
+  return el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+};
+const scrolledByReader = () => setTimeout(() => { follow = atBottom(); }, 0);
+for (const ev of ['wheel', 'touchmove']) addEventListener(ev, scrolledByReader, { passive: true });
+// Dragging the page's scrollbar: a press on the root element, then only scroll events until release.
+let dragging = false;
+addEventListener('pointerdown', (e) => { dragging = e.target === document.documentElement; });
+addEventListener('pointerup', () => { dragging = false; });
+addEventListener('keydown', (e) => {
+  if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) scrolledByReader();
+});
+addEventListener('scroll', () => { if (dragging || atBottom()) follow = atBottom(); }, { passive: true });
+
+// Tokens arrive in bursts, so the reply is revealed a few characters a frame instead, fast enough to clear
+// what has arrived in about 150 ms, and the page glides after it rather than jumping a line at each wrap.
+const typing = { el: null, text: '', shown: 0, then: null, last: 0, frame: 0 };
+
+// The reply's text is its first child, a text node; the line under it comes after.
+function showTyped(n) {
+  const t = typing.el.firstChild;
+  if (t?.nodeType === Node.TEXT_NODE) t.data = typing.text.slice(0, n);
+  else typing.el.prepend(typing.text.slice(0, n));
+}
+
+// Shows the rest of the reply being revealed at once (or drops it, for an error written over it).
+function finishTyping(drop = false) {
+  if (typing.el && !drop && typing.shown < typing.text.length) {
+    typing.shown = typing.text.length;
+    showTyped(typing.shown);
+  }
+  if (!drop) typing.then?.();
+  Object.assign(typing, { el: null, text: '', shown: 0, then: null });
+}
+
+function typeTo(el, text, then = null) {
+  if (typing.el !== el) {
+    finishTyping();
+    typing.el = el;
+  }
+  // Detokenizing can rewrite the end of the text (a character split over tokens); restart from what still matches.
+  let k = 0;
+  while (k < typing.shown && k < text.length && text[k] === typing.text[k]) k++;
+  if (k < typing.shown) showTyped(k);
+  Object.assign(typing, { text, shown: k, then });
+  if (!typing.frame) {
+    typing.last = performance.now();
+    typing.frame = requestAnimationFrame(typeFrame);
+  }
+}
+
+function typeFrame(now) {
+  const dt = Math.min(now - typing.last, 50);
+  typing.last = now;
+  const left = typing.text.length - typing.shown;
+  if (typing.el && left > 0) {
+    typing.shown += Math.min(left, Math.max(1, Math.round((left * dt) / 150)));
+    showTyped(typing.shown);
+  } else if (typing.then) {
+    typing.then();
+    typing.then = null;
+  }
+  let gliding = false;
+  if (follow) {
+    const el = document.scrollingElement;
+    const gap = el.scrollHeight - el.clientHeight - el.scrollTop;
+    if (gap > 0.5) {
+      el.scrollTop += Math.max(1, gap * Math.min(1, dt / 80));
+      gliding = true;
+    }
+  }
+  typing.frame = left > 0 || typing.then || gliding ? requestAnimationFrame(typeFrame) : 0;
+}
+
 function bubble(cls, text) {
+  follow = true;
   $('empty')?.remove();
   const d = document.createElement('div');
   d.className = `msg ${cls}`;
@@ -121,22 +200,28 @@ worker.onmessage = ({ data: m }) => {
     s.textContent = `(${top}; routed in ${m.ms.toFixed(0)} ms)`;
     current.route.append(s);
   } else if (m.type === 'text' && current?.id === m.id) {
-    current.reply.classList.remove('waiting');
-    current.reply.textContent = m.text;
-    current.reply.scrollIntoView({ block: 'end' });
+    if (current.reply.classList.contains('waiting')) {
+      current.reply.classList.remove('waiting');
+      current.reply.textContent = '';
+    }
+    typeTo(current.reply, m.text);
   } else if (m.type === 'done' && current?.id === m.id) {
-    current.reply.classList.remove('waiting');
-    current.reply.textContent = m.text || '(no reply)';
+    const reply = current.reply;
+    if (reply.classList.contains('waiting')) {
+      reply.classList.remove('waiting');
+      reply.textContent = '';
+    }
     const meta = document.createElement('div');
     meta.className = 'meta';
     meta.textContent = `${m.tokens} tokens in ${(m.ms / 1000).toFixed(1)} s (${((1000 * m.tokens) / m.ms).toFixed(1)}/s)`;
-    current.reply.append(meta);
+    typeTo(reply, m.text || '(no reply)', () => reply.append(meta));
     chat.push(m.text);
     current = null;
     setBusy(false);
     $('input').focus();
   } else if (m.type === 'error') {
     const where = current?.reply ?? bubble('bot', '');
+    if (typing.el === where) finishTyping(true);
     where.classList.remove('waiting');
     where.classList.add('error');
     where.textContent = m.message;
