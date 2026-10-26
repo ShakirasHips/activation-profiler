@@ -91,3 +91,36 @@ export function pickScene() {
   last = names[Math.floor(Math.random() * names.length)];
   return scenes[last];
 }
+
+// The page's header duck, idle: it bobs (CSS), blinks every few seconds, sometimes twice, and now and then
+// looks the other way for a moment. Both poses are 8 columns wide, so the header never shifts.
+const HEAD_LEFT = ['  __', '<(o )___', ' ( ._> /', "  `---'"];
+const HEAD_RIGHT = ['   __', '___( o)>', '\\ <_. )', " `---'"];
+
+export function idleDuck(el, still) {
+  let facing = HEAD_LEFT, eyes = 'o';
+  const show = () => (el.textContent = facing.map((l) => l.replace('o', eyes)).join('\n'));
+  const later = (f, ms) => setTimeout(f, ms);
+  const blink = (then) => {
+    eyes = '-';
+    show();
+    later(() => ((eyes = 'o'), show(), then?.()), 140);
+  };
+  const next = () => later(act, 2500 + Math.random() * 4000);
+  function act() {
+    if (still.matches || document.hidden) return next();
+    const r = Math.random();
+    if (r < 0.2) {
+      // Looks the other way, blinks, and turns back.
+      facing = HEAD_RIGHT;
+      show();
+      later(() => blink(() => later(() => ((facing = HEAD_LEFT), show(), next()), 900)), 700);
+    } else if (r < 0.4) {
+      blink(() => later(() => blink(next), 160));
+    } else {
+      blink(next);
+    }
+  }
+  show();
+  next();
+}

@@ -1,7 +1,7 @@
 // The chat page (chat.html): the conversation, what the router picked for each question, and the model's
 // download. The model runs in chat-worker.js. The server (router, packages, model) is this page's own origin, or
 // `?server=` in the address.
-import { pickScene } from './duck.js';
+import { idleDuck, pickScene } from './duck.js';
 
 const $ = (id) => document.getElementById(id);
 const server = new URLSearchParams(location.search).get('server') ?? location.origin;
@@ -158,6 +158,7 @@ function typeFrame(now) {
 
 // A duck scene plays under the reply while it is written: a different one each reply (duck.js).
 const stillDuck = matchMedia('(prefers-reduced-motion: reduce)');
+idleDuck(document.querySelector('header .duck'), stillDuck);
 
 function startDuck(after) {
   const el = document.createElement('pre');
