@@ -15,7 +15,7 @@ const out = process.argv[2] ?? join(web, 'dist');
 
 // The page, and everything it loads.
 const SITE = [
-  'index.html', 'app.js', 'view.js', 'worker.js', 'guesser.js', 'guesser-wasm.js', 'guesser-gpu.js', 'trigram.js',
+  'index.html', 'app.js', 'view.js', 'worker.js', 'head-duck.js', 'guesser.js', 'guesser-wasm.js', 'guesser-gpu.js', 'trigram.js',
   'guesser.bin', 'guesser-l14.bin', 'guesser-h256.bin', 'trigram.bin', 'results.json', 'results-l14.json',
   'results-h256.json',
 ];

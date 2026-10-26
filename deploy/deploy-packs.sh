@@ -111,8 +111,8 @@ echo "Uploaded the router"
 aws s3 cp "$SITE/models/base.json" "s3://$BUCKET/models/base.json" --region "$REGION" --content-type application/json --cache-control "public, no-cache" --only-show-errors
 aws s3 cp "$SITE/packages.json" "s3://$BUCKET/packages.json" --region "$REGION" --content-type application/json --cache-control "public, no-cache" --only-show-errors
 # Under the same folders as front-end/, so the page's imports (../guesser/, ../embedder/) resolve as they do here.
-for f in chat/chat.html chat/chat-app.js chat/duck.js chat/chat-worker.js chat/chat-model.js chat/chat-gpu.js chat/chat-route.js \
-         packages/index.html packages/packages.js guesser/guesser.js guesser/guesser-gpu.js guesser/guesser-wasm.js embedder/embedder.js; do
+for f in chat/chat.html chat/chat-app.js chat/duck.js chat/md.js chat/chat-worker.js chat/chat-model.js chat/chat-gpu.js chat/chat-route.js \
+         packages/index.html packages/packages.js guesser/guesser.js guesser/head-duck.js guesser/guesser-gpu.js guesser/guesser-wasm.js embedder/embedder.js; do
   case "$f" in *.html) type="text/html; charset=utf-8" ;; *) type="text/javascript; charset=utf-8" ;; esac
   aws s3 cp "front-end/$f" "s3://$BUCKET/$f" --region "$REGION" --content-type "$type" --cache-control "public, no-cache" --only-show-errors
 done
@@ -146,7 +146,7 @@ aws s3 cp front-end/guesser/dist/manifest.json "s3://$BUCKET/guesser/manifest.js
 aws s3api list-objects-v2 --bucket "$BUCKET" --region "$REGION" --prefix guesser/ --query 'Contents[].Key' --output json |
   node -e '
     const keys = JSON.parse(require("fs").readFileSync(0, "utf8")) ?? [];
-    const keep = new Set(["manifest.json", "guesser.js", "guesser-gpu.js", "guesser-wasm.js",
+    const keep = new Set(["manifest.json", "guesser.js", "guesser-gpu.js", "guesser-wasm.js", "head-duck.js",
       ...require("./front-end/guesser/dist/manifest.json").files, ...JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).files]);
     for (const k of keys) if (!keep.has(k.slice("guesser/".length))) console.log(k);' "$PREV" |
   while read -r f; do

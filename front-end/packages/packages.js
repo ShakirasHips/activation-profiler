@@ -3,10 +3,12 @@
 // results), and a box that routes a question as the chat does: embedded here, only its vectors sent to POST /route.
 // The server is this page's own origin, or `?server=` in the address.
 import { parseModel, routeRequest } from '../chat/chat-route.js';
+import { headDuck } from '../guesser/head-duck.js';
 
 const $ = (id) => document.getElementById(id);
 const server = (new URLSearchParams(location.search).get('server') ?? location.origin).replace(/\/$/, '');
 const url = (path) => `${server}/${path}`;
+headDuck();
 // The chat's cache, so the embedder downloaded by either page serves both.
 const CACHE = 'tiny-ai-chat-v1';
 

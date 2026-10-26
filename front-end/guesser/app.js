@@ -1,6 +1,9 @@
 // The page's script: suggestions as you type (from worker.js), writing on, the trigram comparison and the model view.
 import { splitTyped } from './guesser.js';
+import { headDuck } from './head-duck.js';
 import { modelView } from './view.js';
+
+headDuck();
 
 const text = document.getElementById('text');
 const buttons = [...document.querySelectorAll('#bar button')];

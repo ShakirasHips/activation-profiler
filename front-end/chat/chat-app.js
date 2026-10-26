@@ -1,7 +1,9 @@
 // The chat page (chat.html): the conversation, what the router picked for each question, and the model's
 // download. The model runs in chat-worker.js. The server (router, packages, model) is this page's own origin, or
 // `?server=` in the address.
-import { idleDuck, pickScene } from './duck.js';
+import { headDuck } from '../guesser/head-duck.js';
+import { pickScene } from './duck.js';
+import { render } from './md.js';
 
 const $ = (id) => document.getElementById(id);
 const server = new URLSearchParams(location.search).get('server') ?? location.origin;
@@ -69,33 +71,38 @@ addEventListener('scroll', () => { if (dragging || atBottom()) follow = atBottom
 const typing = { el: null, text: '', shown: 0, then: null, last: 0, frame: 0, pos: null, v: 0, at: 0 };
 const SPRING = 6; // per second; critically damped, so it never overshoots, and soft enough to run one line into the next
 
-// The reply is a text node with what is shown, then the rest of the word being revealed (and the space before
-// it) in invisible text, so a long word is laid out on the line it ends up on instead of hopping to the next
-// one when it stops fitting. The line under the reply comes after.
+// The reply is rendered from Markdown (md.js) into a .md block, then the line under it. Only the blocks that
+// changed are rebuilt, so a frame costs the paragraph being written. The rest of the word being revealed (and
+// the space before it) is laid out in invisible text, so a long word lands on the line it ends up on instead
+// of hopping to the next one when it stops fitting. Until the reply is done, a half-written marker at the end
+// is held back, so a lone * or a list number never shows for a frame.
 function showTyped(n) {
   const el = typing.el, text = typing.text;
-  let t = el.firstChild, ghost = t?.nextSibling;
-  if (t?.nodeType !== Node.TEXT_NODE) {
-    t = document.createTextNode('');
-    el.prepend(t);
-    ghost = null;
-  }
-  if (!ghost?.classList?.contains('ghost')) {
-    ghost = document.createElement('span');
-    ghost.className = 'ghost';
-    ghost.setAttribute('aria-hidden', 'true');
-    t.after(ghost);
+  let md = el.firstChild;
+  if (!md?.classList?.contains('md')) {
+    md = document.createElement('div');
+    md.className = 'md';
+    el.prepend(md);
   }
   let m = n;
   while (m < text.length && /\s/.test(text[m])) m++;
   while (m < text.length && !/\s/.test(text[m])) m++;
-  t.data = text.slice(0, n);
-  ghost.textContent = text.slice(n, m);
+  const html = render(text.slice(0, n), { partial: !(typing.then && n === text.length), ghost: text.slice(n, m) });
+  html.forEach((h, k) => {
+    const old = md.children[k];
+    if (old?._html === h) return;
+    const t = document.createElement('template');
+    t.innerHTML = h;
+    const node = t.content.firstChild;
+    node._html = h;
+    old ? old.replaceWith(node) : md.append(node);
+  });
+  while (md.children.length > html.length) md.lastChild.remove();
 }
 
 // Shows the rest of the reply being revealed at once (or drops it, for an error written over it).
 function finishTyping(drop = false) {
-  if (typing.el && !drop && typing.shown < typing.text.length) {
+  if (typing.el && !drop && (typing.shown < typing.text.length || typing.then)) {
     typing.shown = typing.text.length;
     showTyped(typing.shown);
   }
@@ -127,6 +134,7 @@ function typeFrame(now) {
     typing.shown += Math.min(left, Math.max(1, Math.round((left * dt) / 150)));
     showTyped(typing.shown);
   } else if (typing.then) {
+    if (typing.el) showTyped(typing.shown);
     typing.then();
     typing.then = null;
   }
@@ -158,7 +166,7 @@ function typeFrame(now) {
 
 // A duck scene plays under the reply while it is written: a different one each reply (duck.js).
 const stillDuck = matchMedia('(prefers-reduced-motion: reduce)');
-idleDuck(document.querySelector('header .duck'), stillDuck);
+const head = headDuck();
 
 function startDuck(after) {
   const el = document.createElement('pre');
@@ -226,6 +234,7 @@ function ask(text) {
   const id = nextId++;
   current = { id, reply, route, stopDuck: startDuck(reply) };
   setBusy(true);
+  head.asked();
   if (!ready) startLoad();
   send({ type: 'ask', id, chat: [...chat], temperature: Number($('temp').value), maxTokens: 400, packages: $('packages').checked });
 }
@@ -293,6 +302,7 @@ worker.onmessage = ({ data: m }) => {
     const stopDuck = current.stopDuck;
     typeTo(reply, m.text || '(no reply)', () => {
       stopDuck();
+      if (!busy) head.done();
       reply.append(meta);
     });
     chat.push(m.text);
@@ -303,6 +313,7 @@ worker.onmessage = ({ data: m }) => {
     const where = current?.reply ?? bubble('bot', '');
     if (typing.el === where) finishTyping(true);
     current?.stopDuck();
+    head.failed();
     where.classList.remove('waiting');
     where.classList.add('error');
     where.textContent = m.message;
