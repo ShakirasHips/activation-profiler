@@ -63,8 +63,11 @@ addEventListener('scroll', () => { if (dragging || atBottom()) follow = atBottom
 // Tokens arrive in bursts, so the reply is revealed a few characters a frame instead, fast enough to clear
 // what has arrived in about 150 ms. The page follows on a spring (position `pos`, speed `v`), which carries
 // its speed from one line to the next, so a steady reply scrolls steadily instead of in a kick per line.
-const typing = { el: null, text: '', shown: 0, then: null, last: 0, frame: 0, pos: null, v: 0 };
-const SPRING = 10; // per second; critically damped, so it settles in about half a second and never overshoots
+// Safari scrolls in whole pixels, which at a third of a pixel a frame is a visible shake, so the page itself
+// jumps to the bottom and the conversation is drawn back down by what the spring has still to go (a
+// transform, which can be fractional), easing to nothing. `at` is where the page was left scrolled to.
+const typing = { el: null, text: '', shown: 0, then: null, last: 0, frame: 0, pos: null, v: 0, at: 0 };
+const SPRING = 6; // per second; critically damped, so it never overshoots, and soft enough to run one line into the next
 
 // The reply is a text node with what is shown, then the rest of the word being revealed (and the space before
 // it) in invisible text, so a long word is laid out on the line it ends up on instead of hopping to the next
@@ -128,24 +131,26 @@ function typeFrame(now) {
     typing.then = null;
   }
   let gliding = false;
+  const el = document.scrollingElement, log = $('log');
   if (follow) {
-    const el = document.scrollingElement;
-    let end = el.scrollHeight - visible();
     // Picked up from where the page is if something else moved it (a new message's scroll, the reader).
-    if (typing.pos === null || Math.abs(el.scrollTop - typing.pos) > 2) typing.pos = el.scrollTop;
+    if (typing.pos === null || Math.abs(el.scrollTop - typing.at) > 2) Object.assign(typing, { pos: el.scrollTop });
+    el.scrollTop = el.scrollHeight - visible();
+    // Wherever the browser stops it is the bottom (a phone's toolbars can make it nearer than it looks).
+    const end = (typing.at = el.scrollTop);
+    if (typing.pos > end) typing.pos = end;
     const s = dt / 1000;
     typing.v += (SPRING * SPRING * (end - typing.pos) - 2 * SPRING * typing.v) * s;
     typing.pos += typing.v * s;
     if (typing.pos >= end) Object.assign(typing, { pos: end, v: 0 });
-    el.scrollTop = typing.pos;
-    // Wherever the browser stops it short is the real bottom (a phone's toolbars can make it nearer than it
-    // looks), so the spring stops there instead of winding up speed it would spend all at once on the next line.
-    if (el.scrollTop < typing.pos - 1) {
-      end = el.scrollTop;
-      Object.assign(typing, { pos: end, v: 0 });
-    }
-    gliding = end - typing.pos > 0.5 || Math.abs(typing.v) > 5;
-  } else {
+    const behind = end - typing.pos;
+    log.style.transform = behind > 0.05 ? `translateY(${behind.toFixed(2)}px)` : '';
+    gliding = behind > 0.05 || Math.abs(typing.v) > 5;
+  } else if (typing.pos !== null) {
+    // The reader took over: the page scrolls up by what the conversation was drawn lower, so nothing moves.
+    const behind = typing.at - typing.pos;
+    log.style.transform = '';
+    if (behind > 0.5) el.scrollTop -= Math.round(behind);
     Object.assign(typing, { pos: null, v: 0 });
   }
   typing.frame = left > 0 || typing.then || gliding ? requestAnimationFrame(typeFrame) : 0;
