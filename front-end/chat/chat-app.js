@@ -177,15 +177,16 @@ function startDuck(after) {
   el.textContent = scene(i);
   after.after(el);
   const timer = setInterval(() => { if (!stillDuck.matches) el.textContent = scene(++i); }, 160);
-  // It folds away rather than vanishing, so the page doesn't snap up five lines when the reply ends.
+  // When the reply ends the duck fades out but its space stays: taking five lines off the bottom of the page
+  // would slide the whole conversation down. The space goes when the next question is asked, in the same frame
+  // as the new messages arrive, so the page only grows.
   return () => {
     clearInterval(timer);
-    el.style.height = `${el.offsetHeight}px`;
-    el.getBoundingClientRect();
     el.classList.add('gone');
-    setTimeout(() => el.remove(), 400);
+    lastPond = el;
   };
 }
+let lastPond = null;
 
 // Until the first words arrive, the reply shows three dots rising in turn (after a label, if any).
 function waiting(el, label) {
@@ -224,6 +225,8 @@ function ask(text) {
   text = text.trim();
   if (!text || busy) return;
   chat.push(text);
+  lastPond?.remove();
+  lastPond = null;
   bubble('user', text);
   const route = document.createElement('div');
   route.className = 'route';
