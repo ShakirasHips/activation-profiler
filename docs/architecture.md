@@ -11,7 +11,9 @@ an endpoint or a deploy step.
 
 One CloudFormation stack in ap-southeast-2 serves the whole site at tiny-ai.duckii.dev, with its certificate in a
 second stack in us-east-1, where CloudFront needs it. The chat is at `/`, the packages page at `/packages/` and the
-guesser at `/guesser/`, and each has the same bar at the top linking all three. Until 2026-10-26 the guesser had a
+guesser at `/guesser/`, with an About page at `/about/`, and each has the same bar at the top linking them all and the
+same stylesheet, script, font and icon from the site's root (`front-end/site.css`, `site.js`, `fonts/`). Any address
+with nothing behind it gets `404.html` with a 404 (the distribution's error responses, for S3's 403 and 404). Until 2026-10-26 the guesser had a
 stack of its own. The account has a $100/month cost budget with email alerts.
 
 ```mermaid
@@ -36,7 +38,7 @@ flowchart LR
     cf1["CloudFront<br/>+ folder-index function"]
     fn["Lambda router, Rust<br/>router-server's axum app via lambda_http<br/>provided.al2023 arm64, max 10 at once<br/>router files inside its zip"]
     furl["Function URL"]
-    s3a[("S3 bucket<br/>chat/ packages/ guesser/ (hashed names) embedder/<br/>models/ packs/ router/ lambda/<br/>packages.json")]
+    s3a[("S3 bucket<br/>chat/ packages/ guesser/ (hashed names) about/ embedder/<br/>models/ packs/ router/ lambda/<br/>packages.json, site.css, site.js, fonts/, 404.html")]
     logs[("CloudWatch logs<br/>14 days")]
     cf1 -- "POST /route<br/>uncached" --> furl --> fn
     cf1 -- "everything else<br/>cached, via OAC" --> s3a

@@ -210,6 +210,17 @@ Resources:
           FunctionAssociations:
             - EventType: viewer-request
               FunctionARN: !GetAtt FolderIndex.FunctionMetadata.FunctionARN
+        # An address with nothing behind it gets the site's own page, as a 404 (S3 answers 403 for a missing
+        # file, since CloudFront may not list the bucket). The router never answers 403 or 404 itself.
+        CustomErrorResponses:
+          - ErrorCode: 403
+            ResponseCode: 404
+            ResponsePagePath: /404.html
+            ErrorCachingMinTTL: 60
+          - ErrorCode: 404
+            ResponseCode: 404
+            ResponsePagePath: /404.html
+            ErrorCachingMinTTL: 60
         CacheBehaviors:
           - PathPattern: /route
             TargetOriginId: router

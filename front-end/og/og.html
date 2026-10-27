@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- The site's link preview, og.png (1200 x 630): open this at the local server and screenshot it at that size, e.g.
+     firefox --headless --window-size=1200,630 --screenshot front-end/og.png http://localhost:8787/og/og.html -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="/site.css">
+<style>
+  html, body { width: 1200px; height: 630px; overflow: hidden; }
+  body { padding: 54px 64px; display: grid; grid-template-columns: 330px 1fr; gap: 0 56px; align-content: start; }
+  .bar { grid-column: 1 / -1; display: flex; justify-content: space-between; font-size: 20px; color: var(--muted);
+    text-transform: uppercase; letter-spacing: 0.1em; padding-bottom: 22px; border-bottom: 1px solid var(--line); margin-bottom: 52px; }
+  .bar b { color: var(--strong); text-transform: none; letter-spacing: 0; font-size: 26px; }
+  .bar b::after { content: "_"; color: var(--accent); }
+  .duck { font-size: 50px; line-height: 1.12; margin-top: 8px; }
+  .kicker { font-size: 19px; }
+  h1 { font-size: 64px; margin: 4px 0 14px; }
+  .lede { font-size: 24px; line-height: 1.45; }
+  .chat { grid-column: 1 / -1; margin-top: 46px; display: flex; gap: 22px; align-items: flex-start; }
+  .msg { border: 1px solid var(--line); border-radius: 3px; padding: 16px 18px 12px; position: relative; font-size: 20px; flex: 1; }
+  .msg::before { content: attr(data-who); position: absolute; top: -12px; left: 12px; padding: 0 8px; background: var(--bg);
+    font-size: 15px; line-height: 22px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); }
+  .msg.you { border-color: var(--accent-line); flex: 0 0 360px; }
+  .msg.you::before { color: var(--accent); }
+  .route { font-size: 15px; color: var(--muted); margin-top: 8px; text-transform: uppercase; letter-spacing: 0.08em; }
+  .route span { color: var(--accent); }
+</style>
+</head>
+<body>
+  <div class="bar"><b>tiny-ai</b><span>tiny-ai.duckii.dev</span></div>
+  <pre class="duck">  __
+&lt;(o )___
+ ( ._&gt; /
+  `---'</pre>
+  <div>
+    <p class="kicker">360M parameters &middot; in your browser</p>
+    <h1>tiny-ai</h1>
+    <p class="lede">A small chat model that runs on your device, and pulls in add-on packages by subject.</p>
+  </div>
+  <div class="chat">
+    <div class="msg you" data-who="you">My landlord kept my deposit. Can he do that?</div>
+    <div class="msg" data-who="tiny-ai">Usually only for unpaid rent or damage beyond normal wear, and he has to say why…
+      <div class="route"><span>router:</span> law package &middot; on device</div></div>
+  </div>
+</body>
+</html>

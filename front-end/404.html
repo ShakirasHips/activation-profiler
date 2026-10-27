@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- CloudFront answers any missing address with this page, at that address, so every link here is absolute. -->
+<title>Not found · tiny-ai</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/geist-mono-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/site.css">
+<script>try{var t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<style>
+  main { text-align: center; padding-top: 48px; }
+  .big { display: inline-block; text-align: left; margin: 0 0 8px; font-size: 0.9rem; line-height: 1.15; color: var(--accent); }
+  h1 { margin-top: 18px; }
+  .lost { display: inline-block; text-align: left; margin: 26px 0 0; font-size: 0.8rem; line-height: 1.15; color: var(--muted); }
+  .path { color: var(--muted); font-size: 0.86rem; overflow-wrap: anywhere; }
+  .go { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 22px; }
+  .go a { border: 1px solid var(--line); border-radius: 3px; padding: 6px 12px; text-decoration: none; font-size: 0.78rem;
+    text-transform: uppercase; letter-spacing: 0.07em; color: var(--text); }
+  .go a:hover { border-color: var(--muted); background: var(--hover); color: var(--text); }
+  .go a.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="Pages"><div><span class="brand">tiny-ai</span><a href="/">Chat</a><a href="/packages/index.html">Packages</a><a href="/guesser/index.html">Guesser</a><a href="/about/index.html">About</a></div></nav>
+<main>
+<pre class="big" aria-hidden="true"> _  _     ___    _  _
+| || |   / _ \  | || |
+| || |_ | | | | | || |_
+|__   _|| | | | |__   _|
+   | |  | |_| |    | |
+   |_|   \___/     |_|</pre>
+  <p class="kicker" style="margin-top:14px">error 404</p>
+  <h1>This page swam off</h1>
+  <p class="path">Nothing lives at <code id="path">this address</code>.</p>
+  <pre class="lost" id="lost" aria-hidden="true"></pre>
+  <div class="go">
+    <a class="primary" href="/">Back to the chat</a>
+    <a href="/packages/index.html">Packages</a>
+    <a href="/guesser/index.html">Guesser</a>
+    <a href="/about/index.html">About</a>
+  </div>
+</main>
+<script>
+  document.getElementById('path').textContent = location.pathname;
+  // A duck paddling about looking for the page: it swims a little, stops, looks both ways and wonders.
+  (function () {
+    var W = 30;
+    var R = ['    __   ', ' ___( o)>', ' \\ <_. ) ', "  `---'  "];
+    var L = ['   __    ', ' <(o )___', '  ( ._> /', "   `---' "];
+    var el = document.getElementById('lost'), still = matchMedia('(prefers-reduced-motion: reduce)');
+    // [x, facing right?, what floats above its head]
+    var plan = [];
+    var x = 4, k;
+    for (k = 0; k < 8; k++) plan.push([x + k, true, '']);
+    x += 8;
+    plan.push([x, true, ''], [x, true, '?'], [x, true, '?'], [x, false, '?'], [x, false, '?'], [x, true, '?'], [x, true, ''], [x, false, '']);
+    for (k = 1; k <= 8; k++) plan.push([x - k, false, '']);
+    x -= 8;
+    plan.push([x, false, ''], [x, false, '?'], [x, true, '?'], [x, true, '?'], [x, false, '?'], [x, false, '']);
+    function frame(i) {
+      var p = plan[i % plan.length], s = p[1] ? R : L, rows = [];
+      var top = Array(W + 1).join(' ').split('');
+      if (p[2]) top[p[0] + (p[1] ? 6 : 2)] = p[2];
+      rows.push(top.join(''));
+      for (var r = 0; r < 4; r++) {
+        var line = Array(W + 1).join(' ').split('');
+        for (var c = 0; c < s[r].length; c++) if (s[r][c] !== ' ' && p[0] + c < W) line[p[0] + c] = s[r][c];
+        rows.push(line.join(''));
+      }
+      var sea = '';
+      for (var c2 = 0; c2 < W; c2++) sea += ' ~ -'[(c2 + i) % 4];
+      rows.push(sea);
+      el.textContent = rows.join('\n');
+    }
+    var i = 0;
+    frame(i);
+    setInterval(function () { if (!still.matches) frame(++i); }, 260);
+  })();
+</script>
+<script type="module" src="/site.js"></script>
+</body>
+</html>

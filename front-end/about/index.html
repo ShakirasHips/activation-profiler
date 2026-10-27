@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>About tiny-ai</title>
+<meta name="application-name" content="tiny-ai">
+<meta name="description" content="How tiny-ai works: small language models running in your browser, add-on packages by subject, and a router that never sees your text.">
+<meta property="og:title" content="About tiny-ai">
+<meta property="og:description" content="Small language models running in your browser, add-on packages by subject, and a router that never sees your text.">
+<meta property="og:site_name" content="tiny-ai">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://tiny-ai.duckii.dev/about/">
+<meta property="og:image" content="https://tiny-ai.duckii.dev/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="An ASCII duck beside a tiny-ai chat answering a question.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/geist-mono-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/site.css">
+<script>try{var t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<style>
+  main > section { margin: 34px 0 0; }
+  main > section h2 { margin: 0 0 10px; }
+  main > section p { font-size: 0.88rem; }
+  /* The diagram scrolls sideways on a narrow screen rather than wrapping. */
+  .diagram { margin: 14px 0 4px; padding: 12px 14px; background: var(--raise); border-radius: 6px; overflow-x: auto; font-size: 0.72rem; line-height: 1.35; color: var(--muted); }
+  .diagram b { color: var(--accent); font-weight: 400; }
+  .diagram i { color: var(--strong); font-style: normal; }
+  .parts { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); margin-top: 14px; }
+  .parts > div { padding: 12px; font-size: 0.82rem; }
+  .parts .label { display: block; margin-bottom: 4px; color: var(--accent); }
+  .parts a { font-weight: 600; }
+  ul.plain { list-style: none; padding: 0; margin: 10px 0 0; font-size: 0.86rem; }
+  ul.plain li { padding-left: 2ch; text-indent: -2ch; margin: 6px 0; }
+  ul.plain li::before { content: "- "; color: var(--accent); }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="Pages"><div><span class="brand">tiny-ai</span><a href="/">Chat</a><a href="/packages/index.html">Packages</a><a href="/guesser/index.html">Guesser</a><a href="/about/index.html" aria-current="page">About</a></div></nav>
+<main>
+  <header>
+    <pre class="duck" aria-hidden="true">  __
+&lt;(o )___
+ ( ._&gt; /
+  `---'</pre>
+    <div>
+      <p class="kicker">How it works</p>
+      <h1>About tiny-ai</h1>
+      <p class="lede">Small language models that run in your browser, not on a server. The site sends them to you;
+        your device does the thinking.</p>
+    </div>
+  </header>
+
+  <section>
+    <h2>What it is</h2>
+    <p>Most chat assistants run on a company's computers: what you type goes to them and the answer comes back. Here
+    the model itself is downloaded once and kept by your browser, then every word of every reply is worked out on your
+    phone or computer, with WebAssembly or your graphics card (WebGPU).</p>
+    <div class="parts cells">
+      <div><span class="label">Chat</span><a href="/">SmolLM2-360M</a>, a 360-million-parameter model stored at 4 bits:
+        226 MB, downloaded once.</div>
+      <div><span class="label">Packages</span><a href="/packages/index.html">Add-ons</a> of 0.72 MB for ten subjects,
+        from law to parenting, pulled in when a question needs one.</div>
+      <div><span class="label">Guesser</span><a href="/guesser/index.html">A 5 MB model</a> that suggests your next
+        word as you type, taught by a model 200 times its size.</div>
+    </div>
+  </section>
+
+  <section>
+    <h2>A question, step by step</h2>
+    <p>A small model can't know everything, so it borrows a little expertise per subject. A package is a small
+    correction to every layer of the model (a LoRA update), trained on how a much bigger model
+    (Llama-3.1-8B) answers questions in that subject.</p>
+<pre class="diagram" aria-label="Your question is turned into numbers on your device. Only the numbers go to the router, which picks a package. The package is downloaded once, and the model and package write the reply on your device.">
+ <i>YOUR DEVICE</i>                                    <i>tiny-ai.duckii.dev</i>
+ +-----------------------------------+          +------------------------+
+ |  "my landlord kept my deposit"    |          |                        |
+ |        |                          |          |   ROUTER  (Rust)       |
+ |        v                          |  <b>vectors</b> |   scores 12 subjects   |
+ |   embedder  (4 MB)  -----------------------&gt; |   in about 0.1 ms      |
+ |                                   |  <b>"law"</b>   |                        |
+ |        +--------------------------------&lt;----|                        |
+ |        v                          |          +------------------------+
+ |   law package  (0.72 MB) &lt;----------------  files: model, packages
+ |        |                          | <b>download</b>  (once, then cached)
+ |        v                          |
+ |   model + package  --&gt;  reply     |
+ +-----------------------------------+
+</pre>
+    <ul class="plain">
+      <li>Your question becomes 256 numbers (a vector) on your device, and only those go to the router.</li>
+      <li>The router compares them with each subject and answers with the package to use, or none.</li>
+      <li>The package downloads once and stays in your browser; the model and the package write the reply together.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Privacy</h2>
+    <ul class="plain">
+      <li>Your text never leaves your device. The router gets vectors, not words.</li>
+      <li>A vector isn't the text, but it is an average of word meanings, so roughly which words were used could be
+        worked out from it.</li>
+      <li>Downloading a package tells the server its subject, the first time only.</li>
+      <li>The router logs which packages it picked and how long it took, nothing else. There are no accounts, cookies
+        or analytics.</li>
+      <li>Turn <b>Packages</b> off under the chat and nothing leaves your device at all: the base model answers alone.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>How well it works</h2>
+    <div class="table"><table>
+      <thead><tr><th>Measure</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td>Answers rated by a bigger model, 1 to 10</td><td>6.72 alone, 7.05 with packages</td></tr>
+        <tr><td>Questions sent to the right subject</td><td>89&ndash;95%</td></tr>
+        <tr><td>Off-topic questions given no package</td><td>92%</td></tr>
+        <tr><td>Keystrokes the guesser saves</td><td>52%</td></tr>
+      </tbody>
+    </table></div>
+    <p class="muted small">It is still a small model, and it can be confidently wrong, about law and money too.
+    Packages mostly teach it how to answer a subject, not new facts: on exam questions they move its score by about a
+    point. Check anything that matters.</p>
+  </section>
+
+  <section>
+    <h2>Built with</h2>
+    <ul class="plain">
+      <li>Models trained and compressed in Rust with Candle, on one graphics card.</li>
+      <li>Run in the browser with WebAssembly (Rust) and WebGPU.</li>
+      <li>Served from AWS: CloudFront and S3 for files, one small Rust function on Lambda for the router.</li>
+      <li>Set in Geist Mono (SIL Open Font License).</li>
+      <li>The duck reacts to the chat, dozes when left alone and quacks when tapped.</li>
+    </ul>
+  </section>
+</main>
+<footer class="sitefoot"><span>tiny-ai.duckii.dev</span><span>The model runs on your device</span><a href="/">Chat</a></footer>
+<script type="module">
+  import { headDuck } from '/guesser/head-duck.js';
+  headDuck();
+</script>
+<script type="module" src="/site.js"></script>
+</body>
+</html>

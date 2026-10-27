@@ -4,6 +4,22 @@ Plain JavaScript with no libraries or framework; the sources run as they are. Th
 (compiled from Rust in `guesser/guesser-wasm/`, falling back to plain JavaScript) or with WebGPU. Paths below are
 relative to this folder; the commands run from the repository's root.
 
+## What every page shares
+
+The site looks like a console: near-black with one green accent (a warm "paper" version in light mode), all in
+Geist Mono, hairline boxes with their label on the top border. Each page links these by absolute path, so they are
+served from the site's root, and keeps only its own layout in its `<style>`.
+
+| File | What it is |
+|---|---|
+| `site.css` | The colours (dark, and light from the device's setting or the theme button), the font, the top bar, boxes (`.box` with `data-label`), buttons, chips, checkboxes, switches, sliders, meters, tables. |
+| `site.js` | The top bar's theme button (auto → light → dark, kept in the browser); each page's `<head>` applies a kept choice before it draws. |
+| `fonts/` | Geist Mono, latin, 400 and 600 (SIL Open Font License, `OFL.txt`). |
+| `favicon.svg`, `og.png` | The tab icon (the duck) and the link preview. `og/og.html` is the preview's source: screenshot it at 1200 × 630 (the command is in the file). |
+| `guesser/head-duck.js` | The header duck on every page (with its own styles). |
+| `about/index.html` | The About page (`/about/`): what the site is, how a question travels, privacy, results. |
+| `404.html` | What CloudFront answers for any address with nothing behind it (with a 404), so its links are absolute. |
+
 ## `guesser/`: the next-word guesser (tiny-ai.duckii.dev/guesser/)
 
 A tiny student (from `activation-profiler tiny`) suggesting the next word as you type, entirely in the page.
@@ -27,8 +43,8 @@ A tiny student (from `activation-profiler tiny`) suggesting the next word as you
 ./target/release/activation-profiler web-export --student runs/tiny/tiny-5mb/alpha-1 --eval data/general_eval.txt
 # Check the JavaScript against the Rust model (needs Node):
 node front-end/guesser/selftest.mjs
-# Serve it (pages can't load files from file:// URLs) and open http://localhost:8000:
-python3 -m http.server -d front-end/guesser 8000
+# Serve it (pages can't load files from file:// URLs) and open http://localhost:8000/guesser/:
+python3 -m http.server -d front-end 8000
 ```
 
 A student trained with hashed embeddings (`tiny --students 1:hash`) ships only the rows its embedding table is

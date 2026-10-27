@@ -72,8 +72,12 @@ jobs:
 
       - name: Check
         run: |
-          for p in / /packages/ /guesser/ /router/router.json /models/base.json; do
+          for p in / /packages/ /guesser/ /about/ /site.css /og.png /router/router.json /models/base.json; do
             code=$(curl -s -o /dev/null -w '%{http_code}' "https://tiny-ai.duckii.dev$p")
             echo "$p $code"
             [ "$code" = 200 ] || { echo "::error::$p answered $code"; exit 1; }
           done
+          # A missing address gets the 404 page, with a 404.
+          code=$(curl -s -o /tmp/missing.html -w '%{http_code}' "https://tiny-ai.duckii.dev/no-such-page")
+          echo "/no-such-page $code"
+          [ "$code" = 404 ] && grep -q 'swam off' /tmp/missing.html || { echo "::error::missing page answered $code"; exit 1; }

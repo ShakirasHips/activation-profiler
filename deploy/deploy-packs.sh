@@ -111,9 +111,20 @@ echo "Uploaded the router"
 aws s3 cp "$SITE/models/base.json" "s3://$BUCKET/models/base.json" --region "$REGION" --content-type application/json --cache-control "public, no-cache" --only-show-errors
 aws s3 cp "$SITE/packages.json" "s3://$BUCKET/packages.json" --region "$REGION" --content-type application/json --cache-control "public, no-cache" --only-show-errors
 # Under the same folders as front-end/, so the page's imports (../guesser/, ../embedder/) resolve as they do here.
+# site.css, site.js, the font, the favicon and the link preview (og.png) are every page's; 404.html is what
+# CloudFront answers for any address that has nothing.
 for f in chat/chat.html chat/chat-app.js chat/duck.js chat/md.js chat/chat-worker.js chat/chat-model.js chat/chat-gpu.js chat/chat-route.js \
-         packages/index.html packages/packages.js guesser/guesser.js guesser/head-duck.js guesser/guesser-gpu.js guesser/guesser-wasm.js embedder/embedder.js; do
-  case "$f" in *.html) type="text/html; charset=utf-8" ;; *) type="text/javascript; charset=utf-8" ;; esac
+         packages/index.html packages/packages.js guesser/guesser.js guesser/head-duck.js guesser/guesser-gpu.js guesser/guesser-wasm.js embedder/embedder.js \
+         site.css site.js favicon.svg og.png 404.html about/index.html fonts/geist-mono-400.woff2 fonts/geist-mono-600.woff2 fonts/OFL.txt; do
+  case "$f" in
+    *.html) type="text/html; charset=utf-8" ;;
+    *.css) type="text/css; charset=utf-8" ;;
+    *.svg) type="image/svg+xml" ;;
+    *.png) type="image/png" ;;
+    *.woff2) type="font/woff2" ;;
+    *.txt) type="text/plain; charset=utf-8" ;;
+    *) type="text/javascript; charset=utf-8" ;;
+  esac
   aws s3 cp "front-end/$f" "s3://$BUCKET/$f" --region "$REGION" --content-type "$type" --cache-control "public, no-cache" --only-show-errors
 done
 
@@ -156,7 +167,8 @@ aws s3api list-objects-v2 --bucket "$BUCKET" --region "$REGION" --prefix guesser
 rm -f "$TMP" "$PREV"
 echo "Uploaded the guesser"
 
-aws cloudfront create-invalidation --distribution-id "$(output DistributionId)" --paths "/" "/chat/*" "/packages/*" "/packages.json" "/guesser/*" "/embedder/*" "/models/base.json" "/router/router.json" --query Invalidation.Id --output text > /dev/null
+aws cloudfront create-invalidation --distribution-id "$(output DistributionId)" --paths "/" "/chat/*" "/packages/*" "/packages.json" "/guesser/*" "/embedder/*" "/models/base.json" "/router/router.json" \
+  "/about/*" "/fonts/*" "/site.css" "/site.js" "/favicon.svg" "/og.png" "/404.html" --query Invalidation.Id --output text > /dev/null
 echo "Uploaded the pages"
 
 if [ -d runs ]; then echo "$URL" > runs/server.txt; fi
