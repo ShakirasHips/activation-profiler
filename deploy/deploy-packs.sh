@@ -101,7 +101,12 @@ sh back-end/router-lambda/build.sh "$SITE"
 KEY="lambda/router-$(sha256sum back-end/router-lambda/function.zip | cut -c1-16).zip"
 aws s3 cp back-end/router-lambda/function.zip "s3://$BUCKET/$KEY" --region "$REGION" --only-show-errors
 aws cloudformation deploy --region "$REGION" --stack-name "$STACK" --template-file deploy/packs.yaml \
-  --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset --parameter-overrides "MaxConcurrency=$CAP" "CodeKey=$KEY" $WITH_DOMAIN
+  --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset --parameter-overrides "MaxConcurrency=$CAP" "CodeKey=$KEY" $WITH_DOMAIN || {
+  # Say why: the newest failed events of the stack's resources.
+  aws cloudformation describe-stack-events --region "$REGION" --stack-name "$STACK" --max-items 30 \
+    --query "StackEvents[?contains(ResourceStatus, 'FAILED')].[Timestamp, LogicalResourceId, ResourceStatusReason]" --output text >&2
+  exit 1
+}
 echo "Router function updated ($KEY)"
 
 aws s3 cp "$SITE/router/router.json" "s3://$BUCKET/router/router.json" --region "$REGION" --content-type application/json --cache-control "public, no-cache" --only-show-errors
