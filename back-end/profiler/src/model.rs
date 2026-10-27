@@ -174,6 +174,13 @@ pub struct Masks {
     pub mlp: Vec<Option<MlpWeights>>,
     /// Low-rank updates per layer, from a package (`pack`).
     pub lora: Vec<Option<LayerLora>>,
+    /// Product-key memories added to the FFN's output per layer, from a package (`memory`).
+    pub memory: Vec<Option<crate::memory::Memory>>,
+    /// Vectors added to the FFN's output per layer, broadcast to `[b, t, hidden]` (e.g. a fact edit being worked
+    /// out, `factmem`).
+    pub ffn_add: Vec<Option<Tensor>>,
+    /// Fact books per layer, from a package (`memory::FactBook`).
+    pub facts: Vec<Option<crate::memory::FactBook>>,
 }
 
 /// A low-rank update to one weight matrix, `W + scale·B·A` as LoRA adds it: `a` `[rank, in]`, `b` `[out, rank]`.
@@ -233,7 +240,7 @@ pub struct AttnWeights {
 
 impl Masks {
     pub fn none(n_layers: usize) -> Self {
-        Self { ffn: vec![None; n_layers], heads: vec![None; n_layers], skip: vec![false; n_layers], added_off: Vec::new(), down: vec![None; n_layers], ffn_linear: vec![None; n_layers], attn: vec![None; n_layers], mlp: vec![None; n_layers], lora: vec![None; n_layers] }
+        Self { ffn: vec![None; n_layers], heads: vec![None; n_layers], skip: vec![false; n_layers], added_off: Vec::new(), down: vec![None; n_layers], ffn_linear: vec![None; n_layers], attn: vec![None; n_layers], mlp: vec![None; n_layers], lora: vec![None; n_layers], memory: vec![None; n_layers], ffn_add: vec![None; n_layers], facts: vec![None; n_layers] }
     }
 }
 
@@ -862,6 +869,18 @@ impl Layer {
                 None => self.mlp.forward(&x, pick(|m| &m.ffn), pick(|m| &m.down), lora)?,
             },
         };
+        let m = match masks.and_then(|(ms, i)| ms.memory.get(i)?.as_ref()) {
+            Some(mem) => mem.add(&x, &m, Some(&h1))?,
+            None => m,
+        };
+        let m = match masks.and_then(|(ms, i)| ms.facts.get(i)?.as_ref()) {
+            Some(f) => f.add(&x, &m)?,
+            None => m,
+        };
+        let m = match pick(|m| &m.ffn_add) {
+            Some(a) => m.broadcast_add(&a.to_dtype(m.dtype())?)?,
+            None => m,
+        };
         Ok(LayerOut { h: (&h1 + &m)?, heads, act, attn_in, ffn_pre: h1, ffn_in: x, ffn_out: m })
     }
 
@@ -874,7 +893,13 @@ impl Layer {
         let (a, _) = self.attn.forward(&x, cos, sin, mask, masks.heads[i].as_ref(), masks.attn[i].as_ref(), lora, cache, grad)?;
         let h = st.write(h, 2 * i, &a)?;
         let x = norm(&self.ln2, &st.read(&h, 2 * i + 1)?, self.eps, grad)?;
-        let (m, _) = self.mlp.forward(&x, masks.ffn[i].as_ref(), masks.down[i].as_ref(), lora)?;
+        let (mut m, _) = self.mlp.forward(&x, masks.ffn[i].as_ref(), masks.down[i].as_ref(), lora)?;
+        if let Some(mem) = masks.memory.get(i).and_then(Option::as_ref) {
+            m = mem.add(&x, &m, None)?;
+        }
+        if let Some(f) = masks.facts.get(i).and_then(Option::as_ref) {
+            m = f.add(&x, &m)?;
+        }
         st.write(&h, 2 * i + 1, &m)
     }
 }

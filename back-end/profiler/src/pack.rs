@@ -10,6 +10,9 @@
 //! A package folder holds `pack.safetensors` (`layers.{i}.{q,k,v,o,gate,up,down}.{a,b}`) and `pack.json`. A
 //! published one (`save_q4`, what users download) holds `pack.q4.safetensors` instead: each factor at 4 bits (see
 //! `quantise4`), with its shape.
+//!
+//! A package can also add product-key memory layers (`crate::memory`) beside some layers' FFNs, for facts:
+//! `memory.{i}.{query,keys,values,out}` in the same files, and their shape in `pack.json`'s `memory`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -21,6 +24,7 @@ use candle_nn::{AdamW, Optimizer, ParamsAdamW};
 use serde::{Deserialize, Serialize};
 use tokenizers::Tokenizer;
 
+use crate::memory::{Background, FactBookInfo, FactBookVars, MemoryInfo, MemoryVars, SparseAdam};
 use crate::model::{KvCache, LayerLora, Lora, Masks, Model};
 use crate::{Common, Lcg, load_as};
 
@@ -123,18 +127,24 @@ fn pack_windows(chats: &[Chat], len: usize, pad: u32) -> Vec<Chat> {
     out
 }
 
-/// A package's LoRA factors per layer and matrix, as trainable variables.
+/// A package's LoRA factors per layer and matrix, and its memory layers if it has any, as trainable variables.
 pub struct Package {
     pub scale: f64,
     /// `factors[layer][matrix]` = (a `[rank, in]`, b `[out, rank]`).
     pub factors: Vec<Vec<(Var, Var)>>,
+    pub memory_info: Option<MemoryInfo>,
+    /// One per layer in `memory_info.layers`, in that order.
+    pub memory: Vec<MemoryVars>,
+    /// Facts written one-shot (`factmem`), if any.
+    pub facts: Option<FactBookVars>,
 }
 
 impl Package {
-    /// A new package for `model`: `a` random, `b` zero, so it starts as no change at all.
+    /// A new package for `model`: `a` random, `b` zero, so it starts as no change at all. Rank 0 has no LoRA
+    /// factors (a package of memory layers only).
     pub fn new(model: &Model, rank: usize, dev: &Device) -> Result<Self> {
         let mut factors = Vec::new();
-        for l in 0..model.cfg.num_hidden_layers {
+        for l in (0..model.cfg.num_hidden_layers).filter(|_| rank > 0) {
             let w = model.layer_weights(l);
             let mut layer = Vec::new();
             for m in [&w.q, &w.k, &w.v, &w.o, &w.gate, &w.up, &w.down] {
@@ -146,20 +156,54 @@ impl Package {
             factors.push(layer);
         }
         // LoRA's alpha / rank with alpha = 2·rank.
-        Ok(Self { scale: 2.0, factors })
+        Ok(Self { scale: 2.0, factors, memory_info: None, memory: Vec::new(), facts: None })
+    }
+
+    /// Adds a new memory (values zero, so still no change) at each of `info.layers`.
+    pub fn add_memory(&mut self, model: &Model, info: &MemoryInfo, dev: &Device) -> Result<()> {
+        info.check(model.cfg.num_hidden_layers)?;
+        self.memory = info.layers.iter().map(|&l| MemoryVars::new(info, l, model.cfg.hidden_size, dev)).collect::<Result<_>>()?;
+        self.memory_info = Some(info.clone());
+        Ok(())
     }
 
     pub fn params(&self) -> usize {
-        self.factors.iter().flatten().map(|(a, b)| a.elem_count() + b.elem_count()).sum()
+        self.factors.iter().flatten().map(|(a, b)| a.elem_count() + b.elem_count()).sum::<usize>()
+            + self.memory.iter().map(MemoryVars::params).sum::<usize>()
+            + self.fact_tensors().iter().map(|(_, t)| t.elem_count()).sum::<usize>()
     }
 
+    /// Every variable, memory values included.
     pub fn vars(&self) -> Vec<Var> {
-        self.factors.iter().flatten().flat_map(|(a, b)| [a.clone(), b.clone()]).collect()
+        let mut v = self.dense_vars();
+        v.extend(self.memory.iter().map(|m| m.values.clone()));
+        v
+    }
+
+    /// The variables AdamW trains: all but the memory values, which train sparsely.
+    pub fn dense_vars(&self) -> Vec<Var> {
+        let mut v: Vec<Var> = self.factors.iter().flatten().flat_map(|(a, b)| [a.clone(), b.clone()]).collect();
+        v.extend(self.memory.iter().flat_map(MemoryVars::dense_vars));
+        v
     }
 
     /// The masks that apply this package (in `dtype`, the model's).
     pub fn masks(&self, n_layers: usize, dtype: DType) -> Result<Masks> {
+        self.masks_traced(n_layers, dtype, false, false)
+    }
+
+    /// The same, with the memories recording which slots they read if `trace` (see `MemoryVars::take_trace`), and
+    /// their output's size if `norms` (`MemoryVars::take_norms`).
+    pub fn masks_traced(&self, n_layers: usize, dtype: DType, trace: bool, norms: bool) -> Result<Masks> {
         let mut masks = Masks::none(n_layers);
+        if let Some(info) = &self.memory_info {
+            for m in &self.memory {
+                masks.memory[m.layer] = Some(m.memory(info, dtype, trace, norms)?);
+            }
+        }
+        if let Some(f) = &self.facts {
+            masks.facts[f.layer] = Some(f.book(false)?);
+        }
         for (l, layer) in self.factors.iter().enumerate() {
             let u = |j: usize| -> Result<Option<Lora>> {
                 let (a, b) = &layer[j];
@@ -179,6 +223,12 @@ impl Package {
                 t.insert(format!("layers.{l}.{m}.b"), b.as_tensor().copy()?);
             }
         }
+        for (k, v) in self.memory_tensors() {
+            t.insert(k, v.as_tensor().copy()?);
+        }
+        for (k, v) in self.fact_tensors() {
+            t.insert(k, v.copy()?);
+        }
         candle_core::safetensors::save(&t, dir.join("pack.safetensors"))?;
         std::fs::write(dir.join("pack.json"), serde_json::to_string_pretty(info)?)?;
         Ok(())
@@ -189,17 +239,25 @@ impl Package {
     pub fn save_q4(&self, dir: &Path, info: &PackInfo) -> Result<()> {
         std::fs::create_dir_all(dir)?;
         let mut t = HashMap::new();
+        let mut named = Vec::new();
         for (l, layer) in self.factors.iter().enumerate() {
             for (m, (a, b)) in MATRICES.iter().zip(layer) {
-                for (f, v) in [("a", a), ("b", b)] {
-                    let (r, c) = v.as_tensor().dims2()?;
-                    let (q, scales) = quantise4(&v.as_tensor().flatten_all()?.to_vec1::<f32>()?);
-                    let k = format!("layers.{l}.{m}.{f}");
-                    t.insert(format!("{k}.scale"), Tensor::from_vec(scales.clone(), scales.len(), &Device::Cpu)?);
-                    t.insert(format!("{k}.shape"), Tensor::new(&[r as u32, c as u32], &Device::Cpu)?);
-                    t.insert(k, Tensor::from_vec(q.clone(), q.len(), &Device::Cpu)?);
-                }
+                named.extend([(format!("layers.{l}.{m}.a"), a), (format!("layers.{l}.{m}.b"), b)]);
             }
+        }
+        let named: Vec<(String, &Tensor)> = named.into_iter().chain(self.memory_tensors()).map(|(k, v)| (k, v.as_tensor())).collect();
+        // A fact book decides by cosine, which 4-bit keys would move by a few hundredths: keys and edits at f16,
+        // limits as they are.
+        for (k, v) in self.fact_tensors() {
+            let v = v.to_device(&Device::Cpu)?;
+            t.insert(k.clone(), if k.ends_with(".limits") { v } else { v.to_dtype(DType::F16)? });
+        }
+        for (k, v) in named {
+            let shape: Vec<u32> = v.dims().iter().map(|&d| d as u32).collect();
+            let (q, scales) = quantise4(&v.flatten_all()?.to_vec1::<f32>()?);
+            t.insert(format!("{k}.scale"), Tensor::from_vec(scales.clone(), scales.len(), &Device::Cpu)?);
+            t.insert(format!("{k}.shape"), Tensor::new(shape.as_slice(), &Device::Cpu)?);
+            t.insert(k, Tensor::from_vec(q.clone(), q.len(), &Device::Cpu)?);
         }
         candle_core::safetensors::save(&t, dir.join("pack.q4.safetensors"))?;
         std::fs::write(dir.join("pack.json"), serde_json::to_string_pretty(info)?)?;
@@ -214,19 +272,62 @@ impl Package {
         let tensor = |k: &str| t.get(k).with_context(|| format!("{} has no {k}", dir.display()));
         let get = |k: String| -> Result<Var> {
             let x = if q4 {
-                let shape = tensor(&format!("{k}.shape"))?.to_vec1::<u32>()?;
+                let shape: Vec<usize> = tensor(&format!("{k}.shape"))?.to_vec1::<u32>()?.into_iter().map(|d| d as usize).collect();
                 let scales = tensor(&format!("{k}.scale"))?.to_vec1::<half::f16>()?;
-                let n = (shape[0] * shape[1]) as usize;
-                Tensor::from_vec(dequantise4(&tensor(&k)?.to_vec1::<u8>()?, &scales, n), (shape[0] as usize, shape[1] as usize), dev)?
+                let n = shape.iter().product();
+                Tensor::from_vec(dequantise4(&tensor(&k)?.to_vec1::<u8>()?, &scales, n), shape, dev)?
             } else {
                 tensor(&k)?.to_dtype(DType::F32)?.to_device(dev)?
             };
             Ok(Var::from_tensor(&x)?)
         };
         let factors = (0..info.layers)
+            .filter(|_| info.rank > 0)
             .map(|l| MATRICES.iter().map(|m| Ok((get(format!("layers.{l}.{m}.a"))?, get(format!("layers.{l}.{m}.b"))?))).collect::<Result<Vec<_>>>())
             .collect::<Result<Vec<_>>>()?;
-        Ok((Self { scale: info.scale, factors }, info))
+        let mut memory = Vec::new();
+        for &l in info.memory.iter().flat_map(|m| &m.layers) {
+            let k = |p: &str| format!("memory.{l}.{p}");
+            let out = if t.contains_key(&k("out")) { Some(get(k("out"))?) } else { None };
+            memory.push(MemoryVars { layer: l, query: get(k("query"))?, keys: get(k("keys"))?, values: get(k("values"))?, out, trace: Default::default(), norms: Default::default() });
+        }
+        let facts = match &info.facts {
+            Some(fi) => {
+                let mut f = FactBookVars::new(fi.layer, fi.threshold);
+                if fi.facts > 0 {
+                    // Stored unrounded in both files (f16 in the published one).
+                    let raw = |k: String| -> Result<Tensor> { Ok(tensor(&k)?.to_dtype(DType::F32)?.to_device(dev)?) };
+                    (f.keys, f.values) = (Some(raw(format!("facts.{}.keys", fi.layer))?), Some(raw(format!("facts.{}.values", fi.layer))?));
+                    // Books written before facts had limits of their own: the threshold alone.
+                    let limits = format!("facts.{}.limits", fi.layer);
+                    f.limits = Some(if t.contains_key(&limits) { tensor(&limits)?.to_dtype(DType::F32)?.to_device(dev)? } else { Tensor::zeros(fi.facts, DType::F32, dev)? });
+                }
+                Some(f)
+            }
+            None => None,
+        };
+        Ok((Self { scale: info.scale, factors, memory_info: info.memory.clone(), memory, facts }, info))
+    }
+
+    /// The fact book's tensors with their names in the package's files (none while it is empty).
+    fn fact_tensors(&self) -> Vec<(String, &Tensor)> {
+        match &self.facts {
+            Some(FactBookVars { layer, keys: Some(k), values: Some(v), limits: Some(l), .. }) => {
+                vec![(format!("facts.{layer}.keys"), k), (format!("facts.{layer}.values"), v), (format!("facts.{layer}.limits"), l)]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The memories' tensors with their names in the package's files.
+    fn memory_tensors(&self) -> Vec<(String, &Var)> {
+        let mut v = Vec::new();
+        for m in &self.memory {
+            let l = m.layer;
+            v.extend([(format!("memory.{l}.query"), &m.query), (format!("memory.{l}.keys"), &m.keys), (format!("memory.{l}.values"), &m.values)]);
+            v.extend(m.out.as_ref().map(|o| (format!("memory.{l}.out"), o)));
+        }
+        v
     }
 }
 
@@ -253,10 +354,16 @@ pub struct PackInfo {
     pub teacher: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// Its memory layers' shape, if it has any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<MemoryInfo>,
+    /// Its fact book's layer, threshold and size, if it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facts: Option<FactBookInfo>,
 }
 
 /// Mean negative log-likelihood per scored token of each window, and the token count, for logits `[b, t, V]`.
-fn masked_nll(logits: &Tensor, ids: &Tensor, scored: &Tensor) -> Result<(Tensor, Tensor)> {
+pub(crate) fn masked_nll(logits: &Tensor, ids: &Tensor, scored: &Tensor) -> Result<(Tensor, Tensor)> {
     let t = ids.dim(1)?;
     let logp = candle_nn::ops::log_softmax(&logits.narrow(1, 0, t - 1)?.to_dtype(DType::F32)?, D::Minus1)?.contiguous()?;
     let targets = ids.narrow(1, 1, t - 1)?.contiguous()?.unsqueeze(2)?;
@@ -320,6 +427,23 @@ pub struct TrainSettings {
     /// `data/knowledge/<domain>.txt`, as this share of the windows.
     pub text: Option<PathBuf>,
     pub text_share: f64,
+    /// Also save the weights as they are every this many steps, into `<out>-step<N>` (0: never).
+    pub save_every: usize,
+    /// Memory layers to add, and how to train them.
+    pub memory: Option<MemorySettings>,
+}
+
+/// How `train` adds and trains a package's memory layers.
+pub struct MemorySettings {
+    pub info: MemoryInfo,
+    /// Value rows trained per step and memory: the batch's most TF-IDF-distinctive slots against `background`
+    /// (0: every slot the batch read).
+    pub train_slots: usize,
+    /// Learning rate of the values (sparse Adam), warmed up and decayed as the rest is.
+    pub lr: f64,
+    /// Ordinary conversations (a folder with train.jsonl), whose reads count as the background.
+    pub background: PathBuf,
+    pub background_windows: usize,
 }
 
 /// `path`'s documents (separated by blank lines), each followed by `<|endoftext|>`, cut into windows of `len`
@@ -399,7 +523,28 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
     let (val, test) = eval.split_at(eval.len() / 2);
     on(format!("{}: {} conversations ({train_tokens} reply tokens) in {} windows of {seq}; {} + {} held out", s.domain, train.len(), windows.len(), val.len(), test.len()));
 
-    let pack = Package::new(&model, s.rank, &dev)?;
+    let mut pack = Package::new(&model, s.rank, &dev)?;
+    let background = match &s.memory {
+        Some(m) => {
+            pack.add_memory(&model, &m.info, &dev)?;
+            let bg = read_chats(&m.background.join("train.jsonl"), &tok, seq, None)?;
+            let mut bg = pack_windows(&bg, seq, pad);
+            bg.truncate(m.background_windows);
+            on(format!(
+                "Memory at layers {:?}: {} slots of {} each, {} heads reading {} a token; {} trained a step, against {} windows of {}",
+                m.info.layers,
+                m.info.slots(),
+                m.info.value_dim,
+                m.info.heads,
+                m.info.topk,
+                if m.train_slots == 0 { "every slot read".to_string() } else { format!("the {} most distinctive", m.train_slots) },
+                bg.len(),
+                m.background.display()
+            ));
+            bg
+        }
+        None => Vec::new(),
+    };
     let base = match s.base_bits {
         None => None,
         Some(4) => Some(rounded_base(&model)?),
@@ -414,11 +559,30 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
     };
     let none = on_base(Masks::none(nl));
     let base_val = perplexity(&model, &none, val)?;
-    on(format!("Rank {}: {} parameters ({:.2} MB at 4 bits). Base perplexity on the validation half {base_val:.3}", s.rank, pack.params(), bytes_4bit(pack.params()) as f64 / 1e6));
+    let mem: usize = pack.memory.iter().map(MemoryVars::params).sum();
+    let what = if mem > 0 { format!("Rank {} + memory: {} + {mem}", s.rank, pack.params() - mem) } else { format!("Rank {}: {}", s.rank, pack.params()) };
+    on(format!("{what} parameters ({:.2} MB at 4 bits). Base perplexity on the validation half {base_val:.3}", bytes_4bit(pack.params()) as f64 / 1e6));
     ev(Event::Started { trainable: pack.params(), windows: windows.len(), base: base_val });
 
+    let info = |base_ppl, ppl, steps| pack_info(s, &pack, nl, train_tokens, base_ppl, ppl, steps);
     let vars = pack.vars();
-    let mut opt = AdamW::new(vars.clone(), ParamsAdamW { lr: s.lr, weight_decay: 0.0, ..Default::default() })?;
+    let mut opt = AdamW::new(pack.dense_vars(), ParamsAdamW { lr: s.lr, weight_decay: 0.0, ..Default::default() })?;
+    let mut sparse = pack.memory.iter().map(|m| SparseAdam::new(&m.values, s.memory.as_ref().map_or(0.0, |x| x.lr))).collect::<Result<Vec<_>>>()?;
+    // How often ordinary conversations read each slot, counted again at every check, since the keys move.
+    let mut bg = read_background(&model, &on_base(pack.masks_traced(nl, COMPUTE, true, true)?), &pack, &background)?;
+    let usage = |bg: &[Background], pack: &Package| {
+        bg.iter()
+            .zip(&pack.memory)
+            .map(|(b, m)| {
+                let [y, f, r] = m.take_norms();
+                format!("layer {}: {} slots read, output {y:.3} a token (FFN {f:.2}, residual {r:.1})", m.layer, b.df.iter().filter(|&&d| d > 0).count())
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    if !bg.is_empty() {
+        ev(Event::Status(format!("  memory on the background: {}", usage(&bg, &pack))));
+    }
     let copy = |vars: &[Var]| vars.iter().map(|v| v.as_tensor().copy()).collect::<candle_core::Result<Vec<_>>>();
     let mut best = (base_val, 0usize);
     let mut snapshot = copy(&vars)?;
@@ -440,7 +604,7 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
             .collect();
         let ids = Tensor::new(pick.iter().map(|w| w.ids.clone()).collect::<Vec<_>>(), &dev)?;
         let scored = Tensor::new(pick.iter().map(|w| w.scored.iter().map(|&x| x as u8 as f32).collect::<Vec<_>>()).collect::<Vec<_>>(), &dev)?;
-        let masks = on_base(pack.masks(nl, COMPUTE)?);
+        let masks = on_base(pack.masks_traced(nl, COMPUTE, !pack.memory.is_empty(), false)?);
         model.grad = true;
         let logits = model.forward(&ids, &masks, None)?;
         model.grad = false;
@@ -452,7 +616,22 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
             }
             None => (nll / n)?,
         };
-        opt.backward_step(&loss)?;
+        let grads = loss.backward()?;
+        opt.step(&grads)?;
+        if let Some(ms) = &s.memory {
+            // Reads up to each window's last scored token: later ones (padding) change no loss.
+            let keep: Vec<bool> = pick.iter().flat_map(|w| {
+                let last = w.scored.iter().rposition(|&x| x).unwrap_or(0);
+                (0..w.ids.len()).map(move |p| p < last)
+            }).collect();
+            for ((m, o), b) in pack.memory.iter().zip(&mut sparse).zip(&bg) {
+                let rows = b.pick(&m.take_trace(Some(&keep))?, ms.train_slots);
+                o.lr = ms.lr * lr / s.lr;
+                if let Some(g) = grads.get(&m.values) {
+                    o.step(&m.values, g, &rows)?;
+                }
+            }
+        }
         // Without waiting for the GPU here, the memory pool doesn't reuse the step's freed blocks but reserves
         // new ones: at 1,024 tokens a step uses 11.8 GB, yet the pool grew by 0.5–1.7 GB a step until it ran out.
         dev.synchronize()?;
@@ -472,6 +651,18 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
             }
             ev(Event::Eval { step, ppl, saved });
             ev(Event::Status(format!("  validation perplexity {ppl:.3} (base {base_val:.3}){}", if saved { ", kept" } else { "" })));
+            if !pack.memory.is_empty() {
+                let trained: Vec<String> = sparse.iter().map(|o| o.rows_trained().to_string()).collect();
+                bg = read_background(&model, &on_base(pack.masks_traced(nl, COMPUTE, true, true)?), &pack, &background)?;
+                ev(Event::Status(format!("  memory value rows trained so far: {}; on the background: {}", trained.join(", "), usage(&bg, &pack))));
+            }
+        }
+        if s.save_every > 0 && step % s.save_every == 0 {
+            // Recorded with the validation half's perplexity, since the test half is only measured at the end.
+            let ppl = perplexity(&model, &on_base(pack.masks(nl, COMPUTE)?), val)?;
+            let dir = PathBuf::from(format!("{}-step{step}", s.out.display()));
+            pack.save(&dir, &info(base_val, ppl, step))?;
+            ev(Event::Status(format!("  saved step {step} as {}", dir.display())));
         }
     }
     for (v, t) in vars.iter().zip(snapshot) {
@@ -480,25 +671,45 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
     ev(Event::Status("Measuring the test half".into()));
     let base_ppl = perplexity(&model, &none, test)?;
     let ppl = perplexity(&model, &on_base(pack.masks(nl, COMPUTE)?), test)?;
-    let info = PackInfo {
+    let info = info(base_ppl, ppl, steps_run);
+    pack.save(&s.out, &info)?;
+    ev(Event::Status(format!("Test half: perplexity {base_ppl:.3} -> {ppl:.3} ({:+.1}%), best step {}; saved {}", 100.0 * (ppl / base_ppl - 1.0), best.1, s.out.display())));
+    Ok(info)
+}
+
+/// How often each of `pack`'s memories reads each slot over `windows`, under `masks` (the package's, traced).
+fn read_background(model: &Model, masks: &Masks, pack: &Package, windows: &[Chat]) -> Result<Vec<Background>> {
+    let Some(info) = &pack.memory_info else { return Ok(Vec::new()) };
+    let mut per = vec![Vec::new(); pack.memory.len()];
+    for w in windows {
+        model.forward(&Tensor::new(w.ids.as_slice(), &model.device)?.unsqueeze(0)?, masks, None)?;
+        for (p, m) in per.iter_mut().zip(&pack.memory) {
+            p.push(m.take_trace(None)?);
+        }
+    }
+    Ok(per.iter().map(|p| Background::new(info.slots(), p)).collect())
+}
+
+/// What `pack.json` records for a package of `s` (`ppl` against `base_ppl` on whichever text it was measured on).
+fn pack_info(s: &TrainSettings, pack: &Package, layers: usize, train_tokens: usize, base_ppl: f64, ppl: f64, steps: usize) -> PackInfo {
+    PackInfo {
         domain: s.domain.clone(),
         base: s.common.model.clone(),
-        layers: nl,
+        layers,
         rank: s.rank,
         scale: pack.scale,
         params: pack.params(),
         bytes_4bit: bytes_4bit(pack.params()),
         train_tokens,
-        steps: steps_run,
+        steps,
         base_ppl,
         ppl,
         base_bits: s.base_bits,
         teacher: s.teacher.clone(),
         text: s.text.as_ref().map(|p| p.display().to_string()),
-    };
-    pack.save(&s.out, &info)?;
-    ev(Event::Status(format!("Test half: perplexity {base_ppl:.3} -> {ppl:.3} ({:+.1}%), best step {}; saved {}", 100.0 * (ppl / base_ppl - 1.0), best.1, s.out.display())));
-    Ok(info)
+        memory: pack.memory_info.clone(),
+        facts: pack.facts.as_ref().map(FactBookVars::info),
+    }
 }
 
 /// The packages in `dir` (folders holding a pack.json), sorted by name.
@@ -625,7 +836,7 @@ pub fn dequantise4(q: &[u8], scales: &[half::f16], n: usize) -> Vec<f32> {
     (0..n).map(|i| (((q[i / 2] >> ((i % 2) * 4)) & 15) as i32 - 8) as f32 * scales[i / Q4_GROUP].to_f32()).collect()
 }
 
-fn bytes_4bit(params: usize) -> usize {
+pub(crate) fn bytes_4bit(params: usize) -> usize {
     params / 2 + params / 32 * 2
 }
 
@@ -700,7 +911,7 @@ mod tests {
         for (_, b) in pack.factors.iter().flatten() {
             b.set(&Tensor::randn(0f32, 0.3, b.shape(), &dev).unwrap()).unwrap();
         }
-        let info = PackInfo { domain: "t".into(), base: "t".into(), layers: model.cfg.num_hidden_layers, rank: 3, scale: pack.scale, params: pack.params(), bytes_4bit: 0, train_tokens: 0, steps: 0, base_ppl: 0.0, ppl: 0.0, base_bits: None, teacher: None, text: None };
+        let info = PackInfo { domain: "t".into(), base: "t".into(), layers: model.cfg.num_hidden_layers, rank: 3, scale: pack.scale, params: pack.params(), bytes_4bit: 0, train_tokens: 0, steps: 0, base_ppl: 0.0, ppl: 0.0, base_bits: None, teacher: None, text: None, memory: None, facts: None };
         let dir = std::env::temp_dir().join(format!("q4-pack-{}", std::process::id()));
         pack.save_q4(&dir, &info).unwrap();
         let (back, _) = Package::load(&dir, &dev).unwrap();
@@ -717,6 +928,105 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn small_memory() -> MemoryInfo {
+        MemoryInfo { layers: vec![1], keys: 8, heads: 2, key_dim: 8, value_dim: 4, topk: 3 }
+    }
+
+    /// A package with a fact book starts as no change, its edits change the output, and it loads back exactly, or
+    /// at f16 as published.
+    #[test]
+    fn fact_book_package_round_trip() {
+        let model = tiny_model();
+        let dev = Device::Cpu;
+        let nl = model.cfg.num_hidden_layers;
+        let hid = model.cfg.hidden_size;
+        let ids = Tensor::new(&[[3u32, 7, 1, 20, 4, 9]], &dev).unwrap();
+        let mut pack = Package::new(&model, 0, &dev).unwrap();
+        pack.facts = Some(FactBookVars::new(1, -1.0));
+        let base = model.forward(&ids, &Masks::none(nl), None).unwrap();
+        assert!(max_diff(&base, &model.forward(&ids, &pack.masks(nl, DType::F32).unwrap(), None).unwrap()) == 0.0);
+        // A threshold of -1 fires everywhere, so the edit reaches every token.
+        let fb = pack.facts.as_mut().unwrap();
+        fb.push(&Tensor::randn(0f32, 1.0, hid, &dev).unwrap(), &Tensor::randn(0f32, 1.0, hid, &dev).unwrap(), -1.0).unwrap();
+        let with = model.forward(&ids, &pack.masks(nl, DType::F32).unwrap(), None).unwrap();
+        assert!(max_diff(&base, &with) > 1e-2, "the fact book should change the output");
+        let info = PackInfo { domain: "t".into(), base: "t".into(), layers: nl, rank: 0, scale: pack.scale, params: pack.params(), bytes_4bit: 0, train_tokens: 0, steps: 0, base_ppl: 0.0, ppl: 0.0, base_bits: None, teacher: None, text: None, memory: None, facts: pack.facts.as_ref().map(FactBookVars::info) };
+        let dir = std::env::temp_dir().join(format!("facts-pack-{}", std::process::id()));
+        pack.save(&dir, &info).unwrap();
+        let (back, binfo) = Package::load(&dir, &dev).unwrap();
+        assert_eq!(binfo.facts, info.facts);
+        assert!(max_diff(&with, &model.forward(&ids, &back.masks(nl, DType::F32).unwrap(), None).unwrap()) == 0.0);
+        // Published: keys and edits at f16, so close but not exact.
+        std::fs::remove_file(dir.join("pack.safetensors")).unwrap();
+        pack.save_q4(&dir, &info).unwrap();
+        let (q, _) = Package::load(&dir, &dev).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let d = max_diff(&with, &model.forward(&ids, &q.masks(nl, DType::F32).unwrap(), None).unwrap());
+        assert!(d > 0.0 && d < 1e-2, "the f16 fact book is off by {d}");
+    }
+
+    /// A package with memory starts as no change, its memory changes the output once values are set, and it
+    /// loads back exactly (f32) or rounded to 4 bits per group.
+    #[test]
+    fn memory_package_round_trip() {
+        let model = tiny_model();
+        let dev = Device::Cpu;
+        let nl = model.cfg.num_hidden_layers;
+        let ids = Tensor::new(&[[3u32, 7, 1, 20, 4, 9]], &dev).unwrap();
+        let base = model.forward(&ids, &Masks::none(nl), None).unwrap();
+        let mut pack = Package::new(&model, 2, &dev).unwrap();
+        pack.add_memory(&model, &small_memory(), &dev).unwrap();
+        assert!(max_diff(&base, &model.forward(&ids, &pack.masks(nl, DType::F32).unwrap(), None).unwrap()) == 0.0);
+        let v = &pack.memory[0].values;
+        v.set(&Tensor::randn(0f32, 1.0, v.shape(), &dev).unwrap()).unwrap();
+        let with = model.forward(&ids, &pack.masks(nl, DType::F32).unwrap(), None).unwrap();
+        assert!(max_diff(&base, &with) > 1e-2, "the memory should change the output");
+
+        let mut info = PackInfo { domain: "t".into(), base: "t".into(), layers: nl, rank: 2, scale: pack.scale, params: pack.params(), bytes_4bit: 0, train_tokens: 0, steps: 0, base_ppl: 0.0, ppl: 0.0, base_bits: None, teacher: None, text: None, memory: None, facts: None };
+        info.memory = pack.memory_info.clone();
+        let dir = std::env::temp_dir().join(format!("mem-pack-{}", std::process::id()));
+        pack.save(&dir, &info).unwrap();
+        let (back, _) = Package::load(&dir, &dev).unwrap();
+        assert!(max_diff(&with, &model.forward(&ids, &back.masks(nl, DType::F32).unwrap(), None).unwrap()) == 0.0);
+        std::fs::remove_file(dir.join("pack.safetensors")).unwrap();
+        pack.save_q4(&dir, &info).unwrap();
+        let (q, _) = Package::load(&dir, &dev).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let (a, b) = (pack.memory[0].values.as_tensor(), q.memory[0].values.as_tensor());
+        assert_eq!(a.shape(), b.shape());
+        assert_eq!(q.memory[0].keys.as_tensor().dims(), &[2, 2, 8, 4]);
+        let max = a.abs().unwrap().max_all().unwrap().to_scalar::<f32>().unwrap();
+        assert!(max_diff(a, b) <= max / 14.0 * 1.01, "values off by more than half a level");
+    }
+
+    /// Through the whole model, the traced lookups are the slots whose value rows get a gradient, and a sparse
+    /// step moves only the rows picked.
+    #[test]
+    fn memory_trains_only_picked_rows() {
+        let mut model = tiny_model();
+        model.grad = true;
+        let dev = Device::Cpu;
+        let nl = model.cfg.num_hidden_layers;
+        let mut pack = Package::new(&model, 2, &dev).unwrap();
+        pack.add_memory(&model, &small_memory(), &dev).unwrap();
+        let m = &pack.memory[0];
+        m.values.set(&Tensor::randn(0f32, 1.0, m.values.shape(), &dev).unwrap()).unwrap();
+        let ids = Tensor::new(&[[3u32, 7, 1, 20, 4, 9]], &dev).unwrap();
+        let logits = model.forward(&ids, &pack.masks_traced(nl, DType::F32, true, false).unwrap(), None).unwrap();
+        let grads = logits.sqr().unwrap().sum_all().unwrap().backward().unwrap();
+        let read = m.take_trace(None).unwrap();
+        let g = grads.get(&m.values).unwrap();
+        let rows_with_grad: Vec<u32> = g.abs().unwrap().sum(1).unwrap().to_vec1::<f32>().unwrap().iter().enumerate().filter(|(_, s)| **s > 0.0).map(|(i, _)| i as u32).collect();
+        assert_eq!(rows_with_grad, Background::new(64, &[]).pick(&read, 0));
+        let picked = Background::new(64, &[read.clone()]).pick(&read, 2);
+        assert_eq!(picked.len(), 2);
+        let before = m.values.as_tensor().copy().unwrap();
+        SparseAdam::new(&m.values, 0.1).unwrap().step(&m.values, g, &picked).unwrap();
+        let moved = (m.values.as_tensor() - &before).unwrap().abs().unwrap().sum(1).unwrap().to_vec1::<f32>().unwrap();
+        let moved: Vec<u32> = moved.iter().enumerate().filter(|(_, s)| **s > 0.0).map(|(i, _)| i as u32).collect();
+        assert_eq!(moved, picked);
     }
 
     /// A new package changes nothing, and a trained one equals the base with its updates merged in.

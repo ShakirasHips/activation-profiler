@@ -11,7 +11,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use candle_core::{DType, Tensor};
+use candle_core::{D, DType, Tensor};
 
 use tokenizers::Tokenizer;
 
@@ -19,9 +19,6 @@ use crate::model::{KvCache, Masks, Model};
 use serde_json::json;
 
 use crate::{Common, load_as, tiny};
-
-/// The longest prompt (system prompt and template included) a reply is written for, in teacher tokens.
-const MAX_PROMPT: usize = 384;
 
 /// Prompt tokens read per step.
 const PREFILL_CHUNK: usize = 128;
@@ -35,6 +32,8 @@ pub struct Settings {
     pub batch: usize,
     pub max_tokens: usize,
     pub temperature: f32,
+    /// The longest prompt (system prompt and template included) a reply is written for, in teacher tokens.
+    pub max_prompt: usize,
 }
 
 /// The first user turn of each conversation in a JSONL file, at most `n`.
@@ -81,9 +80,9 @@ pub fn run(s: &Settings) -> Result<()> {
         // Packages train on 512-token windows, so a long question would leave no room for its answer (and a batch of
         // them doesn't fit next to an 8B teacher).
         let before = items.len();
-        items.retain(|x| x.1.len() <= MAX_PROMPT);
+        items.retain(|x| x.1.len() <= s.max_prompt);
         if items.len() < before {
-            eprintln!("{} of {before} prompts are over {MAX_PROMPT} tokens, left out", before - items.len());
+            eprintln!("{} of {before} prompts are over {} tokens, left out", before - items.len(), s.max_prompt);
         }
         items.sort_by_key(|x| x.1.len());
         let name = if part { "train.jsonl" } else { "eval.jsonl" };
@@ -167,7 +166,8 @@ pub(crate) fn generate_with(model: &Model, none: &Masks, prompts: Vec<&[u32]>, s
     let mut out: Vec<Vec<u32>> = vec![Vec::new(); b];
     let mut ended = vec![false; b];
     for _ in 0..max {
-        let next = tiny::sample(&last.to_dtype(DType::F32)?, &temps, 0.05)?;
+        // Temperature 0: greedy, as benchmarks decode.
+        let next = if temperature > 0.0 { tiny::sample(&last.to_dtype(DType::F32)?, &temps, 0.05)? } else { last.argmax(D::Minus1)? };
         let picked = next.to_vec1::<u32>()?;
         for (i, &t) in picked.iter().enumerate() {
             if ended[i] {

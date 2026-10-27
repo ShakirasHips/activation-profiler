@@ -40,6 +40,12 @@ TERMS = {
         adolescents adolescence development developmental behavior behaviour cognitive emotional attachment
         psychology psychologist piaget erikson temperament discipline sibling siblings preschool memory
         learning reinforcement conditioning motivation personality social self-esteem""",
+    "ww2": """war wartime nazi nazis hitler reich wehrmacht luftwaffe gestapo holocaust allied allies axis invasion
+        invaded troops soldiers army armies division divisions regiment battalion infantry tanks panzer artillery
+        bomber bombers bombing raid fleet navy naval submarine u-boat convoy offensive campaign front battle
+        battles surrender occupation occupied resistance churchill roosevelt stalin mussolini eisenhower rommel
+        normandy stalingrad soviet soviets japanese pacific kamikaze hiroshima nagasaki atomic blitz dunkirk
+        pearl harbor fascist fascism concentration camps auschwitz deportation ghetto""",
 }
 TERMS = {d: set(t.split()) for d, t in TERMS.items()}
 WORD = re.compile(r"[a-z][a-z\-]+")

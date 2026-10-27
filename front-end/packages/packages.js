@@ -68,9 +68,11 @@ function card(d) {
     c.append(metric('Perplexity', 'On the teacher\'s answers to held-out questions: how surprised the model is by a good answer (lower is better)', i.base_ppl, i.ppl, { fmt: (x) => x.toFixed(2), max: Math.max(i.base_ppl, i.ppl) * 1.1, lowerIsBetter: true, relative: true }));
   if (d.mmlu?.with)
     c.append(metric('MMLU', `${d.mmlu.questions.toLocaleString()} questions from ${d.mmlu.subjects.join(', ').replaceAll('_', ' ')} (length-normalised accuracy; chance is 25%)`, d.mmlu.base[1], d.mmlu.with[1], { fmt: pct, max: 1, digits: 1, unit: ' pts', scale: 100 }));
+  else if (i.facts)
+    c.append(el('div', { className: 'small muted', textContent: `A fact book: ${i.facts.facts.toLocaleString()} facts, each written in one step as an edit to layer ${i.facts.layer} that only questions about that fact switch on.` }));
   else c.append(el('div', { className: 'small muted', textContent: 'No MMLU subject covers this domain.' }));
   const facts = el('div', { className: 'facts' },
-    el('span', { textContent: `rank ${p.rank}` }),
+    el('span', { textContent: i.facts ? `${i.facts.facts.toLocaleString()} facts` : `rank ${p.rank}` }),
     el('span', { textContent: mb(p.bytes) }),
     i.params ? el('span', { textContent: `${(i.params / 1e6).toFixed(2)}M parameters` }) : null,
     i.train_tokens ? el('span', { textContent: `${Math.round(i.train_tokens / 1000).toLocaleString()}k training tokens, ${i.steps.toLocaleString()} steps` }) : null,

@@ -51,6 +51,27 @@ function factor(t, name) {
   return { rows, cols, w };
 }
 
+/** A raw tensor of a published package (F32 or F16) as a Float32Array. */
+function raw(t, name) {
+  const x = t[name];
+  if (!x) throw new Error(`package has no ${name}`);
+  if (x.dtype === 'F32') return new Float32Array(x.bytes.buffer, x.bytes.byteOffset, x.bytes.byteLength / 4);
+  if (x.dtype !== 'F16') throw new Error(`${name} is ${x.dtype}, not F32 or F16`);
+  const h = new Uint16Array(x.bytes.buffer, x.bytes.byteOffset, x.bytes.byteLength / 2);
+  return Float32Array.from(h, fromHalf);
+}
+
+/**
+ * A package's fact book (`Package::save_q4`: `facts.{layer}.keys` and `.values` [n, hidden] at f16, `.limits` [n]),
+ * or null: each fact's limit raised to the book's threshold where that is higher, as the profiler's `FactBook` runs it.
+ */
+function factBook(t, info) {
+  const f = info.facts;
+  if (!f || !f.facts) return null;
+  const limits = raw(t, `facts.${f.layer}.limits`).map((l) => Math.max(l, Math.fround(f.threshold)));
+  return { layer: f.layer, n: f.facts, keys: raw(t, `facts.${f.layer}.keys`), values: raw(t, `facts.${f.layer}.values`), limits };
+}
+
 export class ChatModel {
   /** Downloads the model straight into the WebAssembly module's memory, calling `onProgress(bytes, total)`. */
   static async load(url, { onProgress = () => {}, fetchFn = fetch } = {}) {
@@ -228,24 +249,25 @@ export class ChatModel {
   loadPackage(json, safetensors) {
     const info = typeof json === 'string' ? JSON.parse(json) : json;
     if (info.layers !== this.layers) throw new Error(`package for ${info.layers} layers, model has ${this.layers}`);
+    if (info.memory) throw new Error("the page doesn't run memory layers");
     const t = readSafetensors(safetensors);
+    const facts = factBook(t, info);
     if (this.gpu) {
-      const factors = Array.from({ length: this.layers }, (_, l) => PACK_MATRICES.map((m) => ({ a: factor(t, `layers.${l}.${m}.a`), b: factor(t, `layers.${l}.${m}.b`) })));
-      return { gpu: this.gpu.loadPackage(info.rank, info.scale, factors), info, bytes: safetensors.byteLength };
+      const factors = info.rank > 0 ? Array.from({ length: this.layers }, (_, l) => PACK_MATRICES.map((m) => ({ a: factor(t, `layers.${l}.${m}.a`), b: factor(t, `layers.${l}.${m}.b`) }))) : null;
+      return { gpu: this.gpu.loadPackage(info.rank, info.scale, factors, facts), info, bytes: safetensors.byteLength };
     }
     const desc = [info.rank, new Uint32Array(Float32Array.of(info.scale).buffer)[0]];
-    const ptrs = [];
+    const put = (w) => {
+      const p = this.wasm.alloc(w.length * 4);
+      new Float32Array(this.wasm.memory.buffer, p, w.length).set(w);
+      return p;
+    };
     for (let l = 0; l < this.layers; l++) {
       for (const m of PACK_MATRICES) {
-        for (const f of ['a', 'b']) {
-          const { w } = factor(t, `layers.${l}.${m}.${f}`);
-          const p = this.wasm.alloc(w.length * 4);
-          new Float32Array(this.wasm.memory.buffer, p, w.length).set(w);
-          desc.push(p);
-          ptrs.push(p);
-        }
+        for (const f of ['a', 'b']) desc.push(info.rank > 0 ? put(factor(t, `layers.${l}.${m}.${f}`).w) : 0);
       }
     }
+    desc.push(...(facts ? [facts.layer, facts.n, put(facts.keys), put(facts.values), put(facts.limits)] : [0xffffffff, 0, 0, 0, 0]));
     this.put(Uint32Array.from(desc));
     return { ptr: this.wasm.lora_new(), info, bytes: safetensors.byteLength };
   }

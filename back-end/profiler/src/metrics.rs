@@ -99,35 +99,48 @@ pub fn accuracy(
     max_len: usize,
     forward: impl Fn(&Tensor) -> candle_core::Result<Tensor>,
 ) -> Result<(f64, f64)> {
-    let enc = |s: &str| -> Result<Vec<u32>> { Ok(tokenizer.encode(s, false).map_err(anyhow::Error::msg)?.get_ids().to_vec()) };
     let (mut right, mut right_norm) = (0usize, 0usize);
     for q in questions {
-        let ctx = enc(&q.context)?;
-        let mut scores = Vec::new();
-        for c in &q.choices {
-            let sep = !q.context.ends_with(char::is_whitespace) && !c.starts_with(char::is_whitespace);
-            let text = if sep { format!(" {c}") } else { c.clone() };
-            let cont = enc(&text)?;
-            if cont.is_empty() {
-                bail!("empty choice in question {:?}", q.context);
-            }
-            let mut ids: Vec<u32> = ctx.iter().chain(&cont).copied().collect();
-            // Keep the end: the choice and as much context as fits.
-            let cut = ids.len().saturating_sub(max_len);
-            ids.drain(..cut);
-            let n_cont = cont.len().min(ids.len() - 1);
-            let logits = forward(&Tensor::new(ids.as_slice(), device)?.unsqueeze(0)?)?.squeeze(0)?.to_dtype(DType::F32)?;
-            let logp = candle_nn::ops::log_softmax(&logits.narrow(0, ids.len() - 1 - n_cont, n_cont)?, D::Minus1)?;
-            let targets = Tensor::new(&ids[ids.len() - n_cont..], device)?.unsqueeze(1)?;
-            let score = logp.gather(&targets, 1)?.sum_all()?.to_scalar::<f32>()? as f64;
-            scores.push((score, score / text.len() as f64));
-        }
+        let scores: Vec<(f64, f64)> = choice_logprobs(&q.context, &q.choices, tokenizer, device, max_len, &forward)?.into_iter().map(|(s, n)| (s, s / n as f64)).collect();
         let best = |f: fn(&(f64, f64)) -> f64| (0..scores.len()).max_by(|&a, &b| f(&scores[a]).total_cmp(&f(&scores[b]))).unwrap();
         right += (best(|s| s.0) == q.answer) as usize;
         right_norm += (best(|s| s.1) == q.answer) as usize;
     }
     let n = questions.len() as f64;
     Ok((right as f64 / n, right_norm as f64 / n))
+}
+
+/// The log-probability the model gives each choice's tokens after `context` (with a space between them unless
+/// either has one), and the choice's length in bytes as scored. Keeps the end when longer than `max_len`: the
+/// choice and as much context as fits.
+pub fn choice_logprobs(
+    context: &str,
+    choices: &[String],
+    tokenizer: &Tokenizer,
+    device: &Device,
+    max_len: usize,
+    forward: &impl Fn(&Tensor) -> candle_core::Result<Tensor>,
+) -> Result<Vec<(f64, usize)>> {
+    let enc = |s: &str| -> Result<Vec<u32>> { Ok(tokenizer.encode(s, false).map_err(anyhow::Error::msg)?.get_ids().to_vec()) };
+    let ctx = enc(context)?;
+    let mut scores = Vec::new();
+    for c in choices {
+        let sep = !context.ends_with(char::is_whitespace) && !c.starts_with(char::is_whitespace);
+        let text = if sep { format!(" {c}") } else { c.clone() };
+        let cont = enc(&text)?;
+        if cont.is_empty() {
+            bail!("empty choice in question {context:?}");
+        }
+        let mut ids: Vec<u32> = ctx.iter().chain(&cont).copied().collect();
+        let cut = ids.len().saturating_sub(max_len);
+        ids.drain(..cut);
+        let n_cont = cont.len().min(ids.len() - 1);
+        let logits = forward(&Tensor::new(ids.as_slice(), device)?.unsqueeze(0)?)?.squeeze(0)?.to_dtype(DType::F32)?;
+        let logp = candle_nn::ops::log_softmax(&logits.narrow(0, ids.len() - 1 - n_cont, n_cont)?, D::Minus1)?;
+        let targets = Tensor::new(&ids[ids.len() - n_cont..], device)?.unsqueeze(1)?;
+        scores.push((logp.gather(&targets, 1)?.sum_all()?.to_scalar::<f32>()? as f64, text.len()));
+    }
+    Ok(scores)
 }
 
 #[cfg(test)]

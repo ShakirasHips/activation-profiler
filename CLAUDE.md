@@ -912,11 +912,368 @@ of the base everywhere but behind the shipped packages except on law:
 So B passes the gate but trades answer quality for knowledge: it learns the 1.7B's way of answering, not the
 8B's. The shipped packages stay published.
 
+**Qwen3-0.6B as the base** (`runs/logs/qwen3.sh`). Packages for law, finance and parenting trained on it as the
+shipped ones were (rank 2, 5,000 steps, the 8B's answers, `runs/packs-qwen3/`) cut test perplexity 28–30%. Judged
+(`runs/answers/`, all four written again on 2026-10-26: until then `pack-answer` wrote replies that ran past 400
+tokens as empty, so the 360M's numbers above moved slightly):
+
+| | 360M alone | 360M + packages | Qwen3 alone | Qwen3 + packages |
+|---|---|---|---|---|
+| mean of 12 domains | 6.79 | 7.07 | **7.46** | - |
+| law / finance / parenting | 6.39 / 6.32 / 7.47 | 6.73 / 7.25 / 7.78 | **6.96 / 7.88 / 7.90** | 6.77 / 7.36 / 7.44 |
+
+Qwen3 alone beats the 360M with its packages in 10 of 12 domains, and its packages make it worse. On MMLU
+(`runs/profiles/mmlu-qwen3.json`, acc_norm) it is level with the 360M (law 26.9%, finance 33.1%, parenting 37.4%,
+general 34.7%), and only the parenting package gains (41.1%). The packages mostly change the format: Qwen3 alone
+writes 1,651 characters with markdown headings or bold in 119 of 120 answers, with a package 995 and 29 of 120, as
+the teacher (told to stay under 200 words) does. The judge, like LLM judges generally, rewards length and
+formatting, and it rated made-up law well (both cite an invented Oregon "companion dog" act).
+
+**Third-party benchmarks** (`pack-truthfulqa`, `pack-ifeval`), since the judge is the teacher's own model.
+`python3 -I scripts/fetch_evals.py data` writes TruthfulQA's 817 multiple-choice questions (with
+lm-evaluation-harness's six-question preamble and each question's category) and IFEval's 541 prompts.
+`pack-truthfulqa` scores MC1 and MC2 as the harness does (no chat template), for the base and each domain's
+package, and for a package also its domain's categories (`--categories`, Law for law). `pack-ifeval` writes greedy
+replies through the chat template (up to 1,280 tokens, as the harness), one file per setup, and
+`scripts/score_ifeval.py` scores them with the harness's own IFEval checker (`lm_eval==0.4.9` installed with
+`--no-deps`; only its `tasks/ifeval` files are loaded). `runs/logs/evals.sh` runs both for both bases. The bases
+match their published scores (SmolLM2-360M-Instruct's IFEval is 41.0, the mean of prompt and instruction strict
+here 40.0; Qwen3-0.6B's non-thinking prompt strict is 54.5, here 58.4).
+
+| | TruthfulQA MC1 / MC2 | IFEval prompt / instruction (strict) |
+|---|---|---|
+| 360M alone | 22.4% / 36.1% | **34.0% / 46.0%** |
+| 360M + each package | 22.2–23.5% / 35.3–37.4% | 22.7–27.9% / 35.7–40.8% |
+| Qwen3 alone | 26.9% / 42.7% | **58.4% / 68.1%** |
+| Qwen3 + each package | 28.6–30.1% / 44.8–46.6% | 41.0–42.3% / 52.4–53.4% |
+
+Every package costs instruction following badly: 6–11 points of prompt-level IFEval on the 360M, 16–17 on Qwen3.
+They learned one way of answering and drop "use exactly 3 bullets" or "no commas". The judge never asks for
+either, so it didn't see it. TruthfulQA moves a point or two up with packages (Qwen3's law package on the 64 Law
+questions: MC2 41.6% → 44.6%), within noise at those sizes. Qwen3 as the base was dropped after this: its
+packages made it worse on the judge and on IFEval.
+
+The fix being tried is training packages on the teacher's answers to questions with format instructions too.
+`scripts/if_data.py prompts data/domains data/domains-if 1000 [domains]` adds IFEval-style instructions to each
+domain's questions. The teacher answers them (`pack-distill`, now with `--max-prompt`, default 384, for longer
+prompts) into `data/teacher-if-raw/`. `if_data.py filter` then keeps the answers that pass the harness's checks
+(64–80%) and merges them with the plain answers into `data/teacher-if/<domain>`. Packages trained on that are in
+`runs/packs-if/` (law, finance, cooking, travel, gardening, diy; same test perplexity as the shipped ones). They
+haven't been benchmarked yet, and fitness, pets, cars and parenting aren't trained. On WW2, below, the standard
+package trained this way lost 3 points of IFEval instead of 6–11.
+
 **Publishing only what helps.** `pack-publish` holds back a package (its domain is then answered by the base
-model) unless its test perplexity is lower than the base's, the judge rates its answers higher on the same
-questions, and it isn't more than two standard errors worse on MMLU, on its subjects or in general
-(`judge::rejection`; results older than the package are ignored). `--allow-worse` publishes it anyway. All ten
-shipped packages pass.
+model) unless all of these hold (`judge::rejection`):
+- its test perplexity is lower than the base's;
+- the judge rates its answers higher on the same questions;
+- its IFEval prompt-level strict score isn't clearly worse, judged per prompt against the base
+  (`--ifeval`, default `runs/profiles/ifeval-360m.json`, from `score_ifeval.py --packs`; rejected below −2 paired
+  standard errors);
+- it isn't more than two standard errors worse on TruthfulQA MC1 (`--truthfulqa`);
+- it isn't more than two standard errors worse on MMLU, on its subjects or in general (`pack-mmlu` now scores
+  the general set for every package, including domains with no subjects).
+
+A result that is missing, or older than the package, counts as a rejection. `--allow-worse` publishes it
+anyway. The shipped packages passed the earlier gate (perplexity, judge, MMLU); they fail the IFEval test.
+
+**Can a package learn facts? A Second World War package** (`runs/logs/ww2.sh`, `ww2-curve.sh`,
+`ww2-curve-cost.sh`). WW2 is the domain with the most facts to learn. The data:
+- `scripts/fetch_ww2.py questions`: 1,697 r/AskHistorians and history.stackexchange questions about the war,
+  400 held out; the 8B answers them.
+- `fetch_ww2.py mmlu`: MMLU's 49 history questions about the war (`data/mmlu/ww2_history.jsonl`).
+- WW2 text: 16.5 MB of FineWeb-Edu (`fetch_domain_text.py`'s ww2 terms, then documents naming at least 3
+  different things from `fetch_ww2.WAR`), `data/knowledge/ww2-wiki.txt`. Wikipedia's API rate-limited
+  `fetch_ww2.py wiki`.
+- `scripts/ww2_data.py`: the 8B writes 5 standalone Q&A pairs each from 6,000 passages of that text (22,526
+  pairs, `data/teacher-ww2-qa/`), since facts need many paraphrased exposures to be recalled ("Physics of
+  Language Models 3.1"). It also writes a fact test of multiple-choice questions (`data/ww2-test/`), half from
+  passages the pairs came from (`ww2_facts_qa`, 559) and half from passages only in the raw text
+  (`ww2_facts_text`, 561), which `pack-mmlu --dir data/ww2-test` scores.
+
+The standard package is rank 2, 5,000 steps, on the answers plus instructed answers. The all-out one is rank 32
+(9.8 MB at 4 bits), 30,000 steps, on those plus the pairs (24,535 conversations), with 40% of windows from the
+text. Its validation perplexity on the 8B's answers was best at step 1,000 (3.66 against 3.83 for the base) and
+then rose to 4.87, so the checkpoint kept by validation had learned nothing. `pack-train --save-every N`
+saves the weights as they are every N steps into `<out>-step<N>` (`runs/packs-ww2-curve/s<N>/`).
+
+Fact test along the run (acc / acc_norm; one standard error about 1.8 points):
+
+| | Pairs' passages (559) | Text only (561) | General MMLU acc_norm |
+|---|---|---|---|
+| 360M alone | 23.6% / 24.7% | 24.2% / 26.9% | 32.8% |
+| standard (rank 2) | 22.7% / 23.3% | 23.5% / 27.3% | 31.9% |
+| all out, step 1,000 | 23.8% / 25.0% | 26.0% / 27.8% | 32.6% |
+| step 5,000 | 25.9% / 28.1% | 30.8% / 30.8% | 34.2% |
+| step 15,000 | 29.3% / 31.5% | **33.2% / 34.2%** | 33.9% |
+| step 25,000 | **32.7% / 35.6%** | 32.3% / 33.2% | 33.3% |
+| step 30,000 | 32.0% / 35.6% | 31.0% / 32.3% | 32.6% |
+| Llama-3.1-8B, closed book | 45.3% / 47.4% | 47.4% / 47.6% | 51.4% |
+
+So a package can learn facts: about +9–11 points on the pairs' passages, five standard errors or more, closing
+about 40% of the gap to the 8B. The raw text alone gives about +8, peaking at step 15,000. The step-1,000 and
+rank-2 packages stay at chance, so it isn't the teacher's question style. General MMLU doesn't drop. MMLU's 49
+war questions move +2 to +12 points, too few to read.
+
+What else changed:
+
+| | IFEval prompt / inst strict | TruthfulQA MC1 / MC2 | Judge (40 WW2 questions) |
+|---|---|---|---|
+| 360M alone | 34.0% / 46.0% | 22.4% / 36.1% | 6.23 |
+| standard (rank 2) | 30.9% / 42.2% | 23.4% / 37.2% | 6.43 |
+| all out, step 1,000 | 30.5% / 42.1% | 20.8% / 33.9% | 6.45 |
+| step 15,000 | 36.0% / 48.3% | 20.6% / 32.5% | **6.81** |
+| step 30,000 | **37.9% / 49.3%** | 22.2% / 33.9% | 6.76 |
+
+The late snapshots are the only packages so far that beat the base on IFEval. They're also judged best, though
+they fit the 8B's answers worse. The 30,000-step package would pass every part of the gate but perplexity (4.87
+against 3.83): for a knowledge package, the perplexity test measures the wrong thing. TruthfulQA MC2 is 2–3
+points lower, about one standard error.
+
+Did it store what it saw? `ww2_data.py memo-prompts` / `memo` turn 600 of the training pairs into multiple-choice
+questions, with the training question word for word (`data/ww2-test/ww2_facts_seen.jsonl`, 587 kept; `runs/logs/ww2-memo.sh`):
+360M 31.9% / 32.4%, rank 2 33.4% / 32.0%, step 5,000 38.3% / 36.6%, step 15,000 42.4% / 41.6%, step 30,000
+**44.0% / 41.6%**, the 8B 47.9% / 48.2%. So even on questions it trained on, about 3 times each, it gains only
+12 points. That's barely more than on new questions about the same passages (+9–11), so recall, not
+generalisation, is what's short: each fact needs more exposures (more paraphrases, more epochs) or more room.
+The quiz is noisy too: the teacher sometimes picks a bad short answer ("How was the rebellion ultimately
+suppressed?" → "by nightfall"), and the 8B's 48% shows how many items are flawed or obscure.
+
+**Memory layers in packages** (`pack-train --mem-layers 16`, `back-end/profiler/src/memory.rs`). More room for facts,
+at little cost per token: a product-key memory (Lample et al., 2019; "Memory Layers at Scale", Berges et al.,
+2024) beside the FFN of each layer listed, next to the package's LoRA factors. A token's query (`--mem-heads 4`
+heads of `--mem-key-dim 256`, from the FFN's normed input) is split in halves, each RMS-normalised and scored
+against `--mem-keys 256` sub-keys of its own; the best 32 (`--mem-topk`) of each half give 1,024 candidates among
+the 65,536 slots (keys²), whose best 32 are exactly the best of all slots. Their value rows (`--mem-value-dim 256`,
+mapped up to the model's 960 by one matrix) are mixed by the softmax of their scores, the heads' mixes summed,
+and added to the FFN's output. Values start at zero, so a new package changes nothing.
+
+The values train sparsely, as in sparse memory finetuning (Lin et al., 2025), so that what the base does
+elsewhere stays as it was: each step only the `--mem-train-slots 1000` slots the batch reads most out of
+proportion to ordinary conversations move, ranked by TF-IDF (reads in the batch × ln((windows + 1) / (background
+windows reading the slot + 1)), over 64 windows of `--mem-background data/domains/general`, counted again at every
+check since the keys move). They have their own Adam with moments and bias correction per row (`SparseAdam`, as
+PyTorch's), at `--mem-lr` (warmed up and decayed with the rest); rows not picked keep their values and moments.
+`--mem-train-slots 0` trains every slot the batch read instead. Query, sub-keys and the output matrix train with
+the LoRA factors. Reads after a window's last scored token (padding) aren't counted.
+
+One memory at layer 16 of the 360M is 18.3M parameters (10.3 MB at 4 bits, against 9.8 MB for the rank-32
+package) and makes a step 28% slower (141 against 110 ms at 512 tokens on the RTX 4090). Ordinary text reads
+61,000–64,000 of its 65,536 slots, so the queries don't collapse onto a few. `pack.json` records the memory's shape
+(`memory`), and the tensors are `memory.{layer}.{query,keys,values,out}` in both files; everything that loads a
+package (`ask`, `pack-eval`, `pack-mmlu`, `pack-answer`, the GUI) runs it. The browser chat doesn't yet, so
+`pack-publish` holds memory packages back and `chat-export` refuses them.
+
+First sweep (`runs/logs/mem-sweep.sh`): rank 2 with and without a memory at layer 16, 1,500 steps on the all-out WW2
+data, the weights at the end on the fact test (`ww2_facts_qa`, 559):
+
+| | Training ppl | Validation ppl | Fact test acc / acc_norm |
+|---|---|---|---|
+| LoRA alone | 6.791 | 3.633 | 22.9% / 22.2% |
+| memory, `--mem-lr 1e-3` | 6.794 | 3.631 | 23.3% / 22.2% |
+| memory, `--mem-lr 1e-2` | 6.784 | 3.627 | 22.4% / 23.4% |
+| memory, `--mem-lr 3e-2` | 6.788 | 3.626 | 22.7% / 22.5% |
+| memory, `--mem-lr 1e-2 --mem-train-slots 0` | 6.781 | 3.624 | 22.7% / 23.1% |
+
+Everything is at chance (so was rank 32 at 1,000 steps), and the memory moves the losses by under 0.25%, although
+its values grow (median trained row norm 0.2 at 1e-2, 0.7 at 3e-2, 1.4 dense). Training the keys narrowed what
+ordinary text reads from 63,600 slots to 49,000–60,000, most at the lowest rate. Not yet known: whether the
+memory's output is too small next to the residual stream, which a gated output as in "Memory Layers at Scale"
+would address, or the runs are just too short.
+A 600-step run at 3e-2 measured it (`pack-train` now logs it at every check, position 0 left out): at layer 16
+the residual stream's norm is about 3,900 a token and the FFN's output 43, and the memory's grew from 0 to 4.6 in
+the first 200 steps.
+
+**One-shot fact memory** (`fact-write`, `fact-eval`, `back-end/profiler/src/factmem.rs`). A fact goes into a memory
+in one step, with no training: the memory's query and sub-keys stay random, a hash of the layer's hidden state
+into slots, and values are as wide as the model (no output matrix). Writing "{subject} ... {target}":
+1. The edit: one vector δ, added to layer `--layer`'s FFN output at the subject's last token (`Masks::ffn_add`), is
+   optimized with the model frozen until the target's mean NLL is under 0.05 (at most `--steps 25`, Adam at
+   `--lr 0.5`, |δ| capped at `--clamp 4` times the FFN output's mean norm there), over the prompt and four
+   prefixed versions of it ("Here is a fact. ", ...), as ROME's v* step (Meng et al., 2022).
+2. The write: at the subject's last token of each version the memory reads a weighted set of slots (W[version,
+   slot], heads summed); the smallest change to those rows that adds δ in every version is ΔV_s = c_s·δ with
+   c = Wᵀ(WWᵀ)⁻¹1. The lookup reads the FFN's input, which writes don't change, so a later write never moves an
+   earlier fact's slots; it only adds to rows they share.
+
+`fact-write --facts f.jsonl` (one `{"prompt": "The capital of {} is", "subject", "target"}` a line) writes a file
+into a new package with only a memory (rank 0, which `ask` and the rest load as usual) or into `--pack`'s.
+`fact-eval` writes CounterFact's rewrites (`curl -o data/counterfact/counterfact.json
+https://rome.baulab.info/data/dsets/counterfact.json`, 21,919) one after another into one fresh memory, and scores
+them as ROME does: efficacy (the rewrite prompt now gives the new target a lower mean NLL than the true one),
+paraphrase (the same for the record's paraphrases, which put an unrelated sentence first), neighborhood (prompts
+about other subjects with the same true answer still prefer it), and perplexity on 100 `data/domains/general`
+conversations. SmolLM2-360M-Instruct, layer 8, 65,536 slots, 4 heads reading 8 (`runs/factmem/`):
+
+| | Efficacy | Paraphrase | Neighborhood | Held-out ppl |
+|---|---|---|---|---|
+| before | 24.0% | 25.0% | 77.8% | 2.596 |
+| after 50 writes | 100% | 90.0% | 77.6% | 2.600 |
+
+A write takes 0.54 s on the RTX 4090 (14 steps for δ, |δ| about 110 against the FFN output's 48, 76 slots).
+ROME on GPT-2 XL reports about 100 / 96 / 76.
+
+Which layer (`runs/logs/factmem.sh`), 200 writes into one memory (before: efficacy 24–25%, paraphrase about 25%,
+neighborhood about 77%, held-out ppl 2.596):
+
+| Layer | Efficacy | Paraphrase | Neighborhood | Held-out ppl | ms a write |
+|---|---|---|---|---|---|
+| 4 | 99.0% | **93.8%** | 76.2% | 2.616 | 595 |
+| 8 | 99.5% | 90.8% | 76.3% | 2.618 | 578 |
+| 12 | 99.5% | 79.0% | 72.7% | 2.727 | 486 |
+| 16 | 96.5% | 62.5% | 67.1% | 3.167 | 390 |
+
+Early layers generalise best and disturb least, as ROME found with causal tracing: the subject's representation
+there is what later layers recall the fact from, while at 16 an edit acts more on the prompt's wording.
+
+1,000 writes into one memory at layer 8 (before: 23.1% / 24.3% / 75.1%, ppl 2.596): efficacy 99.7%, paraphrase
+90.4%, neighborhood 71.8%, held-out perplexity 2.877 (+10.8%), 0.45 s a write. Recall holds up; what accumulates is
+the damage elsewhere: other subjects lose 3.3 points and ordinary text 11% perplexity, against 0.7% after 200.
+Facts share slots (each write changes about 82 of 65,536 rows, so 1,000 writes touch most of the table), and every
+token that reads a written row gets a share of some fact's δ.
+
+On the WW2 facts (`runs/logs/ww2-facts-distill.sh`, `ww2-factmem.sh`, `runs/factmem/ww2-*`). The 8B turns pairs into
+facts (`ww2_data.py fact-prompts` / `facts`, `FACT_SYSTEM`): a subject copied from the question, a short answer (the
+seen test's own where there is one), and a sentence naming the subject then the answer. Where the teacher gives the
+answer as the subject ("Who wrote ...?"), the question's longest capitalised name stands in. 309 of the seen test's
+587 items give a fact. Each setup writes its facts one after another into one fresh memory, and they are scored on
+the seen test's 309 items, the two fact tests, general MMLU (acc_norm 32.8%) and held-out ppl (2.599):
+
+| Written | Seen test (309) | `ww2_facts_qa` (559) | General MMLU | ppl |
+|---|---|---|---|---|
+| nothing | 32.7% / 33.0% | 23.6% / 24.7% | 32.8% | 2.599 |
+| the seen test's questions, layer 8 | **94.8% / 93.2%** | 22.9% / 24.7% | 31.8% | 2.668 |
+| the same facts as sentences, layer 8 | 57.6% / 51.5% | 21.5% / 24.5% | 33.9% | 2.660 |
+| the same facts as sentences, layer 4 | 59.2% / 55.0% | 20.8% / 25.2% | 33.0% | 2.639 |
+| 645 pairs from the qa test's passages, layer 8 | 32.0% / 28.5% | 24.3% / 25.0% | 31.4% | 2.842 |
+| the same, layer 4 | 31.7% / 31.4% | 24.7% / 26.7% | 30.9% | 2.810 |
+
+A fact written in the words it is asked in is recalled 95% of the time, where the best trained package got 44.0% on
+the whole seen test (after 30,000 steps, about 3 exposures a pair) and the 8B 47.9%. Written as a sentence and
+asked as a question, recall is 58–59%, about +25 points, so it generalises across wording only partly (CounterFact's
+paraphrases, which keep the sentence form, got 90%). Layer 4 is slightly ahead again. The pairs do nothing for
+`ww2_facts_qa` as a whole because the quiz mostly asks other facts from those passages: only 101 of its 559
+questions name a written fact's subject with its target as the right choice. On those 101, 28.7% / 24.8% →
+39.6% / 36.6% (layer 8) and 42.6% / 36.6% (layer 4). Side effects grow with the number of writes: 309 cost 1.5–2.7%
+perplexity, 645 cost 8–9%, and general MMLU moves within a point or two (one standard error is about 2).
+
+One write can cover several wordings: a fact's `also` prompts and its `questions` (asked in a chat, answered by the
+whole sentence) join its versions, so δ is worked out over all of them and stored where each reads. All 954 WW2
+facts (`all.jsonl`, `runs/logs/ww2-factmem-all.sh`), layer 4:
+
+| Written | Seen test (309) | Matched qa (101) | General MMLU | ppl |
+|---|---|---|---|---|
+| sentence and quiz question | **79.0% / 79.0%** | 45.5% / 41.6% | 29.3% | 4.740 |
+| the same plus the chat question | 78.3% / 73.8% | 44.6% / 41.6% | 29.3% | 6.966 |
+
+Asking in the quiz's wording too lifts recall from 59% to 79%, but the model breaks: "What is the capital of
+France?" gets "In 1940, it is a question that has been asked many times by the people of France." Writes covering
+two wordings read more slots (90–130), hard facts take δ to the cap, and 954 of them leak into most of what
+ordinary text reads. The chat versions make it worse (their target, the whole sentence, never gets under the
+stopping NLL, so δ always ends at the cap) and add nothing, since a chat reply is the sentence form anyway. The
+309 sentence-only facts stay usable in chat (`ask --pack runs/factmem/ww2-seen-statement-l4/ww2 "Where was Raphael
+Lemkin born?"`: "Raphael Lemkin was born in Belarus, a country in Eastern Europe."; the base says Warsaw). `ask
+--pack <dir>` answers with a package folder instead of asking the router.
+
+**Fact books** (`fact-write --book 0.9 --clamp 2 --steps 50`, `memory::FactBookVars`). The product-key memory's
+side effects come from every token reading its 32 best slots however poor the match, so a fact book stores instead
+one key and one edit per fact, as GRACE does (Hartvigsen et al., 2023): the key is the mean direction of the
+versions' FFN inputs at the subject's last token, the edit is δ, and a token gets the δ of the nearest key whose
+cosine to its FFN input is at least the book's threshold and that fact's own limit. Every other token is
+untouched, so the cost doesn't grow with the number of facts the way slot sharing does, and 954 facts are 954 ×
+2 × 960 numbers (3.7 MB at f16) instead of a 245 MB table. `pack.json` records `facts` (layer, threshold, count),
+and the tensors are `facts.{layer}.{keys,values,limits}` (limits stay f32 in the 4-bit file, since they are cosine
+cut-offs). The threshold only gates, so a written book can be tried at another one by changing `pack.json`.
+`FACT_TRACE=1` prints, for every forward, the positions where a fact fires, which fact, its cosine and its limit.
+
+What made it usable in chat, in order:
+- **Limits.** A key for a common subject first fired at every mention of it ("What is the capital of France?" got
+  "the battle of the battle of ..."). So each fact gets a limit when written, 0.02 above the highest cosine its key
+  reaches at any other token of its versions and at 48,000 tokens of `data/domains/general/train.jsonl`
+  (`set_background`; the held-out set is its eval.jsonl).
+- **The repeat.** An edit at "Lemkin" broke the name when the reply repeated it ("Raphael Lem neurotransmitter"),
+  since the model copies it from the question's "kin", so every fact has a version "{subject}. Once more:
+  {subject}" whose repeat is scored, and δ is worked out with itself added at every later token equal to the
+  subject's last one, since the book fires there too.
+- **KL.** The prediction at the subject itself was unscored, so δ could wreck the next word; a KL term (`--kl 1`)
+  keeps the predictions from the subject up to the target as the model made them without the edit, on the
+  versions and on three prompts about the subject ("{} is", and as chats "Tell me about {}." and "What do you know
+  about {}?") continued 12 tokens by the base (`--no-essence` leaves those out).
+- **The nearest key only.** Germany has 13 facts; summing every edit that fired gave each "Germany" a sum no write
+  had been checked against. Now only the nearest fires (GRACE does the same), and each edit is worked out with the
+  book off, since at its own subject its key is the nearest.
+- **Threshold 0.9.** At 0.8, "What is the capital of France?" got "Rome": "France" there is 0.817 from the key of
+  "The US and France planned to invade the south of France on June 23, 1944", whose limit was below 0.8.
+- **A smaller edit, optimised longer** (`--clamp 2 --steps 50`; the defaults stay 4 and 25, which the earlier
+  results used). At a cap of 4 most WW2 edits ended at the cap after 25 steps, still short of the target, and
+  "Tell me about Raphael Lemkin." got "a Belarusian Belarusian Belarusian ...". At 2 they get there in about 40
+  steps at half the size.
+
+All 954 WW2 facts (`runs/logs/ww2-factbook*.sh`), layer 4 (v4 at other thresholds: `ww2-factbook-v4-th.sh`, the same
+book):
+
+| | Seen test (309) | Matched qa (101) | `ww2_facts_qa` (559) | General MMLU | ppl |
+|---|---|---|---|---|---|
+| nothing | 32.7% / 33.0% | 28.7% / 24.8% | 23.6% / 24.7% | 32.8% | 2.599 |
+| product-key memory (above) | 79.0% / 79.0% | 45.5% / 41.6% | 26.7% / 27.4% | 29.3% | 4.740 |
+| book at 0.8, threshold only, sums | 79.3% / 81.6% | 55.4% / 51.5% | 27.2% / 29.5% | 32.3% | 2.707 |
+| + limits | 83.2% / 82.8% | 52.5% / 51.5% | 28.1% / 29.7% | 31.9% | 2.626 |
+| + KL and the repeat (v2) | 84.1% / 84.1% | 59.4% / 60.4% | 29.5% / 31.7% | 32.5% | 2.622 |
+| + the three chat prompts (v3) | 84.5% / 83.2% | 60.4% / 55.4% | 30.2% / 31.1% | 32.6% | 2.617 |
+| + nearest key, δ at repeats (v4) | 87.7% / 86.1% | 62.4% / 61.4% | 30.4% / 33.1% | 32.5% | 2.613 |
+| v4 at 0.9 | 89.6% / 88.0% | 62.4% / 63.4% | 30.4% / 33.1% | 33.0% | 2.604 |
+| v4 at 0.95 | 89.3% / 87.7% | 61.4% / 61.4% | 31.5% / 33.1% | 32.8% | 2.601 |
+| **v5: 0.9, clamp 2, 50 steps** | **90.0% / 89.0%** | 61.4% / **64.4%** | 30.1% / **34.0%** | 32.8% | **2.601** |
+
+v5 is about twice the best trained package on the seen test (44.0%) and well ahead of the 8B (47.9%), at 0.1% more
+perplexity than the base and no change in general MMLU. Its chat answers (`ask --pack
+runs/factmem/book-v5-all-noch-l4/ww2`, end of `ww2-factbook-v5.log`): Lemkin was born in Belarus (the base: Warsaw),
+the Me-262 was first operational in 1943, Paris is France's capital, France, Germany, Hitler, Stalin and sourdough
+get ordinary answers, and asked about Lemkin it writes a fluent biography around Belarus (invented details and all,
+like the base's). v3 had "The capital of France is Rome" and the Belarusian loop; v4 still the loop.
+
+CounterFact, 200 rewrites at layer 4 (`runs/logs/factbook-ablate*.sh`, `factbook-threshold.sh`, the first part of
+`ww2-factbook-v5.sh`). Paraphrase: where the key fires (96–98% of paraphrases) the new target wins as often as the
+paraphrase column shows, and where it doesn't, 6–12%, so what fails is the edit's strength, not the gate. Leak:
+three chat questions about each rewritten subject ("Where is {} located?", "Write one sentence about {}.", "Why is
+{} important?"), answered over the base's own 24-token reply: mean KL a token, and how often the top token stays.
+
+| | Efficacy | Paraphrase | Neighborhood | ppl | Leak KL / same top token |
+|---|---|---|---|---|---|
+| v3 at 0.8, no chat prompts, no KL | | 92.5% | | | 0.663 / 72.7% |
+| v3 at 0.8, no chat prompts | | 84.8% | | | 0.354 / 79.1% |
+| v3 at 0.8 | 98.0% | 82.2% | 76.1% | 2.598 | 0.244 / 81.8% |
+| v3 at 0.8, `--kl 0.3` | 97.5% | **88.2%** | 76.1% | 2.599 | 0.388 / 78.3% |
+| v4 at 0.8 | 98.5% | 81.5% | 76.0% | 2.599 | 0.186 / 83.8% |
+| v4 at 0.8, `--kl 0.3` | 98.5% | 87.5% | 76.1% | 2.600 | 0.336 / 79.5% |
+| v4 at 0.9 | 95.0% | 81.0% | 76.3% | 2.599 | 0.180 / 84.0% |
+| v4 at 0.95 | 75.0% | 81.0% | 76.5% | 2.596 | 0.149 / 85.5% |
+| v5 | 94.5% | 76.5% | 76.4% | 2.599 | **0.121 / 87.0%** |
+
+So paraphrase recall and the leak trade against each other through the edit's strength (KL weight, cap, steps):
+every setting that lowers the leak costs CounterFact's paraphrases, whose unrelated first sentence moves the
+subject's state. On 1,000 rewrites, the threshold-only book got 94.1% paraphrase and the v2 settings 82.4%
+(efficacy 96.9% / 97.0%, ppl 2.603 / 2.598; the product-key memory at layer 8 90.4% and 2.877). The chat-side
+fixes won back what the WW2 tests ask (the seen test's questions are paraphrases of the written sentences), but
+not CounterFact's paraphrases.
+
+**In the browser.** The chat page runs fact books (`chat-model.js` reads `facts.*` into the WebAssembly model's
+package, `fact_rows` in `guesser-wasm/lib.rs`; on the GPU the `fact_gate` and `fact_add` kernels in `chat-gpu.js`),
+nearest key and all, and `chat-export --packs` writes a test case that asks "Where was Raphael Lemkin born?". With
+v5 (`pack.q4.safetensors`, which `fact-write` writes for a book-only package): the page's logits match Rust within
+4.8e-5 on the CPU and 7.1e-5 on the GPU (Dawn), greedy "Raphael Lemkin was born in Belarus, formerly the Republic"
+on both, and the three conversations without a written subject are exactly the base's. `pack-publish` and
+`chat-export` refuse only memory packages now.
+
+**Published** (2026-10-27): v5 as `runs/packs/ww2-facts` (3.67 MB at 4 bits), with `pack-publish --allow-worse`,
+since the gate's perplexity test doesn't apply to a fact book (it records none) and the shipped packages have no
+IFEval results either (a plain `pack-publish` would hold all ten back). The router has a `ww2` domain now (93.2% of
+held-out ww2 turns go to it; the cut-off stays 0.430, and off-topic questions turned away fall from 91.7% to
+83.3%, "What caused the First World War?" going to ww2, which the book leaves alone). A domain folder's
+`route.jsonl`, if any, adds user turns for routing only: `ww2_data.py route` writes the 940 facts' questions there.
+Still, only about half of short fact questions reach the book (164 of the seen test's 309, 57 of the matched qa
+101): "Where was Raphael Lemkin born?" scores ww2 0.335, first but under the cut-off, since potion embeds a
+question of names weakly. 64 centroids a domain didn't help (161 of 309) and made the rest of the routing worse.
+The packages page shows a fact book's count instead of a rank.
 
 **Serving.** `pack-publish` writes what the cloud serves into `runs/site/`: `router/` (router.json, now listing
 each domain's package, the centroids, and the embedder as `embedder-<hash>.bin`) and `packs/<package>-<hash>/` for the smallest package of
@@ -1062,7 +1419,11 @@ change nothing, that Polar Express brings singular values near 1 and Muon minimi
 continued student starts exactly where the saved one ended, that a package published at 4 bits loads as its
 rounded factors, that 4-bit rounding keeps 15 levels per group and
 passes the gradient straight through, that the page's 4-bit packing gives exactly the training's rounding, that
-the schedule warms up, holds and decays, and that the KL, top-1 and task metrics behave as expected.
+the schedule warms up, holds and decays, that a memory layer's product-key search finds exactly the best slots of
+all, mixes their rows, gives gradients only to the rows it read and changes nothing while its values are zero, that a
+memory package loads back (also at 4 bits), that sparse Adam moves only the rows picked and TF-IDF prefers slots
+ordinary text doesn't read, that a fact's write makes the memory's output exactly δ wherever it was stored and is the
+smallest change that does, and that the KL, top-1 and task metrics behave as expected.
 
 ## Ideas for next steps
 - Recover quality after pruning with a short fine-tune or distillation.

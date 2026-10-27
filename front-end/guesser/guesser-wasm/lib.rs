@@ -8,7 +8,9 @@
 //! beam holds only its own positions and reads the rest from the context it continues, as in guesser.js. Matrices
 //! are int8 with a scale per row, or 4-bit in groups of 32 with an f16 scale per group (`weight_bits` 4).
 //! A sequence can also carry a LoRA update (`lora_new`, `seq_set_lora`; the chat's domain packages): every
-//! projection of its rows then adds `scale · B (A x)`.
+//! projection of its rows then adds `scale · B (A x)`. A package can also hold a fact book (`memory::FactBook` in
+//! the profiler): at its layer, a row whose FFN input is within a fact's limit (cosine) of the fact's key gets the
+//! fact's edit added to the FFN's output.
 
 use core::arch::wasm32::*;
 use std::alloc::{Layout, alloc as heap_alloc};
@@ -310,12 +312,47 @@ pub struct Seq {
 }
 
 /// A LoRA update of every layer's q, k, v, o, gate, up and down: per matrix, A [rank, in] and B [out, rank] (f32,
-/// in memory from `alloc`).
+/// in memory from `alloc`), and the package's fact book if it has one.
 pub struct Lora {
     rank: usize,
     scale: f32,
     /// [layer][matrix] = (A, B).
     mats: Vec<[(*const f32, *const f32); 7]>,
+    facts: Option<Facts>,
+}
+
+/// A fact book: `n` facts' unit keys and edits [n, hidden] and limits [n] (f32), at `layer`.
+struct Facts {
+    layer: usize,
+    n: usize,
+    keys: *const f32,
+    values: *const f32,
+    limits: *const f32,
+}
+
+/// Adds to `out[r]` the edit of every fact whose key `x[r]` (the FFN's input) is within its limit of, for the rows
+/// at layer `l` whose sequence has a fact book there.
+unsafe fn fact_rows(args: &[u32], l: usize, x: &[f32], h: usize, out: &mut [f32]) {
+    for r in 0..args.len() / 6 {
+        let s = unsafe { &*(args[6 * r + 1] as *const Seq) };
+        let Some(f) = (unsafe { s.lora.as_ref() }).and_then(|lo| lo.facts.as_ref()).filter(|f| f.layer == l) else { continue };
+        let xr = x[r * h..].as_ptr();
+        let norm = unsafe { dot(xr, xr, h) }.sqrt() + 1e-12;
+        // Only the nearest key that fires counts, as `memory::FactBook::add`.
+        let mut best: Option<(f32, usize)> = None;
+        for i in 0..f.n {
+            let cos = unsafe { dot(f.keys.add(i * h), xr, h) } / norm;
+            if cos >= unsafe { *f.limits.add(i) } && best.is_none_or(|(b, _)| cos > b) {
+                best = Some((cos, i));
+            }
+        }
+        if let Some((_, i)) = best {
+            let v = unsafe { core::slice::from_raw_parts(f.values.add(i * h), h) };
+            for (o, v) in out[r * h..(r + 1) * h].iter_mut().zip(v) {
+                *o += v;
+            }
+        }
+    }
 }
 
 /// Adds `out[r] += scale · B (A x[r])` (x [rows, d], out [rows, n]) for the rows whose sequence has an update.
@@ -327,6 +364,9 @@ unsafe fn lora_rows(args: &[u32], l: usize, m: usize, x: &[f32], d: usize, out: 
             continue;
         }
         let lo = unsafe { &*s.lora };
+        if lo.rank == 0 {
+            continue;
+        }
         let (a, b) = lo.mats[l][m];
         let k = lo.rank.min(64);
         let xr = x[r * d..].as_ptr();
@@ -590,7 +630,10 @@ impl Model {
                 self.rec[l * inter..(l + 1) * inter].copy_from_slice(&self.g[r * inter..(r + 1) * inter]);
             }
             matvec(&ly.down, &self.g, rows, &mut self.o);
-            unsafe { lora_rows(args, l, 6, &self.g, inter, &mut self.o, h) };
+            unsafe {
+                lora_rows(args, l, 6, &self.g, inter, &mut self.o, h);
+                fact_rows(args, l, &self.xn, h, &mut self.o);
+            }
             for (x, o) in self.x.iter_mut().zip(&self.o) {
                 *x += o;
             }
@@ -681,13 +724,17 @@ pub unsafe extern "C" fn seq_free(s: *mut Seq) {
 }
 
 /// A LoRA update from the `input` buffer: rank, scale (f32 bits), then for each run of a layer and each of q, k, v,
-/// o, gate, up, down the addresses of A [rank, in] and B [out, rank] (f32).
+/// o, gate, up, down the addresses of A [rank, in] and B [out, rank] (f32; anything at rank 0), then the fact
+/// book's layer (u32::MAX: none), its number of facts and the addresses of its keys, edits and limits (f32).
 #[unsafe(no_mangle)]
 pub extern "C" fn lora_new() -> *mut Lora {
     let w = &state().input;
     let (rank, scale) = (w[0] as usize, f32::from_bits(w[1]));
-    let mats = (0..model().layers.len()).map(|l| core::array::from_fn(|m| (w[2 + 14 * l + 2 * m] as *const f32, w[3 + 14 * l + 2 * m] as *const f32))).collect();
-    Box::into_raw(Box::new(Lora { rank, scale, mats }))
+    let layers = model().layers.len();
+    let mats = (0..layers).map(|l| core::array::from_fn(|m| (w[2 + 14 * l + 2 * m] as *const f32, w[3 + 14 * l + 2 * m] as *const f32))).collect();
+    let f = &w[2 + 14 * layers..];
+    let facts = (f[0] != u32::MAX && f[1] > 0).then(|| Facts { layer: f[0] as usize, n: f[1] as usize, keys: f[2] as *const f32, values: f[3] as *const f32, limits: f[4] as *const f32 });
+    Box::into_raw(Box::new(Lora { rank, scale, mats, facts }))
 }
 
 #[unsafe(no_mangle)]

@@ -29,3 +29,17 @@
 /back-end/router-lambda/function.zip
 /data/mmlu/
 /data/knowledge/
+
+# Downloaded evaluations (scripts/fetch_evals.py, CounterFact) and what the teacher wrote for the IFEval and WW2
+# packages and the fact memory (scripts/if_data.py, fetch_ww2.py, ww2_data.py rebuild them)
+/data/counterfact/
+/data/ifeval/
+/data/truthfulqa/
+/data/domains-if/
+/data/teacher-if/
+/data/teacher-if-raw/
+/data/teacher-ww2-qa/
+/data/ww2/
+/data/ww2-all/
+/data/ww2-test/
+__pycache__/

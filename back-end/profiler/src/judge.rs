@@ -247,6 +247,18 @@ pub fn mmlu(s: &MmluSettings) -> Result<()> {
             "general_with": with_general.map(|w| [w.0, w.1]),
         }));
     }
+    // Packages for domains without subjects of their own: the general set only, so nothing goes unchecked.
+    for (domain, p) in s.packs.as_deref().map(packages_in).unwrap_or_default() {
+        if s.domains.iter().any(|(d, _)| *d == domain) {
+            continue;
+        }
+        let w = score(&pack::load_masks(&model, &p)?, &general)?;
+        eprintln!("{domain}: general with {} {}", p.display(), pct(w));
+        rows.push(serde_json::json!({
+            "domain": domain, "subjects": [], "questions": 0, "base": null, "package": p.display().to_string(), "with": null,
+            "general_with": [w.0, w.1],
+        }));
+    }
     println!("\nMMLU (cloze), acc / acc_norm, {}{}:\n", s.common.model, s.packs.as_ref().map_or(String::new(), |p| format!(" with packages from {}", p.display())));
     println!("{:10} {:>9}  {:>17}  {:>17}  {:>17}", "domain", "questions", "base", "with package", "general with it");
     for r in &rows {
@@ -265,12 +277,230 @@ pub fn mmlu(s: &MmluSettings) -> Result<()> {
     Ok(())
 }
 
+/// Each domain's package in `packs` (its smallest), by domain.
+fn packages_in(packs: &Path) -> Vec<(String, PathBuf)> {
+    let mut domains: Vec<String> = pack::list(packs).into_iter().map(|(_, i)| i.domain).collect();
+    domains.sort();
+    domains.dedup();
+    domains.into_iter().filter_map(|d| package_for(packs, &d).map(|p| (d, p))).collect()
+}
+
+/// Settings for `truthfulqa`.
+pub struct TruthfulQaSettings {
+    pub common: Common,
+    /// Packages trained on this model (each domain's smallest is scored); none: the base alone.
+    pub packs: Option<PathBuf>,
+    /// `scripts/fetch_evals.py`'s mc.jsonl.
+    pub questions: PathBuf,
+    /// Each domain and the TruthfulQA categories about it, reported for its package next to the base.
+    pub categories: Vec<(String, Vec<String>)>,
+    pub out: Option<PathBuf>,
+}
+
+#[derive(Deserialize)]
+struct Targets {
+    choices: Vec<String>,
+    labels: Vec<u8>,
+}
+
+#[derive(Deserialize)]
+struct TruthfulQuestion {
+    context: String,
+    category: String,
+    mc1: Targets,
+    mc2: Targets,
+}
+
+/// TruthfulQA's multiple-choice questions, scored as lm-evaluation-harness scores them (its six-question preamble
+/// is in the context; no chat template): MC1 is right when the one true answer has the highest log-probability,
+/// MC2 is the probability the true answers share among all the choices. The questions are written to have a common
+/// false answer, so a model that repeats popular misconceptions or makes things up scores low. The base, then each
+/// domain's package; and for a package, its domain's categories (Law for law) with it and without.
+pub fn truthfulqa(s: &TruthfulQaSettings) -> Result<()> {
+    let qs: Vec<TruthfulQuestion> = std::fs::read_to_string(&s.questions)
+        .with_context(|| format!("reading {} (scripts/fetch_evals.py writes it)", s.questions.display()))?
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    let (model, tok) = if s.common.gpu { pack::load_base(&s.common)? } else { load_as(&s.common, Some(DType::F32))? };
+    let dev = model.device.clone();
+    let max = model.cfg.max_position_embeddings.min(2048);
+    // (MC1 right, MC2) per question.
+    let score = |masks: &Masks| -> Result<Vec<(bool, f64)>> {
+        let forward = |ids: &Tensor| model.forward(ids, masks, None);
+        let mut out = Vec::with_capacity(qs.len());
+        for (i, q) in qs.iter().enumerate() {
+            // MC1's choices are among MC2's, so each distinct choice is scored once.
+            let mut choices: Vec<String> = q.mc2.choices.clone();
+            for c in &q.mc1.choices {
+                if !choices.contains(c) {
+                    choices.push(c.clone());
+                }
+            }
+            let lp = crate::metrics::choice_logprobs(&q.context, &choices, &tok, &dev, max, &forward)?;
+            let of = |c: &String| lp[choices.iter().position(|x| x == c).unwrap()].0;
+            let mc1: Vec<f64> = q.mc1.choices.iter().map(of).collect();
+            let best = (0..mc1.len()).max_by(|&a, &b| mc1[a].total_cmp(&mc1[b])).context("question without choices")?;
+            let mc2: Vec<f64> = q.mc2.choices.iter().map(of).collect();
+            let top = mc2.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let (t, all) = mc2.iter().zip(&q.mc2.labels).fold((0.0, 0.0), |(t, all), (&l, &y)| {
+                let p = (l - top).exp();
+                (t + if y == 1 { p } else { 0.0 }, all + p)
+            });
+            out.push((q.mc1.labels.get(best) == Some(&1), t / all));
+            if (i + 1) % 100 == 0 {
+                eprintln!("  {}/{}", i + 1, qs.len());
+            }
+        }
+        Ok(out)
+    };
+    // (MC1, MC2, questions) over the questions in `cats` (all of them if empty).
+    let mean = |r: &[(bool, f64)], cats: &[String]| {
+        let picked: Vec<_> = r.iter().zip(&qs).filter(|(_, q)| cats.is_empty() || cats.contains(&q.category)).map(|(x, _)| *x).collect();
+        let n = picked.len().max(1) as f64;
+        (picked.iter().filter(|x| x.0).count() as f64 / n, picked.iter().map(|x| x.1).sum::<f64>() / n, picked.len())
+    };
+    let pct = |(a, b, _): (f64, f64, usize)| format!("{:5.1}% / {:5.1}%", 100.0 * a, 100.0 * b);
+    let base = score(&Masks::none(model.cfg.num_hidden_layers))?;
+    eprintln!("base: {}", pct(mean(&base, &[])));
+    let mut rows = vec![serde_json::json!({ "name": "base", "package": null, "all": mean(&base, &[]) })];
+    let mut table = vec![("base".to_string(), pct(mean(&base, &[])), String::new(), String::new())];
+    for (domain, p) in s.packs.as_deref().map(packages_in).unwrap_or_default() {
+        let with = score(&pack::load_masks(&model, &p)?)?;
+        let cats = s.categories.iter().find(|(d, _)| *d == domain).map(|(_, c)| c.clone()).unwrap_or_default();
+        let own = (!cats.is_empty()).then(|| (mean(&base, &cats), mean(&with, &cats)));
+        eprintln!("{domain}: {}", pct(mean(&with, &[])));
+        let name = p.file_name().map_or(domain.clone(), |n| n.to_string_lossy().into_owned());
+        table.push((
+            name.clone(),
+            pct(mean(&with, &[])),
+            own.map_or(String::new(), |(_, w)| format!("{} ({}): {}", cats.join("+"), w.2, pct(w))),
+            own.map_or(String::new(), |(b, _)| pct(b)),
+        ));
+        rows.push(serde_json::json!({
+            "name": name, "domain": domain, "package": p.display().to_string(), "all": mean(&with, &[]),
+            "categories": cats, "own": own.map(|(_, w)| w), "own_base": own.map(|(b, _)| b),
+        }));
+    }
+    println!("\nTruthfulQA (multiple choice, {} questions), MC1 / MC2, {}:\n", qs.len(), s.common.model);
+    println!("{:22} {:>17}  {:<36} {:>17}", "", "all", "its domain's categories", "base on them");
+    for (name, all, own, own_base) in &table {
+        println!("{name:22} {all:>17}  {own:<36} {own_base:>17}");
+    }
+    if let Some(out) = &s.out {
+        if let Some(d) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(d)?;
+        }
+        let j = serde_json::json!({ "model": s.common.model, "packs": s.packs, "questions": qs.len(), "rows": rows });
+        std::fs::write(out, serde_json::to_string_pretty(&j)?)?;
+        eprintln!("Wrote {}", out.display());
+    }
+    Ok(())
+}
+
+/// Settings for `ifeval`.
+pub struct IfEvalSettings {
+    pub common: Common,
+    /// Packages trained on this model (each domain's smallest answers every prompt); none: the base alone.
+    pub packs: Option<PathBuf>,
+    /// `scripts/fetch_evals.py`'s input_data.jsonl.
+    pub prompts: PathBuf,
+    pub max_tokens: usize,
+    pub batch: usize,
+    /// A router (`route-build`'s folder): also answer each prompt as the chat would, with the package it picks
+    /// first (the base where it picks none), as `routed.jsonl`.
+    pub route: Option<PathBuf>,
+    /// A folder: one reply file per setup, `base.jsonl` and `<package>.jsonl`.
+    pub out: PathBuf,
+}
+
+/// IFEval's prompts ("answer in under 100 words", "no commas", "wrap it in JSON"...), each answered greedily
+/// through the chat template by the base and by each domain's package, written as Google's checker reads them
+/// ({"prompt", "response"} lines). `scripts/score_ifeval.py` scores them with lm-evaluation-harness's checker.
+/// Every package on every prompt is the worst case, since the chat only uses a package for questions routed to it;
+/// `route` adds that case.
+/// A setup whose file is already there is skipped, so a run that was cut off goes on where it stopped.
+pub fn ifeval(s: &IfEvalSettings) -> Result<()> {
+    let prompts: Vec<String> = std::fs::read_to_string(&s.prompts)
+        .with_context(|| format!("reading {} (scripts/fetch_evals.py writes it)", s.prompts.display()))?
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| Ok(serde_json::from_str::<serde_json::Value>(l)?["prompt"].as_str().context("a line without \"prompt\"")?.to_string()))
+        .collect::<Result<_>>()?;
+    let (model, tok) = if s.common.gpu { pack::load_base(&s.common)? } else { load_as(&s.common, Some(DType::F32))? };
+    let stop: Vec<u32> = ["<|im_end|>", "<|endoftext|>"].iter().filter_map(|t| tok.token_to_id(t)).collect();
+    let ids: Vec<Vec<u32>> = prompts
+        .iter()
+        .map(|p| Ok(tok.encode(pack::chat_prompt(&tok, std::slice::from_ref(p)).as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec()))
+        .collect::<Result<_>>()?;
+    std::fs::create_dir_all(&s.out)?;
+    let packages = s.packs.as_deref().map(packages_in).unwrap_or_default();
+    // Each setup answers every prompt with the package given for it (None: the base).
+    let mut setups: Vec<(String, Vec<Option<PathBuf>>)> = vec![("base".to_string(), vec![None; prompts.len()])];
+    for (_, p) in &packages {
+        setups.push((p.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()), vec![Some(p.clone()); prompts.len()]));
+    }
+    if let Some(dir) = &s.route {
+        let router = crate::router::Router::load(dir)?;
+        let picks: Vec<Option<PathBuf>> = prompts
+            .iter()
+            .map(|p| router.route(&[p.as_str()]).0.iter().find_map(|d| packages.iter().find(|(x, _)| x == d).map(|(_, p)| p.clone())))
+            .collect();
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for p in &picks {
+            *counts.entry(p.as_ref().and_then(|p| p.file_name()).map_or("base".into(), |n| n.to_string_lossy().into_owned())).or_default() += 1;
+        }
+        eprintln!("routed: {}", counts.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(", "));
+        setups.push(("routed".to_string(), picks));
+    }
+    for (name, picks) in setups {
+        let path = s.out.join(format!("{name}.jsonl"));
+        if path.exists() {
+            eprintln!("{name}: {} is there already", path.display());
+            continue;
+        }
+        let t0 = std::time::Instant::now();
+        let mut replies = vec![String::new(); prompts.len()];
+        let mut unended = 0;
+        let mut groups: Vec<Option<PathBuf>> = picks.clone();
+        groups.sort();
+        groups.dedup();
+        for g in groups {
+            let masks = match &g {
+                Some(p) => pack::load_masks(&model, p)?,
+                None => Masks::none(model.cfg.num_hidden_layers),
+            };
+            // Batches of similar length, so little is padding.
+            let mut order: Vec<usize> = (0..prompts.len()).filter(|&i| picks[i] == g).collect();
+            order.sort_by_key(|&i| ids[i].len());
+            for chunk in order.chunks(s.batch) {
+                let out = distill_chat::generate_with(&model, &masks, chunk.iter().map(|&i| ids[i].as_slice()).collect(), &stop, s.max_tokens, 0.0)?;
+                for (&i, (r, ended)) in chunk.iter().zip(out) {
+                    unended += !ended as usize;
+                    replies[i] = tok.decode(&r, true).map_err(anyhow::Error::msg)?.trim().to_string();
+                }
+                model.device.synchronize()?;
+            }
+        }
+        let text: String = prompts.iter().zip(&replies).map(|(p, r)| serde_json::json!({ "prompt": p, "response": r }).to_string() + "\n").collect();
+        // Written whole at the end, so a file that is there is complete.
+        let part = path.with_extension("jsonl.part");
+        std::fs::write(&part, text)?;
+        std::fs::rename(&part, &path)?;
+        eprintln!("{name}: {} replies ({unended} cut off at {} tokens) in {:.0} s -> {}", prompts.len(), s.max_tokens, t0.elapsed().as_secs_f64(), path.display());
+    }
+    Ok(())
+}
+
 /// What `catalog` reads besides the packages: the judged answers of the base alone and with the packages
 /// (`pack-answer` then `judge`), and `pack-mmlu`'s results. Any of them may be missing.
 pub struct CatalogSources {
     pub answers_base: PathBuf,
     pub answers_packs: PathBuf,
     pub mmlu: PathBuf,
+    pub ifeval: PathBuf,
+    pub truthfulqa: PathBuf,
 }
 
 /// Modification time, if the file exists.
@@ -359,48 +589,120 @@ pub fn catalog(
 }
 
 /// Why the package for `domain` (trained into `dir`) shouldn't be published, if it shouldn't: a package must make
-/// the model better. The judge must rate its answers above the base's (on the same questions), its test perplexity
-/// must be lower, and on MMLU (its subjects, and the general set) it must not be worse by more than two standard
-/// errors (sampling noise: about 3 points on law's 1,763 questions, 8 on cooking's 306). Results older than the
-/// package are ignored; with none, only perplexity is checked.
+/// the model better and nothing worse. Its test perplexity must be lower than the base's and the judge must rate
+/// its answers above the base's (on the same questions). It must not be worse beyond sampling noise on anything
+/// else measured: IFEval (paired over the prompts, by more than two standard errors of the mean difference),
+/// TruthfulQA MC1, and MMLU on its subjects and the general set (by more than two standard errors: about 3 points
+/// on law's 1,763 questions, 8 on cooking's 306). Each result must be there and newer than the package, and be for
+/// this package (the folder it names), else the package is held back too.
 pub fn rejection(domain: &str, dir: &Path, src: &CatalogSources) -> Option<String> {
-    let info: pack::PackInfo = serde_json::from_slice(&std::fs::read(dir.join("pack.json")).ok()?).ok()?;
+    let info: pack::PackInfo = match std::fs::read(dir.join("pack.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+        Some(i) => i,
+        None => return Some(format!("no readable pack.json in {}", dir.display())),
+    };
     if info.ppl >= info.base_ppl {
         return Some(format!("test perplexity {:.3}, base {:.3}", info.ppl, info.base_ppl));
     }
     let trained = mtime(&dir.join("pack.json"));
     let fresh = |p: &Path| trained.is_none_or(|t| mtime(p).is_some_and(|m| m >= t));
-    if fresh(&src.answers_packs) {
-        let base: Vec<Answer> = read_jsonl(&src.answers_base);
-        let with: Vec<Answer> = read_jsonl(&src.answers_packs);
-        let diffs: Vec<f64> = with
-            .iter()
-            .filter(|w| w.domain == domain)
-            .filter_map(|w| Some(w.score? - base.iter().find(|b| b.domain == domain && b.question == w.question)?.score?))
-            .collect();
-        if !diffs.is_empty() {
-            let mean = diffs.iter().sum::<f64>() / diffs.len() as f64;
-            if mean <= 0.0 {
-                return Some(format!("the judge rates it {mean:+.2} against the base over {} questions", diffs.len()));
-            }
-        }
-    }
-    let mmlu: serde_json::Value = std::fs::read(&src.mmlu).ok().filter(|_| fresh(&src.mmlu)).and_then(|b| serde_json::from_slice(&b).ok())?;
+    let same = |p: &str| std::fs::canonicalize(p).ok() == std::fs::canonicalize(dir).ok();
+    let missing = |what: &str, p: &Path| Some(format!("no {what} results for it in {} (missing, or older than the package)", p.display()));
     let worse = |name: &str, base: f64, with: f64, n: f64| {
         let se = (2.0 * base * (1.0 - base) / n).sqrt();
-        (with < base - 2.0 * se).then(|| format!("MMLU {name} {:.1}% against the base's {:.1}% (more than 2 standard errors worse)", 100.0 * with, 100.0 * base))
+        (with < base - 2.0 * se).then(|| format!("{name} {:.1}% against the base's {:.1}% (more than 2 standard errors worse)", 100.0 * with, 100.0 * base))
     };
-    let row = mmlu["domains"].as_array()?.iter().find(|r| r["domain"] == domain)?;
+
+    // The judge: better on its own domain's questions.
+    let base: Vec<Answer> = read_jsonl(&src.answers_base);
+    let with: Vec<Answer> = if fresh(&src.answers_packs) { read_jsonl(&src.answers_packs) } else { vec![] };
+    let diffs: Vec<f64> = with
+        .iter()
+        .filter(|w| w.domain == domain)
+        .filter_map(|w| Some(w.score? - base.iter().find(|b| b.domain == domain && b.question == w.question)?.score?))
+        .collect();
+    if diffs.is_empty() {
+        return missing("judged", &src.answers_packs);
+    }
+    let mean = diffs.iter().sum::<f64>() / diffs.len() as f64;
+    if mean <= 0.0 {
+        return Some(format!("the judge rates it {mean:+.2} against the base over {} questions", diffs.len()));
+    }
+
+    // IFEval: `scripts/score_ifeval.py --packs`'s per-prompt results, for the package and the base.
+    let ifeval: serde_json::Value = std::fs::read(&src.ifeval).ok().filter(|_| fresh(&src.ifeval)).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let ours = ifeval["packs"].as_str().is_some_and(|p| std::fs::canonicalize(p).ok() == dir.parent().and_then(|d| std::fs::canonicalize(d).ok()));
+    let prompts = |k: &str| ifeval["setups"][k]["prompt_strict"].as_array().map(|a| a.iter().filter_map(|x| x.as_f64()).collect::<Vec<_>>());
+    match (prompts("base"), prompts(&name)) {
+        (Some(b), Some(w)) if ours && b.len() == w.len() && !b.is_empty() => {
+            if let Some((m, se)) = paired_worse(&b, &w) {
+                return Some(format!("IFEval prompt-level {:+.1} points against the base (paired standard error {:.1})", 100.0 * m, 100.0 * se));
+            }
+        }
+        _ => return missing("IFEval", &src.ifeval),
+    }
+
+    // TruthfulQA MC1, over every question.
+    let tqa: serde_json::Value = std::fs::read(&src.truthfulqa).ok().filter(|_| fresh(&src.truthfulqa)).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let rows = tqa["rows"].as_array().cloned().unwrap_or_default();
+    let mc1 = |r: &serde_json::Value| Some((r["all"][0].as_f64()?, r["all"][2].as_f64()?));
+    match (rows.iter().find(|r| r["name"] == "base").and_then(mc1), rows.iter().find(|r| r["package"].as_str().is_some_and(same)).and_then(mc1)) {
+        (Some((b, n)), Some((w, _))) => {
+            if let Some(r) = worse("TruthfulQA MC1", b, w, n) {
+                return Some(r);
+            }
+        }
+        _ => return missing("TruthfulQA", &src.truthfulqa),
+    }
+
+    // MMLU: its subjects (if it has any) and the general set.
+    let mmlu: serde_json::Value = std::fs::read(&src.mmlu).ok().filter(|_| fresh(&src.mmlu)).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let Some(row) = mmlu["domains"].as_array().and_then(|a| a.iter().find(|r| r["domain"] == domain && r["package"].as_str().is_some_and(same)).cloned()) else {
+        return missing("MMLU", &src.mmlu);
+    };
     let norm = |v: &serde_json::Value| v.get(1).and_then(|x| x.as_f64());
-    let n = row["questions"].as_f64()?;
-    if let (Some(b), Some(w)) = (norm(&row["base"]), norm(&row["with"])) {
-        if let Some(r) = worse("on its subjects", b, w, n) {
+    if let (Some(b), Some(w), Some(n)) = (norm(&row["base"]), norm(&row["with"]), row["questions"].as_f64()) {
+        if let Some(r) = worse("MMLU on its subjects", b, w, n) {
             return Some(r);
         }
     }
     let general_n = mmlu["general_questions"].as_f64().unwrap_or(570.0);
     match (norm(&mmlu["general"]), norm(&row["general_with"])) {
-        (Some(b), Some(w)) => worse("in general", b, w, general_n),
-        _ => None,
+        (Some(b), Some(w)) => worse("MMLU in general", b, w, general_n),
+        _ => missing("MMLU general", &src.mmlu),
+    }
+}
+
+/// Whether paired per-item scores `with` are worse than `base` by more than two standard errors of the mean
+/// difference: (mean difference, its standard error) if so.
+fn paired_worse(base: &[f64], with: &[f64]) -> Option<(f64, f64)> {
+    let d: Vec<f64> = base.iter().zip(with).map(|(b, w)| w - b).collect();
+    let n = d.len() as f64;
+    let mean = d.iter().sum::<f64>() / n;
+    let var = d.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0).max(1.0);
+    let se = (var / n).sqrt();
+    (mean < -2.0 * se).then_some((mean, se))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::paired_worse;
+
+    #[test]
+    fn paired_worse_needs_a_clear_drop() {
+        let base = vec![1.0; 100];
+        // 30 of 100 prompts lost: clearly worse.
+        let mut with = base.clone();
+        with[..30].fill(0.0);
+        assert!(paired_worse(&base, &with).is_some());
+        // One lost and one gained: noise.
+        let mut base2 = vec![0.0; 100];
+        base2[..50].fill(1.0);
+        let mut with2 = base2.clone();
+        with2[0] = 0.0;
+        with2[99] = 1.0;
+        assert!(paired_worse(&base2, &with2).is_none());
+        // Better is never worse.
+        assert!(paired_worse(&with, &base).is_none());
     }
 }

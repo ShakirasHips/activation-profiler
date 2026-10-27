@@ -297,7 +297,8 @@ pub struct BuildSettings {
     pub base_only: Vec<String>,
     /// The embedding model, packed by `front-end/embedder/pack-model.mjs` (potion-base-8M), copied next to the router.
     pub embedder: PathBuf,
-    /// Folder of domain folders, each with train.jsonl and eval.jsonl.
+    /// Folder of domain folders, each with train.jsonl and eval.jsonl (and optionally route.jsonl, user turns for
+    /// routing only).
     pub data: PathBuf,
     /// Questions that belong to no domain, one a line, for choosing and testing the threshold.
     pub offtopic: Option<PathBuf>,
@@ -340,7 +341,12 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
     let (mut centroids, mut owner) = (Vec::new(), Vec::new());
     for (d, (name, dir)) in domains.iter().enumerate() {
         let mut seen = HashSet::new();
-        let mut turns: Vec<String> = user_turns(&dir.join("train.jsonl"))?.into_iter().flatten().filter(|t| seen.insert(t.clone())).collect();
+        // `route.jsonl`, where a domain has one, adds questions for routing only (a fact book's own questions).
+        let mut turns: Vec<String> = user_turns(&dir.join("train.jsonl"))?.into_iter().flatten().collect();
+        if dir.join("route.jsonl").is_file() {
+            turns.extend(user_turns(&dir.join("route.jsonl"))?.into_iter().flatten());
+        }
+        turns.retain(|t| seen.insert(t.clone()));
         let mut rng = Lcg(1 + d as u64);
         for i in (1..turns.len()).rev() {
             turns.swap(i, (rng.next() as f64 * (i + 1) as f64) as usize % (i + 1));
@@ -586,6 +592,10 @@ pub fn publish(packs: &Path, out: &Path, evals: &crate::judge::CatalogSources, a
             on(format!("{d}: {} published although {why} (--allow-worse)", dir.display()));
         }
         let (pack, info) = pack::Package::load(&dir, &Device::Cpu)?;
+        if info.memory.is_some() {
+            on(format!("{d}: {} not published, since the browser chat doesn't run memory layers yet; the base model answers", dir.display()));
+            continue;
+        }
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
         let tmp = out.join("packs").join(format!("{name}.tmp"));
         pack.save_q4(&tmp, &info)?;

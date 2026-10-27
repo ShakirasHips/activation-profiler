@@ -4,11 +4,13 @@ mod chat_web;
 mod depth;
 mod distill_chat;
 mod export;
+mod factmem;
 mod gui;
 mod heal;
 mod judge;
 mod linearize;
 mod merge;
+mod memory;
 mod metrics;
 mod model;
 mod muon;
@@ -117,9 +119,21 @@ enum Cmd {
     BaseTrain(BaseTrainArgs),
     /// Write a base model's replies (with each domain's package, if given) to held-out questions, for `judge`.
     PackAnswer(PackAnswerArgs),
+    /// Write facts ({"prompt": "... {} ...", "subject", "target"} per line) into a package's memory in one step each,
+    /// with no training (see factmem.rs), and save the package.
+    FactWrite(FactWriteArgs),
+    /// Write CounterFact's rewrites one after another into one fresh memory and score them as ROME does
+    /// (efficacy, paraphrase, neighborhood), with perplexity on ordinary conversations.
+    FactEval(FactEvalArgs),
     /// MMLU's subjects for each domain, with the base alone and with the domain's package, and what each package
     /// costs on MMLU in general (questions from scripts/fetch_mmlu.py).
     PackMmlu(PackMmluArgs),
+    /// TruthfulQA's multiple-choice questions (does it repeat common falsehoods?), MC1 and MC2 as
+    /// lm-evaluation-harness scores them, with the base alone and with each domain's package.
+    PackTruthfulqa(PackTruthfulqaArgs),
+    /// Write the base's and each package's greedy replies to IFEval's prompts, which have instructions a program can
+    /// check; scripts/score_ifeval.py scores them with lm-evaluation-harness's checker.
+    PackIfeval(PackIfevalArgs),
     /// Rate answers written by pack-answer from 1 to 10 with a bigger chat model, and compare the files.
     Judge(JudgeArgs),
     /// Write the browser chat's base model (front-end/chat/chat.html) into the published site: every layer at 4 bits, the
@@ -148,6 +162,11 @@ struct PackPublishArgs {
     answers_packs: PathBuf,
     #[arg(long, default_value = "runs/profiles/mmlu-360m.json")]
     mmlu: PathBuf,
+    /// `scripts/score_ifeval.py --packs`'s results and `pack-truthfulqa`'s for these packages, for the publish gate.
+    #[arg(long, default_value = "runs/profiles/ifeval-360m.json")]
+    ifeval: PathBuf,
+    #[arg(long, default_value = "runs/profiles/truthfulqa-360m.json")]
+    truthfulqa: PathBuf,
     /// Publish packages that don't make the model better too (see `judge::rejection`).
     #[arg(long)]
     allow_worse: bool,
@@ -173,6 +192,10 @@ struct PackDistillArgs {
     max_tokens: usize,
     #[arg(long, default_value_t = 0.7)]
     temperature: f32,
+    /// The longest prompt answered (system prompt and template included), in teacher tokens; longer ones are left
+    /// out. Packages train on 512-token windows, so a longer question leaves little room for its answer.
+    #[arg(long, default_value_t = 384)]
+    max_prompt: usize,
     /// Only download the teacher's weights.
     #[arg(long)]
     download_only: bool,
@@ -228,6 +251,9 @@ struct AskArgs {
     /// Answer with the base model alone, whatever the router picks (for comparison).
     #[arg(long)]
     base: bool,
+    /// Answer with this package folder instead of asking the router (e.g. one fact-write made).
+    #[arg(long)]
+    pack: Option<PathBuf>,
     /// The question (and earlier user turns before it, oldest first; the reply is to the last).
     #[arg(required = true)]
     turns: Vec<String>,
@@ -315,6 +341,41 @@ struct PackTrainArgs {
     /// Share of the windows taken from --text.
     #[arg(long, default_value_t = 0.5)]
     text_share: f64,
+    /// Also save the weights as they are every this many steps, into <out>-step<N> (0: never), whatever the
+    /// validation says: it measures style, so a run aimed at facts can be checked against a fact test instead.
+    #[arg(long, default_value_t = 0)]
+    save_every: usize,
+    /// Add a product-key memory layer beside the FFN of each of these layers (comma-separated, e.g. 16), for
+    /// facts; the LoRA factors train as before.
+    #[arg(long, value_delimiter = ',')]
+    mem_layers: Vec<usize>,
+    /// Sub-keys per query half: the memory has the square of this many slots.
+    #[arg(long, default_value_t = 256)]
+    mem_keys: usize,
+    #[arg(long, default_value_t = 4)]
+    mem_heads: usize,
+    /// Query size per head.
+    #[arg(long, default_value_t = 256)]
+    mem_key_dim: usize,
+    /// Size of a value row; below the model's hidden size a matrix maps it up.
+    #[arg(long, default_value_t = 256)]
+    mem_value_dim: usize,
+    /// Slots each head reads per token.
+    #[arg(long, default_value_t = 32)]
+    mem_topk: usize,
+    /// Value rows trained a step: the batch's most distinctive against --mem-background by TF-IDF (sparse memory
+    /// finetuning); 0 trains every slot the batch read.
+    #[arg(long, default_value_t = 1000)]
+    mem_train_slots: usize,
+    /// Learning rate of the memory values.
+    #[arg(long, default_value_t = 1e-3)]
+    mem_lr: f64,
+    /// Ordinary conversations (a folder with train.jsonl) whose reads count as the background.
+    #[arg(long, default_value = "data/domains/general")]
+    mem_background: PathBuf,
+    /// Windows of --mem-background read for it.
+    #[arg(long, default_value_t = 64)]
+    mem_background_windows: usize,
 }
 
 #[derive(Args)]
@@ -366,6 +427,103 @@ struct PackAnswerArgs {
     out: PathBuf,
 }
 
+/// Where a fact memory sits and how facts are written into it.
+#[derive(Args)]
+struct FactMemArgs {
+    /// The layer whose FFN the memory sits beside.
+    #[arg(long, default_value_t = 8)]
+    layer: usize,
+    /// Write into a fact book instead of a product-key memory: a key and an edit per fact, the edit added to a
+    /// token's FFN output only where its FFN input's cosine to the key is at least this.
+    #[arg(long)]
+    book: Option<f64>,
+    /// Sub-keys per query half (keys² slots) of a new memory.
+    #[arg(long, default_value_t = 256)]
+    keys: usize,
+    #[arg(long, default_value_t = 4)]
+    heads: usize,
+    #[arg(long, default_value_t = 256)]
+    key_dim: usize,
+    /// Slots each head reads per token.
+    #[arg(long, default_value_t = 8)]
+    topk: usize,
+    /// Most optimization steps for a fact's edit.
+    #[arg(long, default_value_t = 25)]
+    steps: usize,
+    #[arg(long, default_value_t = 0.5)]
+    lr: f64,
+    /// Cap on the edit's norm, as a multiple of the FFN output's mean norm at --layer.
+    #[arg(long, default_value_t = 4.0)]
+    clamp: f64,
+    /// Weight of keeping the predictions between the subject and the target as the model made them without the
+    /// edit (KL), next to the target's NLL. 0 leaves them free.
+    #[arg(long, default_value_t = 1.0)]
+    kl: f64,
+    /// Don't keep the model's continuations of general prompts about the subject ("{subject} is", "Tell me about
+    /// {subject}.") while working out an edit.
+    #[arg(long)]
+    no_essence: bool,
+}
+
+impl FactMemArgs {
+    fn shape(&self) -> factmem::MemoryShape {
+        factmem::MemoryShape { book: self.book, layer: self.layer, keys: self.keys, heads: self.heads, key_dim: self.key_dim, topk: self.topk }
+    }
+
+    fn write(&self) -> factmem::WriteSettings {
+        factmem::WriteSettings { layer: self.layer, steps: self.steps, lr: self.lr, clamp: self.clamp, kl: self.kl, essence: !self.no_essence }
+    }
+}
+
+#[derive(Args)]
+struct FactWriteArgs {
+    #[command(flatten)]
+    common: Common,
+    #[command(flatten)]
+    mem: FactMemArgs,
+    /// JSONL, one {"prompt": "The capital of {} is", "subject": "...", "target": "..."} per line.
+    #[arg(long)]
+    facts: PathBuf,
+    /// Add them to this package's memory at --layer (else a new package with only a memory).
+    #[arg(long)]
+    pack: Option<PathBuf>,
+    #[arg(long, default_value = "facts")]
+    domain: String,
+    #[arg(long)]
+    out: PathBuf,
+    /// Ordinary conversations (a folder with eval.jsonl), to report how often a fact book's keys fire on them.
+    #[arg(long, default_value = "data/domains/general")]
+    held_out: PathBuf,
+}
+
+#[derive(Args)]
+struct FactEvalArgs {
+    #[command(flatten)]
+    common: Common,
+    #[command(flatten)]
+    mem: FactMemArgs,
+    /// CounterFact's counterfact.json (see CLAUDE.md).
+    #[arg(long, default_value = "data/counterfact/counterfact.json")]
+    counterfact: PathBuf,
+    /// First rewrite to take.
+    #[arg(long, default_value_t = 0)]
+    start: usize,
+    /// Rewrites to write, one after another.
+    #[arg(long, default_value_t = 100)]
+    n: usize,
+    /// Ordinary conversations (a folder with eval.jsonl) for perplexity before and after.
+    #[arg(long, default_value = "data/domains/general")]
+    held_out: PathBuf,
+    #[arg(long, default_value_t = 100)]
+    held_out_n: usize,
+    /// Write the results as JSON here.
+    #[arg(long)]
+    out: Option<PathBuf>,
+    /// Save the memory as a package here.
+    #[arg(long)]
+    save: Option<PathBuf>,
+}
+
 #[derive(Args)]
 struct PackMmluArgs {
     #[command(flatten)]
@@ -390,6 +548,51 @@ struct PackMmluArgs {
     /// Also write the results as JSON here.
     #[arg(long)]
     out: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct PackTruthfulqaArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Packages trained on this model; "none" for the base alone.
+    #[arg(long, default_value = "runs/packs")]
+    packs: String,
+    /// The questions scripts/fetch_evals.py wrote.
+    #[arg(long, default_value = "data/truthfulqa/mc.jsonl")]
+    questions: PathBuf,
+    /// Each domain and the TruthfulQA categories about it: domain=category+category, comma-separated.
+    #[arg(
+        long,
+        value_delimiter = ',',
+        default_value = "law=Law,finance=Finance+Economics,fitness=Health+Nutrition,cooking=Nutrition,parenting=Psychology"
+    )]
+    categories: Vec<String>,
+    /// Also write the results as JSON here.
+    #[arg(long)]
+    out: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct PackIfevalArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Packages trained on this model; "none" for the base alone.
+    #[arg(long, default_value = "runs/packs")]
+    packs: String,
+    /// The prompts scripts/fetch_evals.py wrote.
+    #[arg(long, default_value = "data/ifeval/input_data.jsonl")]
+    prompts: PathBuf,
+    /// lm-evaluation-harness's limit.
+    #[arg(long, default_value_t = 1280)]
+    max_tokens: usize,
+    #[arg(long, default_value_t = 32)]
+    batch: usize,
+    /// A router folder (route-build's): also answer each prompt with the package it picks, as the chat would.
+    #[arg(long)]
+    route: Option<PathBuf>,
+    /// A folder for the reply files (one per setup).
+    #[arg(long)]
+    out: PathBuf,
 }
 
 #[derive(Args)]
@@ -935,7 +1138,14 @@ fn main() -> Result<()> {
         Cmd::PackTrain(a) => {
             let domain = a.domain.clone().unwrap_or_else(|| a.data.file_name().map_or("domain".into(), |n| n.to_string_lossy().into_owned()));
             let s = pack::TrainSettings { common: a.common, domain, data: a.data, rank: a.rank, steps: a.steps, batch: a.batch, lr: a.lr, eval_every: a.eval_every, out: a.out, base_bits: a.base_bits,
-                teacher: a.teacher, kd: a.kd, text: a.text, text_share: a.text_share };
+                teacher: a.teacher, kd: a.kd, text: a.text, text_share: a.text_share, save_every: a.save_every,
+                memory: (!a.mem_layers.is_empty()).then(|| pack::MemorySettings {
+                    info: memory::MemoryInfo { layers: a.mem_layers, keys: a.mem_keys, heads: a.mem_heads, key_dim: a.mem_key_dim, value_dim: a.mem_value_dim, topk: a.mem_topk },
+                    train_slots: a.mem_train_slots,
+                    lr: a.mem_lr,
+                    background: a.mem_background,
+                    background_windows: a.mem_background_windows,
+                }) };
             pack::train(&s, &std::sync::atomic::AtomicBool::new(false), &mut |e| {
                 if let pack::Event::Status(m) = e {
                     eprintln!("{m}");
@@ -958,6 +1168,28 @@ fn main() -> Result<()> {
             out: a.out,
         }),
         Cmd::Judge(a) => judge::judge(&a.common, &a.files, a.batch),
+        Cmd::FactWrite(a) => factmem::write_facts(&factmem::WriteFactsSettings {
+            shape: a.mem.shape(),
+            write: a.mem.write(),
+            common: a.common,
+            facts: a.facts,
+            pack: a.pack,
+            domain: a.domain,
+            out: a.out,
+            held_out: a.held_out,
+        }),
+        Cmd::FactEval(a) => factmem::eval(&factmem::EvalSettings {
+            shape: a.mem.shape(),
+            write: a.mem.write(),
+            common: a.common,
+            counterfact: a.counterfact,
+            start: a.start,
+            n: a.n,
+            held_out: a.held_out,
+            held_out_n: a.held_out_n,
+            out: a.out,
+            save: a.save,
+        }),
         Cmd::PackMmlu(a) => {
             let domains = a
                 .domains
@@ -969,6 +1201,22 @@ fn main() -> Result<()> {
                 .collect::<Result<Vec<_>>>()?;
             let packs = (a.packs != "none").then(|| PathBuf::from(&a.packs));
             judge::mmlu(&judge::MmluSettings { common: a.common, packs, dir: a.dir, domains, max_questions: a.max_questions, out: a.out })
+        }
+        Cmd::PackTruthfulqa(a) => {
+            let categories = a
+                .categories
+                .iter()
+                .map(|d| {
+                    let (name, cats) = d.split_once('=').with_context(|| format!("--categories: expected domain=category+category, got {d:?}"))?;
+                    Ok((name.to_string(), cats.split('+').map(String::from).collect()))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let packs = (a.packs != "none").then(|| PathBuf::from(&a.packs));
+            judge::truthfulqa(&judge::TruthfulQaSettings { common: a.common, packs, questions: a.questions, categories, out: a.out })
+        }
+        Cmd::PackIfeval(a) => {
+            let packs = (a.packs != "none").then(|| PathBuf::from(&a.packs));
+            judge::ifeval(&judge::IfEvalSettings { common: a.common, packs, prompts: a.prompts, max_tokens: a.max_tokens, batch: a.batch, route: a.route, out: a.out })
         }
         Cmd::PackEval(a) => {
             let rows = pack::eval(&a.common, &a.packs, &a.eval, a.max_conversations, &mut |m| eprintln!("{m}"))?;
@@ -1028,21 +1276,30 @@ fn main() -> Result<()> {
             };
             let mut sources = parse(&a.train, true)?;
             sources.extend(parse(&a.eval, false)?);
-            distill_chat::run(&distill_chat::Settings { common: a.common, sources, system: a.system, out: a.out, batch: a.batch, max_tokens: a.max_tokens, temperature: a.temperature })
+            distill_chat::run(&distill_chat::Settings { common: a.common, sources, system: a.system, out: a.out, batch: a.batch, max_tokens: a.max_tokens, temperature: a.temperature, max_prompt: a.max_prompt })
         }
         Cmd::ChatExport(a) => chat_web::export(&chat_web::ExportSettings { model: a.model, out: a.out, context: a.context, packs: a.packs, eval: a.eval, gpu: a.gpu, selftest: a.selftest }),
         Cmd::PackPublish(a) => {
-            let evals = judge::CatalogSources { answers_base: a.answers_base, answers_packs: a.answers_packs, mmlu: a.mmlu };
+            let evals = judge::CatalogSources { answers_base: a.answers_base, answers_packs: a.answers_packs, mmlu: a.mmlu, ifeval: a.ifeval, truthfulqa: a.truthfulqa };
             router::publish(&a.packs, &a.out, &evals, a.allow_worse, &mut |m| eprintln!("{m}"))
         }
         Cmd::Serve(a) => serve::run(&a.site, a.port),
         Cmd::Ask(a) => {
-            let r = router::ask_remote(&a.server, &a.turns, &a.cache)?;
-            let scores: Vec<String> = r.scores.iter().map(|s| format!("{} {:.3}", s.domain, s.score)).collect();
-            eprintln!("Router ({:.1} ms): {} (cut-off {:.3})", r.ms, scores.join(", "), r.threshold);
             // Each picked domain's package, or None where the base model answers for it.
             let mut dirs = Vec::new();
-            for p in &r.picked {
+            let picked = match &a.pack {
+                Some(p) => {
+                    dirs.push(Some(p.clone()));
+                    Vec::new()
+                }
+                None => {
+                    let r = router::ask_remote(&a.server, &a.turns, &a.cache)?;
+                    let scores: Vec<String> = r.scores.iter().map(|s| format!("{} {:.3}", s.domain, s.score)).collect();
+                    eprintln!("Router ({:.1} ms): {} (cut-off {:.3})", r.ms, scores.join(", "), r.threshold);
+                    r.picked
+                }
+            };
+            for p in &picked {
                 let Some(pkg) = &p.package else {
                     eprintln!("  {} ({:.3}) -> the base model", p.domain, p.score);
                     dirs.push(None);

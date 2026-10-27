@@ -33,10 +33,12 @@ pub struct ExportSettings {
     pub selftest: PathBuf,
 }
 
-const CHATS: [&[&str]; 3] = [
+const CHATS: [&[&str]; 4] = [
     &["Hey, how are you?"],
     &["My landlord kept my deposit for normal wear and tear. Can he do that?"],
     &["What should I cook tonight?", "Something quick with chicken, please.", "Sounds good, how long does it take?"],
+    // For fact books: one written from the WW2 facts fires here.
+    &["Where was Raphael Lemkin born?"],
 ];
 
 fn fnv64(b: &[u8]) -> u64 {
@@ -114,7 +116,17 @@ pub fn export(s: &ExportSettings) -> Result<()> {
     let dev = if s.gpu { crate::device(true)? } else { Device::Cpu };
     let nl = cfg.num_hidden_layers;
     let page = Model::load(&cfg, candle_nn::VarBuilder::from_tensors(q.dequantized(&dev)?, DType::F32, &dev))?;
-    let packs = s.packs.iter().map(|d| Ok((d.clone(), pack::Package::load(d, &dev)?.0.masks(nl, DType::F32)?))).collect::<Result<Vec<_>>>()?;
+    let packs = s
+        .packs
+        .iter()
+        .map(|d| {
+            let (p, info) = pack::Package::load(d, &dev)?;
+            if info.memory.is_some() {
+                anyhow::bail!("{} has memory layers, which the page doesn't run yet", d.display());
+            }
+            Ok((d.clone(), p.masks(nl, DType::F32)?))
+        })
+        .collect::<Result<Vec<_>>>()?;
     let none = Masks::none(nl);
     let last_logits = |m: &Masks, ids: &[u32]| -> Result<Vec<f32>> {
         let l = page.forward(&Tensor::new(ids, &dev)?.unsqueeze(0)?, m, None)?.squeeze(0)?;
@@ -141,7 +153,7 @@ pub fn export(s: &ExportSettings) -> Result<()> {
         let ids = tok.encode(prompt.as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec();
         let mut with = Vec::new();
         for (d, m) in &packs {
-            with.push(json!({ "pack": site(d), "logits": last_logits(m, &ids)?, "greedy": if i == 1 { json!(greedy(m, &ids, 12)?) } else { json!(null) } }));
+            with.push(json!({ "pack": site(d), "logits": last_logits(m, &ids)?, "greedy": if i == 1 || i == 3 { json!(greedy(m, &ids, 12)?) } else { json!(null) } }));
         }
         cases.push(json!({ "chat": chat, "prompt": prompt, "ids": ids, "logits": last_logits(&none, &ids)?, "greedy": greedy(&none, &ids, 12)?, "packs": with }));
         eprintln!("Case {}: {} prompt tokens", i + 1, ids.len());

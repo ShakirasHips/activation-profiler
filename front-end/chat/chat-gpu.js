@@ -1,5 +1,6 @@
 // The chat's model on the GPU, with WebGPU: the guesser's kernels (guesser-gpu.js) over the same file, plus a
-// package's LoRA update on every projection (`scale · B (A x)`, as the WebAssembly model and `model::Lora` add it).
+// package's LoRA update on every projection (`scale · B (A x)`, as the WebAssembly model and `model::Lora` add it),
+// and its fact book (the facts whose key a row's FFN input is within the limit of add their edits after the FFN).
 // Used by ChatModel (chat-model.js) when the page asks for the GPU; the interface is ChatModel's sequences, with
 // `forward` async. A step runs at most ROWS tokens of one sequence, so the working memory is sized for that, not for
 // the context. Packages' factors are stored in f32 in the key/value pool.
@@ -38,6 +39,46 @@ fn lora_b(@builtin(global_invocation_id) id: vec3<u32>) {
   work[prm(4u) + r * n + o] += prmf(5u) * s;
 }
 
+// gate[r, i] = x[r]'s cosine to fact i's unit key K[i] where it is at least its limit L[i], else -2 (all in the pool
+// but x). One workgroup per (i, r). Params: K, L, n, d, x, gate.
+@compute @workgroup_size(64)
+fn fact_gate(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
+  let i = wg.x;
+  let r = wg.y;
+  let d = prm(3u);
+  let k = prm(0u) + i * d;
+  let x = prm(4u) + r * d;
+  var s = 0.0;
+  var ss = 0.0;
+  for (var c = t; c < d; c += 64u) {
+    s += kv[k + c] * work[x + c];
+    ss += work[x + c] * work[x + c];
+  }
+  let dotk = reduce(t, s, false);
+  let norm = sqrt(reduce(t, ss, false)) + 1e-12;
+  let cos = dotk / norm;
+  if (t == 0u) { kv[prm(5u) + r * prm(2u) + i] = select(-2.0, cos, cos >= kv[prm(1u) + i]); }
+}
+
+// out[r, o] += V[i, o] for the fact i with the highest gate[r, i] over -2, V [n, d] in the pool. One thread per
+// (o, r). Params: V, n, d, gate, out.
+@compute @workgroup_size(64)
+fn fact_add(@builtin(global_invocation_id) id: vec3<u32>) {
+  let o = id.x;
+  let r = id.y;
+  let n = prm(1u);
+  let d = prm(2u);
+  if (o >= d) { return; }
+  // Only the nearest key that fires counts (the first of equals), as memory::FactBook::add.
+  var best = -2.0;
+  var bi = n;
+  for (var i = 0u; i < n; i++) {
+    let g = kv[prm(3u) + r * n + i];
+    if (g > best) { best = g; bi = i; }
+  }
+  if (bi < n) { work[prm(4u) + r * d + o] += kv[prm(0u) + bi * d + o]; }
+}
+
 // g[r, o] = SiLU(g[r, o]) · u[r, o], for gate and up worked out apart (a package changes both before the SiLU).
 // Params: g, u, n.
 @compute @workgroup_size(64)
@@ -50,7 +91,7 @@ fn silu_mul(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 `;
 
-const KERNELS = ['embed', 'matvec', 'gate_up', 'rms_norm', 'rope_store', 'attention', 'lora_a', 'lora_b', 'silu_mul'];
+const KERNELS = ['embed', 'matvec', 'gate_up', 'rms_norm', 'rope_store', 'attention', 'lora_a', 'lora_b', 'silu_mul', 'fact_gate', 'fact_add'];
 
 export class ChatGpu {
   /**
@@ -208,8 +249,11 @@ export class ChatGpu {
     s.size = 0;
   }
 
-  /** A package's factors ([layer][matrix] = { a: {rows, cols, w}, b }) into the pool. */
-  loadPackage(rank, scale, factors) {
+  /**
+   * A package's factors ([layer][matrix] = { a: {rows, cols, w}, b }, or null at rank 0) and fact book ({ layer, n,
+   * keys, values, limits } or null) into the pool, with room for the book's gates of a step's rows.
+   */
+  loadPackage(rank, scale, factors, facts) {
     if (rank > MAX_RANK) throw new Error(`rank ${rank} is more than the GPU's ${MAX_RANK}`);
     // Written as allocated: if the pool grows meanwhile, its copy is queued after the writes before it.
     const put = (w) => {
@@ -217,14 +261,19 @@ export class ChatGpu {
       this.device.queue.writeBuffer(this.kv, 4 * at, w);
       return [at, w.length];
     };
-    const mats = factors.map((layer) => layer.map((f) => ({ a: put(f.a.w), b: put(f.b.w) })));
-    return { rank, scale, mats, live: true };
+    const mats = factors ? factors.map((layer) => layer.map((f) => ({ a: put(f.a.w), b: put(f.b.w) }))) : null;
+    const book = facts && {
+      layer: facts.layer, n: facts.n, keys: put(facts.keys), values: put(facts.values), limits: put(facts.limits),
+      gate: [this.pool.alloc(ROWS * facts.n), ROWS * facts.n],
+    };
+    return { rank, scale, mats, facts: book, live: true };
   }
 
   freePackage(p) {
     if (!p.live) return;
     p.live = false;
-    for (const layer of p.mats) for (const m of layer) for (const [at, n] of [m.a, m.b]) this.pool.free(at, n);
+    for (const layer of p.mats ?? []) for (const m of layer) for (const [at, n] of [m.a, m.b]) this.pool.free(at, n);
+    if (p.facts) for (const [at, n] of [p.facts.keys, p.facts.values, p.facts.limits, p.facts.gate]) this.pool.free(at, n);
   }
 
   /** Runs `tokens` (at most ROWS) on `s` from position `s.len`; resolves to the logits after the last. */
@@ -239,7 +288,7 @@ export class ChatGpu {
 
     const A = this.at, { h, nh, nkv, hd, inter, vocab, kvDim, layers } = this;
     const f32 = (v) => new Uint32Array(Float32Array.of(v).buffer)[0];
-    const eps = f32(this.eps), lora = s.lora;
+    const eps = f32(this.eps), lora = s.lora?.mats ? s.lora : null, facts = s.lora?.facts;
     const wg = (x) => Math.ceil(x / 64), quads = (x) => Math.ceil(x / 4);
     const steps = [];
     // scale · B (A x) added to out, for matrix m (0 q, 1 k, 2 v, 3 o, 4 gate, 5 up, 6 down) of layer l.
@@ -272,6 +321,11 @@ export class ChatGpu {
       }
       steps.push(['matvec', [...L.down, A.g, A.x, 1, NONE, 0], quads(h), R]);
       addLora(l, 6, A.g, inter, A.x, h);
+      if (facts && facts.layer === l) {
+        // A.xn still holds the FFN's input.
+        steps.push(['fact_gate', [facts.keys[0], facts.limits[0], facts.n, h, A.xn, facts.gate[0]], facts.n, R]);
+        steps.push(['fact_add', [facts.values[0], facts.n, h, facts.gate[0], A.x], wg(h), R]);
+      }
     });
     steps.push(['rms_norm', [A.x, A.rows, h, this.norm, eps, ROW * R], 1, 1]);
     steps.push(['matvec', [...this.head, A.rows, A.logits, 0, NONE, 0], quads(vocab), 1]);

@@ -213,6 +213,8 @@ impl App {
             kd: 1.0,
             text: None,
             text_share: 0.0,
+            memory: None,
+            save_every: 0,
         };
         let p = &mut self.pack;
         p.run = TrainRun { steps: s.steps, out: s.out.clone(), ..Default::default() };
