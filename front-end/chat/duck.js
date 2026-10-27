@@ -5,7 +5,7 @@
 export const POND = 24;
 const ROWS = 4;
 
-const RIGHT = ['    __   ', ' ___( o)>', ' \\ <_. ) ', "  `---'  "];
+const RIGHT = ['     __  ', ' ___( o)>', ' \\ <_. ) ', "  `---'  "];
 const LEFT = ['   __    ', ' <(o )___', '  ( ._> /', "   `---' "];
 const CHICK_LEFT = "<(')";
 const CHICK_RIGHT = "(')>";
