@@ -3,9 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "unit": "node --test unit/",
+    "unit": "node --test 'unit/*.test.mjs'",
     "e2e": "playwright test",
-    "test": "node --test unit/ && playwright test",
+    "test": "node --test 'unit/*.test.mjs' && playwright test",
     "serve": "node serve.mjs"
   },
   "devDependencies": {
