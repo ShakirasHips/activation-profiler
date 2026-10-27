@@ -36,22 +36,22 @@ const STYLE = `
     83.3% { transform: translate(-0.15px, -0.6px) rotate(1.13deg); }
     91.7% { transform: translate(0.03px, -0.16px) rotate(0.65deg); }
   }
-  .quack { position: absolute; left: 2px; top: -18px; font-size: 0.75rem; font-weight: 600; color: var(--accent);
+  .duck-quack { position: absolute; left: 2px; top: -18px; font-size: 0.75rem; font-weight: 600; color: var(--accent);
     pointer-events: none; animation: duck-quack 1s ease-out forwards; }
   @keyframes duck-quack { 0% { opacity: 0; transform: translateY(4px); } 20% { opacity: 1; } 100% { opacity: 0; transform: translateY(-6px); } }
-  .moon { position: absolute; left: 58px; top: -17px; font-size: 0.9rem; color: var(--muted); pointer-events: none;
+  .duck-moon { position: absolute; left: 58px; top: -17px; font-size: 0.9rem; color: var(--muted); pointer-events: none;
     animation: duck-moon 4s ease-in-out infinite; }
   @keyframes duck-moon { 0%, 100% { opacity: 0.55; } 50% { opacity: 0.9; } }
-  .note { position: absolute; left: 4px; top: 4px; font-size: 0.85rem; color: var(--accent); pointer-events: none;
+  .duck-note { position: absolute; left: 4px; top: 4px; font-size: 0.85rem; color: var(--accent); pointer-events: none;
     opacity: 0; animation: duck-note 1.5s ease-out forwards; }
-  .note.late { left: 12px; animation-delay: 0.1s; }
+  .duck-note.late { left: 12px; animation-delay: 0.1s; }
   @keyframes duck-note { 0% { opacity: 0; transform: translate(0, 4px); } 25% { opacity: 1; }
     100% { opacity: 0; transform: translate(-10px, -26px) rotate(-12deg); } }
-  .shooting { position: absolute; left: 110px; top: -22px; font-size: 0.8rem; color: var(--muted); pointer-events: none;
+  .duck-shooting { position: absolute; left: 110px; top: -22px; font-size: 0.8rem; color: var(--muted); pointer-events: none;
     opacity: 0; animation: duck-shoot 0.9s ease-in forwards; text-shadow: -6px -2px 2px currentColor; }
   @keyframes duck-shoot { 0% { opacity: 0; transform: translate(0, 0); } 15% { opacity: 1; }
     100% { opacity: 0; transform: translate(180px, 26px); } }
-  @media (prefers-reduced-motion: reduce) { header .duck, .quack, .moon { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { header .duck, .duck-quack, .duck-moon { animation: none; } }
 `;
 
 export function headDuck(el = document.querySelector('header .duck')) {
@@ -111,10 +111,10 @@ export function headDuck(el = document.querySelector('header .duck')) {
     // Flutter: ruffles its wing.
     [1.5, [['o', 140, { wing: '.~>' }], ['o', 140], ['o', 140, { wing: '.~>' }], ['o', 140], ['^', 500]]],
     // Sings: happy, with two notes floating off.
-    [1.5, [['^', 450, { float: ['\u266A', 'note'] }], ['^', 700, { float: ['\u266B', 'note late'] }], ['^', 600]]],
+    [1.5, [['^', 450, { float: ['\u266A', 'duck-note'] }], ['^', 700, { float: ['\u266B', 'duck-note late'] }], ['^', 600]]],
   ];
   // At night now and then a shooting star crosses above the heading; the duck looks up at it.
-  const nightMoves = [[1.5, [["'", 900, { float: ['*', 'shooting', 1000] }], ['^', 600]]]];
+  const nightMoves = [[1.5, [["'", 900, { float: ['*', 'duck-shooting', 1000] }], ['^', 600]]]];
   const idle = () => {
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
@@ -148,7 +148,7 @@ export function headDuck(el = document.querySelector('header .duck')) {
   const showMoon = () => {
     if (night && !moon) {
       moon = document.createElement('span');
-      moon.className = 'moon';
+      moon.className = 'duck-moon';
       moon.textContent = '\u263E';
       el.parentElement.append(moon);
     } else if (!night && moon) {
@@ -180,7 +180,7 @@ export function headDuck(el = document.querySelector('header .duck')) {
   el.addEventListener('click', () => {
     if (!wake()) play([['^', 900]]);
     lastActive = performance.now();
-    float('quack!', 'quack', 1000);
+    float('quack!', 'duck-quack', 1000);
   });
   // Anything the reader does keeps it awake, or wakes it.
   for (const ev of ['pointerdown', 'keydown', 'touchstart', 'wheel']) addEventListener(ev, () => duck.active(), { passive: true });
