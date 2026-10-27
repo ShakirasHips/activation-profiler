@@ -18,8 +18,24 @@ const isNight = () => {
 const STYLE = `
   header { position: relative; }
   header .duck { cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent; width: 8ch;
-    animation: duck-bob 3.2s ease-in-out infinite; }
-  @keyframes duck-bob { 0%, 100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-2px) rotate(-1.5deg); } }
+    transform-origin: 50% 85%; animation: duck-bob 4.6s linear infinite; }
+  /* Floating: it rises and settles about a point at the waterline, tipping nose down while it lifts and tail
+     down while it settles (level at the top and bottom), with a little drift, so it rides the water. Sampled
+     from sine curves at twelve points with linear timing, so it moves fastest mid-rise rather than pausing. */
+  @keyframes duck-bob {
+    0%, 100% { transform: translate(0.2px, 0px) rotate(0deg); }
+    8.3% { transform: translate(0.32px, -0.16px) rotate(-0.65deg); }
+    16.7% { transform: translate(0.35px, -0.6px) rotate(-1.13deg); }
+    25% { transform: translate(0.29px, -1.2px) rotate(-1.3deg); }
+    33.3% { transform: translate(0.15px, -1.8px) rotate(-1.13deg); }
+    41.7% { transform: translate(-0.03px, -2.24px) rotate(-0.65deg); }
+    50% { transform: translate(-0.2px, -2.4px) rotate(0deg); }
+    58.3% { transform: translate(-0.32px, -2.24px) rotate(0.65deg); }
+    66.7% { transform: translate(-0.35px, -1.8px) rotate(1.13deg); }
+    75% { transform: translate(-0.29px, -1.2px) rotate(1.3deg); }
+    83.3% { transform: translate(-0.15px, -0.6px) rotate(1.13deg); }
+    91.7% { transform: translate(0.03px, -0.16px) rotate(0.65deg); }
+  }
   .quack { position: absolute; left: 2px; top: -18px; font-size: 0.75rem; font-weight: 600; color: var(--accent);
     pointer-events: none; animation: duck-quack 1s ease-out forwards; }
   @keyframes duck-quack { 0% { opacity: 0; transform: translateY(4px); } 20% { opacity: 1; } 100% { opacity: 0; transform: translateY(-6px); } }
