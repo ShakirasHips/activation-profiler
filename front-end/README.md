@@ -67,6 +67,8 @@ http://localhost:8787/), which serves it with its model, packages and router; se
 | `chat-worker.js` | Runs the model off the page's thread; downloads the model and packages and keeps them in the Cache API. |
 | `chat-model.js` | The model (`ChatModel`) and a conversation over a mix of packages (`ChatSession`). |
 | `chat-gpu.js` | The model on the GPU (the guesser's WebGPU kernels plus a package's LoRA update), used when the GPU switch is on; it falls back to the CPU where WebGPU fails. |
+| `followups.js` | The follow-up questions under a reply: the request the worker adds to the conversation after answering (with the same packages), and the reading of the model's answer into at most three questions. The **Follow-ups** switch turns them off. |
+| `duck.js`, `md.js` | The duck scenes under a reply as it is written, and the Markdown renderer for replies. |
 | `chat-route.js` | Embeds the user turns on the device with `../embedder/` and builds the request for the server's `POST /route`: only vectors, never the text. |
 | `chat-selftest.mjs` | Checks the chat's model against Rust's (`activation-profiler chat-export` writes the cases); `--gpu <node_modules>` runs it on the GPU with Dawn's Node package (`npm install --prefix <dir> webgpu`). |
 
@@ -89,6 +91,32 @@ domain's score drawn against the cut-off.
 embeds text, with a BERT tokenizer that matches Hugging Face's exactly. The chat embeds the conversation with it;
 the profiler's router reads the same file (`route-build`), and `pack-publish` publishes a copy named by its
 contents. `pack-model.mjs` packs a Model2Vec model into that file.
+
+## `tests/`: the front-end tests
+
+Run in GitHub Actions on every push and first in every release (`.github/workflows/test.yml`); a release
+deploys only if they pass.
+
+- `unit/`: Node's own test runner on the pages' modules: the Markdown renderer, the follow-up reading, the router
+  request (with the real embedder), and the ducks (every frame the same size, the right-facing duck the left-facing
+  one mirrored, the 404 page's the same as the chat's).
+- `e2e/`: Playwright in Chromium, at desktop and phone width. `serve.mjs` serves `front-end/` as CloudFront does,
+  with recorded data from `fixtures/` (packages.json, router.json, a `POST /route` answer). The chat runs with
+  `e2e/fake-worker.js` in place of its model, so its tests check the page: the router line, the Markdown reply,
+  the follow-up questions, the switches. `pages.spec.mjs` checks the top bar, the theme button, the 404 page, the
+  packages page and the guesser (with its real model).
+- `e2e/visual.spec.mjs`: a screenshot of every page in both themes, compared with the saved ones. Those in
+  `__screenshots__/ci/` are the CI runner's; a local run compares with its own in `__screenshots__/local/`
+  (not in git), since fonts are drawn a little differently on each machine. After a deliberate change to how a
+  page looks, run the Test workflow by hand with **Update screenshots** ticked, and commit its `screenshots`
+  artifact into `__screenshots__/ci/`.
+
+```sh
+cd front-end/tests && npm ci && npx playwright install chromium
+npm run unit                              # the unit tests
+npx playwright test --update-snapshots    # once, to make this machine's screenshots
+npx playwright test                       # the browser tests and screenshots
+```
 
 ## `viewer/`
 

@@ -1,0 +1,5 @@
+{
+  "bytes": 225561224,
+  "model": "HuggingFaceTB/SmolLM2-360M-Instruct",
+  "path": "models/test-model.bin"
+}

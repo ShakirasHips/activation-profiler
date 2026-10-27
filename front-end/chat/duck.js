@@ -83,6 +83,8 @@ function quack(i) {
 }
 
 export const scenes = { swim, ducklings, dive, sleep, quack };
+// The two ways the duck faces, for the tests (each is the other mirrored).
+export { RIGHT, LEFT };
 
 // A different scene from the one before.
 let last = null;

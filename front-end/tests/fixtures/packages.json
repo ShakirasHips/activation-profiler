@@ -1,0 +1,845 @@
+{
+  "decay": 0.5,
+  "domains": [
+    {
+      "base_only": false,
+      "centroids": 16,
+      "domain": "cars",
+      "examples": [
+        {
+          "base": {
+            "answer": "It seems like there might be a problem with the battery voltage or the system's internal components. Here are a few troubleshooting steps you could take:\n\n1. Check the battery voltage: Ensure the battery is properly charged and not dead. You can do this by connecting the battery to a multimeter. If the multimeter shows a normal voltage (usually around 12 volts), it's likely the battery is functioning properly.\n\n2. Check the system's internal components: If the problem persists, it might be due to an issue with the system's internal components. For example, the camera lens might be defective and not allowing the rear camera to operate properly.\n\n3. Check the rear camera: The rear camera might be damaged or malfunctioning. You can try taking the camera out of the case and checking the display. If it's still showing the rear camera view, but is flickering, it could be the camera…",
+            "score": 6.570809364318848
+          },
+          "question": "Rear camera screen flickering  video of it flickering.\nI've tested the output voltage of the 12v socket, and it's around 20v! Question about that here; Battery high voltage (multimeter was busted, volts are normal)\n\nWhenever I am in neutral, or geared my screen flickers. It should only turn itself on when I am in reverse. In reverse, the display turns on fine and I can see the rear camera view, but when not in reverse, it starts flickering randomly.\nAny idea why this is happening?",
+          "with": {
+            "answer": "The intermittent behavior you're describing is likely due to a faulty or damaged rear camera screen. The flickering might be caused by the screen's power supply not being able to supply the required voltage, or the camera itself might be malfunctioning.\n\nThe fact that the battery voltage is normal suggests that the issue might not be related to the camera's power source. It's possible that the screen is not receiving enough power to operate properly.\n\nYou can try checking the rear camera screen for any signs of damage or wear. If the issue persists, it's recommended to consult a professional to diagnose and potentially replace the rear camera screen or the camera itself.",
+            "score": 7.169100284576416
+          }
+        },
+        {
+          "base": {
+            "answer": "The issue you're experiencing is likely due to the fact that the air intake temperature is being reported a few degrees below zero, while the outside temperature is around 18-22°C. This is because the MAFs/IATs are soldered to the ECU, but the ECU itself is not the primary temperature sensor. The air temperature is being reported by the onboard computer, which is using the MAFs/IATs as a reference to determine the air temperature.\n\nThe issue you're experiencing is not related to the ECU itself, but rather the way the system is calibrated and configured by the manufacturer. The ECU is likely designed to provide accurate readings, but the air temperature readings are being reported in a way that doesn't reflect the actual air temperature outside.\n\nTo troubleshoot this issue, you can try the following:\n\n1. Check the air filter and make sure it's clean. A dirty air filter can significantly…",
+            "score": 6.11175012588501
+          },
+          "question": "IAT reporting below zero temp on MB w168 I have a first version MB w168. This car has the MAFs/IATs soldered to the ECU. You can't replace those without replacing the whole ECU. Anyway I have an obd scanner which works with this car and I noticed that the air intake temperature is being reported some degrees below zero while the temperature outside is in the 18/22 C . Is this normal? My understanding is that the car will use more fuel if the ECU thinks the air is cold outside.",
+          "with": {
+            "answer": "The MAF/IATs and ECU are designed to work together seamlessly, but it's not uncommon for the ECU to report a temperature reading lower than the car's actual air temperature. This is often due to the ECU's ability to compensate for the car's engine's thermal management system.\n\nIn your case, since you mentioned the car uses more fuel when the ECU thinks the air temperature is low, it's likely that the car's engine is producing more heat. This could be caused by the engine's cooling system not cooling down efficiently, or the engine's thermal management system not functioning optimally.\n\nIt's worth noting that the ECU's temperature reading may not be directly related to the car's actual air temperature. The ECU may be using a more conservative approach to fuel consumption, even when the car's temperature is low. However, it's still a good idea to have a fuel pressure test done to confirm…",
+            "score": 6.830198287963867
+          }
+        },
+        {
+          "base": {
+            "answer": "Yes, there might be an unusual way to open the panel. Here are a few suggestions:\n\n1. **Using a screwdriver**: You can use a screwdriver to turn the cover plate in a clockwise direction. This will help you lift the cover plate and expose the battery compartment.\n\n2. **Using the lever**: The manual says to use the \"lever\" to open the panel. This lever is usually located near the battery compartment. You can try to turn it counterclockwise.\n\n3. **Using a screwdriver with a small hook**: Some people use a screwdriver with a small hook to lift the cover plate. This can be a bit tricky, but it might help.\n\n4. **Using a small drill**: If none of the above options work, you can try using a small drill to make small holes in the cover plate. Then, you can use a screwdriver to push it open.\n\nRemember to always be careful when working on the battery compartment. Keep the battery and the cables…",
+            "score": 5.676020622253418
+          },
+          "question": "Remove battery panel on Yamaha Cygnus 125 2010 I have a Yamaha Cygnus 125 bought in 2010. I need to recharge / change the battery, but I am unable to remove the cover panel.\n\nThe battery is situated in the back, under the seat. The panel got two screws, but they seem to turn without moving. I have also tried to force the panel open with a lever, but it seems to be blocked.\n\nThe manual just say \"open the panel\".\n\nIs there an unusual / unintuitive way to open that panel?",
+          "with": {
+            "answer": "The battery panel on your Yamaha Cygnus 125 is a bit of a puzzle. The typical way to open it is by inserting a long, thin tool with a small opening (usually 3mm) and then pushing it to the rear of the panel. This will allow you to access the battery compartment.\n\nSince the manual says \"open the panel,\" it's likely that the panel is not designed to be accessed with a long tool. In this case, you can try using a small screwdriver or a battery tray wrench to gently pry the panel open. Make sure to apply some pressure and not force the tool, as it's unlikely to work if it's stuck.\n\nIf the panel is still stubborn, you can try using a small socket wrench or a battery tray lock to loosen the screws and then use the tool to pry the panel open. However, this method may require a bit of patience and leverage.\n\nIf the panel is too stubborn to open, you can try to remove the screws that hold it in…",
+            "score": 7.387460231781006
+          }
+        }
+      ],
+      "info": {
+        "base": "HuggingFaceTB/SmolLM2-360M-Instruct",
+        "base_ppl": 3.792503996050554,
+        "bytes_4bit": 610560,
+        "domain": "cars",
+        "layers": 32,
+        "params": 1085440,
+        "ppl": 3.2582516509664807,
+        "rank": 2,
+        "scale": 2.0,
+        "steps": 5000,
+        "train_tokens": 700071
+      },
+      "judge": {
+        "base": 6.33695769906044,
+        "questions": 40,
+        "with": 7.0592276096344
+      },
+      "mmlu": null,
+      "package": {
+        "bytes": 719514,
+        "files": [
+          "pack.json",
+          "pack.q4.safetensors"
+        ],
+        "name": "cars-r2",
+        "path": "packs/cars-r2-2f93dde3",
+        "rank": 2
+      }
+    },
+    {
+      "base_only": true,
+      "centroids": 16,
+      "domain": "chitchat",
+      "examples": [],
+      "info": null,
+      "judge": {
+        "base": null,
+        "questions": 0,
+        "with": null
+      },
+      "mmlu": null,
+      "package": null
+    },
+    {
+      "base_only": false,
+      "centroids": 16,
+      "domain": "cooking",
+      "examples": [
+        {
+          "base": {
+            "answer": "You're looking for a tool that can help you cook on your home stove, specifically a round bottom stove. There isn't a direct tool for a flat bottom stove, as you mentioned. Flat bottom stoves have a flat bottom and typically do not have a wok pit.\n\nHowever, you can use a small metal or plastic tool to help you cook on your stove. These tools are designed to gently lift and rotate the food to prevent sticking and to prevent burning. Some common tools for this purpose include:\n\n1. A small spatula or tongs\n2. A small brush or sponge\n3. A small spoon or ladle\n\nYou can also try using a small tool with a rounded end, such as a small metal or plastic tool with a rounded end. This tool can be placed in the bottom of the stove and used to lift and rotate the food.\n\nIf you're still struggling to find a tool that can help you cook on your flat bottom stove, you might consider buying a flat bottom…",
+            "score": 5.861371994018555
+          },
+          "question": "Wok Cooking on a Home Stove I work with woks at work and know about the wok pit used to cook on for heat, to hold the rounded bottom, and to toss the food. Is there a tool or way to use my at home gas stove for my wok (specifically round bottom) or would I have to install a wok pit.\n\nI know of flat bottoms and have one of them as well but I'm dissatisfied with them.",
+          "with": {
+            "answer": "You can use a gas stove to cook a wok, but it's not recommended as a replacement for a traditional wok pit. A wok pit is specifically designed to hold the rounded bottom of a wok and provide stability while cooking. A gas stove can be used to cook a wok, but it's not a reliable substitute for a traditional wok.\n\nA gas stove will not provide the same level of stability and control that a wok pit does. Additionally, a gas stove will not produce the same heat and cooking sensations as a traditional wok.\n\nYou can try using a gas stovetop to cook a wok, but you may need to adjust the heat and cooking time to achieve the desired results. However, it's not recommended to use a gas stove as a wok alternative.",
+            "score": 7.231990337371826
+          }
+        },
+        {
+          "base": {
+            "answer": "",
+            "score": 7.638400554656982
+          },
+          "question": "How to customize the softness of custards like flan? How do you dial in the right amount of thickness vs soft melt in your mouth style?\n\nThese are what I believe affect it:\n\nRatio of eggs to milk\negg yolk to egg white ratio\ncondensed, evaporated, regular milk or cream\ncooking time\n\nhow long to let it sit out after the oven before putting it in the refrigerator\n\ncooking temperature\ndish/flan size\ndish thickness/material",
+          "with": {
+            "answer": "To customize the softness of custards like flan, you can adjust the following variables:\n\n1. **Egg yolk ratio**: A higher ratio of egg yolks to egg whites will result in a thicker custard, while a lower ratio will produce a thinner custard.\n2. **Egg yolks to egg whites ratio**: Start with a higher ratio (e.g., 2:1) and adjust to taste.\n3. **Egg whites**: Use a higher-protein egg whites (e.g., 12% protein) to add body and structure to the custard.\n4. **Cooked time**: Cooking time affects the texture, so try to cook the custard to a desired temperature and let it sit for the appropriate amount of time.\n5. **Cooking temperature**: Use a thermometer to ensure the custard reaches the correct temperature (175°F to 180°F for soft-ripened flan).\n6. **Dish size**: A larger dish will help the custard set faster and result in a thinner texture.\n7. **Dish thickness**: Use a thin, non-stick pan or a…",
+            "score": 7.768616199493408
+          }
+        },
+        {
+          "base": {
+            "answer": "",
+            "score": 6.560137748718262
+          },
+          "question": "How to scale up pudding recipe 10x? I am trying to make a 10X recipe of a cooked pudding.  It uses flour and corn starch as a thickener.  I scaled up the ingredients proportionally, but it is not as thick.  Any recommendations on how better to scale the ingredients?  Is the sugar interfering with the gel?  Do I need to change the ratio of the thickeners? Should the proportions be different?  Any thoughts?",
+          "with": {
+            "answer": "To scale up a pudding recipe, you'll need to adjust the proportion of thickeners and liquid. Since you're scaling up the flour and cornstarch, you might need to add more of them to compensate for the reduced gel.\n\nAs a general rule, start with a 2-3:1 ratio of thickeners to liquid. For 10x the recipe, you might aim for a ratio of 4-5:1 thickeners to liquid.\n\nRegarding the sugar, it can affect the gel, but in this case, it might not be a major issue. However, if you're using a lot of sugar (over 1 cup per 3 quarts), you might need to reduce the amount of cornstarch or thickeners.\n\nThe proportion of thickeners to liquid is crucial. Start with a 2:1 ratio, then adjust as needed. You might also consider adding a stabilizer like gelatin or agar-agar to help the pudding set and retain its texture.\n\nLastly, make sure to mix the pudding well and refrigerate it to allow it to set properly.",
+            "score": 7.708073616027832
+          }
+        }
+      ],
+      "info": {
+        "base": "HuggingFaceTB/SmolLM2-360M-Instruct",
+        "base_ppl": 3.608679241096244,
+        "bytes_4bit": 610560,
+        "domain": "cooking",
+        "layers": 32,
+        "params": 1085440,
+        "ppl": 3.2299048631735707,
+        "rank": 2,
+        "scale": 2.0,
+        "steps": 5000,
+        "train_tokens": 753657
+      },
+      "judge": {
+        "base": 6.691851246356964,
+        "questions": 40,
+        "with": 6.962183248996735
+      },
+      "mmlu": {
+        "base": [
+          0.27124183006535946,
+          0.35947712418300654
+        ],
+        "general_with": [
+          0.3105263157894737,
+          0.3263157894736842
+        ],
+        "questions": 306,
+        "subjects": [
+          "nutrition"
+        ],
+        "with": [
+          0.27124183006535946,
+          0.34967320261437906
+        ]
+      },
+      "package": {
+        "bytes": 719517,
+        "files": [
+          "pack.json",
+          "pack.q4.safetensors"
+        ],
+        "name": "cooking-r2",
+        "path": "packs/cooking-r2-3e3ea806",
+        "rank": 2
+      }
+    },
+    {
+      "base_only": false,
+      "centroids": 16,
+      "domain": "diy",
+      "examples": [
+        {
+          "base": {
+            "answer": "Even in a modern house with good joists, a ceiling fan is unlikely to be a high-power device that would require excessive reinforcement. It's possible that your existing joists could support the weight of a standard ceiling fan, especially if you're using a simple box brace. However, it's always a good idea to do a visual inspection to ensure that the joists are sturdy enough.\n\nIf you're concerned about the joists, you could consider using a metal box brace to support the box itself, but this is not typically necessary unless you're installing a very high-power ceiling fan that would require additional structural support.\n\nIf you're still unsure, you could consult with a professional electrician to assess the joists and determine the best course of action. They can help you determine if you need to reinforce the joists or if the existing joists can handle the weight of your ceiling fan.",
+            "score": 7.56426477432251
+          },
+          "question": "Is a ceiling fan box brace required? I am about to install a ceiling fan where there was only a simple light fixture before.\nThe existing electrical box will be removed, and I will install this box in its place. This has me attaching the box directly to a single joist in the ceiling.\nImage from HardwareWorld.com\nI am not planning to use a brace to suspend the box between two joists. This is a relatively modern house from the 70s and the ceiling appears to be in good condition. I am wondering do…",
+          "with": {
+            "answer": "You don't necessarily need to install a ceiling fan box brace. According to the International Residential Code (IRC), a ceiling fan box brace is a device designed to prevent the ceiling fan from causing damage to the ceiling or the surrounding area.\n\nThe IRC requires that ceiling fans be installed on a solid, level floor or a properly supported platform, and that the ceiling be securely fastened to the floor or wall. The box brace is a modification to the existing ceiling, rather than a new fixture.\n\nIn your case, since the ceiling appears to be in good condition, you can safely install the ceiling fan without a brace. The box will provide support for the fan and help prevent it from causing damage to the surrounding area.",
+            "score": 7.17712926864624
+          }
+        },
+        {
+          "base": {
+            "answer": "It's not entirely clear from the photo, but it seems like you might be right to assume that the pier blocks you're using are likely concrete blocks, possibly with a layer of asphalt or a similar surface coating on top. The fact that they're not just dirt might indicate that you need to prepare the ground with some special materials to ensure a stable surface for your deck.\n\nSince you're planning to use the pier blocks, you'll want to prepare the ground as follows:\n\n1. **Check the subsurface**: You can use a probe to check the ground layer and determine if there's any existing asphalt or similar layer. This will give you an idea of the thickness of the layer you need to prep.\n\n2. **Prepare the aggregate layer**: If your concrete block pier blocks have an aggregate layer, you'll need to add a layer of aggregate to the surface to prevent water from seeping through and washing away the…",
+            "score": 6.897972106933594
+          },
+          "question": "Ground preparation for deck pier block I am planning to extend my deck, which uses pier blocks as below photo\n\nI cannot tell what's underneath this pier block because it was just dirt. There was no pour concrete for certain.\n\nSo my question is: if I extend my deck and use the pier blocks, do I need to prepare the ground with anything special? I live in Seattle area. My plan to just dig about 1 foot deep and lay 4-5 inches of aggregate 5/8\" minus like from  and the pack it.\n\nMy neighbor did the…",
+          "with": {
+            "answer": "For pier blocks, it's generally recommended to prepare the ground before installing the blocks to ensure a stable and secure foundation. You don't need to prepare the ground for the aggregate.\n\nIn Seattle, the soil type and depth are suitable for pier blocks. However, if you're still concerned, you can prepare the ground by digging a 1-2 inch deep trench to remove any debris, roots, or existing soil. Then, mix in some coarse aggregate (like gravel or sand) to create a smooth surface.\n\nAs for the aggregate, you can use a similar mix, but with more aggregate to provide a better bond with the pier blocks. For a 5/8\" option, you can use 1/4\" aggregate, which is a good choice for Seattle's soft soil conditions.\n\nAvoid using concrete, as it can become brittle and prone to cracking, especially in Seattle's coastal conditions.",
+            "score": 7.3519415855407715
+          }
+        },
+        {
+          "base": {
+            "answer": "",
+            "score": 7.060914516448975
+          },
+          "question": "How can I remote control a switch for a pool pump? I want to be able to start and stop two pool pumps by remote control, independently.\nEach one works at 220V, 1 kW (i.e. around 5A, expect a current spike when starting.)\n\nDo you know an off the shelf solution for this?\nIf not, any DIY solutions are welcome.\n\nExpect the location for the switch to be dry.\n\nThe main use case is turning on the 'swim against the current' pump, from a wireless keychain remote. It would be even better if this pump…",
+          "with": {
+            "answer": "You can use a smart plug or a smart switch to control multiple devices, including pool pumps. Here are some DIY solutions:\n\n*   **Smart Plug**: You can use a smart plug like the Blue-Ear or the Smart Plug by Home Depot. These plugs have a built-in hub that allows you to control multiple devices, including pool pumps. You'll need to purchase a smart switch or a smart hub that integrates with the smart plug.\n*   **Smart Switch**: You can use a smart switch like the Smart Hub by Sanyo or the Smart Hub by Suntory. These switches can be connected to your smart plug and allow you to control multiple devices, including pool pumps.\n*   **Smart Hub with Pool Pumps**: You can also use a smart hub like the Smart Hub by Rugged Systems or the Smart Hub by Pro Tools. These hubs integrate with your smart plug and allow you to control multiple devices, including pool pumps.\n\nTo make it work, you'll…",
+            "score": 6.18461799621582
+          }
+        }
+      ],
+      "info": {
+        "base": "HuggingFaceTB/SmolLM2-360M-Instruct",
+        "base_ppl": 4.025305656609013,
+        "bytes_4bit": 610560,
+        "domain": "diy",
+        "layers": 32,
+        "params": 1085440,
+        "ppl": 3.585034817155998,
+        "rank": 2,
+        "scale": 2.0,
+        "steps": 5000,
+        "train_tokens": 500275
+      },
+      "judge": {
+        "base": 6.368833404779434,
+        "questions": 40,
+        "with": 6.722956049442291
+      },
+      "mmlu": null,
+      "package": {
+        "bytes": 719512,
+        "files": [
+          "pack.json",
+          "pack.q4.safetensors"
+        ],
+        "name": "diy-r2",
+        "path": "packs/diy-r2-c77cdbf7",
+        "rank": 2
+      }
+    },
+    {
+      "base_only": false,
+      "centroids": 16,
+      "domain": "finance",
+      "examples": [
+        {
+          "base": {
+            "answer": "Based on the knowledge gained from Hugging Face's Tone Analysis Model, a stock exhibiting high positive autocorrelation would be characterized by an upward trend in the past. Autocorrelation refers to the correlation of past values with future values. If a stock has high positive autocorrelation, it means that the stock's price has generally moved in the same direction as the previous period's price, indicating a stable and predictable future trend. This could be a sign that the stock is experiencing growth or stability, which could be beneficial for investors looking for stable and reliable investments.",
+            "score": 6.416104316711426
+          },
+          "question": "Project future trend of a stock with high positive autocorrelation",
+          "with": {
+            "answer": "A stock with high positive autocorrelation is one where the price movements are closely related to each other. This means that if the stock price increases, others in the same time period will likely increase as well, and vice versa.\n\nIn the context of a stock with high positive autocorrelation, the trend is likely to be:\n\n1. Increasing: The stock price is likely to rise over time, as other similar stocks also increase.\n2. Directional: The stock price will move in the same direction as the overall market trend, such as upswing or downswing.\n3. Volatile: The stock price will be more volatile than the overall market trend, with larger price swings.\n\nTo confirm if a stock has high autocorrelation, you can look at the autocorrelation coefficient, which measures the correlation between the stock's price movements and the overall market. A high autocorrelation coefficient (close to 1)…",
+            "score": 7.514922618865967
+          }
+        },
+        {
+          "base": {
+            "answer": "Researching a stock before buying is important because it helps you make an informed decision about whether the stock is a good investment opportunity. It can also help you avoid costly mistakes that can happen when you buy a stock without doing your research.",
+            "score": 7.829273700714111
+          },
+          "question": "Why is it important to research a stock before buying it?",
+          "with": {
+            "answer": "It's crucial to research a stock before buying it because it allows you to make informed decisions. When you invest in a stock, you're essentially buying a small piece of ownership in the company. However, there are many factors to consider before making a purchase, including:\n\n* Company financials: Are the company's financials sound? Are they growing or declining?\n* Industry trends: Is the industry growing or declining?\n* Management team: Are the management team's goals aligned with the company's?\n* Risks: What are the potential risks associated with the stock, such as market volatility or debt?\n* Profit margins: What are the company's profit margins, and are they sustainable?\n\nBy researching a stock, you can get a better understanding of the company's performance and make a more informed decision about whether to buy it.",
+            "score": 8.343990325927734
+          }
+        },
+        {
+          "base": {
+            "answer": "My, you've been waiting for a long time to ask. Well, I'm here to help. The key to dealing with your long-term gain this year is to be aware of your motivations and understand what's driving your desire for it. Are you seeking financial stability, personal fulfillment, or something else? Understanding your goals and desires will help you find a balance between pursuing your gain and maintaining your overall happiness.\n\nIt's also important to consider what you can control and what you can't. Sometimes, we put too much pressure on ourselves to achieve a specific goal, but it's essential to remember that life is unpredictable and uncontrollable. It's okay to take things one step at a time and focus on progress rather than perfection.\n\nRemember, the key to success lies not just in the destination, but in the journey. Whether you choose to work towards a gain or not, focus on the effort and…",
+            "score": 7.128843307495117
+          },
+          "question": "How should I deal with my long term gain this year?",
+          "with": {
+            "answer": "When dealing with a long-term gain, also known as a long-term capital gain (LTCG), consider the following steps:\n\n1. **Taxability**: The gain is tax-free if it exceeds $3,000 for singles, $4,000 for married couples filing jointly, and $5,000 for the 2022 tax year.\n2. **Hold for sale**: If you've held the stock for more than a year, consider selling it now. The gain is taxed as ordinary income.\n3. **Taxation in retirement**: If you're considering selling the stock in retirement, consider tax-loss harvesting to offset gains from other investments.\n4. **Consult a tax professional**: If you're unsure about your tax situation or need professional advice, consult a tax professional.\n5. **Consider tax-deferred accounts**: If you're considering selling the stock, consider contributing to a tax-deferred account, such as a 401(k) or IRA.\n\nIt's essential to understand your tax situation and take…",
+            "score": 7.737965106964111
+          }
+        }
+      ],
+      "info": {
+        "base": "HuggingFaceTB/SmolLM2-360M-Instruct",
+        "base_ppl": 3.2655891505392054,
+        "bytes_4bit": 610560,
+        "domain": "finance",
+        "layers": 32,
+        "params": 1085440,
+        "ppl": 2.9111771870410426,
+        "rank": 2,
+        "scale": 2.0,
+        "steps": 5000,
+        "train_tokens": 787026
+      },
+      "judge": {
+        "base": 6.204296880960465,
+        "questions": 40,
+        "with": 7.248644113540649
+      },
+      "mmlu": {
+        "base": [
+          0.2934065934065934,
+          0.3208791208791209
+        ],
+        "general_with": [
+          0.3157894736842105,
+          0.32105263157894737
+        ],
+        "questions": 910,
+        "subjects": [
+          "professional_accounting",
+          "high_school_macroeconomics",
+          "high_school_microeconomics"
+        ],
+        "with": [
+          0.289010989010989,
+          0.3153846153846154
+        ]
+      },
+      "package": {
+        "bytes": 719518,
+        "files": [
+          "pack.json",
+          "pack.q4.safetensors"
+        ],
+        "name": "finance-r2",
+        "path": "packs/finance-r2-72b3bfb6",
+        "rank": 2
+      }
+    },
+    {
+      "base_only": false,
+      "centroids": 16,
+      "domain": "fitness",
+      "examples": [
+        {
+          "base": {
+            "answer": "Absolutely, it's great that you're thinking ahead about the health and well-being of your joints. As you age, your body undergoes various changes that can put pressure on your joints, making them more susceptible to injury. Here are some sports and fitness practices that can help you maintain joint health and reduce your risk of joint pain:\n\n1. **Aerobic Exercise**: Activities like walking, jogging, cycling, swimming, and dancing are great options. These activities can help improve your cardiovascular health and also reduce joint pain.\n\n2. **Strength Training**: Weightlifting and resistance training can help maintain muscle mass and strength which can help with joint mobility and stability.\n\n3. **Flexibility Exercises**: Activities like yoga and Pilates can improve your flexibility and range of motion. These can help prevent injuries and reduce the risk of stiffness and pain in your…",
+            "score": 8.146516799926758
+          },
+          "question": "Best sports to preserve your joints later in life? I'm getting into sports/fitness a little later in life (I'm a 24 year old female). My 59 year old athletic mom has gotten very bad pains in joints over the past few years and attributes it to playing competitive basketball for all her life. I was thinking about trying to get into marathons, but she has warned me that long distance running is very tough on the joints and I can see that she struggles with her pain. Is there a sport/fitness…",
+          "with": {
+            "answer": "Congratulations on trying out sports and fitness! To reduce joint pain as you age, focus on low-impact exercises that don't put excessive stress on your joints. Here are some sports and activities that can help:\n\n1. Swimming: Water is a great environment for joints, and it's low-impact. Swimming is also a great cardio exercise that can help improve cardiovascular health.\n2. Cycling: Cycling is a low-impact exercise that can help reduce joint pain. It's also a great way to stay active and burn calories.\n3. Elliptical trainer: Elliptical trainers are another low-impact exercise that can help improve cardiovascular health and burn calories.\n4. Tai Chi: Tai Chi is a gentle form of exercise that can help improve flexibility and balance. It's also a low-impact exercise that can help reduce joint pain.\n5. Yoga: Yoga can help improve flexibility and balance, which can help reduce joint…",
+            "score": 8.179966926574707
+          }
+        },
+        {
+          "base": {
+            "answer": "Based on my understanding of the topic, it's true that creatine and L-glutamine can compete for the same receptor sites in the body. This competition can lead to a decrease in the effectiveness of both supplements when taken together.\n\nHowever, it's essential to note that the specific effects of creatine and L-glutamine on receptors can vary depending on individual factors such as body composition, muscle type, and overall health.\n\nHere's a general overview of how creatine and L-glutamine can interact:\n\n* **Receptor binding**: Creatine is a potent inhibitor of certain protein kinases, while L-glutamine is an agonist. This means that creatine can compete with L-glutamine for binding to the same receptor sites.\n* **Receptor activation**: In some cases, creatine can induce the activation of protein kinases that are inhibited by L-glutamine, leading to an increase in muscle protein…",
+            "score": 5.908687114715576
+          },
+          "question": "Do creatine and L-glutamine compete for receptors? A lot of hearsay on bodybuilding forums (as well as \"research\" published by some supplement companies) suggests that creatine and L-glutamine compete for \"receptors\" and that taking them together can limit the effectiveness of both.\n\nFurther, there is an argument that L-glutamine may compete in a similar way with protein if taken with meals (and so, the logic goes, not effective for bulking since bulking requires constant eating).\n\nCan anyone…",
+          "with": {
+            "answer": "The idea that creatine and L-glutamine compete for receptors is a common myth. The truth is that both creatine and L-glutamine are absorbed in the gut, and they can compete for the same receptors, but only to a limited extent.\n\nWhen creatine and L-glutamine are taken together, they can compete for the same receptors, particularly in the muscles and liver. However, this competition is relatively limited, and the effect on muscle function is usually minimal.\n\nThe key to understanding this is to recognize that creatine and L-glutamine are not absorbed separately but are instead bound together in the gut. When creatine is taken, it is bound to the amino acid glycine by creatine kinase, which is an enzyme that helps creatine enter the muscle cells.\n\nWhen L-glutamine is taken, it binds to the same receptors as creatine and is absorbed with it. This means that both creatine and L-glutamine can…",
+            "score": 7.611942768096924
+          }
+        },
+        {
+          "base": {
+            "answer": "",
+            "score": 5.6300883293151855
+          },
+          "question": "How do I know if I'm fit for triathlon? I am signed up for a triathlon in June 2016, It goes from 9 AM-9 PM, we must run 30 miles, bike 60 miles, and swim 3. I believe I am fit for it because I can bike 15 mph forever on, but I swam a half mile in 20 minutes, and I can run for 2.5 miles easily. I am biking 10 miles a day, swimming 1, and running 2 miles total. This is combined with weights and calisthenics. Is this enough?",
+          "with": {
+            "answer": "You're a good candidate for triathlon training, but it's essential to consider your overall fitness level and progress. With your bike and run training, you're already building endurance, but triathlon requires a more intense and varied training program.\n\nTo determine if you're fit for triathlon, consider the following:\n\n*   You need to be in a good shape for running, as you've already done 10 miles a day.\n*   You need to be able to swim 3.5 miles without feeling exhausted.\n*   You need to be in good overall fitness and have a moderate level of strength.\n*   Triathlon requires a high level of cardiovascular endurance, muscular endurance, and power.\n\nTo gain more experience and build your endurance, consider the following:\n\n*   Start with shorter intervals (2-3 miles) and gradually increase the distance as you get stronger.\n*   Focus on interval training, hill sprints, and hill repeats…",
+            "score": 7.557354927062988
+          }
+        }
+      ],
+      "info": {
+        "base": "HuggingFaceTB/SmolLM2-360M-Instruct",
+        "base_ppl": 3.46211361266621,
+        "bytes_4bit": 610560,
+        "domain": "fitness",
+        "layers": 32,
+        "params": 1085440,
+        "ppl": 3.0806594158429186,
+        "rank": 2,
+        "scale": 2.0,
+        "steps": 5000,
+        "train_tokens": 563327
+      },
+      "judge": {
+        "base": 7.151159965991974,
+        "questions": 40,
+        "with": 7.380188393592834
+      },
+      "mmlu": {
+        "base": [
+          0.2857142857142857,
+          0.34467120181405897
+        ],
+        "general_with": [
+          0.3,
+          0.3263157894736842
+        ],
+        "questions": 441,
+        "subjects": [
+          "nutrition",
+          "anatomy"
+        ],
+        "with": [
+          0.2925170068027211,
+          0.3333333333333333
+        ]
+      },
+      "package": {
+        "bytes": 719516,
+        "files": [
+          "pack.json",
+          "pack.q4.safetensors"
+        ],
+        "name": "fitness-r2",
+        "path": "packs/fitness-r2-4f28b702",
+        "rank": 2
+      }
+    },
+    {
+      "base_only": false,
+      "centroids": 16,
+      "domain": "gardening",
+      "examples": [
+        {
+          "base": {
+            "answer": "",
+            "score": 7.271179676055908
+          },
+          "question": "How do you organically handle lubber grasshoppers that destroy gardens? Last summer I had a problem with black grasshoppers with yellow stripes on them, which I identified as Lubbers. Now I grow everything organically and all my plants are heirloom varieties, so last year these insects plowed through my garden and basically ate everything. This year I hope to circumvent this catastrophe before it happens again.\n\nHow can I get rid of or keep away these lubber grasshoppers in an organic earth…",
+          "with": {
+            "answer": "To handle lubber grasshoppers organically, start by removing them from your garden. Inspect your plants regularly, and remove any that are heavily infested. You can also try using physical barriers, such as row covers or fine-mesh screens, to prevent them from reaching your plants.\n\nFor the most effective control, you can try using nematodes, microscopic worms that feed on insect eggs, or pyrethrin sprays. However, be sure to follow the product instructions carefully and avoid over-dosing.\n\nIn addition, consider using natural predators like birds, bees, and ladybugs, which can help control the population of lubber grasshoppers. You can also try planting insect-repellent herbs, such as dill or fennel, around your garden, which can deter these pests.\n\nIt's also essential to maintain a healthy garden ecosystem by providing your plants with good air circulation, water, and nutrients. Avoid…",
+            "score": 7.929460048675537
+          }
+        },
+        {
+          "base": {
+            "answer": "Aloe Vera has a pretty specific soil requirement. It's a succulent plant that prefers a slightly acidic soil with a pH level between 6.0 and 6.5. You can use a general potting soil or a mix specifically designed for succulents.\n\nIf you're using a potting soil, you can always adjust the soil pH by adding some lime to raise the pH, or sulfur to lower it. Some people also recommend using a soil specifically formulated for succulents to give your aloe plants the right balance of nutrients.\n\nBefore re-potting your aloe, make sure the soil is moist but not waterlogged. You can check this by sticking your finger about an inch into the soil. If it's dry, it's time to add some more water. Also, be cautious not to over-water as this can lead to root rot.\n\nRemember, the soil type for aloes is important to keep them healthy and happy.",
+            "score": 7.888390064239502
+          },
+          "question": "What is the proper soil type for Aloe? I have a couple aloe plants that don't seem to be really growing much. I'm pretty sure it's because I never bothered to look up what soil they really need and have just been keeping them in potting soil so they aren't getting the right balance of nutrients.\n\nI would like to re-pot them into the proper soil to see if that will help them grow, but first I'd like to know, what is the proper soil type for aloes?",
+          "with": {
+            "answer": "Aloes prefer well-draining, acidic soil with a pH between 6.0 and 7.0. They also benefit from a balanced fertilizer with a NPK ratio of 10-10-10.\n\nFor your aloe plants, you can try mixing their potting soil with a 20-20-20 balanced fertilizer. This will help provide them with essential nutrients. However, be careful not to over-fertilize, which can lead to an explosion of lush growth but also root rot.\n\nIf you're concerned about the pH, you can try using a slightly acidic potting mix, which is typically between 5.5 and 6.5. This will help ensure your aloe plants receive the right balance of nutrients and acidity.\n\nOnce you've re-potted your aloe plants, make sure to provide them with bright, indirect light and maintain a consistent temperature between 65-75°F (18-24°C).",
+            "score": 8.193614959716797
+          }
+        },
+        {
+          "base": {
+            "answer": "Hi there, I'm sorry to hear that you're dealing with this problem. It's not easy to clean up, but I'll do my best to help.\n\nThe issue might be the large Mexican Fans in your condo complex. These palm trees have a thick layer of sap on them, which can get stuck in the corners and crevices of your car. The sap is also very sticky, making it difficult to remove.\n\nTo prevent this from happening again, I recommend the following steps:\n\n1. Clean the sap off your car cover: Use a mixture of baking soda and water to clean the sap off your car cover. You can also use a brush with some soap and water.\n\n2. Remove the sap from your vehicle: If you've already removed the sap, take your car to a mechanic to have it cleaned and polished.\n\nTo prevent this from happening in the future, consider the following:\n\n1. Plant some native trees: In some areas, native trees can help to repel pests and reduce the…",
+            "score": 6.147737503051758
+          },
+          "question": "Palm tree droppings, sap and seeds Our condo complex has three very large Mexican Fan Palms that are dripping sap and shedding seeds that are very sticky. Our parking lot is coated in these seeds, they get tracked in and stick to everything. The sap has ruined my car cover (better than my paint, right?) We've lived here for a long time and this has never happened before, at least to anything near this extent.\nAnyway, what is causing this mess and how to we prevent it from continuing?",
+          "with": {
+            "answer": "The Mexican Fan Palms are probably producing a large quantity of sap, which is a common issue in many tropical plants. The sticky sap and seeds are likely caused by the plant's natural defense mechanism, which is called a sap flow (or sap flowering). This is a natural process where the plant releases a thick, sticky sap to protect itself from pests and diseases.\n\nTo prevent the sap and seeds from accumulating on your car cover, you can try the following:\n\n*   Remove the car cover to allow the sap to drip off.\n*   Use a microfiber cloth to gently wipe the surface of the sap and seeds.\n*   Apply a small amount of isopropyl alcohol or rubbing alcohol to the area to help break down the sap and prevent it from drying and sticking.\n*   Consider using a dehumidifier to reduce the humidity in your area, which can help prevent the sap and seeds from accumulating.\n*   Keep the parking lot clean…",
+            "score": 6.8128862380981445
+          }
+        }
+      ],
+      "info": {
+        "base": "HuggingFaceTB/SmolLM2-360M-Instruct",
+        "base_ppl": 3.708456674277791,
+        "bytes_4bit": 610560,
+        "domain": "gardening",
+        "layers": 32,
+        "params": 1085440,
+        "ppl": 3.1995104229283244,
+        "rank": 2,
+        "scale": 2.0,
+        "steps": 5000,
+        "train_tokens": 604490
+      },
+      "judge": {
+        "base": 6.762547862529755,
+        "questions": 40,
+        "with": 7.334965348243713
+      },
+      "mmlu": null,
+      "package": {
+        "bytes": 719519,
+        "files": [
+          "pack.json",
+          "pack.q4.safetensors"
+        ],
+        "name": "gardening-r2",
+        "path": "packs/gardening-r2-758ed95a",
+        "rank": 2
+      }
+    },
+    {
+      "base_only": true,
+      "centroids": 16,
+      "domain": "general",
+      "examples": [
+        {
+          "base": {
+            "answer": "I'm so sorry to hear that you're experiencing burnout at your job. It's understandable that you're questioning your options, but before we dive in, let's take a step back and consider a few things. Your job is exciting and collaborative, which is great for your professional growth. However, it's also important to prioritize your personal well-being and relationships.\n\nFirstly, it's essential to acknowledge that you can't pour from an empty cup. It's crucial to take care of your physical, emotional, and mental health. One option could be to take a break from the company and explore other opportunities that better align with your well-being and career goals. This might mean looking for a new job within the same industry or even considering a career change altogether.\n\nAnother option could be to discuss your concerns with your manager and HR department. They may be able to offer support or…",
+            "score": 7.834982872009277
+          },
+          "question": "I accepted a job six months ago at a new tech startup. The environment is exciting and collaborative, and I have many opportunities to learn and grow. However, I have come to realize that the work/life balance is incredibly poor, and I am working 60 hour weeks with no end in sight. I am starting to feel burnt out and my relationships with friends and family are starting to suffer. I'm not sure what to do. What are my options?",
+          "with": null
+        },
+        {
+          "base": {
+            "answer": "",
+            "score": 7.070340156555176
+          },
+          "question": "I am a college graduate looking for some career direction. I studied business and want to pursue a career in management, but I'm not sure where to start. I've had a few internships, but nothing that's led to a full-time job. What steps can I take to get my career started?",
+          "with": null
+        },
+        {
+          "base": {
+            "answer": "No, the researchers cannot claim that in the population at large, blue will always be the preferred color. The study only considered a sample of 60 participants, and it's possible that the sample may not accurately represent the population as a whole. Factors like individual preferences, cultural influences, and the study's design might have affected the results. Additionally, the study does not provide any information about the population's preferences, so it's impossible to say whether blue will always be the preferred color.",
+            "score": 8.206530570983887
+          },
+          "question": "A recent study concluded that most people prefer the color blue over the color green. Sixty participants were shown cards of blue and green color, then they were asked which color they liked best. 95% of men preferred blue and 75% of women preferred blue. On the basis of the study, can the researchers claim that in the population at large, blue will always be the preferred color?",
+          "with": null
+        }
+      ],
+      "info": null,
+      "judge": {
+        "base": 7.882656550407409,
+        "questions": 40,
+        "with": null
+      },
+      "mmlu": null,
+      "package": null
+    },
+    {
+      "base_only": false,
+      "centroids": 16,
+      "domain": "law",
+      "examples": [
+        {
+          "base": {
+            "answer": "I'm so sorry to hear about your heart problems and loneliness, but it sounds like you're experiencing a lot of challenges right now. Having a companion dog can indeed be a great way to connect with others and improve your mental health. \n\nAs for the laws regarding companion dogs in Oregon, it's a bit complex, but I'll try to provide the basics. According to Oregon law, a companion dog can be permitted in a residence as long as the animal is not dangerous to others and is not a risk to public safety. The Department of Consumer Affairs in Oregon has guidelines for the purchase, ownership, and care of companion dogs.\n\nAs for your situation, I'm not familiar with the specific laws related to permit-holding companion dogs. However, I can tell you that if you're granted a companion dog permit, the landlord would need to approve it. The landlord would need to review your lease agreement, the…",
+            "score": 6.7784624099731445
+          },
+          "question": "Oregon companion dog\n\nSo i currently rent out a house that doesn't allow any pets. Recently i have been feeling lonely and isolated from everyone as i have been having heart problems and i'm supposed to be taking it easy for the next year. I'm in college and all my roommates go out on the weekends leaving me home by myself. I read online that companion dogs are a great way to help you feel less lonely, and better overall. It just so happens that my sister is looking for someone to take her dog…",
+          "with": {
+            "answer": "In Oregon, companion dogs are regulated by the Oregon Department of Agriculture, Wildlife and Parks. To rent a dog, you need a companion dog permit, which must be approved by a licensed veterinarian.\n\nAs a landlord, you need to ensure that your tenants can safely care for their companion dogs in your rental property. The Oregon State Legislature also has a companion dog law that requires landlords to provide a safe and secure environment for companion dogs.\n\nYou'll need to obtain a companion dog permit and comply with Oregon's companion dog law. This is typically done by contacting the Oregon Department of Agriculture, Wildlife and Parks or contacting your local animal control agency.\n\nIt's worth noting that having a companion dog permit does not necessarily exempt you from rent. You may still need to pay rent, but you can specify that your tenant can care for their companion dog.",
+            "score": 6.34849739074707
+          }
+        },
+        {
+          "base": {
+            "answer": "Absolutely, passing a school bus with its stop sign flashing can indeed be considered passing if you are in the right place at the right time and you are not obstructing the bus or the driver. \n\nTo proceed, you should follow the next steps:\n\n1. **Continue Driving**: If you are still driving at the time the stop sign is illuminated, you should continue driving without stopping.\n\n2. **Pay Attention to the Stop Signal**: If you are in the right place at the right time and the stop sign is illuminated, you should pay attention to it.\n\n3. **Check the Stop Sign**: If you have the opportunity to see the stop sign before you decide to go, you should do so.\n\n4. **Notify the Driver**: If you are in the right place, and you have the opportunity to notify the driver, you should do so. They may have to pull over or stop the bus.\n\n5. **Be Mindful of the School Bus's Safety**: If you are in the right…",
+            "score": 4.65898323059082
+          },
+          "question": "Passing a School Bus AS the Stop Sign Came Out\n\nHi reddit, this morning, on my commute to class today, a school bus had its amber lights flashing but\nno stop sign yet. The cars in front of me kept going so I did too. I made sure that by the time I got to the bus the amber lights were still there, but the moment that my car's \"halfway\" point got to the stop sign, it swung out. As this is only my second year of driving, I wasn't sure of what to do and so I kept going as the driver honked his…",
+          "with": {
+            "answer": "Passing a school bus with its stop sign flashing can be a bit tricky. In Washington, the law requires that you stop at a stop sign before passing a school bus. If you're driving and the stop sign is still flashing, you should stop and wait for it to come on, not pass.\n\nAs soon as you see the stop sign start, stop and wait for it to come on. If you're still driving and can't stop, you may be considered passing a school bus without stopping.\n\nNext steps would be to:\n\n1. Stop and wait for the stop sign to come on.\n2. If you're still driving, please stop and wait for the stop sign to come on.\n3. If you're not driving, please stop and wait for the stop sign to come on.\n\nIf you're not sure, consider calling the school bus to confirm the stop sign status.",
+            "score": 6.143087387084961
+          }
+        },
+        {
+          "base": {
+            "answer": "I completely understand your concern and frustrations with the court-ordered custody arrangement. It's essential to consider the well-being of your nephew and her safety as well. As a sibling, you have a unique opportunity to influence the situation and advocate for your nephew's rights.\n\nWhile the court schedule may not be ideal, the fact that the mother is staying with people you know and have a good relationship with doesn't necessarily mean she's a good fit for your nephew. It's crucial to explore alternative options that could benefit both your nephew and her.\n\nYou may want to start by having an open and honest conversation with the mother about your concerns and the potential risks associated with her staying with you. It's possible that she's not aware of the potential dangers or may not be willing to accept your offer.\n\nAdditionally, you could consider seeking support from local…",
+            "score": 6.238713264465332
+          },
+          "question": "Custody question\n\nMe brother who is the father of my neice, currently shares 50/50 custody with the mother, it's a 4,3,3,4 schedule, and I have a quick question. The mother who is 17, recently became homeless, we have offered her to stay with us until she figures things out but she refuses. She is currently staying with people who we know of, but dont know personally. If is a party house, and a lot of drugs and druggies alike are in and out of the house. Tomorrow, Sunday, she is scheduled to go…",
+          "with": {
+            "answer": "It's understandable that you're concerned about your neice's safety and well-being. In this situation, you have a right to protect her. Since the mother is 17 and has no place to live, it's reasonable to consider her well-being and safety.\n\nYou could consider the following steps:\n\n*   Document everything: Keep a record of the mother's behavior, the date, time, and details of her interactions with the neice.\n*   Talk to the mother: Have a conversation with her to understand her concerns and see if she's willing to meet with you or provide a meeting with the neice.\n*   Consider a temporary arrangement: If the mother is unable to provide a stable living situation, you could consider a temporary arrangement, such as a temporary home or a place to stay until she can find a permanent place.\n*   Seek professional help: If the mother's behavior is causing harm to your neice, you may want to…",
+            "score": 7.492264270782471
+          }
+        }
+      ],
+      "info": {
+        "base": "HuggingFaceTB/SmolLM2-360M-Instruct",
+        "base_ppl": 4.216631468867932,
+        "bytes_4bit": 610560,
+        "domain": "law",
+        "layers": 32,
+        "params": 1085440,
+        "ppl": 3.583927384529627,
+        "rank": 2,
+        "scale": 2.0,
+        "steps": 5000,
+        "train_tokens": 431286
+      },
+      "judge": {
+        "base": 6.414174211025238,
+        "questions": 40,
+        "with": 6.726857668161392
+      },
+      "mmlu": {
+        "base": [
+          0.22972206466250708,
+          0.28701077708451506
+        ],
+        "general_with": [
+          0.2982456140350877,
+          0.3280701754385965
+        ],
+        "questions": 1763,
+        "subjects": [
+          "professional_law",
+          "jurisprudence",
+          "international_law"
+        ],
+        "with": [
+          0.22858763471355645,
+          0.2773681225184345
+        ]
+      },
+      "package": {
+        "bytes": 719512,
+        "files": [
+          "pack.json",
+          "pack.q4.safetensors"
+        ],
+        "name": "law-r2",
+        "path": "packs/law-r2-1f8ec071",
+        "rank": 2
+      }
+    },
+    {
+      "base_only": false,
+      "centroids": 16,
+      "domain": "parenting",
+      "examples": [
+        {
+          "base": {
+            "answer": "",
+            "score": 7.4807820320129395
+          },
+          "question": "How to teach writing to a left-handed child? My son is 3 years old. He has a tendency to use his left hand more than his right hand. I have seen he holds the pencil easily with his left hand. I suppose he is going to use his left hand for writing. His mother and I both are right-handed people. It is getting difficult for us to teach him how to write using the left hand.\n\nAny advice would be very helpful in dealing with the situation.\n\nThere is a similar question already asked: Recommendations…",
+          "with": {
+            "answer": "It's not uncommon for left-handed children to prefer their right hand for some tasks, and it's great that you're aware of your son's tendency to use his left hand more than his right.\n\nHere are some practical tips to help your son learn to write using his left hand:\n\n1. **Practice writing with his left hand**: Encourage your son to write using his left hand by holding a pencil with his left hand and writing with his left hand.\n2. **Use a mirror**: Show your son how to write with his left hand by having him look at a mirror or a reflection. This can help him develop muscle memory and get used to using his left hand.\n3. **Use a right-handed writing guide**: Provide your son with a right-handed writing guide or a writing app that shows him how to use his left hand. This can help him understand the correct way to use his left hand.\n4. **Practice with a partner**: Write with your son and a…",
+            "score": 8.096427917480469
+          }
+        },
+        {
+          "base": {
+            "answer": "",
+            "score": 6.647985935211182
+          },
+          "question": "How can I help my 8-year-old to learn calmly? My 8-year-old daughter finds learning anything hard. She's bright, but with some moderate issues identified around sequencing and visual memory. But she resists any kind of teaching from her parents, though to a lesser extent at school. She gets angry, emotional and refuses to even look unless I cajole her. She flares up after a minute, or even less if she's tried the task before. Maths, rote learning, shoelaces, ball skills... She can't wait to get…",
+          "with": {
+            "answer": "It's not uncommon for children to resist learning, especially when it's challenging. Here are some suggestions to help your daughter learn calmly:\n\n1. **Set clear expectations**: Let your daughter know what's expected of her in terms of effort and focus. Make sure she understands the learning process and what she needs to do to succeed.\n2. **Gradual exposure**: Gradually introduce new concepts and activities at her own pace. This can help her feel more comfortable and confident.\n3. **Use positive reinforcement**: Praise her efforts and progress, even if she doesn't master a task right away. This can help build her confidence and motivation.\n4. **Teach self-regulation techniques**: Help her develop strategies to manage her emotions and stay focused. This can include techniques like deep breathing, counting, or taking a break.\n5. **Model calm behavior**: Show your daughter how to manage…",
+            "score": 8.018709182739258
+          }
+        },
+        {
+          "base": {
+            "answer": "",
+            "score": 7.046847820281982
+          },
+          "question": "How do I get my 5 year old to focus in school Hi I have a 5 year old son and he's having problems focusing in school, he does his homework well and most times without supervision, but his teacher says he's not focusing in school and therefore all the work done in school is being sent for him to do at home. When he's in a quiet environment he's fine but when he's among his peers he forgets what he's suppose to be doing and studies what his peers are doing. He went from being in an \"A\" group in…",
+          "with": {
+            "answer": "This is a common challenge many parents face. To help your son focus in school, try the following:\n\n*   Establish a consistent homework routine: Set a regular schedule and stick to it, even when he's in a quiet environment. This can help him get used to the routine and understand what's expected.\n*   Use visual aids: Have him create a visual schedule or chart to help him stay on track.\n*   Break tasks into smaller chunks: If he's struggling to focus, try breaking down larger tasks into smaller, manageable chunks. This can help him stay engaged and avoid feeling overwhelmed.\n*   Encourage self-regulation: When he's in a quiet environment, ask him to step away and take a few deep breaths, step back, and re-engage. This can help him calm down and regain focus.\n*   Consider a planner or calendar: Use a planner or calendar to help him stay organized and on track.\n*   Praise effort, not just…",
+            "score": 7.986922264099121
+          }
+        }
+      ],
+      "info": {
+        "base": "HuggingFaceTB/SmolLM2-360M-Instruct",
+        "base_ppl": 3.6607884585044688,
+        "bytes_4bit": 610560,
+        "domain": "parenting",
+        "layers": 32,
+        "params": 1085440,
+        "ppl": 3.2627460252379135,
+        "rank": 2,
+        "scale": 2.0,
+        "steps": 5000,
+        "train_tokens": 625318
+      },
+      "judge": {
+        "base": 7.324576723575592,
+        "questions": 40,
+        "with": 7.764380133152008
+      },
+      "mmlu": {
+        "base": [
+          0.3504587155963303,
+          0.3559633027522936
+        ],
+        "general_with": [
+          0.3140350877192982,
+          0.33157894736842103
+        ],
+        "questions": 545,
+        "subjects": [
+          "high_school_psychology"
+        ],
+        "with": [
+          0.3834862385321101,
+          0.3743119266055046
+        ]
+      },
+      "package": {
+        "bytes": 719520,
+        "files": [
+          "pack.json",
+          "pack.q4.safetensors"
+        ],
+        "name": "parenting-r2",
+        "path": "packs/parenting-r2-b520d00e",
+        "rank": 2
+      }
+    },
+    {
+      "base_only": false,
+      "centroids": 16,
+      "domain": "pets",
+      "examples": [
+        {
+          "base": {
+            "answer": "",
+            "score": 7.440561771392822
+          },
+          "question": "Where do puppy teeth go when they drop? As a small human, losing a tooth was a bit of an adventure. While I kinda took it for granted, I realised, about 13 years down the road that I'd never actually seen my dog's teeth when they dropped (well, we did get given a bag of teeth when he had a bunch extracted, but that's what inspired it).\n\nSo if they drop where do they go? I assume if they get swallowed they ought to come out the other end (but I've never seen that), or is there a difference…",
+          "with": {
+            "answer": "Puppy teeth fall out and are eventually swallowed, but they don't come out the other end. Instead, they're swallowed into the digestive tract, where they're absorbed into the body. This process is called resorption, and it's a normal part of a dog's oral and digestive system.\n\nAs for the difference between human and canine teeth replacement, it's not as straightforward as you might think. In humans, the permanent teeth replace the primary teeth through a process called eruption, where the new teeth push their way through the gum tissue. In dogs, the permanent teeth don't replace the primary ones like they do in humans.\n\nInstead, the permanent teeth grow in and replace the primary ones through a process called eruption, where the new teeth push their way through the gum tissue. This process can take several years, and the permanent teeth may need to be re-erupted or be removed if they're…",
+            "score": 7.502883434295654
+          }
+        },
+        {
+          "base": {
+            "answer": "",
+            "score": 6.5942864418029785
+          },
+          "question": "Racoons: What sort of protection do my rabbit enclosure need? I have two dwarf rabbits in an enclosure in the backyard.\n\nSome time ago I heared about some rabbits catched by a group of racoons. (In a place some away. Here I havend heared about or seen racoons.)\n\nWhat protection do my rabbits need? (They will not come indoors.)\n\nEspecially I need information about the power of racoons: How smart and how strong are they? And what material can resist them?\n\n(Today my rabbits have an enclosure with…",
+          "with": {
+            "answer": "Rabbits need protection from raccoons and other predators. Raccoons are highly intelligent and resourceful, and they can climb and climb with ease. Here are some protective measures for your rabbits:\n\n*   Secure the enclosure by placing a sturdy fence around it, preferably with a mesh size of at least 12 inches.\n*   Ensure the fence is sturdy enough to withstand raccoon attacks.\n*   Keep the enclosure away from areas where raccoons are known to frequent, such as trees or bushes.\n*   Consider using a mesh screen or a wire mesh with a height of at least 6-8 inches to prevent raccoons from getting into the enclosure.\n*   Place the enclosure in a location where raccoons are less likely to be active, such as a garage or shed.\n\nAs for the power of raccoons, they can be fierce and unpredictable. A single raccoon attack can be devastating for rabbits. To protect your rabbits, it's essential to…",
+            "score": 7.746722221374512
+          }
+        },
+        {
+          "base": {
+            "answer": "No, this is not true. Your cat's behavior is not related to her expectations or the way you're petting her head. It's actually quite common in cats, especially ones that are used to humans or have been with you for a while.\n\nIt's possible that your cat is simply enjoying the tactile sensation of being petted and wants to engage with you. When she licks your fingers, it's almost like she's saying, \"Hey, you're my new friend, and I want to be around you!\" She's probably enjoying the gentle caress and is trying to show you affection.\n\nIt's also worth noting that cats often have a very individualistic nature, and their behaviors can sometimes be influenced by their personality, lifestyle, and environment. So, this might not be a universal behavior or a specific expectation from your cat.\n\nIf you're concerned about her behavior, you could try adjusting your petting routine to make it more…",
+            "score": 7.764127731323242
+          },
+          "question": "Why does my cat lick my finger when I am petting her head? I just adopted a new cat and I noticed that when I am petting her head, generally she will stop me (with her paw or turning her head toward my hand), lick my thumb or my index finger and let me continue petting her head. My friend told me that this could be because she expects me to bath her while I am petting her head (or somewhat near it).\n\nSo my questions is, is this true and why? Or is there another reason why she would randomly…",
+          "with": {
+            "answer": "It's likely that your cat is expecting you to provide a thorough bath, even if she's not directly involved in the petting. This is a common behavior in cats, especially when they're getting used to being handled.\n\nThink of it like a cat's grooming ritual. When you pet her head, your cat is essentially saying, \"I'm happy to have you touch my head, but I want a thorough grooming session.\" She's using her paw or head to indicate she's ready to let you continue, rather than trying to get rid of her scent.\n\nThis is a normal part of a cat's grooming behavior and is not a sign of stress or anxiety. Your cat is likely a gentle, friendly, and affectionate cat, and she's just wanting to make sure you're taking care of her.",
+            "score": 6.337649822235107
+          }
+        }
+      ],
+      "info": {
+        "base": "HuggingFaceTB/SmolLM2-360M-Instruct",
+        "base_ppl": 3.945989978532237,
+        "bytes_4bit": 610560,
+        "domain": "pets",
+        "layers": 32,
+        "params": 1085440,
+        "ppl": 3.5613165318563405,
+        "rank": 2,
+        "scale": 2.0,
+        "steps": 5000,
+        "train_tokens": 311464
+      },
+      "judge": {
+        "base": 7.023048055171967,
+        "questions": 40,
+        "with": 7.23484388589859
+      },
+      "mmlu": null,
+      "package": {
+        "bytes": 719514,
+        "files": [
+          "pack.json",
+          "pack.q4.safetensors"
+        ],
+        "name": "pets-r2",
+        "path": "packs/pets-r2-48d0806b",
+        "rank": 2
+      }
+    },
+    {
+      "base_only": false,
+      "centroids": 16,
+      "domain": "travel",
+      "examples": [
+        {
+          "base": {
+            "answer": "In Switzerland, as a driver, you can't just walk towards the police officer, but you can still use a certain amount of time to gather your thoughts and prepare for the situation. The procedure is quite simple, and I can guide you through it.\n\nFirstly, you have to stop the car and park it in a safe location. Then, you should take out your driving licence and notify the police that you've stopped your car. It's important to do this in a calm and controlled manner, and to avoid any sudden movements.\n\nNext, you should take a few minutes to collect your thoughts and make sure you're ready for the situation. You can do this by reading something, taking a short walk, or even just sitting in the car for a few minutes.\n\nOnce you're ready, the police officer will usually ask you to step out of the car and take a few steps towards them. This is your opportunity to prepare yourself and to avoid any…",
+            "score": 7.023756980895996
+          },
+          "question": "Getting pulled over in Switzerland Since we've been discussing Swiss Vignette and steep fines were mentioned for speeding at Switzerland I got to wondering:\n\nIn some countries getting out of the car and walking towards police with documents is acceptable.  In the US police office won't take any chances with you getting out of the car and walking toward him.\n\nIf I did get pulled over by police in Switzerland (unless of course it's all electronic and all I do is just get mail) what is the…",
+          "with": {
+            "answer": "In Switzerland, driving laws and regulations are similar to those in the US. As a driver, you're required to follow traffic rules and regulations. If you're pulled over by a Swiss police officer, you can try to cooperate and provide information to help with the investigation.\n\nIf you're asked to stop, you can:\n\n*   Get out of the car and walk towards the police officer\n*   Take the vehicle's license and registration documents\n*   Explain your situation and provide the driver's license and registration\n*   Be honest about your intentions (you can't stop to just get out of the car)\n\nHowever, if you're involved in a serious traffic infraction, such as speeding or reckless driving, the police officer may not hesitate to stop you.\n\nIt's also worth noting that if you're stopped for speeding, you may be asked to provide a statement. If you're unable to provide information, you can ask the…",
+            "score": 5.569156646728516
+          }
+        },
+        {
+          "base": {
+            "answer": "Hi Emily,\n\nI'm sorry to hear about the delay in your request for a kitchen in the US. As a Hiring Home Services (HHS) employee, I can help you with the visa requirements for your trip. However, I need to clarify that the current visa-free visit restrictions are in place due to the ongoing COVID-19 pandemic.\n\nFor a visa-free visit, you would need to obtain a visa-free tourist visa from a country that has a visa-free visa program. Unfortunately, the UK has a visa-free tourist visa program, but it is subject to certain conditions and requirements.\n\nConsidering you are based in the UK as a freelance kitchen fitter, your situation might be somewhat unique. As a sole trader, you can still travel to the US to visit your client, but you will need to have a valid passport and obtain a visa-free tourist visa from the UK.\n\nPlease note that the specific requirements for a visa-free visit can vary…",
+            "score": 4.501866340637207
+          },
+          "question": "Can I fit a kitchen in the US on the visa waiver program? I am a sole trader and am based in the UK as a freelance kitchen fitter. I have been asked to fit a kitchen for a client in the US. The kitchen is being built in the UK and shipped over. I have fitted kitchens for the manufacturer for around 8 years, which is why my services have been requested. The fit will take a week, is there anyway this can be done on a visa-free visit? Thanks in advance!",
+          "with": {
+            "answer": "The US visa waiver program allows you to enter the country for up to 30 days, but it's not a visa. You can apply for a non-immigrant visa, such as a B1 visa, but it's not a standard visa.\n\nSince your services have been requested, you may be eligible for a B1 visa, which is a non-immigrant visa for business purposes. However, the US Department of State has stated that B1 visas are only issued for visa-free visits, not for business visits.\n\nConsidering your situation, it's recommended that you apply for a B1 visa, which would allow you to enter the US for a business visit. You can apply online at the US Department of State's website. It's essential to note that the application process may take up to 12-18 months, and you may need to provide additional documentation, such as proof of business income or employment, to support your application.",
+            "score": 6.454848289489746
+          }
+        },
+        {
+          "base": {
+            "answer": "Yes, it is possible to show accommodation at your sister's place and pay for it yourself without needing to submit their husband's bank statements or pay slip. It's a standard practice in the UK to have accommodation provided by the family members of UK citizens visiting them.\n\nHowever, it's important to note that the UK has a visa requirements for UK citizens visiting other UK citizens. So, if your sister's husband is a UK citizen, it's better to consult with a UK embassy or consulate to confirm the visa requirements and ensure that you comply with them.\n\nIt's also important to understand that showing accommodation for your sister's husband may impact your UK standard visit visa application. It is recommended to check with the relevant UK authorities to understand the specific requirements for your case.\n\nPlease make sure to provide the necessary documents to your sister's husband in…",
+            "score": 6.339878082275391
+          },
+          "question": "Accommodation at relative's during standard visit visa in UK I am planning with my wife and 2 toddlers for UK standard visit visa from Saudi Arabia, although I'm from Pakistan. I have two sisters living in the UK. Both of their husbands are UK nationals.\n\nIs it possible to show accommodation at my sister's place but that I'll bear all expenses bymyself and only accommodation is provided by them?\nIs it necessary to submit their husband's bank statements or pay slip as I'm a bit reluctant to ask?",
+          "with": {
+            "answer": "For a UK standard visit visa, you'll need to provide accommodation that meets the requirements. You can provide a place at your sister's home, but you'll need to pay for the accommodation yourself, as you won't be responsible for the costs.\n\nYou can also ask your sister to provide you with a deposit or a voucher for the accommodation, which you can then use to pay for it. This is a good idea, as it shows that you're responsible with money.\n\nAs for bank statements and pay slips, it's not strictly necessary, but it's good practice to have some documentation. You can ask your sister to provide this information, but it's not a must. Just be prepared to provide proof of your relationship with your sister and the UK government's requirements.",
+            "score": 6.90579891204834
+          }
+        }
+      ],
+      "info": {
+        "base": "HuggingFaceTB/SmolLM2-360M-Instruct",
+        "base_ppl": 4.16765747891268,
+        "bytes_4bit": 610560,
+        "domain": "travel",
+        "layers": 32,
+        "params": 1085440,
+        "ppl": 3.692538269750998,
+        "rank": 2,
+        "scale": 2.0,
+        "steps": 5000,
+        "train_tokens": 685437
+      },
+      "judge": {
+        "base": 6.092769873142243,
+        "questions": 40,
+        "with": 6.249450075626373
+      },
+      "mmlu": null,
+      "package": {
+        "bytes": 719514,
+        "files": [
+          "pack.json",
+          "pack.q4.safetensors"
+        ],
+        "name": "travel-r2",
+        "path": "packs/travel-r2-5123fdb0",
+        "rank": 2
+      }
+    }
+  ],
+  "margin": 0.019999999552965164,
+  "mmlu_general": [
+    0.29473684210526313,
+    0.3280701754385965
+  ],
+  "model": "HuggingFaceTB/SmolLM2-360M-Instruct",
+  "threshold": 0.429999977350235
+}

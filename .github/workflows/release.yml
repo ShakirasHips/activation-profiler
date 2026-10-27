@@ -22,7 +22,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The front-end tests (test.yml) pass first, screenshots included, or nothing is deployed.
+  test:
+    uses: ./.github/workflows/test.yml
+
   deploy:
+    needs: test
     runs-on: ubuntu-24.04
     steps:
       - name: Main only

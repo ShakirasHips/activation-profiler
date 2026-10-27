@@ -120,7 +120,8 @@ flowchart LR
 ```
 
 Releases run in GitHub Actions: `deploy/bundle-site.sh` attaches `runs/site/` to a GitHub Release
-(`site-<date>-<time>`), and the Release workflow, started by hand on main, unpacks the newest bundle, builds the
+(`site-<date>-<time>`), and the Release workflow, started by hand on main, first runs the front-end tests
+(`test.yml`: unit, browser and screenshot tests of the pages, see `front-end/README.md`), then unpacks the newest bundle, builds the
 Lambda zip and the guesser from that commit, signs in through GitHub's OIDC as the `github-release` role
 (`deploy/github-oidc.yaml`, limited to the site's stack and its resources) and runs `deploy-packs.sh` with
 `PUBLISH=0`.
@@ -128,7 +129,7 @@ Lambda zip and the guesser from that commit, signs in through GitHub's OIDC as t
 ```mermaid
 flowchart LR
   local["This machine<br/>pack-publish → runs/site"] -- "deploy/bundle-site.sh" --> rel[("GitHub Release<br/>site-DATE-TIME / site.tar")]
-  main["main branch"] --> wf["Release workflow<br/>(Run workflow, by hand)"]
+  main["main branch"] --> tests["Test workflow<br/>front-end tests"] --> wf["Release workflow<br/>(Run workflow, by hand)"]
   rel --> wf
   wf -- "OIDC → role github-release" --> aws["deploy-packs.sh<br/>S3, Lambda zip, stack"]
 ```

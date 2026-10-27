@@ -1,0 +1,66 @@
+# The site's front-end tests (front-end/tests/): unit tests of the pages' modules, browser tests of each page, and
+# screenshots of every page in both themes at desktop and phone width, compared with the saved ones in
+# front-end/tests/__screenshots__/ci/. Runs on every push and pull request, and first in every release.
+#
+# To accept new screenshots (after a deliberate change to how a page looks): run this workflow by hand with
+# "Update screenshots" ticked, download its `screenshots` artifact into front-end/tests/__screenshots__/ci/ and
+# commit them.
+name: Test
+
+on:
+  push:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      update-screenshots:
+        description: "Update screenshots: save this run's as the new ones (an artifact to commit)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  front-end:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: front-end/tests
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: front-end/tests/package-lock.json
+
+      - run: npm ci
+
+      - name: Browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Unit tests
+        run: npm run unit
+
+      - name: Browser tests
+        run: npx playwright test ${{ inputs.update-screenshots && '--update-snapshots=all' || '' }}
+
+      - name: Report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            front-end/tests/report/
+            front-end/tests/results/
+          retention-days: 14
+
+      - name: New screenshots
+        if: inputs.update-screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: front-end/tests/__screenshots__/ci/
+          retention-days: 14

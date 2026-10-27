@@ -1,16 +1,21 @@
 // The chat page's model, off the page's thread: downloads the base model when asked (kept in the browser's cache
 // after), embeds the conversation here and sends only the vectors to the server's router (`chat-route.js`), which
 // answers which packages each question needs, downloads those not loaded yet, and writes the reply token by token. Messages in: init, load, ask, stop, reset; out: base, progress, ready, route, text,
-// done, error (see chat-app.js). `load` with `gpu` runs the model with WebGPU where it can, and `device` moves the
+// done, followups, error (see chat-app.js). After a reply asked with `followUps`, the same model and packages write
+// a few follow-up questions (followups.js), dropped as soon as anything else is asked of the worker. `load` with `gpu` runs the model with WebGPU where it can, and `device` moves the
 // loaded model between the GPU and the CPU (answered by `device`).
 import { ChatModel, ChatSession } from './chat-model.js';
 import { parseModel, routeRequest } from './chat-route.js';
+import { FOLLOW_UP_PROMPT, parseFollowUps } from './followups.js';
 
 const CACHE = 'tiny-ai-chat-v1';
-let server = '', base = null, model = null, loading = null, session = null, stop = false;
+// `base` is models/base.json, and `baseReady` settles once it is read (a question can come before that).
+let server = '', base = null, baseReady = null, model = null, loading = null, session = null, stop = false;
 // router.json (its embedder's name and settings) and the embedder, loaded at the first question.
 let routerInfo = null, embedder = null;
 const packs = new Map();
+// The follow-up questions being written, if any, and whether to give up on them.
+let suggesting = null, dropSuggest = false;
 
 const post = (m) => self.postMessage(m);
 const url = (path) => `${server}/${path}`;
@@ -46,6 +51,7 @@ async function isCached(path) {
 function load(gpu = false) {
   loading ??= (async () => {
     const t = performance.now();
+    await baseReady;
     const { res } = await cached(base.path);
     model = await ChatModel.load(base.path, {
       fetchFn: async () => res,
@@ -119,7 +125,24 @@ async function pack(p) {
   return { lora, status: fresh ? `downloaded ${(p.bytes / 1e6).toFixed(2)} MB in ${((performance.now() - t) / 1000).toFixed(1)} s` : 'from the cache' };
 }
 
-async function ask({ id, chat, temperature, maxTokens, packages = true }) {
+// Gives up on the follow-up questions being written, and waits until the model is free.
+async function quiet() {
+  dropSuggest = true;
+  await suggesting;
+}
+
+// Follow-up questions to the reply that ends `chat`, from the same mix of model and packages (whose keys and values
+// for the conversation are already worked out, so only the request is new).
+async function suggest(id, chat, mix) {
+  dropSuggest = false;
+  const turns = [...chat, FOLLOW_UP_PROMPT];
+  if (model.prompt(turns).length + 100 > model.context) return;
+  const text = await session.reply(turns, mix, { temperature: 0.3, maxTokens: 100, shouldStop: () => dropSuggest });
+  if (!dropSuggest) post({ type: 'followups', id, questions: parseFollowUps(text, chat.filter((_, i) => i % 2 === 0)) });
+}
+
+async function ask({ id, chat, temperature, maxTokens, packages = true, followUps = false }) {
+  await quiet();
   stop = false;
   await load();
   // The oldest exchanges go when the conversation outgrows the context.
@@ -151,25 +174,36 @@ async function ask({ id, chat, temperature, maxTokens, packages = true }) {
     },
   });
   post({ type: 'done', id, text, tokens: n, ms: performance.now() - start });
+  if (followUps && !stop && text) {
+    suggesting = suggest(id, [...chat, text], unique)
+      .catch(() => {})
+      .finally(() => (suggesting = null));
+  }
 }
 
 self.onmessage = async ({ data: m }) => {
   try {
     if (m.type === 'init') {
       server = m.server.replace(/\/$/, '');
-      const res = await fetch(url('models/base.json'), { cache: 'no-cache' });
-      if (!res.ok) throw new Error(`no model on the server (${res.status})`);
-      base = await res.json();
+      baseReady = (async () => {
+        const res = await fetch(url('models/base.json'), { cache: 'no-cache' });
+        if (!res.ok) throw new Error(`no model on the server (${res.status})`);
+        base = await res.json();
+      })();
+      await baseReady;
       post({ type: 'base', ...base, cached: await isCached(base.path) });
     } else if (m.type === 'load') {
       await load(m.gpu);
     } else if (m.type === 'device') {
+      await quiet();
       await setDevice(m.gpu);
     } else if (m.type === 'ask') {
       await ask(m);
     } else if (m.type === 'stop') {
       stop = true;
+      dropSuggest = true;
     } else if (m.type === 'reset') {
+      await quiet();
       session?.reset();
     }
   } catch (e) {

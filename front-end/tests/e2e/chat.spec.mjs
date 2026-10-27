@@ -1,0 +1,61 @@
+import { test, expect } from '@playwright/test';
+import { openChat } from './helpers.mjs';
+
+test('offers the model download and starter questions', async ({ page }) => {
+  await openChat(page);
+  await expect(page.locator('#model-text')).toContainText('226 MB to download once');
+  await expect(page.locator('#load')).toBeVisible();
+  await expect(page.locator('.try button')).toHaveCount(4);
+});
+
+test('a starter question gets the router line, a Markdown reply and follow-ups', async ({ page }) => {
+  await openChat(page);
+  await page.getByRole('button', { name: 'How do I stop my sourdough being so dense?' }).click();
+  await expect(page.locator('.msg.user')).toHaveText('How do I stop my sourdough being so dense?');
+  await expect(page.locator('.route')).toContainText('cooking package, downloaded 0.72 MB');
+  const reply = page.locator('.msg.bot');
+  await expect(reply.locator('strong')).toHaveText('underproofed');
+  await expect(reply.locator('ol li')).toHaveCount(2);
+  await expect(reply.locator('.meta')).toContainText('31 tokens');
+  await expect(page.locator('#model-text')).toContainText('ready on the CPU');
+  await expect(page.locator('#packs .chip')).toHaveText('cooking');
+  const chips = reply.locator('.followups button');
+  await expect(chips).toHaveCount(3);
+  await expect(chips.first()).toHaveText('How warm should the kitchen be?');
+});
+
+test('a follow-up asks it, and the old suggestions go', async ({ page }) => {
+  await openChat(page);
+  await page.locator('#input').fill('How do I stop my sourdough being so dense?');
+  await page.locator('#input').press('Enter');
+  await page.locator('.followups button').first().click();
+  await expect(page.locator('.msg.user')).toHaveCount(2);
+  await expect(page.locator('.msg.user').last()).toHaveText('How warm should the kitchen be?');
+  await expect(page.locator('.msg.bot').last().locator('.followups button')).toHaveCount(2);
+  await expect(page.locator('.followups')).toHaveCount(1);
+});
+
+test('follow-ups and packages can be switched off, and stay off', async ({ page }) => {
+  await openChat(page);
+  await page.getByLabel('Follow-ups').uncheck();
+  await page.getByLabel('Packages').uncheck();
+  await expect(page.locator('#privacy')).toContainText('nothing leaves your device');
+  await page.locator('#input').fill('Hello');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.route')).toHaveText('Packages off: the base model alone.');
+  await expect(page.locator('.msg.bot .meta')).toBeVisible();
+  await page.waitForTimeout(200);
+  await expect(page.locator('.followups')).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByLabel('Follow-ups')).not.toBeChecked();
+  await expect(page.getByLabel('Packages')).not.toBeChecked();
+});
+
+test('New chat clears the conversation', async ({ page }) => {
+  await openChat(page);
+  await page.locator('#input').fill('Hello');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .meta')).toBeVisible();
+  await page.getByRole('button', { name: 'New chat' }).click();
+  await expect(page.locator('.msg')).toHaveCount(0);
+});

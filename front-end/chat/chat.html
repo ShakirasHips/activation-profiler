@@ -38,8 +38,6 @@
   #log { flex: 1; display: flex; flex-direction: column; gap: 16px; margin-bottom: 18px; }
   .empty { color: var(--muted); text-align: center; padding: 20px 8px; font-size: 0.88rem; }
   .empty .try { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 14px; }
-  .empty .try button { text-transform: none; letter-spacing: 0; font-size: 0.82rem; color: var(--text); border-color: var(--line-soft); background: var(--raise); }
-  .empty .try button::before { content: "> "; color: var(--accent); }
   /* Your messages sit on a faint green panel at the right; replies are open text with who wrote it above. */
   .msg { max-width: 88%; white-space: pre-wrap; overflow-wrap: anywhere; }
   .msg.user { align-self: flex-end; background: var(--accent-dim); border-radius: 6px; padding: 8px 13px; }
@@ -70,6 +68,13 @@
   .md .h::before { content: "# "; color: var(--accent); }
   .md pre { white-space: pre-wrap; background: var(--raise-2); padding: 8px 10px; border-radius: 3px; }
   .md pre code { background: none; padding: 0; font-size: 0.82rem; }
+  /* Follow-up questions under a reply, the same as the starting ones. */
+  .followups { margin-top: 10px; font-size: 0.72rem; color: var(--faint); white-space: normal; }
+  .followups.ready { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+  .try button, .followups button { text-transform: none; letter-spacing: 0; font-size: 0.82rem; color: var(--text);
+    border-color: var(--line-soft); background: var(--raise); text-align: left; }
+  .try button::before, .followups button::before { content: "> "; color: var(--accent); }
+  .followups button:disabled { opacity: 0.5; }
   .pond.gone { opacity: 0; transition: opacity 0.6s ease; }
   @media (prefers-reduced-motion: reduce) { .pond.gone { transition: none; } }
   .pond { align-self: flex-start; margin: -6px 0 0 2px; font: 0.7rem/1.15 var(--mono); color: var(--faint); }
@@ -132,6 +137,7 @@
     <span id="privacy">Your questions go to the router to pick packages; the model itself runs on your device.</span>
     <span class="controls">
       <label title="Fetch domain packages the router picks for each question; off, the base model answers alone and nothing leaves your device"><input id="packages" type="checkbox" checked> Packages</label>
+      <label title="After each reply, suggest a few questions to ask next (the model writes them on your device)"><input id="followups" type="checkbox" checked> Follow-ups</label>
       <label id="gpu-l" hidden title="Run the model on your graphics card with WebGPU"><input id="gpu" type="checkbox"> GPU</label>
       <label>Temp <input id="temp" type="range" min="0" max="1.2" step="0.1" value="0.7"> <span id="temp-v">0.7</span></label>
       <button id="new" type="button">New chat</button>

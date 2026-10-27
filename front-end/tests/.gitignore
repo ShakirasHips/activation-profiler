@@ -1,0 +1,5 @@
+node_modules/
+results/
+report/
+# A local run's own screenshots (the saved ones are CI's, in __screenshots__/ci/).
+__screenshots__/local/

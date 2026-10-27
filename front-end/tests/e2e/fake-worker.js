@@ -1,0 +1,31 @@
+// Stands in for chat-worker.js in the tests: the same messages, with no model. It answers every question with
+// REPLY a few characters at a time, and FOLLOW_UPS after it when asked for them.
+const REPLY = 'Dense sourdough is usually **underproofed**.\n\n1. Let it rise longer, somewhere warm.\n2. Feed your starter the day before.';
+const FOLLOW_UPS = ['How warm should the kitchen be?', 'How do I know my starter is ready?', 'Can I use bread flour?'];
+let ready = false;
+const post = (m) => self.postMessage(m);
+
+function load() {
+  if (ready) return;
+  post({ type: 'progress', got: 112780612, total: 225561224 });
+  post({ type: 'ready', ms: 1200, context: 2048, gpu: false });
+  ready = true;
+}
+
+self.onmessage = async ({ data: m }) => {
+  if (m.type === 'init') post({ type: 'base', bytes: 225561224, model: 'HuggingFaceTB/SmolLM2-360M-Instruct', path: 'models/test-model.bin', cached: false });
+  else if (m.type === 'load') load();
+  else if (m.type === 'ask') {
+    load();
+    if (m.packages) {
+      post({ type: 'route', id: m.id, ms: 12, threshold: 0.43, scores: [{ domain: 'cooking', score: 0.433 }, { domain: 'parenting', score: 0.425 }, { domain: 'chitchat', score: 0.421 }],
+        picks: [{ domain: 'cooking', name: 'cooking-r2', path: 'packs/cooking-r2-test', bytes: 719517, status: 'downloaded 0.72 MB in 0.3 s' }] });
+    } else post({ type: 'route', id: m.id, off: true });
+    for (let n = 8; n < REPLY.length; n += 8) post({ type: 'text', id: m.id, text: REPLY.slice(0, n) });
+    post({ type: 'done', id: m.id, text: REPLY, tokens: 31, ms: 1550 });
+    if (m.followUps) {
+      await new Promise((r) => setTimeout(r, 50));
+      post({ type: 'followups', id: m.id, questions: FOLLOW_UPS.filter((q) => q !== m.chat.at(-1)) });
+    }
+  }
+};

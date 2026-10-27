@@ -120,7 +120,7 @@ aws s3 cp "$SITE/packages.json" "s3://$BUCKET/packages.json" --region "$REGION" 
 # CloudFront answers for any address that has nothing.
 # The shared files go first, so no page is ever served before the stylesheet and font it names.
 for f in site.css site.js fonts/geist-mono-400.woff2 fonts/geist-mono-600.woff2 fonts/OFL.txt favicon.svg og.png 404.html \
-         chat/chat.html chat/chat-app.js chat/duck.js chat/md.js chat/chat-worker.js chat/chat-model.js chat/chat-gpu.js chat/chat-route.js \
+         chat/chat.html chat/chat-app.js chat/duck.js chat/md.js chat/chat-worker.js chat/chat-model.js chat/chat-gpu.js chat/chat-route.js chat/followups.js \
          packages/index.html packages/packages.js guesser/guesser.js guesser/head-duck.js guesser/guesser-gpu.js guesser/guesser-wasm.js embedder/embedder.js \
          about/index.html; do
   case "$f" in

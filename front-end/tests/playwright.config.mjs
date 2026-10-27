@@ -1,0 +1,25 @@
+// Browser tests of the site (e2e/): what the pages do, and screenshots of each in both themes at desktop and
+// phone width, compared with the saved ones. Screenshots differ a little between machines (fonts are drawn
+// differently), so the saved ones in __screenshots__/ci/ are the CI runner's, and a local run compares with its
+// own in __screenshots__/local/ (not in git; `npm run e2e -- --update-snapshots` makes them).
+import { defineConfig, devices } from '@playwright/test';
+
+const PORT = 4173;
+const where = process.env.CI ? 'ci' : 'local';
+
+export default defineConfig({
+  testDir: 'e2e',
+  outputDir: 'results',
+  snapshotPathTemplate: `__screenshots__/${where}/{projectName}/{arg}{ext}`,
+  fullyParallel: true,
+  forbidOnly: !!process.env.CI,
+  retries: process.env.CI ? 1 : 0,
+  reporter: process.env.CI ? [['list'], ['html', { open: 'never', outputFolder: 'report' }]] : 'list',
+  expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.002, animations: 'disabled', caret: 'hide' } },
+  use: { baseURL: `http://127.0.0.1:${PORT}`, reducedMotion: 'reduce', trace: 'retain-on-failure' },
+  projects: [
+    { name: 'desktop', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } } },
+    { name: 'phone', use: { ...devices['Pixel 7'] } },
+  ],
+  webServer: { command: `node serve.mjs`, env: { PORT: String(PORT) }, url: `http://127.0.0.1:${PORT}/site.css`, reuseExistingServer: !process.env.CI },
+});

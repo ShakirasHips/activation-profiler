@@ -11,6 +11,9 @@ const worker = new Worker(new URL('./chat-worker.js', import.meta.url), { type: 
 
 const chat = []; // user and assistant turns, alternating
 let base = null, ready = false, busy = false, current = null, nextId = 1, context = 0;
+// The last reply's follow-up questions: its row under the reply, shown once both the questions and the reply's
+// last words are there.
+let suggestions = null;
 const loaded = new Set();
 
 function send(m) {
@@ -221,12 +224,44 @@ function where(m) {
   return m.gpu ? 'on the GPU' : m.gpuError ? `on the CPU (no GPU: ${m.gpuError})` : 'on the CPU';
 }
 
+// Follow-up questions under the reply `id`: a quiet line while the model writes them, then a button each.
+function startFollowUps(id, reply) {
+  if (!$('followups').checked) return;
+  const row = document.createElement('div');
+  row.className = 'followups';
+  row.textContent = 'thinking of follow-ups…';
+  suggestions = { id, row, reply, questions: null, typed: false };
+}
+
+function showFollowUps() {
+  const f = suggestions;
+  if (!f?.typed) return;
+  if (!f.row.isConnected) f.reply.append(f.row);
+  if (!f.questions) return;
+  if (!f.questions.length) {
+    f.row.remove();
+    return;
+  }
+  f.row.replaceChildren(...f.questions.map((q) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = q;
+    b.onclick = () => ask(q);
+    return b;
+  }));
+  f.row.classList.add('ready');
+  if (follow) f.row.scrollIntoView({ block: 'end', behavior: 'smooth' });
+}
+
 function ask(text) {
   text = text.trim();
   if (!text || busy) return;
   chat.push(text);
   lastPond?.remove();
   lastPond = null;
+  // The last reply's suggestions go with the duck's space, in the same frame as the new messages.
+  suggestions?.row.remove();
+  suggestions = null;
   bubble('user', text);
   const route = document.createElement('div');
   route.className = 'route';
@@ -239,7 +274,7 @@ function ask(text) {
   setBusy(true);
   head.asked();
   if (!ready) startLoad();
-  send({ type: 'ask', id, chat: [...chat], temperature: Number($('temp').value), maxTokens: 400, packages: $('packages').checked });
+  send({ type: 'ask', id, chat: [...chat], temperature: Number($('temp').value), maxTokens: 400, packages: $('packages').checked, followUps: $('followups').checked });
 }
 
 function startLoad() {
@@ -303,15 +338,23 @@ worker.onmessage = ({ data: m }) => {
     meta.className = 'meta';
     meta.textContent = `${m.tokens} tokens in ${(m.ms / 1000).toFixed(1)} s (${((1000 * m.tokens) / m.ms).toFixed(1)}/s)`;
     const stopDuck = current.stopDuck;
+    if (m.text) startFollowUps(m.id, reply);
     typeTo(reply, m.text || '(no reply)', () => {
       stopDuck();
       if (!busy) head.done();
       reply.append(meta);
+      if (suggestions?.reply === reply) {
+        suggestions.typed = true;
+        showFollowUps();
+      }
     });
     chat.push(m.text);
     current = null;
     setBusy(false);
     $('input').focus();
+  } else if (m.type === 'followups' && suggestions?.id === m.id) {
+    suggestions.questions = m.questions;
+    showFollowUps();
   } else if (m.type === 'error') {
     const where = current?.reply ?? bubble('bot', '');
     if (typing.el === where) finishTyping(true);
@@ -348,6 +391,7 @@ $('input').addEventListener('input', () => {
 $('stop').onclick = () => send({ type: 'stop' });
 $('new').onclick = () => {
   if (busy) return;
+  suggestions = null;
   chat.length = 0;
   $('log').textContent = '';
   send({ type: 'reset' });
@@ -387,6 +431,20 @@ $('packages').onchange = () => {
     localStorage.setItem('chat-packages', $('packages').checked ? 'on' : 'off');
   } catch {}
   showPackages();
+};
+// The follow-ups switch, on unless turned off before (remembered in this browser). Writing them keeps the
+// device busy for a few seconds after each reply.
+try {
+  $('followups').checked = localStorage.getItem('chat-followups') !== 'off';
+} catch {}
+$('followups').onchange = () => {
+  try {
+    localStorage.setItem('chat-followups', $('followups').checked ? 'on' : 'off');
+  } catch {}
+  if (!$('followups').checked) {
+    suggestions?.row.remove();
+    suggestions = null;
+  }
 };
 for (const b of document.querySelectorAll('.try button')) b.onclick = () => ask(b.textContent);
 send({ type: 'init', server });

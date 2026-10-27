@@ -1,0 +1,69 @@
+{
+ "margin": 0.019999999552965164,
+ "ms": 0.1,
+ "picked": [
+  {
+   "bytes": 719517,
+   "domain": "cooking",
+   "files": [
+    "pack.json",
+    "pack.q4.safetensors"
+   ],
+   "name": "cooking-r2",
+   "path": "packs/cooking-r2-3e3ea806",
+   "rank": 2,
+   "score": 0.43259432911872864
+  }
+ ],
+ "scores": [
+  {
+   "domain": "cooking",
+   "score": 0.43259432911872864
+  },
+  {
+   "domain": "parenting",
+   "score": 0.42494016885757446
+  },
+  {
+   "domain": "chitchat",
+   "score": 0.4207436740398407
+  },
+  {
+   "domain": "pets",
+   "score": 0.3951140344142914
+  },
+  {
+   "domain": "fitness",
+   "score": 0.3703595995903015
+  },
+  {
+   "domain": "diy",
+   "score": 0.36690470576286316
+  },
+  {
+   "domain": "law",
+   "score": 0.3469183146953583
+  },
+  {
+   "domain": "general",
+   "score": 0.33967238664627075
+  },
+  {
+   "domain": "cars",
+   "score": 0.31678566336631775
+  },
+  {
+   "domain": "gardening",
+   "score": 0.30094772577285767
+  },
+  {
+   "domain": "travel",
+   "score": 0.2651606798171997
+  },
+  {
+   "domain": "finance",
+   "score": 0.22872261703014374
+  }
+ ],
+ "threshold": 0.429999977350235
+}
