@@ -27,6 +27,10 @@ two halves: facts from passages the pairs were written from ("qa") and facts onl
            pairs from the "qa" test's passages, as sentences), plus ww2_facts_seen.jsonl, the seen test's items that
            have a fact, and all.jsonl: every fact once, as the sentence, also as "Question: ...\nAnswer:", and as the
            question asked in a chat
+    python3 -I scripts/ww2_data.py train-fact-prompts data/ww2 data/ww2/train-fact-prompts.jsonl 8000
+    python3 -I scripts/ww2_data.py train-facts data/ww2/train-fact-raw data/ww2/train-facts.jsonl
+        -> facts to train the delta memory on (delta-train --facts), from pairs of passages no test used and none of
+           the seen test's questions, so the 954 facts above stay unseen; each with its question in "also"
     python3 -I scripts/ww2_data.py route data/ww2/facts/all-noch.jsonl data/domains/ww2/route.jsonl
         -> each fact's question as a user turn, which route-build adds to the domain's turns for routing only, so
            short questions about a written fact reach the fact book
@@ -193,6 +197,61 @@ def fact_prompts(ww2, out):
                         put(q.strip(), a.strip(), None)
 
 
+def train_fact_prompts(ww2, out, n):
+    """Up to `n` pairs for FACT_SYSTEM from passages neither test used, leaving out the seen test's questions."""
+    tested = set()
+    for name in ("test-qa-prompts.jsonl", "test-text-prompts.jsonl"):
+        tested |= {json.loads(l)["messages"][0]["content"] for l in open(os.path.join(ww2, name))}
+    memo = set()
+    for l in open(os.path.join(ww2, "memo-raw", "train.jsonl")):
+        q = re.match(r"Question: (.*?)\nAnswer:", json.loads(l)["messages"][0]["content"], re.S)
+        if q:
+            memo.add(q.group(1).strip())
+    pairs = []
+    for l in open(os.path.join(ww2, "qa-raw", "train.jsonl")):
+        m = json.loads(l)["messages"]
+        if m[0]["content"] in tested:
+            continue
+        for q, a in PAIR.findall(m[1]["content"]):
+            if not (META.search(q + a) or len(q) < 15 or len(a) < 20 or q.strip() in memo):
+                pairs.append((q.strip(), a.strip()))
+    random.Random(7).shuffle(pairs)
+    with open(out, "w") as f:
+        for q, a in pairs[:int(n)]:
+            f.write(json.dumps({"messages": [{"role": "user", "content": f"Question: {q}\nAnswer: {a}"}]}) + "\n")
+    print(f"{min(len(pairs), int(n))} of {len(pairs)} pairs", file=sys.stderr)
+
+
+def train_facts(raw, out):
+    """FACT_SYSTEM's replies as facts with their question, as `facts` makes them."""
+    kept = []
+    for l in open(os.path.join(raw, "train.jsonl")):
+        m = json.loads(l)["messages"]
+        q = re.match(r"Question: (.*?)\nAnswer: ", m[0]["content"], re.S)
+        x = re.search(r"\{.*\}", m[1]["content"], re.S)
+        try:
+            x = json.loads(x.group(0)) if x else None
+        except json.JSONDecodeError:
+            x = None
+        if not (q and isinstance(x, dict) and all(isinstance(x.get(k), str) and x[k].strip() for k in ("subject", "answer", "statement"))):
+            continue
+        question, subject, answer, statement = q.group(1).strip(), x["subject"].strip(), x["answer"].strip(), x["statement"].strip()
+        if subject not in question:
+            names = sorted(NAME.findall(question[1:]), key=len, reverse=True)
+            if not names:
+                continue
+            subject = names[0]
+        at = statement.find(subject)
+        cut = statement.find(answer, at + len(subject)) if at >= 0 else -1
+        if cut < 0 or len(answer) > 60:
+            continue
+        kept.append({"prompt": statement[:cut].rstrip().replace(subject, "{}", 1), "subject": subject, "target": answer,
+                     "also": [f"Question: {question.replace(subject, '{}', 1)}\nAnswer:"], "questions": []})
+    with open(out, "w") as f:
+        f.writelines(json.dumps(k) + "\n" for k in kept)
+    print(f"{len(kept)} facts", file=sys.stderr)
+
+
 NAME = re.compile(r"[A-Z][\w.-]*(?:[ -](?:of |the |de |von )?[A-Z0-9][\w.-]*)*")
 
 
@@ -275,6 +334,10 @@ if __name__ == "__main__":
         fact_prompts(*args)
     elif cmd == "facts":
         facts(*args)
+    elif cmd == "train-fact-prompts":
+        train_fact_prompts(*args)
+    elif cmd == "train-facts":
+        train_facts(*args)
     elif cmd == "route":
         route(*args)
     else:

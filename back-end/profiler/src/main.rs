@@ -626,6 +626,10 @@ struct DeltaTrainArgs {
     /// Gate each head's output by how strongly its query matches what was written (a learned threshold).
     #[arg(long)]
     gate: bool,
+    /// Pooled keys also take the current token's own state (for answers of several tokens); with --init, added at
+    /// zero to a memory without them.
+    #[arg(long)]
+    local_keys: bool,
     /// Each training segment holds 1 to this many statements.
     #[arg(long, default_value_t = 4)]
     max_facts: usize,
@@ -651,6 +655,11 @@ struct DeltaTrainArgs {
     /// Conversations (train.jsonl) for the chat KL.
     #[arg(long, default_value = "data/domains/general")]
     chats: PathBuf,
+    /// Facts (fact-write's format, with a "Question: ...?" in `also`) read and asked in --fact-share of segments.
+    #[arg(long)]
+    facts: Option<PathBuf>,
+    #[arg(long, default_value_t = 0.5)]
+    fact_share: f32,
     #[arg(long)]
     out: PathBuf,
     /// Continue from this memory.
@@ -699,6 +708,10 @@ struct DeltaEvalArgs {
     /// Only report how close the queries' keys are to the written one: same prompt, paraphrases, other subjects.
     #[arg(long)]
     keys: bool,
+    /// Instead, read each of the first --n facts of this file (fact-write's format, with a "Question: ...?" in
+    /// `also`) as a chat message and ask its question in a new conversation: how often the reply has the answer.
+    #[arg(long)]
+    facts: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -1407,6 +1420,7 @@ fn main() -> Result<()> {
             key_topk: a.key_topk,
             key_layer: a.key_layer,
             gate: a.gate,
+            local_keys: a.local_keys,
             max_facts: a.max_facts.max(1),
             steps: a.steps,
             batch: a.batch,
@@ -1416,11 +1430,13 @@ fn main() -> Result<()> {
             same_relation: a.same_relation,
             chat: a.chat,
             chats: a.chats,
+            facts: a.facts,
+            fact_share: a.fact_share,
             out: a.out,
             init: a.init,
         }),
         Cmd::DeltaAsk(a) => deltamem::ask(&deltamem::AskSettings { common: a.common, memory: a.memory, read: a.read, read_as_chat: a.read_as_chat, questions: a.questions, max_tokens: a.max_tokens }),
-        Cmd::DeltaEval(a) => deltamem::eval(&deltamem::EvalSettings { common: a.common, memory: a.memory, counterfact: a.counterfact, start: a.start, n: a.n, filler: a.filler, chats: a.chats, out: a.out, keys: a.keys }),
+        Cmd::DeltaEval(a) => deltamem::eval(&deltamem::EvalSettings { common: a.common, memory: a.memory, counterfact: a.counterfact, start: a.start, n: a.n, filler: a.filler, chats: a.chats, out: a.out, keys: a.keys, facts: a.facts }),
         Cmd::PackMmlu(a) => {
             let domains = a
                 .domains

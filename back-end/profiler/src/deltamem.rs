@@ -50,6 +50,10 @@ pub struct DeltaInfo {
     /// that channel read back (how strongly the query matches what was written), so weak matches give nothing.
     #[serde(default)]
     pub gate: bool,
+    /// Pooled keys also take the current token's own state (by a learned share per head, starting at zero), so
+    /// the tokens of a several-token answer, all about the same subject, are stored under different keys.
+    #[serde(default)]
+    pub local_keys: bool,
 }
 
 /// The frozen model's FFN inputs a memory reads, `[n, t, hidden]` each (the same tensor without `key_layer`).
@@ -66,6 +70,8 @@ pub struct DeltaMem {
     pool: Option<(Linear, Tensor, Tensor)>,
     /// With `gate`: each head's sharpness and threshold.
     gate: Option<(Tensor, Tensor)>,
+    /// With `local_keys`: each head's share of the local key.
+    local: Option<Tensor>,
     wv: Linear,
     wb: Linear,
     wo: Linear,
@@ -88,6 +94,7 @@ impl DeltaMem {
                 )),
                 None => None,
             },
+            local: info.local_keys.then(|| vb.get_with_hints(h, "local_mix", Init::Const(0.0))).transpose()?,
             gate: match info.gate {
                 true => Some((vb.get_with_hints(h, "gate_scale", Init::Const(10.0))?, vb.get_with_hints(h, "gate_at", Init::Const(0.3))?)),
                 false => None,
@@ -102,9 +109,23 @@ impl DeltaMem {
     }
 
     pub fn load(dir: &Path, hidden: usize, dev: &Device) -> Result<Self> {
-        let info: DeltaInfo = serde_json::from_slice(&std::fs::read(dir.join("delta.json")).with_context(|| format!("{} isn't a delta memory", dir.display()))?)?;
-        let mut m = Self::build(info, hidden, dev)?;
-        m.vars.load(dir.join("delta.safetensors"))?;
+        Self::load_as(dir, hidden, dev, false)
+    }
+
+    /// A saved memory, given local keys (their share at zero) if `local_keys` and it had none.
+    fn load_as(dir: &Path, hidden: usize, dev: &Device, local_keys: bool) -> Result<Self> {
+        let mut info: DeltaInfo = serde_json::from_slice(&std::fs::read(dir.join("delta.json")).with_context(|| format!("{} isn't a delta memory", dir.display()))?)?;
+        let had = info.local_keys;
+        info.local_keys |= local_keys;
+        let m = Self::build(info, hidden, dev)?;
+        let saved = candle_core::safetensors::load(dir.join("delta.safetensors"), dev)?;
+        for (name, var) in m.vars.data().lock().unwrap().iter() {
+            match saved.get(name) {
+                Some(t) => var.set(t)?,
+                None if !had && name == "local_mix" => {}
+                None => anyhow::bail!("{} has no {name}", dir.display()),
+            }
+        }
         Ok(m)
     }
 
@@ -160,7 +181,12 @@ impl DeltaMem {
             let logits = logits.broadcast_add(&Tensor::from_vec(future, (1, 1, t, t), dev)?)?;
             let pooled = candle_nn::ops::softmax_last_dim(&logits.contiguous()?)?.broadcast_matmul(&xn.unsqueeze(1)?)?;
             let k = pooled.broadcast_matmul(&proj.unsqueeze(0)?)?.permute((0, 2, 1, 3))?;
-            return Ok(unit(&k.contiguous()?)?);
+            let k = unit(&k.contiguous()?)?;
+            if let Some(mix) = &self.local {
+                let local = unit(&self.wk.forward(&xn)?.reshape((n, t, h, self.info.key_dim))?)?;
+                return Ok(unit(&(k + local.broadcast_mul(&mix.reshape((1, 1, h, 1))?)?)?)?);
+            }
+            return Ok(k);
         }
         let mut k = self.wk.forward(&xn)?.reshape((n, t, self.info.heads, self.info.key_dim))?;
         if let Some(top) = self.info.key_topk {
@@ -334,6 +360,31 @@ fn chat_cases(path: &Path, tok: &Tokenizer, max: usize, n: usize) -> Result<Vec<
         .collect())
 }
 
+/// A fact (`fact-write`'s format, with a "Question: ...?" in `also`) as the memory trains on it: its sentence as
+/// read, the sentence to complete, and its question in a chat answered by the whole sentence.
+struct FactItem {
+    said: Vec<u32>,
+    plain: Case,
+    chat: Case,
+}
+
+impl FactItem {
+    fn new(tok: &Tokenizer, f: &factmem::Fact) -> Result<Option<Self>> {
+        let Some(q) = f.also.iter().find(|a| a.starts_with("Question: ")) else { return Ok(None) };
+        let Some(q) = q.trim_start_matches("Question: ").split("\nAnswer:").next() else { return Ok(None) };
+        let sentence = format!("{} {}.", f.prompt.replace("{}", &f.subject), f.target.trim());
+        let prefix = factmem::encode(tok, &crate::pack::chat_prompt(tok, &[q.replace("{}", &f.subject)]))?;
+        let mut ids = prefix.clone();
+        ids.extend(factmem::encode(tok, &sentence)?);
+        ids.extend(tok.token_to_id("<|im_end|>"));
+        Ok(Some(Self {
+            said: factmem::encode(tok, &sentence)?,
+            plain: factmem::case(tok, "", &f.prompt, &f.subject, &f.target)?,
+            chat: Case { ids, subject: 0, target_from: prefix.len() },
+        }))
+    }
+}
+
 /// Text to mix in with the statements: `n` random windows of `len` tokens.
 struct Filler(Vec<u32>);
 
@@ -434,6 +485,7 @@ pub struct TrainSettings {
     pub key_topk: Option<usize>,
     pub key_layer: Option<usize>,
     pub gate: bool,
+    pub local_keys: bool,
     /// Each training segment holds 1 to this many statements.
     pub max_facts: usize,
     pub steps: usize,
@@ -451,6 +503,9 @@ pub struct TrainSettings {
     pub chat: f32,
     /// Conversations (a folder with train.jsonl) for the chat KL.
     pub chats: PathBuf,
+    /// Other facts to read and ask (`FactItem`), in this share of segments.
+    pub facts: Option<PathBuf>,
+    pub fact_share: f32,
     pub out: PathBuf,
     pub init: Option<PathBuf>,
 }
@@ -466,8 +521,8 @@ pub fn train(s: &TrainSettings) -> Result<()> {
     let filler = Filler::load(&s.filler, &tok)?;
     let hidden = model.cfg.hidden_size;
     let mem = match &s.init {
-        Some(d) => DeltaMem::load(d, hidden, &dev)?,
-        None => DeltaMem::build(DeltaInfo { base: s.common.model.clone(), layer: s.layer, heads: s.heads, key_dim: s.key_dim, value_dim: s.value_dim, key_topk: s.key_topk, key_layer: s.key_layer, gate: s.gate }, hidden, &dev)?,
+        Some(d) => DeltaMem::load_as(d, hidden, &dev, s.local_keys)?,
+        None => DeltaMem::build(DeltaInfo { base: s.common.model.clone(), layer: s.layer, heads: s.heads, key_dim: s.key_dim, value_dim: s.value_dim, key_topk: s.key_topk, key_layer: s.key_layer, gate: s.gate, local_keys: s.local_keys }, hidden, &dev)?,
     };
     eprintln!(
         "{} training records, {} to validate on (read in {:.0} s); memory at layer {} of {:.2}M parameters, {} numbers a memory",
@@ -490,6 +545,16 @@ pub fn train(s: &TrainSettings) -> Result<()> {
     }
     let (head, tail) = chat_wrap(&tok)?;
     let convs = if s.chat > 0.0 { chat_cases(&s.chats.join("train.jsonl"), &tok, 4000, 48)? } else { Vec::new() };
+    let facts: Vec<FactItem> = match &s.facts {
+        Some(path) => {
+            let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+            let all: Vec<factmem::Fact> = text.lines().filter(|l| !l.trim().is_empty()).map(serde_json::from_str).collect::<Result<_, _>>()?;
+            let items = all.iter().filter_map(|f| FactItem::new(&tok, f).transpose()).collect::<Result<Vec<_>>>()?;
+            eprintln!("{} facts to read besides CounterFact ({} of {} have a question)", items.len(), items.len(), all.len());
+            items
+        }
+        None => Vec::new(),
+    };
     let mut opt = AdamW::new(mem.vars.all_vars(), ParamsAdamW { lr: s.lr, weight_decay: 0.01, ..Default::default() })?;
     let mut rng = Lcg(11);
     model.grad = true;
@@ -521,6 +586,32 @@ pub fn train(s: &TrainSettings) -> Result<()> {
         let (mut seqs, mut asked) = (Vec::new(), Vec::new());
         for seg in 0..s.batch {
             let k = 1 + (rng.next() as f64 * s.max_facts as f64) as usize % s.max_facts;
+            if !facts.is_empty() && rng.next() < s.fact_share {
+                // A segment of these facts instead: each asked as its sentence or its own question in a chat (the
+                // reply its whole sentence, so answers of several tokens are scored in full), and another fact's
+                // question, not read, kept by KL.
+                let pick = |rng: &mut Lcg| &facts[(rng.next() as f64 * facts.len() as f64) as usize % facts.len()];
+                let picked: Vec<&FactItem> = (0..k).map(|_| pick(&mut rng)).collect();
+                let mut parts: Vec<Vec<u32>> = picked.iter().map(|f| f.said.clone()).collect();
+                for _ in 0..(rng.next() * 3.0) as usize {
+                    let len = 16 + (rng.next() * 32.0) as usize;
+                    parts.push(filler.window(&mut rng, len));
+                }
+                shuffle(&mut parts, &mut rng);
+                let read = parts.concat();
+                seqs.push(if rng.next() < s.chat { [head.clone(), read, tail.clone()].concat() } else { read });
+                for f in &picked {
+                    asked.push((if rng.next() < s.chat.max(0.5) { f.chat.clone() } else { f.plain.clone() }, seg as u32, true));
+                    let o = pick(&mut rng);
+                    if !picked.iter().any(|p| std::ptr::eq(*p, o)) {
+                        asked.push((o.chat.clone(), seg as u32, false));
+                    }
+                }
+                if !convs.is_empty() {
+                    asked.push((convs[(rng.next() as f64 * convs.len() as f64) as usize % convs.len()].clone(), seg as u32, false));
+                }
+                continue;
+            }
             // Half the segments hold statements of one relation, so answering one subject with another's target
             // costs recall itself, not only the KL.
             let first = (rng.next() as f64 * recs.len() as f64) as usize % recs.len();
@@ -751,6 +842,8 @@ pub struct EvalSettings {
     pub out: Option<PathBuf>,
     /// Only report how well keys tell subjects apart (`key_report`).
     pub keys: bool,
+    /// Instead, the first `n` of these facts read and asked in a chat (`fact_test`).
+    pub facts: Option<PathBuf>,
 }
 
 /// `delta-eval`: CounterFact records read into fresh memories and asked in a later segment: alone, among 9 others,
@@ -763,6 +856,11 @@ pub fn eval(s: &EvalSettings) -> Result<()> {
     let filler = Filler::load(&s.filler, &tok)?;
     if s.keys {
         return key_report(&model, &mem, &tok, &recs, &[4, 8, 12, 16, 20, 24, 28]);
+    }
+    if let Some(path) = &s.facts {
+        let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let facts: Vec<factmem::Fact> = text.lines().filter(|l| !l.trim().is_empty()).map(serde_json::from_str).take(s.n).collect::<Result<_, _>>()?;
+        return fact_test(&model, &mem, &tok, &facts, &mut Lcg(5));
     }
     let mut rng = Lcg(3);
     let mut results = serde_json::Map::new();
@@ -820,6 +918,77 @@ pub fn eval(s: &EvalSettings) -> Result<()> {
     Ok(())
 }
 
+/// A greedy reply to `prompt` (chat tokens), reading memory `m` (one row) if given; no cache, since pooled keys
+/// need everything so far.
+fn reply(model: &Model, mem: &DeltaMem, tok: &Tokenizer, m: Option<&Tensor>, prompt: &[u32], max_tokens: usize) -> Result<String> {
+    let dev = &model.device;
+    let stop = factmem::stops(tok);
+    let none = Masks::none(model.cfg.num_hidden_layers);
+    let mut ids = prompt.to_vec();
+    for _ in 0..max_tokens {
+        let x = Tensor::new(ids.as_slice(), dev)?.unsqueeze(0)?;
+        let mut masks = none.clone();
+        if let Some(m) = m {
+            let (st, _) = mem.inputs(model, &x, &none)?;
+            masks.ffn_add[mem.info.layer] = Some(mem.read(m, &st)?);
+        }
+        let next = model.forward(&x, &masks, None)?.squeeze(0)?.get(ids.len() - 1)?.argmax(0)?.to_scalar::<u32>()?;
+        if stop.contains(&Some(next)) {
+            break;
+        }
+        ids.push(next);
+    }
+    Ok(tok.decode(&ids[prompt.len()..], true).map_err(anyhow::Error::msg)?.trim().to_string())
+}
+
+/// Facts with a question (`fact-write`'s format, the question in `also` as "Question: ...?\nAnswer:"): each
+/// statement read as a chat message into a fresh memory (alone, and with `others` other statements), then its
+/// question asked in a new conversation. The share of replies that contain the answer, with the memory and without.
+fn fact_test(model: &Model, mem: &DeltaMem, tok: &Tokenizer, facts: &[factmem::Fact], rng: &mut Lcg) -> Result<()> {
+    let dev = &model.device;
+    let pad = tok.token_to_id("<|endoftext|>").unwrap_or(0);
+    let (head, tail) = chat_wrap(tok)?;
+    let said = |f: &factmem::Fact| format!("{} {}.", f.prompt.replace("{}", &f.subject), f.target.trim());
+    let question = |f: &factmem::Fact| -> Option<String> {
+        let q = f.also.iter().find(|a| a.starts_with("Question: "))?;
+        Some(q.trim_start_matches("Question: ").split("\nAnswer:").next()?.replace("{}", &f.subject))
+    };
+    let (mut hits, mut n) = ([0f64; 3], 0f64);
+    for (i, f) in facts.iter().enumerate() {
+        let Some(q) = question(f) else { continue };
+        let prompt = factmem::encode(tok, &crate::pack::chat_prompt(tok, &[q.clone()]))?;
+        let want = f.target.trim().to_lowercase();
+        let mut texts = vec![said(f)];
+        while texts.len() < 10 {
+            texts.push(said(&facts[(rng.next() as f64 * facts.len() as f64) as usize % facts.len()]));
+        }
+        let mut ten = texts.clone();
+        shuffle(&mut ten, rng);
+        let mut got = Vec::new();
+        for read in [None, Some(vec![texts[0].clone()]), Some(ten)] {
+            let m = match &read {
+                Some(t) => Some(mem.read_text(model, &mem.empty(1, dev)?, &[[head.clone(), factmem::encode(tok, &t.join(" "))?, tail.clone()].concat()], pad)?.detach()),
+                None => None,
+            };
+            got.push(reply(model, mem, tok, m.as_ref(), &prompt, 24)?);
+        }
+        for (h, g) in hits.iter_mut().zip(&got) {
+            *h += g.to_lowercase().contains(&want) as u8 as f64;
+        }
+        n += 1.0;
+        if i < 8 {
+            eprintln!("  {q} -> {:?} | without: {:?} | 1 read: {:?} | 10 read: {:?}", f.target, got[0], got[1], got[2]);
+        }
+    }
+    eprintln!(
+        "{n} facts asked in a chat, reply contains the answer: without memory {:.1}%, 1 fact read {:.1}%, 10 facts read {:.1}%",
+        100.0 * hits[0] / n,
+        100.0 * hits[1] / n,
+        100.0 * hits[2] / n
+    );
+    Ok(())
+}
+
 pub struct AskSettings {
     pub common: Common,
     pub memory: PathBuf,
@@ -843,28 +1012,10 @@ pub fn ask(s: &AskSettings) -> Result<()> {
         let text = if s.read_as_chat { crate::pack::chat_prompt(&tok, &[text.clone()]) } else { text.clone() };
         m = mem.read_text(&model, &m, &[factmem::encode(&tok, &text)?], pad)?;
     }
-    let stop = factmem::stops(&tok);
-    let none = Masks::none(model.cfg.num_hidden_layers);
     for q in &s.questions {
         let prompt = factmem::encode(&tok, &crate::pack::chat_prompt(&tok, &[q.clone()]))?;
-        for (name, with) in [("with memory", true), ("without", false)] {
-            let mut ids = prompt.clone();
-            for _ in 0..s.max_tokens {
-                let x = Tensor::new(ids.as_slice(), &dev)?.unsqueeze(0)?;
-                let (st, _) = mem.inputs(&model, &x, &none)?;
-                let mut masks = none.clone();
-                if with {
-                    masks.ffn_add[mem.info.layer] = Some(mem.read(&m, &st)?);
-                }
-                // Every token again each step (no cache): pooled keys need everything so far, and this is a test.
-                let next = model.forward(&x, &masks, None)?.squeeze(0)?.get(ids.len() - 1)?.argmax(0)?.to_scalar::<u32>()?;
-                if stop.contains(&Some(next)) {
-                    break;
-                }
-                ids.push(next);
-            }
-            let reply = tok.decode(&ids[prompt.len()..], true).map_err(anyhow::Error::msg)?;
-            println!("[{q}] {name}: {}", reply.trim().replace('\n', " "));
+        for (name, with) in [("with memory", Some(&m)), ("without", None)] {
+            println!("[{q}] {name}: {}", reply(&model, &mem, &tok, with, &prompt, s.max_tokens)?.replace('\n', " "));
         }
     }
     Ok(())
@@ -876,7 +1027,7 @@ mod tests {
     use crate::model::tests::tiny_model;
 
     fn tiny(model: &Model) -> DeltaMem {
-        DeltaMem::build(DeltaInfo { base: "tiny".into(), layer: 1, heads: 2, key_dim: 8, value_dim: 4, key_topk: None, key_layer: None, gate: false }, model.cfg.hidden_size, &model.device).unwrap()
+        DeltaMem::build(DeltaInfo { base: "tiny".into(), layer: 1, heads: 2, key_dim: 8, value_dim: 4, key_topk: None, key_layer: None, gate: false, local_keys: false }, model.cfg.hidden_size, &model.device).unwrap()
     }
 
     /// The written memory is the delta rule's, token by token, with the token shift and padding left out.
@@ -923,7 +1074,7 @@ mod tests {
     #[test]
     fn delta_pooled_keys_are_causal() {
         let model = tiny_model();
-        let mem = DeltaMem::build(DeltaInfo { base: "tiny".into(), layer: 1, heads: 2, key_dim: 8, value_dim: 4, key_topk: None, key_layer: Some(0), gate: false }, model.cfg.hidden_size, &model.device).unwrap();
+        let mem = DeltaMem::build(DeltaInfo { base: "tiny".into(), layer: 1, heads: 2, key_dim: 8, value_dim: 4, key_topk: None, key_layer: Some(0), gate: false, local_keys: false }, model.cfg.hidden_size, &model.device).unwrap();
         let dev = &model.device;
         let h = model.cfg.hidden_size;
         let x = Tensor::randn(0f32, 1.0, (1, 5, h), dev).unwrap();

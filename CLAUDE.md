@@ -1406,6 +1406,26 @@ birthplace get the base's answers. Answers of several tokens fail: read "Raphael
 answers "Blogger." or "Nestelur.": every token of the answer is stored under nearly the same subject key, so they
 overwrite each other, and CounterFact's targets are nearly all one token.
 
+**WW2 facts and longer answers** (`runs/logs/delta-ww2.sh`, `runs/delta/ww2`, 4,000 steps from chat2, 56 minutes).
+Two changes: `--local-keys` adds the current token's own key to the pooled subject key (each head's mix starts at
+zero), so the tokens of a longer answer can be stored apart; and `--facts data/ww2/train-facts.jsonl --fact-share
+0.5` makes half the segments WW2 facts (3,985, which the 8B wrote with `ww2_data.py train-fact-prompts` /
+`train-facts` from passages no test uses, answers of 60 characters or less), read as sentences and asked as chat
+questions, scored on the whole reply sentence. CounterFact is unchanged (1 fact 99.5 / 96.0 / 61.5, chat 99.0; 10
+facts 84.0 / 86.0 / 70.6; ordinary replies KL 0.034, same top token 92.7%). `delta-eval --facts` reads each of 200
+WW2 facts (from `all-noch.jsonl`, never trained on) and asks its question in a chat; the reply contains the answer:
+
+| | without memory | 1 fact read | 10 facts read |
+|---|---|---|---|
+| chat2 | 5% | 5% | 1% |
+| ww2 | 5.5% | **13.0%** | 9.5% |
+
+Lemkin now gets "Raphael Lemkin was Belarusian." (chat2: "Blogger."), New Zealand forces "arrived in Italy in
+1943" (the base: 1944) and Patton "led a gallop through Belgium", but long answers ("11-second-delay bombs", "an
+elite group of soldiers led by Ernst Roehm") come out as the base's reply, and near misses are common (Pearl
+Harbor for Hawaii, 1944 for 1943). The optimised fact book gets 90% on its own facts' questions; this is one
+forward pass of reading.
+
 **Serving.** `pack-publish` writes what the cloud serves into `runs/site/`: `router/` (router.json, now listing
 each domain's package, the centroids, and the embedder as `embedder-<hash>.bin`) and `packs/<package>-<hash>/` for the smallest package of
 each domain, at 4 bits (`pack::quantise4`: groups of 32 with an f16 scale, as `front-end/embedder/pack-model.mjs` packs the embedder; 0.72 MB at
