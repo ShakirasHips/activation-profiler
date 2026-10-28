@@ -62,12 +62,29 @@ pub struct DeltaInfo {
     /// that much wider, holds more before their reads cross (0: as they are).
     #[serde(default)]
     pub key_expand: usize,
+    /// A learned gate per token on whether it writes at all (β times it), trained with a penalty on how much is
+    /// written, so ordinary words leave the memory alone and only facts take room.
+    #[serde(default)]
+    pub write_gate: bool,
+    /// Slot keys: each head has this many learned slot addresses, and a key is its `slot_topk` best-matching
+    /// slots' softmax weights (zero elsewhere), so a write moves those columns only and facts that pick
+    /// different slots don't touch each other (0: plain keys).
+    #[serde(default)]
+    pub slots: usize,
+    #[serde(default)]
+    pub slot_topk: usize,
 }
 
 impl DeltaInfo {
     /// The width of the keys the memory is written under.
     pub fn mem_key_dim(&self) -> usize {
-        if self.key_expand > 0 { 2 * self.key_dim * self.key_expand } else { self.key_dim }
+        if self.slots > 0 {
+            self.slots
+        } else if self.key_expand > 0 {
+            2 * self.key_dim * self.key_expand
+        } else {
+            self.key_dim
+        }
     }
 }
 
@@ -87,6 +104,10 @@ pub struct DeltaMem {
     gate: Option<(Tensor, Tensor)>,
     /// With `local_keys`: each head's share of the local key.
     local: Option<Tensor>,
+    /// With `write_gate`: each token's gate on writing.
+    wg: Option<Linear>,
+    /// With `slots`: each head's slot addresses `[heads, slots, key_dim]` and softmax sharpness `[heads]`.
+    slot: Option<(Tensor, Tensor)>,
     wv: Linear,
     wb: Linear,
     wo: Linear,
@@ -110,6 +131,21 @@ impl DeltaMem {
                 None => None,
             },
             local: info.local_keys.then(|| vb.get_with_hints(h, "local_mix", Init::Const(0.0))).transpose()?,
+            // Open at first (sigmoid(4) = 0.98), so a memory given a gate starts out writing as it did.
+            wg: match info.write_gate {
+                true => Some(Linear::new(
+                    vb.get_with_hints((1, hidden), "write_gate.weight", Init::Const(0.0))?,
+                    Some(vb.get_with_hints(1, "write_gate.bias", Init::Const(4.0))?),
+                )),
+                false => None,
+            },
+            slot: match info.slots {
+                0 => None,
+                n => Some((
+                    vb.get_with_hints((h, n, dk), "slot_addr", Init::Randn { mean: 0.0, stdev: 1.0 })?,
+                    vb.get_with_hints(h, "slot_sharp", Init::Const(10.0))?,
+                )),
+            },
             gate: match info.gate {
                 true => Some((vb.get_with_hints(h, "gate_scale", Init::Const(10.0))?, vb.get_with_hints(h, "gate_at", Init::Const(0.3))?)),
                 false => None,
@@ -124,20 +160,22 @@ impl DeltaMem {
     }
 
     pub fn load(dir: &Path, hidden: usize, dev: &Device) -> Result<Self> {
-        Self::load_as(dir, hidden, dev, false)
+        Self::load_as(dir, hidden, dev, false, false)
     }
 
     /// A saved memory, given local keys (their share at zero) if `local_keys` and it had none.
-    fn load_as(dir: &Path, hidden: usize, dev: &Device, local_keys: bool) -> Result<Self> {
+    fn load_as(dir: &Path, hidden: usize, dev: &Device, local_keys: bool, write_gate: bool) -> Result<Self> {
         let mut info: DeltaInfo = serde_json::from_slice(&std::fs::read(dir.join("delta.json")).with_context(|| format!("{} isn't a delta memory", dir.display()))?)?;
-        let had = info.local_keys;
+        let (had, had_gate) = (info.local_keys, info.write_gate);
         info.local_keys |= local_keys;
+        info.write_gate |= write_gate;
         let m = Self::build(info, hidden, dev)?;
         let saved = candle_core::safetensors::load(dir.join("delta.safetensors"), dev)?;
         for (name, var) in m.vars.data().lock().unwrap().iter() {
             match saved.get(name) {
                 Some(t) => var.set(t)?,
                 None if !had && name == "local_mix" => {}
+                None if !had_gate && name.starts_with("write_gate.") => {}
                 None => anyhow::bail!("{} has no {name}", dir.display()),
             }
         }
@@ -182,6 +220,18 @@ impl DeltaMem {
     /// Each token's unit query `[n, t, heads, mem_key_dim]` (the key a value read right after it is written under).
     fn keys(&self, st: &States) -> Result<Tensor> {
         let k = self.raw_keys(st)?;
+        if let Some((addr, sharp)) = &self.slot {
+            // [n, t, heads, slots]: each key's cosine to each slot's address, the best slot_topk kept, softmaxed.
+            let (n, t, h, _) = k.dims4()?;
+            let cos = k.permute((2, 0, 1, 3))?.reshape((h, n * t, self.info.key_dim))?.contiguous()?.matmul(&unit(addr)?.transpose(1, 2)?.contiguous()?)?;
+            let cos = cos.reshape((h, n, t, self.info.slots))?.permute((1, 2, 0, 3))?.contiguous()?;
+            let (sorted, _) = cos.sort_last_dim(false)?;
+            let cut = sorted.narrow(D::Minus1, self.info.slot_topk.max(1) - 1, 1)?;
+            let keep = cos.broadcast_ge(&cut)?.to_dtype(DType::F32)?;
+            let logits = cos.broadcast_mul(&sharp.reshape((1, 1, h, 1))?)?;
+            let logits = (logits.broadcast_mul(&keep)? + ((&keep - 1.0)? * 1e4)?)?;
+            return Ok(unit(&candle_nn::ops::softmax_last_dim(&logits)?.broadcast_mul(&keep)?)?);
+        }
         let nu = self.info.key_expand;
         if nu == 0 {
             return Ok(k);
@@ -241,7 +291,10 @@ impl DeltaMem {
         if self.gate.is_some() {
             v = Tensor::cat(&[v, Tensor::ones((n, t, h, 1), DType::F32, xn.device())?], 3)?;
         }
-        let beta = candle_nn::ops::sigmoid(&self.wb.forward(&xn)?)?.broadcast_mul(&mask.unsqueeze(2)?)?;
+        let mut beta = candle_nn::ops::sigmoid(&self.wb.forward(&xn)?)?.broadcast_mul(&mask.unsqueeze(2)?)?;
+        if let Some(wg) = &self.wg {
+            beta = beta.broadcast_mul(&candle_nn::ops::sigmoid(&wg.forward(&xn)?)?)?;
+        }
         let mut m = m.clone();
         // Token i's key is token i - 1's: the memory learns what follows what was read.
         for i in 1..t {
@@ -272,9 +325,21 @@ impl DeltaMem {
 
     /// Writes token sequences `seqs` into memories `m` (one row each), from where each left off.
     pub fn read_text(&self, model: &Model, m: &Tensor, seqs: &[Vec<u32>], pad: u32) -> Result<Tensor> {
+        Ok(self.read_text_gated(model, m, seqs, pad)?.0)
+    }
+
+    /// The same, and with `write_gate` the mean gate over the tokens read (what the write penalty is on).
+    pub fn read_text_gated(&self, model: &Model, m: &Tensor, seqs: &[Vec<u32>], pad: u32) -> Result<(Tensor, Option<Tensor>)> {
         let (ids, mask) = pad_ids(seqs, pad, &model.device)?;
         let (x, _) = self.inputs(model, &ids, &Masks::none(model.cfg.num_hidden_layers))?;
-        self.write(m, &x, &mask)
+        let gate = match &self.wg {
+            Some(wg) => {
+                let g = candle_nn::ops::sigmoid(&wg.forward(&rms(&x.v)?)?)?.squeeze(2)?;
+                Some(((g * &mask)?.sum_all()? / mask.sum_all()?.to_scalar::<f32>()?.max(1.0) as f64)?)
+            }
+            None => None,
+        };
+        Ok((self.write(m, &x, &mask)?, gate))
     }
 
     /// Each case's mean target NLL with its row of `m` (by `owner`) read.
@@ -524,6 +589,12 @@ pub struct TrainSettings {
     pub local_keys: bool,
     /// DPFP key expansion's order (0: none).
     pub key_expand: usize,
+    /// A write gate (added at open with `init`), and the penalty on its mean.
+    pub write_gate: bool,
+    pub write_penalty: f64,
+    /// Slot keys (`DeltaInfo::slots`).
+    pub slots: usize,
+    pub slot_topk: usize,
     /// Each training segment holds 1 to this many statements.
     pub max_facts: usize,
     /// At most this many of a segment's statements are asked (the first picked; their places are shuffled).
@@ -564,8 +635,8 @@ pub fn train(s: &TrainSettings) -> Result<()> {
     let filler = Filler::load(&s.filler, &tok)?;
     let hidden = model.cfg.hidden_size;
     let mem = match &s.init {
-        Some(d) => DeltaMem::load_as(d, hidden, &dev, s.local_keys)?,
-        None => DeltaMem::build(DeltaInfo { base: s.common.model.clone(), layer: s.layer, heads: s.heads, key_dim: s.key_dim, value_dim: s.value_dim, key_topk: s.key_topk, key_layer: s.key_layer, gate: s.gate, local_keys: s.local_keys, key_expand: s.key_expand }, hidden, &dev)?,
+        Some(d) => DeltaMem::load_as(d, hidden, &dev, s.local_keys, s.write_gate)?,
+        None => DeltaMem::build(DeltaInfo { base: s.common.model.clone(), layer: s.layer, heads: s.heads, key_dim: s.key_dim, value_dim: s.value_dim, key_topk: s.key_topk, key_layer: s.key_layer, gate: s.gate, local_keys: s.local_keys, key_expand: s.key_expand, write_gate: s.write_gate, slots: s.slots, slot_topk: s.slot_topk }, hidden, &dev)?,
     };
     eprintln!(
         "{} training records, {} to validate on (read in {:.0} s); memory at layer {} of {:.2}M parameters, {} numbers a memory",
@@ -639,6 +710,7 @@ pub fn train(s: &TrainSettings) -> Result<()> {
     let every = (s.steps / 20).max(1);
     let mut best = f64::NEG_INFINITY;
     let t0 = Instant::now();
+    let mut gate_total = 0f64;
     for step in 1..=s.steps {
         let frac = step as f64 / s.steps as f64;
         opt.set_learning_rate(if frac < 0.05 { s.lr * frac / 0.05 } else { s.lr * (0.1 + 0.45 * (1.0 + (std::f64::consts::PI * (frac - 0.05) / 0.95).cos())) });
@@ -724,7 +796,15 @@ pub fn train(s: &TrainSettings) -> Result<()> {
                 asked.push((convs[(rng.next() as f64 * convs.len() as f64) as usize % convs.len()].clone(), seg as u32, false));
             }
         }
-        let m = mem.read_text(model, &mem.empty(s.batch, &dev)?, &seqs, pad)?;
+        let (m, gate) = mem.read_text_gated(model, &mem.empty(s.batch, &dev)?, &seqs, pad)?;
+        // The write penalty goes into the first group's loss (once a step).
+        let mut penalty = match &gate {
+            Some(g) => {
+                gate_total += g.to_scalar::<f32>()? as f64;
+                Some((g * s.write_penalty)?)
+            }
+            None => None,
+        };
         // The questions in groups of similar length, so short ones aren't padded to the longest (CounterFact's
         // paraphrases run 4-5 times longer than the rest), each group's backward on its own: a backward keeps a
         // gradient for every tensor of the graph, which for all of a step's questions at once didn't fit in 24 GB.
@@ -778,7 +858,11 @@ pub fn train(s: &TrainSettings) -> Result<()> {
             let kl = (((base.exp()? * (&base - &logp)?)?.sum(D::Minus1)? * &wk)?.sum_all()? / n_kept)?;
             nll_total += nll.to_scalar::<f32>()? as f64;
             kl_total += kl.to_scalar::<f32>()? as f64;
-            let grads = (nll + (kl * s.kl)?)?.backward()?;
+            let mut loss = (nll + (kl * s.kl)?)?;
+            if let Some(p) = penalty.take() {
+                loss = (loss + p)?;
+            }
+            let grads = loss.backward()?;
             for (v, sum) in vars.iter().zip(&mut sums) {
                 if let Some(g) = grads.get(v) {
                     *sum = Some(match sum.take() {
@@ -806,7 +890,9 @@ pub fn train(s: &TrainSettings) -> Result<()> {
             }
         }
         if step % 50 == 0 {
-            eprintln!("  step {step}: target NLL {nll_total:.3}, KL {kl_total:.4}");
+            let written = if mem.wg.is_some() { format!(", written {:.3}", gate_total / 50.0) } else { String::new() };
+            gate_total = 0.0;
+            eprintln!("  step {step}: target NLL {nll_total:.3}, KL {kl_total:.4}{written}");
         }
         if step % every == 0 || step == s.steps {
             crate::trim_gpu_pool(&dev);
@@ -1045,10 +1131,17 @@ fn capacity_test(model: &Model, mem: &DeltaMem, tok: &Tokenizer, facts: &[factme
         }
         let t0 = Instant::now();
         let mut m = mem.empty(1, dev)?;
+        let (mut gates, mut chunks) = (0f64, 0usize);
         for chunk in asked[..n].chunks(per_message) {
             let text = chunk.iter().map(|(said, _)| said.as_str()).collect::<Vec<_>>().join(" ");
-            m = mem.read_text(model, &m, &[[head.clone(), factmem::encode(tok, &text)?, tail.clone()].concat()], pad)?.detach();
+            let (next, g) = mem.read_text_gated(model, &m, &[[head.clone(), factmem::encode(tok, &text)?, tail.clone()].concat()], pad)?;
+            m = next.detach();
+            if let Some(g) = g {
+                gates += g.to_scalar::<f32>()? as f64;
+                chunks += 1;
+            }
         }
+        let written = if chunks > 0 { format!(", mean write gate {:.3}", gates / chunks as f64) } else { String::new() };
         let k = n.min(100);
         let (mut hits, mut early, mut late) = (0usize, 0usize, 0usize);
         for j in 0..k {
@@ -1064,7 +1157,7 @@ fn capacity_test(model: &Model, mem: &DeltaMem, tok: &Tokenizer, facts: &[factme
             if j < k / 2 { early += hit as usize } else { late += hit as usize }
         }
         eprintln!(
-            "{n:>4} facts read: {:.1}% of {k} asked (first half read {:.1}%, second half {:.1}%), {:.0} s",
+            "{n:>4} facts read: {:.1}% of {k} asked (first half read {:.1}%, second half {:.1}%), {:.0} s{written}",
             100.0 * hits as f64 / k as f64,
             100.0 * early as f64 / (k / 2).max(1) as f64,
             100.0 * late as f64 / (k - k / 2).max(1) as f64,
@@ -1258,7 +1351,25 @@ mod tests {
     use crate::model::tests::tiny_model;
 
     fn tiny(model: &Model) -> DeltaMem {
-        DeltaMem::build(DeltaInfo { base: "tiny".into(), layer: 1, heads: 2, key_dim: 8, value_dim: 4, key_topk: None, key_layer: None, gate: false, local_keys: false, key_expand: 0 }, model.cfg.hidden_size, &model.device).unwrap()
+        DeltaMem::build(DeltaInfo { base: "tiny".into(), layer: 1, heads: 2, key_dim: 8, value_dim: 4, key_topk: None, key_layer: None, gate: false, local_keys: false, key_expand: 0, write_gate: false, slots: 0, slot_topk: 0 }, model.cfg.hidden_size, &model.device).unwrap()
+    }
+
+    /// A slot key is unit length with at most `slot_topk` slots set, and a gated memory starts out nearly open.
+    #[test]
+    fn slot_keys_are_sparse() {
+        let model = tiny_model();
+        let dev = &model.device;
+        let mem = DeltaMem::build(DeltaInfo { base: "tiny".into(), layer: 1, heads: 2, key_dim: 8, value_dim: 4, key_topk: None, key_layer: None, gate: false, local_keys: false, key_expand: 0, write_gate: true, slots: 32, slot_topk: 3 }, model.cfg.hidden_size, dev).unwrap();
+        let x = Tensor::randn(0f32, 1.0, (2, 5, model.cfg.hidden_size), dev).unwrap();
+        let st = States { v: x.clone(), k: x };
+        let k = mem.keys(&st).unwrap();
+        assert_eq!(k.dims4().unwrap(), (2, 5, 2, 32));
+        let set: Vec<f32> = k.gt(0f32).unwrap().to_dtype(DType::F32).unwrap().sum(D::Minus1).unwrap().flatten_all().unwrap().to_vec1().unwrap();
+        assert!(set.iter().all(|&c| (1.0..=3.0).contains(&c)), "{set:?}");
+        let norms: Vec<f32> = k.sqr().unwrap().sum(D::Minus1).unwrap().flatten_all().unwrap().to_vec1().unwrap();
+        assert!(norms.iter().all(|n| (n - 1.0).abs() < 1e-4));
+        let m = mem.write(&mem.empty(2, dev).unwrap(), &st, &Tensor::ones((2, 5), DType::F32, dev).unwrap()).unwrap();
+        assert_eq!(m.dims4().unwrap(), (2, 2, 4, 32));
     }
 
     /// The written memory is the delta rule's, token by token, with the token shift and padding left out.
@@ -1305,7 +1416,7 @@ mod tests {
     #[test]
     fn delta_pooled_keys_are_causal() {
         let model = tiny_model();
-        let mem = DeltaMem::build(DeltaInfo { base: "tiny".into(), layer: 1, heads: 2, key_dim: 8, value_dim: 4, key_topk: None, key_layer: Some(0), gate: false, local_keys: false, key_expand: 0 }, model.cfg.hidden_size, &model.device).unwrap();
+        let mem = DeltaMem::build(DeltaInfo { base: "tiny".into(), layer: 1, heads: 2, key_dim: 8, value_dim: 4, key_topk: None, key_layer: Some(0), gate: false, local_keys: false, key_expand: 0, write_gate: false, slots: 0, slot_topk: 0 }, model.cfg.hidden_size, &model.device).unwrap();
         let dev = &model.device;
         let h = model.cfg.hidden_size;
         let x = Tensor::randn(0f32, 1.0, (1, 5, h), dev).unwrap();

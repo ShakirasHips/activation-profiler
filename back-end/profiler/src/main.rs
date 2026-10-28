@@ -641,6 +641,18 @@ struct DeltaTrainArgs {
     /// Expand keys by DPFP of this order (2 · key-dim · order features), so different subjects' keys overlap less
     #[arg(long, default_value_t = 0)]
     key_expand: usize,
+    /// A learned gate on whether each token writes (added open to an --init memory), trained with --write-penalty
+    /// times the mean gate, so only facts take room
+    #[arg(long)]
+    write_gate: bool,
+    #[arg(long, default_value_t = 0.5)]
+    write_penalty: f64,
+    /// Slot keys: this many learned slot addresses a head, a key being its --slot-topk best slots (the memory is
+    /// then value-dim x slots a head)
+    #[arg(long, default_value_t = 0)]
+    slots: usize,
+    #[arg(long, default_value_t = 8)]
+    slot_topk: usize,
     /// Each training segment holds 1 to this many statements.
     #[arg(long, default_value_t = 4)]
     max_facts: usize,
@@ -1546,6 +1558,10 @@ fn main() -> Result<()> {
             gate: a.gate,
             local_keys: a.local_keys,
             key_expand: a.key_expand,
+            write_gate: a.write_gate,
+            write_penalty: a.write_penalty,
+            slots: a.slots,
+            slot_topk: a.slot_topk,
             max_facts: a.max_facts.max(1),
             ask: if a.ask == 0 { usize::MAX } else { a.ask },
             steps: a.steps,
