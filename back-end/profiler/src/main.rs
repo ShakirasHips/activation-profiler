@@ -577,6 +577,10 @@ struct WriterTrainArgs {
     /// fit in 24 GB past about 3 facts at once).
     #[arg(long, default_value_t = 1)]
     accum: usize,
+    /// Give the edit head the gradient of the statement's target NLL with respect to the edit, at no edit (as MEND
+    /// does); with --init, a writer without it gets it added at zero. --functional only.
+    #[arg(long)]
+    grad_input: bool,
 }
 
 #[derive(Args)]
@@ -1257,6 +1261,7 @@ fn main() -> Result<()> {
             versions: a.versions,
             init: a.init,
             accum: a.accum.max(1),
+            grad_input: a.grad_input,
         }),
         Cmd::FactEval(a) => factmem::eval(&factmem::EvalSettings {
             shape: a.mem.shape(),

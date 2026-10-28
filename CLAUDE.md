@@ -1306,7 +1306,31 @@ none of which it saw:
 Neither learns facts: the edits are harmless but too weak, and on WW2's longer statements v2's barely move the
 target ("Stalin's domestic policies were → marked by irrational terrorism": NLL 5.58 → 5.58); Lemkin stays born in
 Warsaw. From the hidden states alone the writer has to work out which way makes the model say the target, which
-the optimiser gets from 50 gradients; MEND is given the gradient as input. That is the next version.
+the optimiser gets from 50 gradients.
+- **v3** (`--grad-input`): as MEND's network is, the δ head is also given the gradient of the statement's target NLL
+  with respect to δ at δ = 0 (one backward through the model, at the token the pointer picks), into its hidden
+  layer and as a learned step against it, both starting at zero so it can start from v2. A 600-step trial on
+  1,000 facts from v2 (`runs/logs/writer-v3-trial.log`) took held-out NLL from 3.57 to 3.17, nearly all in the first
+  30 steps, then flat, so it wasn't trained further.
+
+How many steps a fact needs (`runs/logs/writer-steps.sh`, `writer-steps-lr.log`): v5's write with the step budget
+cut, CounterFact 0–199. Adam moves every coordinate by about the learning rate a step, so few steps also means a
+small δ; the last two rows take full-size steps instead.
+
+| Steps (lr) | |δ| | Efficacy | Paraphrase | Leak KL / same top |
+|---|---|---|---|---|
+| writer v2 | 71 | 27.5% | 26.0% | 0.085 / 90.6% |
+| 1 (0.5) | 15 | 33.5% | 33.0% | 0.067 / 91.4% |
+| 2 (0.5) | 25 | 48.5% | 42.0% | 0.131 / 87.4% |
+| 4 (0.5) | 40 | 69.0% | 64.0% | 0.255 / 83.0% |
+| 8 (0.5) | 62 | 87.0% | 80.8% | 0.310 / 80.5% |
+| 50 (0.5), v5 | 71 | 94.5% | 76.5% | 0.121 / 87.0% |
+| 1 (2) | 62 | 44.5% | 40.0% | 0.182 / 85.7% |
+| 2 (1) | 48 | 57.0% | 53.0% | 0.229 / 84.2% |
+
+One full-size step along the gradient's signs (Adam's first step) beats the v2 writer's edit at the same size, so
+the writer's direction is worse than the plain gradient's. Still, no one or two steps get near v5: the way to
+the target bends, and the later steps (and the KL, which is zero at δ = 0) are what keep the leak down.
 
 **Serving.** `pack-publish` writes what the cloud serves into `runs/site/`: `router/` (router.json, now listing
 each domain's package, the centroids, and the embedder as `embedder-<hash>.bin`) and `packs/<package>-<hash>/` for the smallest package of

@@ -44,6 +44,10 @@ pub struct WriterInfo {
     pub heads: usize,
     /// The edits' mean norm in the training data, which sets the δ head's output scale.
     pub delta_scale: f64,
+    /// The δ head also reads the gradient of the statement's target NLL with respect to the edit, at no edit
+    /// (`first_gradient`), as MEND's network does.
+    #[serde(default)]
+    pub grad_input: bool,
 }
 
 struct Block {
@@ -89,7 +93,19 @@ pub struct Writer {
     pool: Tensor,
     d1: Linear,
     d2: Linear,
+    /// With `grad_input`: the gradient's direction into the δ head's hidden layer, and from that layer, how far to
+    /// step against it.
+    gin: Option<Linear>,
+    gstep: Option<Linear>,
     vars: VarMap,
+}
+
+/// The writer's reading of a batch of statements, before the edit.
+struct Reading {
+    point: Tensor,
+    key: Tensor,
+    subj: Tensor,
+    pooled: Tensor,
 }
 
 /// What the writer gives for a batch of statements.
@@ -123,15 +139,32 @@ impl Writer {
             d1: linear(2 * d, 4 * d, vb.pp("d1"))?,
             // At zero, so a new writer's edits start at nothing (as the optimizer's do), not past the cap.
             d2: Linear::new(vb.get_with_hints((hidden, 4 * d), "d2.weight", Init::Const(0.0))?, Some(vb.get_with_hints(hidden, "d2.bias", Init::Const(0.0))?)),
+            // Also at zero, so a writer given them starts as it was without.
+            gin: info.grad_input.then(|| vb.get_with_hints((4 * d, hidden), "gin.weight", Init::Const(0.0)).map(|w| Linear::new(w, None))).transpose()?,
+            gstep: info.grad_input.then(|| vb.get_with_hints((1, 4 * d), "gstep.weight", Init::Const(0.0)).map(|w| Linear::new(w, None))).transpose()?,
             info,
             vars,
         })
     }
 
     pub fn load(dir: &Path, hidden: usize, dev: &Device) -> Result<Self> {
-        let info: WriterInfo = serde_json::from_slice(&std::fs::read(dir.join("writer.json")).with_context(|| format!("{} isn't a writer", dir.display()))?)?;
-        let mut w = Self::build(info, hidden, dev)?;
-        w.vars.load(dir.join("writer.safetensors"))?;
+        Self::load_as(dir, hidden, dev, false)
+    }
+
+    /// A saved writer, given the gradient input if `grad_input` (its new parts at zero) when it had none.
+    fn load_as(dir: &Path, hidden: usize, dev: &Device, grad_input: bool) -> Result<Self> {
+        let mut info: WriterInfo = serde_json::from_slice(&std::fs::read(dir.join("writer.json")).with_context(|| format!("{} isn't a writer", dir.display()))?)?;
+        let had = info.grad_input;
+        info.grad_input |= grad_input;
+        let w = Self::build(info, hidden, dev)?;
+        let saved = candle_core::safetensors::load(dir.join("writer.safetensors"), dev)?;
+        for (name, var) in w.vars.data().lock().unwrap().iter() {
+            match saved.get(name) {
+                Some(t) => var.set(t)?,
+                None if !had && (name.starts_with("gin.") || name.starts_with("gstep.")) => {}
+                None => bail!("{} has no {name}", dir.display()),
+            }
+        }
         Ok(w)
     }
 
@@ -163,7 +196,13 @@ impl Writer {
         Ok(Feats { x, mask: Tensor::from_vec(mask, (ids.len(), t), dev)? })
     }
 
-    fn forward(&self, f: &Feats) -> Result<Out> {
+    fn forward(&self, f: &Feats, grad: Option<&Tensor>) -> Result<Out> {
+        let r = self.read(f)?;
+        let delta = self.delta(&r, grad)?;
+        Ok(Out { point: r.point, key: r.key, delta })
+    }
+
+    fn read(&self, f: &Feats) -> Result<Reading> {
         let (b, t) = f.mask.dims2()?;
         // Each layer's input scaled to unit RMS a token, so no layer drowns out the others.
         let scaled = f.x.iter().map(|x| x.broadcast_div(&(x.sqr()?.mean_keepdim(D::Minus1)?.sqrt()? + 1e-6)?)).collect::<candle_core::Result<Vec<_>>>()?;
@@ -180,30 +219,60 @@ impl Writer {
         let subj = p.matmul(&h)?.squeeze(1)?;
         let pa = candle_nn::ops::softmax(&(h.broadcast_matmul(&self.pool)?.squeeze(2)? + &off)?, D::Minus1)?;
         let pooled = pa.unsqueeze(1)?.matmul(&h)?.squeeze(1)?;
+        Ok(Reading { point, key, subj, pooled })
+    }
+
+    /// The edit, from the reading and (with `grad_input`) `first_gradient` `[b, hidden]`.
+    fn delta(&self, r: &Reading, grad: Option<&Tensor>) -> Result<Tensor> {
+        let hidden = self.d2.weight().dim(0)?;
         // Scaled so outputs of about 1 each give edits about as big as the optimized ones.
-        let scale = self.info.delta_scale / (self.d2.weight().dim(0)? as f64).sqrt();
-        let raw = (self.d2.forward(&self.d1.forward(&Tensor::cat(&[pooled, subj], 1)?)?.gelu()?)? * scale)?;
+        let scale = self.info.delta_scale / (hidden as f64).sqrt();
+        let mut mid = self.d1.forward(&Tensor::cat(&[&r.pooled, &r.subj], 1)?)?;
+        let down = match (&self.gin, grad) {
+            (Some(gin), Some(g)) => {
+                let down = unit(&g.neg()?)?;
+                // Entries of about 1, as the hidden states'.
+                mid = (mid + gin.forward(&(&down * (hidden as f64).sqrt())?)?)?;
+                Some(down)
+            }
+            (Some(_), None) => bail!("this writer needs the statement's gradient"),
+            _ => None,
+        };
+        let mid = mid.gelu()?;
+        let mut raw = (self.d2.forward(&mid)? * scale)?;
+        if let (Some(gstep), Some(down)) = (&self.gstep, &down) {
+            raw = (raw + down.broadcast_mul(&(gstep.forward(&mid)? * self.info.delta_scale)?)?)?;
+        }
         // Kept under that size, as fact-write caps its edits (nearly all of them end at the cap): its norm n becomes
         // cap·tanh(n / cap), nearly n for small edits. A hard cap would leave an edit past it no gradient to shrink.
         let cap = self.info.delta_scale;
         let norm = (raw.sqr()?.sum_keepdim(1)? + 1e-6)?.sqrt()?;
-        let delta = raw.broadcast_mul(&((&norm / cap)?.tanh()? * cap)?.div(&norm)?)?;
-        Ok(Out { point, key, delta })
+        Ok(raw.broadcast_mul(&((&norm / cap)?.tanh()? * cap)?.div(&norm)?)?)
     }
 
     /// Writes `fact` (its prompt with the subject, then the target, read as one statement) into `pack`'s fact book:
     /// the key and edit this writer gives, and a limit set as `factmem`'s are, just above the closest the key comes
     /// to the statement's other tokens and to the book's background.
-    pub fn write(&self, model: &Model, pack: &mut Package, fact: &Fact, tok: &Tokenizer) -> Result<Written> {
+    pub fn write(&self, model: &mut Model, pack: &mut Package, fact: &Fact, tok: &Tokenizer) -> Result<Written> {
         let nl = model.cfg.num_hidden_layers;
         let pad = tok.token_to_id("<|endoftext|>").unwrap_or(0);
         let c = factmem::case(tok, "", &fact.prompt, &fact.subject, &fact.target)?;
         let (ids, scored, _) = factmem::batch(std::slice::from_ref(&c), pad, &model.device)?;
         let before = factmem::target_nll(model, &pack.masks(nl, DType::F32)?, &ids, &scored)?.to_scalar::<f32>()? as f64;
         let f = self.feats(model, vec![c.ids.clone()], pad)?;
-        let out = self.forward(&f)?;
+        let r = self.read(&f)?;
         let at = self.info.feat_layers.iter().position(|&l| l == self.info.layer).unwrap();
-        let picked = out.point.get(0)?.argmax(0)?.to_scalar::<u32>()? as usize;
+        let picked = r.point.get(0)?.argmax(0)?.to_scalar::<u32>()? as usize;
+        // The gradient at the token the writer picked as the subject, with what the book holds so far applied.
+        let grad = if self.info.grad_input {
+            model.grad = true;
+            let g = first_gradient(model, &pack.masks(nl, DType::F32)?, tok, self.info.layer, &[Case { subject: picked, ..c.clone() }]);
+            model.grad = false;
+            Some(g?)
+        } else {
+            None
+        };
+        let out = Out { delta: self.delta(&r, grad.as_ref())?, point: r.point, key: r.key };
         let cos = unit(&f.x[at].get(0)?)?.matmul(&out.key.t()?)?.squeeze(1)?.to_vec1::<f32>()?;
         let book = pack.facts.as_mut().context("the package has no fact book")?;
         if book.layer != self.info.layer {
@@ -245,6 +314,8 @@ pub struct TrainSettings {
     pub versions: usize,
     /// A writer to start from.
     pub init: Option<PathBuf>,
+    /// Give the δ head the statement's gradient (`WriterInfo::grad_input`); functional training only.
+    pub grad_input: bool,
     /// Batches whose gradients are summed into each step (the functional loss's backward through the model needs
     /// about 6 GB a fact).
     pub accum: usize,
@@ -335,6 +406,25 @@ fn essences(model: &Model, tok: &Tokenizer, subjects: &[&str]) -> Result<Vec<Vec
         }
     }
     Ok(out)
+}
+
+/// The gradient of each case's mean target NLL with respect to an edit at its subject (and its repeats), at no
+/// edit, `[n, hidden]`: the direction the optimizer's first step takes. Needs `model.grad`.
+fn first_gradient(model: &Model, masks: &Masks, tok: &Tokenizer, layer: usize, cases: &[Case]) -> Result<Tensor> {
+    let dev = &model.device;
+    let pad = tok.token_to_id("<|endoftext|>").unwrap_or(0);
+    let (ids, scored, sel) = factmem::batch(cases, pad, dev)?;
+    let t = ids.dim(1)?;
+    let delta = candle_core::Var::from_tensor(&Tensor::zeros((cases.len(), model.cfg.hidden_size), DType::F32, dev)?)?;
+    let mut masks = masks.clone();
+    masks.ffn_add[layer] = Some(sel.broadcast_mul(&delta.as_tensor().unsqueeze(1)?)?);
+    let logp = candle_nn::ops::log_softmax(&model.forward(&ids, &masks, None)?.narrow(1, 0, t - 1)?.to_dtype(DType::F32)?, D::Minus1)?;
+    let nll = logp.gather(&ids.narrow(1, 1, t - 1)?.contiguous()?.unsqueeze(2)?, 2)?.squeeze(2)?.neg()?;
+    let w = scored.narrow(1, 1, t - 1)?;
+    // Each case's own mean, summed: the cases don't interact, so each row of the gradient is its own case's.
+    let loss = ((nll * &w)?.sum(1)? / w.sum(1)?.clamp(1.0, f64::INFINITY)?)?.sum_all()?;
+    let mut grads = loss.backward()?;
+    Ok(grads.remove(&delta).context("no gradient reached the edit")?.detach())
 }
 
 /// The pointer's NLL of each statement's subject token, 1 - the key's cosine to the optimized one, and the share of
@@ -437,15 +527,18 @@ pub fn train(s: &TrainSettings) -> Result<()> {
     let n_facts = data.facts.len();
     let delta_scale = data.deltas.sqr()?.sum(1)?.sqrt()?.mean_all()?.to_scalar::<f32>()? as f64;
     let w = match &s.init {
-        Some(dir) => Writer::load(dir, model.cfg.hidden_size, &dev)?,
+        Some(dir) => Writer::load_as(dir, model.cfg.hidden_size, &dev, s.grad_input)?,
         None => {
             if !s.feat_layers.contains(&data.layer) {
                 bail!("--feat-layers must include the books' layer ({})", data.layer);
             }
-            let info = WriterInfo { base: s.common.model.clone(), feat_layers: s.feat_layers.clone(), layer: data.layer, dim: s.dim, blocks: s.blocks, heads: s.heads, delta_scale };
+            let info = WriterInfo { base: s.common.model.clone(), feat_layers: s.feat_layers.clone(), layer: data.layer, dim: s.dim, blocks: s.blocks, heads: s.heads, delta_scale, grad_input: s.grad_input };
             Writer::build(info, model.cfg.hidden_size, &dev)?
         }
     };
+    if w.info.grad_input && !s.functional {
+        bail!("a writer with the gradient input trains with --functional only");
+    }
     if w.info.layer != data.layer {
         bail!("the writer is for layer {}, the books are at {}", w.info.layer, data.layer);
     }
@@ -465,8 +558,16 @@ pub fn train(s: &TrainSettings) -> Result<()> {
         let (val, train): (Vec<usize>, Vec<usize>) = (0..n_facts).partition(|&f| held(f));
         // Each fact read as its plain statement, as `Writer::write` reads it.
         let statements = data.facts.iter().map(|f| factmem::case(&tok, "", &f.prompt, &f.subject, &f.target)).collect::<Result<Vec<_>>>()?;
+        let none = Masks::none(model.cfg.num_hidden_layers);
         let read = |facts: &[usize]| -> Result<Out> {
-            w.forward(&w.feats(model, facts.iter().map(|&f| statements[f].ids.clone()).collect(), pad)?)
+            // The gradient at the true subject (the pointer finds it about 98% of the time).
+            let grad = if w.info.grad_input {
+                let cases: Vec<Case> = facts.iter().map(|&f| statements[f].clone()).collect();
+                Some(first_gradient(model, &none, &tok, data.layer, &cases)?)
+            } else {
+                None
+            };
+            w.forward(&w.feats(model, facts.iter().map(|&f| statements[f].ids.clone()).collect(), pad)?, grad.as_ref())
         };
         let subjects = |facts: &[usize]| facts.iter().map(|&f| statements[f].subject).collect::<Vec<_>>();
         // Held out: the plain statement and the two behind an unrelated sentence, which come closest to
@@ -526,7 +627,7 @@ pub fn train(s: &TrainSettings) -> Result<()> {
         let (val, train): (Vec<Example>, Vec<Example>) = examples.into_iter().partition(|e| held(e.fact));
         // The pointer and key losses, and the edit's squared error relative to its own size.
         let losses = |batch: &[&Example]| -> Result<(Tensor, [f64; 4])> {
-            let out = w.forward(&w.feats(model, batch.iter().map(|e| e.ids.clone()).collect(), pad)?)?;
+            let out = w.forward(&w.feats(model, batch.iter().map(|e| e.ids.clone()).collect(), pad)?, None)?;
             let facts: Vec<usize> = batch.iter().map(|e| e.fact).collect();
             let (point, key, hit) = point_key(&out, &batch.iter().map(|e| e.subject).collect::<Vec<_>>(), &facts, &data.keys)?;
             let target = data.deltas.index_select(&Tensor::new(facts.iter().map(|&f| f as u32).collect::<Vec<_>>(), &dev)?, 0)?;
@@ -629,7 +730,7 @@ mod tests {
     use crate::model::tests::tiny_model;
 
     fn tiny_writer(model: &Model, delta_scale: f64) -> Writer {
-        let info = WriterInfo { base: "tiny".into(), feat_layers: vec![0, 1], layer: 1, dim: 32, blocks: 2, heads: 4, delta_scale };
+        let info = WriterInfo { base: "tiny".into(), feat_layers: vec![0, 1], layer: 1, dim: 32, blocks: 2, heads: 4, delta_scale, grad_input: false };
         Writer::build(info, model.cfg.hidden_size, &model.device).unwrap()
     }
 
@@ -647,12 +748,12 @@ mod tests {
         let f = w.feats(&model, ids, 0).unwrap();
         let mut opt = AdamW::new(w.vars.all_vars(), ParamsAdamW { lr: 3e-3, weight_decay: 0.0, ..Default::default() }).unwrap();
         for _ in 0..1000 {
-            let out = w.forward(&f).unwrap();
+            let out = w.forward(&f, None).unwrap();
             let point = out.point.gather(&at, 1).unwrap().neg().unwrap().mean_all().unwrap();
             let delta = ((&out.delta - &want).unwrap().sqr().unwrap().sum(1).unwrap() / want.sqr().unwrap().sum(1).unwrap()).unwrap().mean_all().unwrap();
             opt.backward_step(&(point + delta).unwrap()).unwrap();
         }
-        let out = w.forward(&f).unwrap();
+        let out = w.forward(&f, None).unwrap();
         assert_eq!(out.point.argmax(1).unwrap().to_vec1::<u32>().unwrap(), vec![3, 1]);
         let err = ((&out.delta - &want).unwrap().sqr().unwrap().sum_all().unwrap() / want.sqr().unwrap().sum_all().unwrap()).unwrap().to_scalar::<f32>().unwrap();
         assert!(err < 0.1, "edit error {err}");
@@ -675,7 +776,7 @@ mod tests {
         let data = Data { facts: vec![fact], keys: Tensor::zeros((1, h), DType::F32, dev).unwrap(), deltas: Tensor::zeros((1, h), DType::F32, dev).unwrap(), essence: Vec::new(), layer: 1 };
         let prefixes = [factmem::PREFIXES[0]];
         let nll = |w: &Writer| -> (f32, Tensor) {
-            let out = w.forward(&w.feats(&model, vec![c.ids.clone()], 0).unwrap()).unwrap();
+            let out = w.forward(&w.feats(&model, vec![c.ids.clone()], 0).unwrap(), None).unwrap();
             let (nll, kl) = effect(&model, &tok, &data, &[0], &out.delta, &prefixes).unwrap();
             (nll.to_scalar::<f32>().unwrap(), (nll + kl).unwrap())
         };
@@ -689,16 +790,47 @@ mod tests {
         assert!(after < before - 2.0, "target NLL {before} -> {after}");
     }
 
+    /// Batched statements' gradients are each their own (padding and the other rows don't leak in), and a writer
+    /// given the gradient input starts with the edits it gave without it.
+    #[test]
+    fn writer_gradient_input() {
+        let mut model = tiny_model();
+        model.grad = true;
+        let tok = words();
+        let none = Masks::none(model.cfg.num_hidden_layers);
+        let cases = [factmem::case(&tok, "", "a {} b", "c", "d e").unwrap(), factmem::case(&tok, "", "e e {} a b", "d", "c").unwrap()];
+        let both = first_gradient(&model, &none, &tok, 1, &cases).unwrap();
+        for (i, c) in cases.iter().enumerate() {
+            let one = first_gradient(&model, &none, &tok, 1, std::slice::from_ref(c)).unwrap();
+            let diff = (both.get(i).unwrap() - one.squeeze(0).unwrap()).unwrap().abs().unwrap().max_all().unwrap().to_scalar::<f32>().unwrap();
+            let size = one.abs().unwrap().max_all().unwrap().to_scalar::<f32>().unwrap();
+            assert!(size > 0.0 && diff < 1e-4 * size.max(1.0), "case {i}: {diff} of {size}");
+        }
+        let dir = std::env::temp_dir().join(format!("writer-grad-{}", std::process::id()));
+        let w = tiny_writer(&model, 40.0);
+        // Away from zero, so there is an edit to compare.
+        for v in w.vars.all_vars() {
+            v.set(&Tensor::randn(0f32, 0.05, v.shape(), &model.device).unwrap()).unwrap();
+        }
+        w.save(&dir).unwrap();
+        let g = Writer::load_as(&dir, model.cfg.hidden_size, &model.device, true).unwrap();
+        let f = w.feats(&model, cases.iter().map(|c| c.ids.clone()).collect(), 0).unwrap();
+        let (a, b) = (w.forward(&f, None).unwrap().delta, g.forward(&f, Some(&both)).unwrap().delta);
+        let diff = (a - b).unwrap().abs().unwrap().max_all().unwrap().to_scalar::<f32>().unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(diff < 1e-5, "{diff}");
+    }
+
     /// A write adds exactly one fact to the book, with a unit key.
     #[test]
     fn writer_write_adds_one_fact() {
-        let model = tiny_model();
+        let mut model = tiny_model();
         let tok = words();
         let w = tiny_writer(&model, 3.0);
         let mut pack = Package::new(&model, 0, &model.device).unwrap();
         pack.facts = Some(FactBookVars::new(1, 0.8));
         let fact = Fact { prompt: "a {} b".into(), subject: "c".into(), target: "d e".into(), also: Vec::new(), questions: Vec::new() };
-        w.write(&model, &mut pack, &fact, &tok).unwrap();
+        w.write(&mut model, &mut pack, &fact, &tok).unwrap();
         let book = pack.facts.as_ref().unwrap();
         assert_eq!(book.len(), 1);
         let n = book.keys.as_ref().unwrap().sqr().unwrap().sum_all().unwrap().to_scalar::<f32>().unwrap();

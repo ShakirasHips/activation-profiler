@@ -647,7 +647,7 @@ pub fn write_facts(s: &WriteFactsSettings) -> Result<()> {
     for f in &facts {
         let t = Instant::now();
         let w = match &writer {
-            Some(wr) => wr.write(&model, &mut pack, f, &tok)?,
+            Some(wr) => wr.write(&mut model, &mut pack, f, &tok)?,
             None => write_fact(&mut model, &mut pack, f, &s.write, norm, &tok)?,
         };
         eprintln!(
@@ -805,7 +805,7 @@ pub fn eval(s: &EvalSettings) -> Result<()> {
     let writer = s.write.writer.as_ref().map(|d| crate::writer::Writer::load(d, model.cfg.hidden_size, &model.device)).transpose()?;
     for (i, r) in recs.iter().enumerate() {
         let w = match &writer {
-            Some(wr) => wr.write(&model, &mut pack, &r.fact, &tok)?,
+            Some(wr) => wr.write(&mut model, &mut pack, &r.fact, &tok)?,
             None => write_fact(&mut model, &mut pack, &r.fact, &s.write, norm, &tok)?,
         };
         // Right after its own write: does the rewrite prompt prefer the new target?
