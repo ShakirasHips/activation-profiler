@@ -132,6 +132,8 @@ enum Cmd {
     DeltaTrain(DeltaTrainArgs),
     /// Score a delta memory on CounterFact: each record read into a fresh memory, then asked in a later segment.
     DeltaEval(DeltaEvalArgs),
+    /// Read texts into a delta memory, then answer questions in a new conversation, with and without it.
+    DeltaAsk(DeltaAskArgs),
     /// Write CounterFact's rewrites one after another into one fresh memory and score them as ROME does
     /// (efficacy, paraphrase, neighborhood), with perplexity on ordinary conversations.
     FactEval(FactEvalArgs),
@@ -642,11 +644,35 @@ struct DeltaTrainArgs {
     /// The share of training segments whose statements all share a relation, so recall has to tell subjects apart.
     #[arg(long, default_value_t = 0.0)]
     same_relation: f32,
+    /// Chat training: this share of segments is read as a user message and of facts asked as a chat question;
+    /// ordinary conversations and other subjects' chat questions are kept by KL.
+    #[arg(long, default_value_t = 0.0)]
+    chat: f32,
+    /// Conversations (train.jsonl) for the chat KL.
+    #[arg(long, default_value = "data/domains/general")]
+    chats: PathBuf,
     #[arg(long)]
     out: PathBuf,
     /// Continue from this memory.
     #[arg(long)]
     init: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct DeltaAskArgs {
+    #[command(flatten)]
+    common: Common,
+    #[arg(long)]
+    memory: PathBuf,
+    /// A text to read first (repeat for several; each is its own segment).
+    #[arg(long)]
+    read: Vec<String>,
+    /// Read the texts as user messages in a chat instead of as plain text.
+    #[arg(long)]
+    read_as_chat: bool,
+    #[arg(long, default_value_t = 40)]
+    max_tokens: usize,
+    questions: Vec<String>,
 }
 
 #[derive(Args)]
@@ -665,6 +691,9 @@ struct DeltaEvalArgs {
     /// Text read after the facts in the gap test.
     #[arg(long, default_value = "data/prose_eval.txt")]
     filler: PathBuf,
+    /// Conversations (eval.jsonl) to measure what the memory does to ordinary replies.
+    #[arg(long, default_value = "data/domains/general")]
+    chats: PathBuf,
     #[arg(long)]
     out: Option<PathBuf>,
     /// Only report how close the queries' keys are to the written one: same prompt, paraphrases, other subjects.
@@ -1385,10 +1414,13 @@ fn main() -> Result<()> {
             kl: a.kl,
             negatives: a.negatives,
             same_relation: a.same_relation,
+            chat: a.chat,
+            chats: a.chats,
             out: a.out,
             init: a.init,
         }),
-        Cmd::DeltaEval(a) => deltamem::eval(&deltamem::EvalSettings { common: a.common, memory: a.memory, counterfact: a.counterfact, start: a.start, n: a.n, filler: a.filler, out: a.out, keys: a.keys }),
+        Cmd::DeltaAsk(a) => deltamem::ask(&deltamem::AskSettings { common: a.common, memory: a.memory, read: a.read, read_as_chat: a.read_as_chat, questions: a.questions, max_tokens: a.max_tokens }),
+        Cmd::DeltaEval(a) => deltamem::eval(&deltamem::EvalSettings { common: a.common, memory: a.memory, counterfact: a.counterfact, start: a.start, n: a.n, filler: a.filler, chats: a.chats, out: a.out, keys: a.keys }),
         Cmd::PackMmlu(a) => {
             let domains = a
                 .domains

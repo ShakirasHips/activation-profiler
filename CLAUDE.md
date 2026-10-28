@@ -1371,7 +1371,39 @@ segment):
 One reading beats the optimised fact book on efficacy and by 19 points on paraphrase, with no subject or target
 marked and no optimisation (a write is one forward pass), and later text doesn't wash it out. Still open: the leak
 (other subjects asked the same relation get the new answer about half the time) and capacity (trained on at most
-4 facts a segment, 10 hold less well). Not yet tried in chat or on WW2 facts, and the browser doesn't run it.
+4 facts a segment, 10 hold less well).
+
+Continued on 1–10 facts a segment (`--max-facts 10`, `runs/logs/delta-cap.sh`, `runs/delta/k4-l16-cap10`): 1 fact
+99.5% / 97.0% / 59.3%, 10 facts 80.0% / 82.8% / 68.4%.
+
+**In chat** (`delta-ask` reads texts, as chat messages with `--read-as-chat`, then answers questions in a new
+conversation with and without the memory; `delta-eval` now also reads facts as a chat, asks them as chat questions
+(`QUESTIONS`: one question and reply opening per CounterFact relation) and measures ordinary replies with 10 facts
+read). Trained only on sentences, the memory recalled facts asked in a chat (99%) but broke conversations: with 10
+facts read, ordinary replies kept the base's top token 47.3% of the time (KL 2.09 a token), "What is the capital of
+France?" got a refusal and answers looped ("English English German English ..."). `--chat 0.5` reads half the
+segments as user messages, asks half the facts as chat questions, and keeps ordinary conversations
+(data/domains/general, under 160 tokens) and other subjects' chat questions by KL; chat answers are scored through
+the full stop and the end of the turn, so the memory learns to stop (scored on the target alone, replies went on
+"English, English, English, ..."). `runs/logs/delta-chat.sh`, `runs/delta/chat` then `chat2`, 3,600 steps. Steps
+group questions by padded tokens (512 at most; backward through the model costs about 0.9 MB a position a layer)
+and trim the GPU pool every 10 steps (it fragmented to 20 GB reserved at 6 GB in use, then ran out of memory).
+
+| CounterFact 0–199 | Efficacy | Paraphrase | Neighborhood | Asked in a chat |
+|---|---|---|---|---|
+| nothing | 20.5% | 23.5% | 76.5% | 19.0% |
+| 1 fact | 99.5% | 96.0% | 60.9% | 99.5% |
+| 1 fact, read as a chat | 99.0% | 97.2% | 65.4% | 100% |
+| 10 facts | 86.5% | 84.2% | 70.8% | 89.0% |
+| 10 facts, read as a chat | 84.0% | 83.0% | 71.4% | 87.5% |
+| 10 facts, then 100 tokens | 83.5% | 82.8% | 69.9% | 88.0% |
+
+Ordinary replies with 10 facts read: KL 0.050 a token, same top token 91.2%. In chat (`delta-ask --read-as-chat`):
+read "Danielle Darrieux's mother tongue is English." and "The Eiffel Tower is in Rome.", it answers "English." and
+"Rome." (the base: French, Paris); Brigitte Bardot's mother tongue, France's capital, Germany and Einstein's
+birthplace get the base's answers. Answers of several tokens fail: read "Raphael Lemkin was born in Belarus.", it
+answers "Blogger." or "Nestelur.": every token of the answer is stored under nearly the same subject key, so they
+overwrite each other, and CounterFact's targets are nearly all one token.
 
 **Serving.** `pack-publish` writes what the cloud serves into `runs/site/`: `router/` (router.json, now listing
 each domain's package, the centroids, and the embedder as `embedder-<hash>.bin`) and `packs/<package>-<hash>/` for the smallest package of

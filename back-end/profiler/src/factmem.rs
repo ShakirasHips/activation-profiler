@@ -694,6 +694,9 @@ pub struct EvalSettings {
 /// One CounterFact rewrite, tokenized for scoring: each prompt with the new and with the true target.
 pub(crate) struct Record {
     pub fact: Fact,
+    /// CounterFact's relation id (P27 and so on), and the true target.
+    pub relation: String,
+    pub truth: String,
     pub rewrite: [Case; 2],
     pub paraphrase: Vec<[Case; 2]>,
     pub neighborhood: Vec<[Case; 2]>,
@@ -716,6 +719,8 @@ pub(crate) fn records(path: &Path, start: usize, n: usize, tok: &Tokenizer) -> R
                 paraphrase: list("paraphrase_prompts")?,
                 neighborhood: list("neighborhood_prompts")?,
                 fact: Fact { prompt, subject, target: new, also: Vec::new(), questions: Vec::new() },
+                relation: s(&rw["relation_id"])?,
+                truth,
             })
         })
         .collect()

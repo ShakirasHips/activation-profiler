@@ -255,6 +255,85 @@ fn statement(tok: &Tokenizer, r: &Record) -> Result<Vec<u32>> {
     Ok(ids)
 }
 
+/// A chat question for each of CounterFact's relations, and how a reply to it starts (`{}` is the subject).
+const QUESTIONS: [(&str, &str, &str); 34] = [
+    ("P30", "Which continent is {} on?", "{} is in"),
+    ("P27", "Which country is {} a citizen of?", "{} is a citizen of"),
+    ("P413", "What position does {} play?", "{} plays as"),
+    ("P1412", "What language does {} speak?", "{} speaks"),
+    ("P103", "What is the mother tongue of {}?", "The mother tongue of {} is"),
+    ("P176", "Which company produces {}?", "{} is produced by"),
+    ("P495", "Which country was {} created in?", "{} was created in"),
+    ("P37", "What is the official language of {}?", "The official language of {} is"),
+    ("P17", "Which country is {} in?", "{} is located in"),
+    ("P136", "What kind of music does {} play?", "{} plays"),
+    ("P937", "Which city did {} work in?", "{} worked in"),
+    ("P106", "What is the occupation of {}?", "The occupation of {} is"),
+    ("P20", "Where did {} die?", "{} died in"),
+    ("P449", "Which network did {} first air on?", "{} originally aired on"),
+    ("P19", "Where was {} born?", "{} was born in"),
+    ("P740", "Where was {} founded?", "{} was founded in"),
+    ("P159", "Where are the headquarters of {}?", "The headquarters of {} are in"),
+    ("P364", "What is the original language of {}?", "The original language of {} is"),
+    ("P131", "Where is {} located?", "{} is located in"),
+    ("P190", "What is the twin city of {}?", "The twin city of {} is"),
+    ("P276", "Where is {}?", "{} is in"),
+    ("P178", "Who developed {}?", "{} was developed by"),
+    ("P101", "What field does {} work in?", "{} works in the field of"),
+    ("P1303", "What instrument does {} play?", "{} plays the"),
+    ("P39", "What position does {} hold?", "{} holds the position of"),
+    ("P127", "Who owns {}?", "{} is owned by"),
+    ("P140", "What religion does {} follow?", "{} follows"),
+    ("P108", "Who does {} work for?", "{} works for"),
+    ("P641", "What sport does {} play?", "{} plays"),
+    ("P138", "What is {} named after?", "{} is named after"),
+    ("P407", "What language is {} written in?", "{} is written in"),
+    ("P463", "What organization is {} a member of?", "{} is a member of"),
+    ("P36", "What is the capital of {}?", "The capital of {} is"),
+    ("P264", "Which record label is {} signed to?", "{} is signed to"),
+];
+
+/// `subject` asked about in a chat in `relation`'s question, the reply starting as `QUESTIONS` gives, with
+/// `target`, a full stop and the end of the turn to score: so the memory also learns to stop once the fact is
+/// said (scored on the target alone, replies went on "English, English, English, ...").
+fn chat_case(tok: &Tokenizer, relation: &str, subject: &str, target: &str) -> Result<Option<Case>> {
+    let Some(&(_, q, a)) = QUESTIONS.iter().find(|(r, _, _)| *r == relation) else { return Ok(None) };
+    let prefix = crate::pack::chat_prompt(tok, &[q.replace("{}", subject)]);
+    let mut c = factmem::case(tok, &prefix, a, subject, target)?;
+    c.ids.extend(factmem::encode(tok, ".")?);
+    c.ids.extend(tok.token_to_id("<|im_end|>"));
+    Ok(Some(c))
+}
+
+/// A record's chat question with its new and with its true target.
+fn chat_pair(tok: &Tokenizer, r: &Record) -> Result<Option<[Case; 2]>> {
+    Ok(match (chat_case(tok, &r.relation, &r.fact.subject, &r.fact.target)?, chat_case(tok, &r.relation, &r.fact.subject, &r.truth)?) {
+        (Some(a), Some(b)) => Some([a, b]),
+        _ => None,
+    })
+}
+
+/// A user message's tokens before and after its text, so read text can be wrapped as a chat.
+fn chat_wrap(tok: &Tokenizer) -> Result<(Vec<u32>, Vec<u32>)> {
+    let p = crate::pack::chat_prompt(tok, &["\u{1}".to_string()]);
+    let (head, tail) = p.split_once('\u{1}').context("the chat template lost the message")?;
+    Ok((factmem::encode(tok, head)?, factmem::encode(tok, tail)?))
+}
+
+/// Ordinary conversations cut to their first reply's first `n` tokens (160 tokens at most in all), as cases whose
+/// reply tokens are scored.
+fn chat_cases(path: &Path, tok: &Tokenizer, max: usize, n: usize) -> Result<Vec<Case>> {
+    Ok(crate::pack::read_chats(path, tok, 512, Some(max))?
+        .into_iter()
+        .filter_map(|c| {
+            let from = c.scored.iter().position(|&b| b)?;
+            let end = (from + n).min(c.ids.len());
+            // Short ones only: training backpropagates through every position.
+            (end > from + 1 && end <= 160).then(|| Case { ids: c.ids[..end].to_vec(), subject: 0, target_from: from })
+        })
+        .collect())
+}
+
 /// Text to mix in with the statements: `n` random windows of `len` tokens.
 struct Filler(Vec<u32>);
 
@@ -269,12 +348,17 @@ impl Filler {
     }
 }
 
-/// Efficacy, paraphrase and neighborhood (as `fact-eval` scores them) for `recs`, each read into a fresh memory
-/// with `others` other statements of `recs` around it in random order, then `gap` tokens of filler.
-fn score(model: &Model, mem: &DeltaMem, tok: &Tokenizer, recs: &[Record], others: usize, gap: Option<(&Filler, usize)>, rng: &mut Lcg) -> Result<[f64; 3]> {
+/// Efficacy, paraphrase and neighborhood (as `fact-eval` scores them) and efficacy asked as a chat question, for
+/// `recs`, each read into a fresh memory with `others` other statements of `recs` around it in random order (as a
+/// user message if `chat`), then `gap` tokens of filler.
+#[allow(clippy::too_many_arguments)]
+fn score(model: &Model, mem: &DeltaMem, tok: &Tokenizer, recs: &[Record], others: usize, gap: Option<(&Filler, usize)>, chat: bool, rng: &mut Lcg) -> Result<[f64; 4]> {
     let pad = tok.token_to_id("<|endoftext|>").unwrap_or(0);
     let dev = &model.device;
-    let mut sum = [0f64; 3];
+    let mut sum = [0f64; 4];
+    let mut n_chat = 0f64;
+    let (head, tail) = chat_wrap(tok)?;
+    let chats: Vec<Option<[Case; 2]>> = recs.iter().map(|r| chat_pair(tok, r)).collect::<Result<_>>()?;
     for chunk in (0..recs.len()).collect::<Vec<_>>().chunks(4) {
         let mut seqs = Vec::new();
         for &i in chunk {
@@ -290,7 +374,7 @@ fn score(model: &Model, mem: &DeltaMem, tok: &Tokenizer, recs: &[Record], others
             for j in order {
                 ids.extend(statement(tok, &recs[j])?);
             }
-            seqs.push(ids);
+            seqs.push(if chat { [head.clone(), ids, tail.clone()].concat() } else { ids });
         }
         let mut m = mem.read_text(model, &mem.empty(chunk.len(), dev)?, &seqs, pad)?.detach();
         if let Some((f, n)) = gap {
@@ -299,7 +383,7 @@ fn score(model: &Model, mem: &DeltaMem, tok: &Tokenizer, recs: &[Record], others
         let (mut cases, mut owner) = (Vec::new(), Vec::new());
         for (o, &i) in chunk.iter().enumerate() {
             let r = &recs[i];
-            for pair in std::iter::once(&r.rewrite).chain(&r.paraphrase).chain(&r.neighborhood) {
+            for pair in std::iter::once(&r.rewrite).chain(&r.paraphrase).chain(&r.neighborhood).chain(&chats[i]) {
                 cases.extend(pair.iter().cloned());
                 owner.extend([o as u32; 2]);
             }
@@ -317,9 +401,14 @@ fn score(model: &Model, mem: &DeltaMem, tok: &Tokenizer, recs: &[Record], others
             sum[0] += share(new_wins(1), true);
             sum[1] += share(new_wins(r.paraphrase.len()), true);
             sum[2] += share(new_wins(r.neighborhood.len()), false);
+            if chats[i].is_some() {
+                sum[3] += share(new_wins(1), true);
+                n_chat += 1.0;
+            }
         }
     }
-    Ok(sum.map(|x| 100.0 * x / recs.len() as f64))
+    let n = recs.len() as f64;
+    Ok([100.0 * sum[0] / n, 100.0 * sum[1] / n, 100.0 * sum[2] / n, 100.0 * sum[3] / n_chat.max(1.0)])
 }
 
 fn shuffle<T>(v: &mut [T], rng: &mut Lcg) {
@@ -357,6 +446,11 @@ pub struct TrainSettings {
     pub negatives: usize,
     /// The share of segments whose statements share a relation.
     pub same_relation: f32,
+    /// Chat training: the share of segments read as a user message and of questions asked as chats; each segment
+    /// also gets an ordinary conversation, and each statement another subject's chat question, kept by KL.
+    pub chat: f32,
+    /// Conversations (a folder with train.jsonl) for the chat KL.
+    pub chats: PathBuf,
     pub out: PathBuf,
     pub init: Option<PathBuf>,
 }
@@ -390,17 +484,28 @@ pub fn train(s: &TrainSettings) -> Result<()> {
         relations.entry(r.fact.prompt.clone()).or_default().push(i);
     }
     let all: Vec<usize> = (0..recs.len()).collect();
+    let mut by_relation: std::collections::HashMap<String, Vec<usize>> = Default::default();
+    for (i, r) in recs.iter().enumerate() {
+        by_relation.entry(r.relation.clone()).or_default().push(i);
+    }
+    let (head, tail) = chat_wrap(&tok)?;
+    let convs = if s.chat > 0.0 { chat_cases(&s.chats.join("train.jsonl"), &tok, 4000, 48)? } else { Vec::new() };
     let mut opt = AdamW::new(mem.vars.all_vars(), ParamsAdamW { lr: s.lr, weight_decay: 0.01, ..Default::default() })?;
     let mut rng = Lcg(11);
     model.grad = true;
     let model = &model;
     let none = Masks::none(model.cfg.num_hidden_layers);
     let validate = |rng: &mut Lcg| -> Result<(f64, String)> {
-        let one = score(model, &mem, &tok, &val, 0, None, rng)?;
-        let four = score(model, &mem, &tok, &val, 3, None, rng)?;
+        let one = score(model, &mem, &tok, &val, 0, None, false, rng)?;
+        let four = score(model, &mem, &tok, &val, 3, None, s.chat > 0.0, rng)?;
+        // Chat efficacy counts only when training for chat.
+        let chat = if s.chat > 0.0 { one[3] + four[3] } else { 0.0 };
         Ok((
-            one.iter().chain(&four).sum::<f64>(),
-            format!("1 fact: {:.1}% / {:.1}% / {:.1}%, 4 facts: {:.1}% / {:.1}% / {:.1}% (efficacy / paraphrase / neighborhood)", one[0], one[1], one[2], four[0], four[1], four[2]),
+            one[..3].iter().chain(&four[..3]).sum::<f64>() + chat,
+            format!(
+                "1 fact: {:.1}% / {:.1}% / {:.1}% / {:.1}%, 4 facts{}: {:.1}% / {:.1}% / {:.1}% / {:.1}% (efficacy / paraphrase / neighborhood / asked in a chat)",
+                one[0], one[1], one[2], one[3], if s.chat > 0.0 { " read as a chat" } else { "" }, four[0], four[1], four[2], four[3]
+            ),
         ))
     };
     let (_, text) = validate(&mut rng)?;
@@ -430,11 +535,23 @@ pub fn train(s: &TrainSettings) -> Result<()> {
                 parts.push(filler.window(&mut rng, len));
             }
             shuffle(&mut parts, &mut rng);
-            seqs.push(parts.concat());
+            let read = parts.concat();
+            seqs.push(if rng.next() < s.chat { [head.clone(), read, tail.clone()].concat() } else { read });
             for r in &picked {
                 let n = r.paraphrase.len();
                 let p = (rng.next() as f64 * (n + 1) as f64) as usize % (n + 1);
-                asked.push((if p == n { r.rewrite[0].clone() } else { r.paraphrase[p][0].clone() }, seg as u32, true));
+                let chat = if rng.next() < s.chat { chat_case(&tok, &r.relation, &r.fact.subject, &r.fact.target)? } else { None };
+                asked.push((chat.unwrap_or_else(|| if p == n { r.rewrite[0].clone() } else { r.paraphrase[p][0].clone() }), seg as u32, true));
+                if s.chat > 0.0 {
+                    // Another subject asked the same relation in a chat, answered as it truly is.
+                    let same = &by_relation[&r.relation];
+                    let o = &recs[same[(rng.next() as f64 * same.len() as f64) as usize % same.len()]];
+                    if !std::ptr::eq(o, *r) {
+                        if let Some(c) = chat_case(&tok, &o.relation, &o.fact.subject, &o.truth)? {
+                            asked.push((c, seg as u32, false));
+                        }
+                    }
+                }
                 // Prompts about other subjects with the same relation and true answer: what a key that holds only the
                 // relation would wrongly answer.
                 for _ in 0..s.negatives {
@@ -444,6 +561,9 @@ pub fn train(s: &TrainSettings) -> Result<()> {
             }
             let w = filler.window(&mut rng, 32);
             asked.push((Case { ids: w, subject: 0, target_from: 1 }, seg as u32, false));
+            if !convs.is_empty() {
+                asked.push((convs[(rng.next() as f64 * convs.len() as f64) as usize % convs.len()].clone(), seg as u32, false));
+            }
         }
         let m = mem.read_text(model, &mem.empty(s.batch, &dev)?, &seqs, pad)?;
         // The questions in groups of similar length, so short ones aren't padded to the longest (CounterFact's
@@ -459,7 +579,18 @@ pub fn train(s: &TrainSettings) -> Result<()> {
         let mut sums: Vec<Option<Tensor>> = vec![None; vars.len()];
         let (mut nll_total, mut kl_total) = (0f64, 0f64);
         let mut last = None;
-        for group in order.chunks(12) {
+        // At most 512 padded positions a group: a backward through the model costs about 0.9 MB a position a
+        // layer, so a dozen 160-token conversations at once didn't fit.
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        for &i in &order {
+            let len = asked[i].0.ids.len();
+            match groups.last_mut() {
+                // Sorted by length, so this one is the group's longest.
+                Some(g) if (g.len() + 1) * len <= 512 => g.push(i),
+                _ => groups.push(vec![i]),
+            }
+        }
+        for group in &groups {
             let cases: Vec<Case> = group.iter().map(|&i| asked[i].0.clone()).collect();
             let (ids, _, _) = factmem::batch(&cases, pad, &dev)?;
             let t = ids.dim(1)?;
@@ -506,6 +637,10 @@ pub fn train(s: &TrainSettings) -> Result<()> {
             }
         }
         opt.step(&grads)?;
+        // The pool fragments (6 GB in use, 20 GB reserved, then out of memory), so give back what it holds.
+        if step % 10 == 0 {
+            crate::trim_gpu_pool(&dev);
+        }
         if step == 1 {
             if let Some((_, reserved)) = crate::gpu_pool_usage(&dev) {
                 crate::cap_gpu_pool(&dev, reserved + (1 << 30));
@@ -611,6 +746,8 @@ pub struct EvalSettings {
     pub n: usize,
     /// Text for the gap test (not the training filler).
     pub filler: PathBuf,
+    /// Conversations (a folder with eval.jsonl) to measure what the memory does to ordinary replies.
+    pub chats: PathBuf,
     pub out: Option<PathBuf>,
     /// Only report how well keys tell subjects apart (`key_report`).
     pub keys: bool,
@@ -629,20 +766,106 @@ pub fn eval(s: &EvalSettings) -> Result<()> {
     }
     let mut rng = Lcg(3);
     let mut results = serde_json::Map::new();
-    let runs: [(&str, usize, Option<(&Filler, usize)>); 4] = [("1 fact", 0, None), ("10 facts", 9, None), ("1 fact, then 100 tokens", 0, Some((&filler, 100))), ("10 facts, then 100 tokens", 9, Some((&filler, 100)))];
+    let runs: [(&str, usize, Option<(&Filler, usize)>, bool); 6] = [
+        ("1 fact", 0, None, false),
+        ("1 fact, read as a chat", 0, None, true),
+        ("10 facts", 9, None, false),
+        ("10 facts, read as a chat", 9, None, true),
+        ("1 fact, then 100 tokens", 0, Some((&filler, 100)), false),
+        ("10 facts, then 100 tokens", 9, Some((&filler, 100)), false),
+    ];
+    let line = |name: &str, r: &[f64; 4]| eprintln!("{name:<26} efficacy {:5.1}%, paraphrase {:5.1}%, neighborhood {:5.1}%, asked in a chat {:5.1}%", r[0], r[1], r[2], r[3]);
     // Without memory: an empty one reads nothing.
     let zero = DeltaMem::build(mem.info.clone(), model.cfg.hidden_size, &dev)?;
-    let base = score(&model, &zero, &tok, &recs, 0, None, &mut rng)?;
-    eprintln!("{:<26} efficacy {:5.1}%, paraphrase {:5.1}%, neighborhood {:5.1}%", "without memory", base[0], base[1], base[2]);
+    let base = score(&model, &zero, &tok, &recs, 0, None, false, &mut rng)?;
+    line("without memory", &base);
     results.insert("none".into(), serde_json::json!(base));
-    for (name, others, gap) in runs {
-        let t0 = Instant::now();
-        let r = score(&model, &mem, &tok, &recs, others, gap, &mut rng)?;
-        eprintln!("{name:<26} efficacy {:5.1}%, paraphrase {:5.1}%, neighborhood {:5.1}% ({:.0} s)", r[0], r[1], r[2], t0.elapsed().as_secs_f64());
+    for (name, others, gap, chat) in runs {
+        let r = score(&model, &mem, &tok, &recs, others, gap, chat, &mut rng)?;
+        line(name, &r);
         results.insert(name.into(), serde_json::json!(r));
     }
+    // What the memory does to ordinary conversations: 10 statements read as a chat, then each conversation's first
+    // reply scored against the model without memory.
+    let pad = tok.token_to_id("<|endoftext|>").unwrap_or(0);
+    let convs = chat_cases(&s.chats.join("eval.jsonl"), &tok, 100, 64)?;
+    let (head, tail) = chat_wrap(&tok)?;
+    let (mut kl, mut same, mut n) = (0f64, 0f64, 0f64);
+    for c in &convs {
+        let mut read = head.clone();
+        for _ in 0..10 {
+            read.extend(statement(&tok, &recs[(rng.next() as f64 * recs.len() as f64) as usize % recs.len()])?);
+        }
+        read.extend(&tail);
+        let m = mem.read_text(&model, &mem.empty(1, &dev)?, &[read], pad)?.detach();
+        let ids = Tensor::new(c.ids.as_slice(), &dev)?.unsqueeze(0)?;
+        let none = Masks::none(model.cfg.num_hidden_layers);
+        let (st, _) = mem.inputs(&model, &ids, &none)?;
+        let mut masks = none.clone();
+        masks.ffn_add[mem.info.layer] = Some(mem.read(&m, &st)?.detach());
+        let t = c.ids.len();
+        let reply = |masks: &Masks| -> Result<Tensor> {
+            Ok(candle_nn::ops::log_softmax(&model.forward(&ids, masks, None)?.squeeze(0)?.narrow(0, c.target_from - 1, t - c.target_from)?, D::Minus1)?)
+        };
+        let (a, b) = (reply(&none)?, reply(&masks)?);
+        kl += (a.exp()? * (&a - &b)?)?.sum_all()?.to_scalar::<f32>()? as f64;
+        same += a.argmax(1)?.eq(&b.argmax(1)?)?.to_dtype(DType::F32)?.sum_all()?.to_scalar::<f32>()? as f64;
+        n += (t - c.target_from) as f64;
+    }
+    eprintln!("Ordinary chat replies with 10 facts read: KL {:.4} a token, same top token {:.1}% ({} conversations)", kl / n, 100.0 * same / n, convs.len());
+    results.insert("chat_kl".into(), serde_json::json!([kl / n, 100.0 * same / n]));
     if let Some(p) = &s.out {
         std::fs::write(p, serde_json::to_string_pretty(&results)?)?;
+    }
+    Ok(())
+}
+
+pub struct AskSettings {
+    pub common: Common,
+    pub memory: PathBuf,
+    /// Texts read into the memory first, in order, each its own segment.
+    pub read: Vec<String>,
+    /// Read each text as a user message in a chat (the chat template) instead of as plain text.
+    pub read_as_chat: bool,
+    pub questions: Vec<String>,
+    pub max_tokens: usize,
+}
+
+/// `delta-ask`: reads `read` into a fresh memory, then answers each question in a new conversation (greedy), with
+/// the memory and, for comparison, without it.
+pub fn ask(s: &AskSettings) -> Result<()> {
+    let (model, tok) = load_as(&s.common, Some(DType::F32))?;
+    let dev = model.device.clone();
+    let pad = tok.token_to_id("<|endoftext|>").unwrap_or(0);
+    let mem = DeltaMem::load(&s.memory, model.cfg.hidden_size, &dev)?;
+    let mut m = mem.empty(1, &dev)?;
+    for text in &s.read {
+        let text = if s.read_as_chat { crate::pack::chat_prompt(&tok, &[text.clone()]) } else { text.clone() };
+        m = mem.read_text(&model, &m, &[factmem::encode(&tok, &text)?], pad)?;
+    }
+    let stop = factmem::stops(&tok);
+    let none = Masks::none(model.cfg.num_hidden_layers);
+    for q in &s.questions {
+        let prompt = factmem::encode(&tok, &crate::pack::chat_prompt(&tok, &[q.clone()]))?;
+        for (name, with) in [("with memory", true), ("without", false)] {
+            let mut ids = prompt.clone();
+            for _ in 0..s.max_tokens {
+                let x = Tensor::new(ids.as_slice(), &dev)?.unsqueeze(0)?;
+                let (st, _) = mem.inputs(&model, &x, &none)?;
+                let mut masks = none.clone();
+                if with {
+                    masks.ffn_add[mem.info.layer] = Some(mem.read(&m, &st)?);
+                }
+                // Every token again each step (no cache): pooled keys need everything so far, and this is a test.
+                let next = model.forward(&x, &masks, None)?.squeeze(0)?.get(ids.len() - 1)?.argmax(0)?.to_scalar::<u32>()?;
+                if stop.contains(&Some(next)) {
+                    break;
+                }
+                ids.push(next);
+            }
+            let reply = tok.decode(&ids[prompt.len()..], true).map_err(anyhow::Error::msg)?;
+            println!("[{q}] {name}: {}", reply.trim().replace('\n', " "));
+        }
     }
     Ok(())
 }
