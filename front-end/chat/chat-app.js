@@ -45,7 +45,9 @@ function addPack(name, fresh) {
 }
 
 // The reply is followed as it is written until the reader scrolls up, and again once they scroll back
-// to the bottom. Only the reader's own input stops it, not the page's smooth scroll to a new message.
+// down to the bottom. Only the reader's own input stops it, not the page's smooth scroll to a new message.
+// Scrolling up stops it at once: a smooth scroll has hardly moved by the next frame, so checking where the
+// page is would find it still at the bottom, and following would pull it straight back down.
 let follow = true;
 // What is on screen: on phones, the window once the address bar has slid away is taller than clientHeight.
 const visible = () => Math.max(document.scrollingElement.clientHeight, window.innerHeight || 0);
@@ -53,17 +55,34 @@ const atBottom = () => {
   const el = document.scrollingElement;
   return el.scrollHeight - el.scrollTop - visible() < 40;
 };
-const scrolledByReader = () => setTimeout(() => { follow = atBottom(); }, 0);
-for (const ev of ['wheel', 'touchmove']) addEventListener(ev, scrolledByReader, { passive: true });
+addEventListener('wheel', (e) => { if (e.deltaY < 0) follow = false; }, { passive: true });
+// A finger moving down the screen scrolls the page up.
+let touchY = null;
+addEventListener('touchstart', (e) => { touchY = e.touches[0]?.clientY ?? null; }, { passive: true });
+addEventListener('touchmove', (e) => {
+  const y = e.touches[0]?.clientY;
+  if (y === undefined) return;
+  if (touchY !== null && y > touchY + 2) follow = false;
+  touchY = y;
+}, { passive: true });
+addEventListener('keydown', (e) => {
+  if (e.target.closest?.('textarea, input, button')) return; // typing the next question
+  if (['ArrowUp', 'PageUp', 'Home'].includes(e.key) || (e.key === ' ' && e.shiftKey)) follow = false;
+});
 // Dragging the page's scrollbar: a press on the root element, then only scroll events until release.
 let dragging = false;
 addEventListener('pointerdown', (e) => { dragging = e.target === document.documentElement; });
 addEventListener('pointerup', () => { dragging = false; });
-addEventListener('keydown', (e) => {
-  if (e.target.closest?.('textarea, input')) return; // typing the next question
-  if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) scrolledByReader();
-});
-addEventListener('scroll', () => { if (dragging || atBottom()) follow = atBottom(); }, { passive: true });
+// Any upward move while dragging stops following; reaching the bottom by scrolling down starts it again.
+// The page only scrolls itself while following (and once upwards as it stops), so a downward move that
+// reaches the bottom is the reader's.
+let lastTop = document.scrollingElement.scrollTop;
+addEventListener('scroll', () => {
+  const top = document.scrollingElement.scrollTop;
+  if (dragging && top < lastTop) follow = false;
+  else if (!follow && top > lastTop && atBottom()) follow = true;
+  lastTop = top;
+}, { passive: true });
 
 // Tokens arrive in bursts, so the reply is revealed a few characters a frame instead, fast enough to clear
 // what has arrived in about 150 ms. The page follows on a spring (position `pos`, speed `v`), which carries

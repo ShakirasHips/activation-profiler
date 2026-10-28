@@ -59,3 +59,27 @@ test('New chat clears the conversation', async ({ page }) => {
   await page.getByRole('button', { name: 'New chat' }).click();
   await expect(page.locator('.msg')).toHaveCount(0);
 });
+
+test('scrolling up while a reply is written stays put, and scrolling back down follows again', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'the mouse wheel is a desktop test');
+  await openChat(page);
+  await page.locator('#input').fill('Give me a long answer about sourdough.');
+  await page.locator('#input').press('Enter');
+  const reply = page.locator('.msg.bot');
+  await expect(reply).toContainText('Paragraph 20');
+  const top = () => page.evaluate(() => document.scrollingElement.scrollTop);
+  const fromBottom = () => page.evaluate(() => {
+    const el = document.scrollingElement;
+    return el.scrollHeight - el.scrollTop - innerHeight;
+  });
+  await page.mouse.move(640, 400);
+  await page.mouse.wheel(0, -600);
+  await page.waitForTimeout(300);
+  const up = await top();
+  await expect(reply).toContainText('Paragraph 45');
+  expect(Math.abs((await top()) - up)).toBeLessThan(5);
+  expect(await fromBottom()).toBeGreaterThan(300);
+  await page.mouse.wheel(0, 100000);
+  await expect(reply.locator('.meta')).toContainText('31 tokens');
+  await expect.poll(fromBottom).toBeLessThan(40);
+});

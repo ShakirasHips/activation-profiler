@@ -1,7 +1,9 @@
 // Stands in for chat-worker.js in the tests: the same messages, with no model. It answers every question with
-// REPLY a few characters at a time, and FOLLOW_UPS after it when asked for them.
+// REPLY a few characters at a time, and FOLLOW_UPS after it when asked for them. A question asking for a long
+// answer gets LONG instead, slowly, so there is time to scroll while it is written.
 const REPLY = 'Dense sourdough is usually **underproofed**.\n\n1. Let it rise longer, somewhere warm.\n2. Feed your starter the day before.';
 const FOLLOW_UPS = ['How warm should the kitchen be?', 'How do I know my starter is ready?', 'Can I use bread flour?'];
+const LONG = Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 1}: keep the dough warm and give it time to rise.`).join('\n\n');
 let ready = false;
 const post = (m) => self.postMessage(m);
 
@@ -21,8 +23,12 @@ self.onmessage = async ({ data: m }) => {
       post({ type: 'route', id: m.id, ms: 12, threshold: 0.43, scores: [{ domain: 'cooking', score: 0.433 }, { domain: 'parenting', score: 0.425 }, { domain: 'chitchat', score: 0.421 }],
         picks: [{ domain: 'cooking', name: 'cooking-r2', path: 'packs/cooking-r2-test', bytes: 719517, status: 'downloaded 0.72 MB in 0.3 s' }] });
     } else post({ type: 'route', id: m.id, off: true });
-    for (let n = 8; n < REPLY.length; n += 8) post({ type: 'text', id: m.id, text: REPLY.slice(0, n) });
-    post({ type: 'done', id: m.id, text: REPLY, tokens: 31, ms: 1550 });
+    const long = /long answer/i.test(m.chat.at(-1)), reply = long ? LONG : REPLY;
+    for (let n = 8; n < reply.length; n += long ? 40 : 8) {
+      post({ type: 'text', id: m.id, text: reply.slice(0, n) });
+      if (long) await new Promise((r) => setTimeout(r, 30));
+    }
+    post({ type: 'done', id: m.id, text: reply, tokens: 31, ms: 1550 });
     if (m.followUps) {
       await new Promise((r) => setTimeout(r, 50));
       post({ type: 'followups', id: m.id, questions: FOLLOW_UPS.filter((q) => q !== m.chat.at(-1)) });
