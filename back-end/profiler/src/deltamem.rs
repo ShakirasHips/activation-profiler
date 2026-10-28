@@ -801,15 +801,13 @@ pub fn train(s: &TrainSettings) -> Result<()> {
                 asked.push((convs[(rng.next() as f64 * convs.len() as f64) as usize % convs.len()].clone(), seg as u32, false));
             }
         }
-        let (m, gate) = mem.read_text_gated(model, &mem.empty(s.batch, &dev)?, &seqs, pad, true)?;
-        // The write penalty goes into the first group's loss (once a step).
-        let mut penalty = match &gate {
-            Some(g) => {
-                gate_total += g.to_scalar::<f32>()? as f64;
-                Some((g * s.write_penalty)?)
-            }
-            None => None,
-        };
+        let (written, gate) = mem.read_text_gated(model, &mem.empty(s.batch, &dev)?, &seqs, pad, true)?;
+        // Backward in two stages: each group of questions back to the written memory only (a leaf here), their
+        // gradients for it summed, then once back through the reading. Through the reading for every group, a
+        // wide memory ran out of memory.
+        let m_leaf = candle_core::Var::from_tensor(&written.detach())?;
+        let m = m_leaf.as_tensor().clone();
+        let mut grad_m: Option<Tensor> = None;
         // The questions in groups of similar length, so short ones aren't padded to the longest (CounterFact's
         // paraphrases run 4-5 times longer than the rest), each group's backward on its own: a backward keeps a
         // gradient for every tensor of the graph, which for all of a step's questions at once didn't fit in 24 GB.
@@ -863,11 +861,13 @@ pub fn train(s: &TrainSettings) -> Result<()> {
             let kl = (((base.exp()? * (&base - &logp)?)?.sum(D::Minus1)? * &wk)?.sum_all()? / n_kept)?;
             nll_total += nll.to_scalar::<f32>()? as f64;
             kl_total += kl.to_scalar::<f32>()? as f64;
-            let mut loss = (nll + (kl * s.kl)?)?;
-            if let Some(p) = penalty.take() {
-                loss = (loss + p)?;
+            let grads = (nll + (kl * s.kl)?)?.backward()?;
+            if let Some(g) = grads.get(&m) {
+                grad_m = Some(match grad_m.take() {
+                    Some(h) => (h + g)?,
+                    None => g.clone(),
+                });
             }
-            let grads = loss.backward()?;
             for (v, sum) in vars.iter().zip(&mut sums) {
                 if let Some(g) = grads.get(v) {
                     *sum = Some(match sum.take() {
@@ -878,7 +878,23 @@ pub fn train(s: &TrainSettings) -> Result<()> {
             }
             last = Some(grads);
         }
-        let mut grads = last.context("no questions")?;
+        // Back through the reading, with the write penalty on how much was written.
+        let mut through = (written * grad_m.context("no gradient for the memory")?.detach())?.sum_all()?;
+        if let Some(g) = &gate {
+            gate_total += g.to_scalar::<f32>()? as f64;
+            through = (through + (g * s.write_penalty)?)?;
+        }
+        let back = through.backward()?;
+        for (v, sum) in vars.iter().zip(&mut sums) {
+            if let Some(g) = back.get(v) {
+                *sum = Some(match sum.take() {
+                    Some(h) => (h + g)?,
+                    None => g.clone(),
+                });
+            }
+        }
+        drop(last);
+        let mut grads = back;
         for (v, sum) in vars.iter().zip(sums) {
             if let Some(g) = sum {
                 grads.insert(v, g);
