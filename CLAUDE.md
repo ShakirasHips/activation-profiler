@@ -963,6 +963,52 @@ prompts) into `data/teacher-if-raw/`. `if_data.py filter` then keeps the answers
 haven't been benchmarked yet, and fitness, pets, cars and parenting aren't trained. On WW2, below, the standard
 package trained this way lost 3 points of IFEval instead of 6–11.
 
+**Testing a package on any domain** (`pack-test`, `pack-judge`, `back-end/profiler/src/packtest.rs`). One test for
+every domain (emails, essays, sports, cars, maths, ...): a test file of items, each scored the most reliable way its
+kind allows, every setup compared with the first item by item.
+
+```sh
+$B pack-test --gpu --model HuggingFaceTB/SmolLM2-360M-Instruct --tests data/tests/law.jsonl \
+    --setups base,noise=base@1,prompt=base+system,law=runs/packs/law-r2 --system "You are a careful legal adviser ..." \
+    --out runs/tests/law                                    # answers, scores what code can, prints the report
+$B pack-judge --gpu --model Qwen/Qwen3-8B --dir runs/tests/law   # rubric and head-to-head, report with them
+```
+
+A test file has one item a line:
+
+```json
+{"prompt": "Question: Which country won the 2014 World Cup?\nAnswer:", "choices": ["Germany", "Argentina"], "answer": 0}
+{"prompt": "What is 15% of 240?", "answer": 36}
+{"prompt": "Who wrote Hamlet?", "answer": "Shakespeare", "accept": ["William Shakespeare"]}
+{"prompt": "Email my landlord asking for my £800 deposit back by 14 November.",
+ "checks": [{"contains": "£800"}, {"max_words": 150}, {"no_invented_numbers": true}, {"no_preamble": true}],
+ "rubric": ["Does it make one clear request?", "Is the tone polite but firm?"]}
+```
+
+- **choice** (has `choices`): each choice's log-probability after the prompt (wrapped as "Question: ...\nAnswer:"
+  unless it ends with a colon), acc and length-normalised acc_norm. Nothing is generated, so a system prompt
+  doesn't change it.
+- **answer** (has `answer` or `accept`): generated; a numeric answer must be the reply's last number (within a
+  millionth), a text one must appear as whole words (any of `answer`, a list, and `accept`).
+- **open** (neither): generated; `checks` are run on every reply: `contains`, `contains_any`, `not_contains`,
+  `max_words`, `min_words`, `line_starts_with`, `no_invented_numbers` (every number in the reply is in the prompt,
+  list markers aside) and `no_preamble` (no "Sure! Here's..."). `pack-judge` then asks the judge each `rubric`
+  question (yes counts) and which of two setups' replies is better, in both orders: a win only when both orders
+  agree, else a tie (half). It reports how often the orders agreed and how much the first-shown reply got, so a
+  judge that only reads position shows up: Qwen3-0.6B gave the first reply 95% and never agreed with itself.
+  Qwen3-8B (16 GB, not the teacher that wrote the packages' answers) agreed with itself on 75–92% of 360M email
+  pairs and gave the first-shown reply 44–49%, and said yes to only 0–12% of their rubric questions.
+
+Setups are `name=base` or `name=<package folder>`, plus `+system` (the `--system` prompt: the cheap alternative a
+package has to beat) and `@n` (other sampling seeds: `noise=base@1` against `base` measures the noise). Each
+answers `--samples` (3) replies an item at `--temperature` (0.7, as the chat page), on the base rounded to 4 bits as
+the page runs it (`--base-bits 0` for as stored); seeds are fixed, so a run repeats exactly. Items are split in
+halves by a hash of the prompt (`--half dev` to tune, `test`, the default, to report once). The report gives, per
+metric, each setup's mean against the first's, the paired difference with a 95% bootstrap interval over items, and
+better / worse / no clear difference by whether the interval leaves out 0; under 30 items it says "too few items",
+since on 6 email items the base came out "worse" than itself on a check. `report.json` and `judge.json` keep it all;
+a setup whose results file is there already isn't run again.
+
 **Publishing only what helps.** `pack-publish` holds back a package (its domain is then answered by the base
 model) unless all of these hold (`judge::rejection`):
 - its test perplexity is lower than the base's;

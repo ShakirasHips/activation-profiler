@@ -26,6 +26,7 @@ mod train;
 mod trigram;
 mod web;
 mod writer;
+mod packtest;
 mod deltamem;
 
 use std::path::{Path, PathBuf};
@@ -150,6 +151,11 @@ enum Cmd {
     PackIfeval(PackIfevalArgs),
     /// Rate answers written by pack-answer from 1 to 10 with a bigger chat model, and compare the files.
     Judge(JudgeArgs),
+    /// Does a package make the model better? Answer a test file (multiple choice, checkable answers, open writing
+    /// with checks) under each setup and compare every setup with the first, item by item, with 95% intervals.
+    PackTest(PackTestArgs),
+    /// Have a judge model answer pack-test's rubric questions and compare two setups' replies in both orders.
+    PackJudge(PackJudgeArgs),
     /// Write the browser chat's base model (front-end/chat/chat.html) into the published site: every layer at 4 bits, the
     /// embedding at int8, the whole tokenizer, and cases front-end/chat/chat-selftest.mjs checks the page against.
     ChatExport(ChatExportArgs),
@@ -819,6 +825,57 @@ struct JudgeArgs {
 }
 
 #[derive(Args)]
+struct PackTestArgs {
+    #[command(flatten)]
+    common: Common,
+    /// The test file: one item a line, {"prompt", "kind": "choice"|"answer"|"open", "choices", "answer", "accept",
+    /// "checks", "rubric"}.
+    #[arg(long)]
+    tests: PathBuf,
+    /// Setups, comma-separated, the first the one the others are compared with: name=base or name=<package folder>,
+    /// then +system to add --system, @n for other sampling seeds (noise=base@1 against base checks the noise).
+    #[arg(long, value_delimiter = ',', default_value = "base")]
+    setups: Vec<String>,
+    /// The system prompt for setups with +system (a prompt written for the domain, the cheap alternative to a package).
+    #[arg(long)]
+    system: Option<String>,
+    /// test, dev or all: items are split in halves by a hash of their prompt. Tune on dev, report test once.
+    #[arg(long, default_value = "test")]
+    half: String,
+    /// Replies per item and setup.
+    #[arg(long, default_value_t = 3)]
+    samples: usize,
+    /// 0: greedy.
+    #[arg(long, default_value_t = 0.7)]
+    temperature: f32,
+    #[arg(long, default_value_t = 400)]
+    max_tokens: usize,
+    #[arg(long, default_value_t = 16)]
+    batch: usize,
+    /// 4: the base with every layer at 4 bits, as the browser chat runs it; 0: as stored.
+    #[arg(long, default_value_t = 4)]
+    base_bits: u32,
+    /// A folder: one results file per setup (kept if already there), test.json and report.json.
+    #[arg(long)]
+    out: PathBuf,
+}
+
+#[derive(Args)]
+struct PackJudgeArgs {
+    /// The judge model (--model); better one that didn't write the packages' training answers.
+    #[command(flatten)]
+    common: Common,
+    /// The folder pack-test wrote.
+    #[arg(long)]
+    dir: PathBuf,
+    /// Pairs to compare, a:b for b against a, comma-separated; default every setup against the first.
+    #[arg(long, value_delimiter = ',')]
+    pairs: Vec<String>,
+    #[arg(long, default_value_t = 8)]
+    batch: usize,
+}
+
+#[derive(Args)]
 struct PackEvalArgs {
     #[command(flatten)]
     common: Common,
@@ -1381,6 +1438,29 @@ fn main() -> Result<()> {
             out: a.out,
         }),
         Cmd::Judge(a) => judge::judge(&a.common, &a.files, a.batch),
+        Cmd::PackTest(a) => packtest::test(&packtest::TestSettings {
+            setups: a.setups.iter().map(|x| packtest::parse_setup(x)).collect::<Result<_>>()?,
+            common: a.common,
+            tests: a.tests,
+            system: a.system,
+            half: a.half,
+            samples: a.samples,
+            temperature: a.temperature,
+            max_tokens: a.max_tokens,
+            batch: a.batch,
+            base_bits: Some(a.base_bits),
+            out: a.out,
+        }),
+        Cmd::PackJudge(a) => packtest::judge(&packtest::JudgeSettings {
+            pairs: a
+                .pairs
+                .iter()
+                .map(|p| p.split_once(':').map(|(x, y)| (x.to_string(), y.to_string())).with_context(|| format!("--pairs: expected a:b, got {p:?}")))
+                .collect::<Result<_>>()?,
+            common: a.common,
+            dir: a.dir,
+            batch: a.batch,
+        }),
         Cmd::FactWrite(a) => factmem::write_facts(&factmem::WriteFactsSettings {
             shape: a.mem.shape(),
             write: a.mem.write(),
