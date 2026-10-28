@@ -692,14 +692,14 @@ pub struct EvalSettings {
 }
 
 /// One CounterFact rewrite, tokenized for scoring: each prompt with the new and with the true target.
-struct Record {
-    fact: Fact,
-    rewrite: [Case; 2],
-    paraphrase: Vec<[Case; 2]>,
-    neighborhood: Vec<[Case; 2]>,
+pub(crate) struct Record {
+    pub fact: Fact,
+    pub rewrite: [Case; 2],
+    pub paraphrase: Vec<[Case; 2]>,
+    pub neighborhood: Vec<[Case; 2]>,
 }
 
-fn records(path: &Path, start: usize, n: usize, tok: &Tokenizer) -> Result<Vec<Record>> {
+pub(crate) fn records(path: &Path, start: usize, n: usize, tok: &Tokenizer) -> Result<Vec<Record>> {
     let all: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?)?;
     let s = |v: &serde_json::Value| v.as_str().map(String::from).context("CounterFact: expected a string");
     all.iter()

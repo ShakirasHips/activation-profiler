@@ -1332,6 +1332,47 @@ One full-size step along the gradient's signs (Adam's first step) beats the v2 w
 the writer's direction is worse than the plain gradient's. Still, no one or two steps get near v5: the way to
 the target bends, and the later steps (and the KL, which is zero at δ = 0) are what keep the leak down.
 
+**A memory that writes itself while reading** (`delta-train`, `delta-eval`, `back-end/profiler/src/deltamem.rs`).
+Instead of writing marked-up facts, the model reads plain text and a memory at one layer updates on every token by
+the delta rule (DeltaNet, Schlag et al., 2021; Titans, Behrouz et al., 2025): `M += β (v − M k) kᵀ` per head
+(8 heads of 64 × 128 numbers here, 65,536 in all), with the value and write strength β from the token's FFN input
+at `--layer` and the key from the token before it. Later segments read it: their attention can't see what was
+read, every token queries `M` with its own key, and what comes back is mapped to the model's width and added to
+that layer's FFN output (the map starts at zero, so an untrained memory changes nothing). The model stays frozen;
+the memory's ~3M parameters train on CounterFact's counterfactuals (records 2000 on), which the model can only
+answer from it: a segment of 1–4 statements among filler text is written, then each statement's prompt or a
+paraphrase is asked in a later segment, with a KL to the model without memory on other subjects' prompts (same
+relation, true answer) and on plain text. A step runs the questions in groups of similar length, each group's
+backward on its own (all of them at once didn't fit in 24 GB).
+
+The first versions, keyed on the previous token's state, recalled facts they never trained on but gave the new
+answer to *anyone* asked the same relation (600-step trials, 50 validation facts; efficacy / paraphrase /
+neighborhood, base 24 / 28 / 75): layer 16 92 / 86 / 28, KL ×10 86 / 75 / 53, sparse keys 94 / 85 / 24, layer 24
+100 / 98 / 8. `delta-eval --keys` showed why: at a question's last token, other subjects' prompts are *closer* to
+the written key than paraphrases are, at every layer (layer 16: 0.618 against 0.564), so no read keyed there can
+tell them apart. So `--key-layer 4` keys on who the text is about: each head pools the layer-4 FFN inputs of
+everything read so far with a learned attention and recency bias (paraphrase 0.462, other subject 0.350). A
+learned match gate on the read (`--gate`) didn't help. Teaching it to refuse did: `--same-relation 0.75` (three
+segments in four hold statements sharing a relation, so answering one subject with another's target costs recall)
+and `--negatives 4` (`runs/logs/delta-rel.sh`, `runs/delta/k4-l16-rel4`, 3,000 steps, 17 minutes).
+
+On CounterFact 0–199, never trained on (`delta-eval`, each record read into a fresh memory and asked in a later
+segment):
+
+| Read | Efficacy | Paraphrase | Neighborhood |
+|---|---|---|---|
+| nothing | 20.5% | 23.5% | 76.5% |
+| 1 fact | **97.5%** | **95.2%** | 54.3% |
+| 1 fact, then 100 tokens of other text | 97.0% | 94.8% | 54.7% |
+| 10 facts | 65.5% | 70.5% | 69.4% |
+| 10 facts, then 100 tokens | 59.0% | 65.8% | 70.7% |
+| optimised fact book (v5), for comparison | 94.5% | 76.5% | 76.4% |
+
+One reading beats the optimised fact book on efficacy and by 19 points on paraphrase, with no subject or target
+marked and no optimisation (a write is one forward pass), and later text doesn't wash it out. Still open: the leak
+(other subjects asked the same relation get the new answer about half the time) and capacity (trained on at most
+4 facts a segment, 10 hold less well). Not yet tried in chat or on WW2 facts, and the browser doesn't run it.
+
 **Serving.** `pack-publish` writes what the cloud serves into `runs/site/`: `router/` (router.json, now listing
 each domain's package, the centroids, and the embedder as `embedder-<hash>.bin`) and `packs/<package>-<hash>/` for the smallest package of
 each domain, at 4 bits (`pack::quantise4`: groups of 32 with an f16 scale, as `front-end/embedder/pack-model.mjs` packs the embedder; 0.72 MB at

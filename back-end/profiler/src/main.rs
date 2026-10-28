@@ -26,6 +26,7 @@ mod train;
 mod trigram;
 mod web;
 mod writer;
+mod deltamem;
 
 use std::path::{Path, PathBuf};
 
@@ -126,6 +127,11 @@ enum Cmd {
     /// Train a fact writer (writer.rs): a small network that gives a fact book's key and edit for a statement in
     /// one pass, learned from the edits `fact-write` optimized.
     WriterTrain(WriterTrainArgs),
+    /// Train a memory the model writes as it reads (deltamem.rs, the delta rule at one layer), on CounterFact
+    /// statements read in one segment and asked in a later one.
+    DeltaTrain(DeltaTrainArgs),
+    /// Score a delta memory on CounterFact: each record read into a fresh memory, then asked in a later segment.
+    DeltaEval(DeltaEvalArgs),
     /// Write CounterFact's rewrites one after another into one fresh memory and score them as ROME does
     /// (efficacy, paraphrase, neighborhood), with perplexity on ordinary conversations.
     FactEval(FactEvalArgs),
@@ -581,6 +587,89 @@ struct WriterTrainArgs {
     /// does); with --init, a writer without it gets it added at zero. --functional only.
     #[arg(long)]
     grad_input: bool,
+}
+
+#[derive(Args)]
+struct DeltaTrainArgs {
+    #[command(flatten)]
+    common: Common,
+    #[arg(long, default_value = "data/counterfact/counterfact.json")]
+    counterfact: PathBuf,
+    /// Train on CounterFact's records from this one on (0-1999 stay for testing).
+    #[arg(long, default_value_t = 2000)]
+    train_from: usize,
+    /// Choose the checkpoint on these records.
+    #[arg(long, default_value_t = 1000)]
+    val_from: usize,
+    #[arg(long, default_value_t = 100)]
+    val_n: usize,
+    /// Plain text mixed in with the statements, and kept unchanged by KL.
+    #[arg(long, default_value = "data/prose_calib.txt")]
+    filler: PathBuf,
+    #[arg(long, default_value_t = 16)]
+    layer: usize,
+    #[arg(long, default_value_t = 8)]
+    heads: usize,
+    #[arg(long, default_value_t = 64)]
+    key_dim: usize,
+    #[arg(long, default_value_t = 128)]
+    value_dim: usize,
+    /// Sparse keys: keep only each key's largest this many coordinates.
+    #[arg(long)]
+    key_topk: Option<usize>,
+    /// Pooled keys from this layer (over everything read so far, by a learned attention per head) instead of the
+    /// previous token's state at --layer.
+    #[arg(long)]
+    key_layer: Option<usize>,
+    /// Gate each head's output by how strongly its query matches what was written (a learned threshold).
+    #[arg(long)]
+    gate: bool,
+    /// Each training segment holds 1 to this many statements.
+    #[arg(long, default_value_t = 4)]
+    max_facts: usize,
+    #[arg(long, default_value_t = 10000)]
+    steps: usize,
+    /// Segments a step.
+    #[arg(long, default_value_t = 4)]
+    batch: usize,
+    #[arg(long, default_value_t = 1e-3)]
+    lr: f64,
+    #[arg(long, default_value_t = 3.0)]
+    kl: f64,
+    /// Neighborhood prompts (other subjects, same relation) asked with KL for each statement.
+    #[arg(long, default_value_t = 2)]
+    negatives: usize,
+    /// The share of training segments whose statements all share a relation, so recall has to tell subjects apart.
+    #[arg(long, default_value_t = 0.0)]
+    same_relation: f32,
+    #[arg(long)]
+    out: PathBuf,
+    /// Continue from this memory.
+    #[arg(long)]
+    init: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct DeltaEvalArgs {
+    #[command(flatten)]
+    common: Common,
+    /// The memory `delta-train` saved.
+    #[arg(long)]
+    memory: PathBuf,
+    #[arg(long, default_value = "data/counterfact/counterfact.json")]
+    counterfact: PathBuf,
+    #[arg(long, default_value_t = 0)]
+    start: usize,
+    #[arg(long, default_value_t = 200)]
+    n: usize,
+    /// Text read after the facts in the gap test.
+    #[arg(long, default_value = "data/prose_eval.txt")]
+    filler: PathBuf,
+    #[arg(long)]
+    out: Option<PathBuf>,
+    /// Only report how close the queries' keys are to the written one: same prompt, paraphrases, other subjects.
+    #[arg(long)]
+    keys: bool,
 }
 
 #[derive(Args)]
@@ -1275,6 +1364,31 @@ fn main() -> Result<()> {
             out: a.out,
             save: a.save,
         }),
+        Cmd::DeltaTrain(a) => deltamem::train(&deltamem::TrainSettings {
+            common: a.common,
+            counterfact: a.counterfact,
+            train_from: a.train_from,
+            val_from: a.val_from,
+            val_n: a.val_n,
+            filler: a.filler,
+            layer: a.layer,
+            heads: a.heads,
+            key_dim: a.key_dim,
+            value_dim: a.value_dim,
+            key_topk: a.key_topk,
+            key_layer: a.key_layer,
+            gate: a.gate,
+            max_facts: a.max_facts.max(1),
+            steps: a.steps,
+            batch: a.batch,
+            lr: a.lr,
+            kl: a.kl,
+            negatives: a.negatives,
+            same_relation: a.same_relation,
+            out: a.out,
+            init: a.init,
+        }),
+        Cmd::DeltaEval(a) => deltamem::eval(&deltamem::EvalSettings { common: a.common, memory: a.memory, counterfact: a.counterfact, start: a.start, n: a.n, filler: a.filler, out: a.out, keys: a.keys }),
         Cmd::PackMmlu(a) => {
             let domains = a
                 .domains
