@@ -689,6 +689,10 @@ struct DeltaRehearseArgs {
     facts: PathBuf,
     #[arg(long, default_value_t = 96)]
     max_tokens: usize,
+    /// How the model is asked to restate: "qa" for questions with answers, any other text as the instruction, or
+    /// empty for four restatements.
+    #[arg(long, default_value = "")]
+    prompt: String,
     #[arg(long)]
     out: PathBuf,
 }
@@ -741,6 +745,10 @@ struct DeltaEvalArgs {
     /// With --facts, also read each fact followed by the base model's own restatement of it (up to this many tokens).
     #[arg(long, default_value_t = 0)]
     rehearse: usize,
+    /// How the model is asked to restate: "qa" for questions with answers, any other text as the instruction, or
+    /// empty for four restatements.
+    #[arg(long, default_value = "")]
+    rehearse_prompt: String,
 }
 
 #[derive(Args)]
@@ -1540,9 +1548,9 @@ fn main() -> Result<()> {
             out: a.out,
             init: a.init,
         }),
-        Cmd::DeltaRehearse(a) => deltamem::rehearse(&deltamem::RehearseSettings { common: a.common, facts: a.facts, max_tokens: a.max_tokens, out: a.out }),
+        Cmd::DeltaRehearse(a) => deltamem::rehearse(&deltamem::RehearseSettings { common: a.common, facts: a.facts, max_tokens: a.max_tokens, prompt: a.prompt, out: a.out }),
         Cmd::DeltaAsk(a) => deltamem::ask(&deltamem::AskSettings { common: a.common, memory: a.memory, read: a.read, read_as_chat: a.read_as_chat, questions: a.questions, max_tokens: a.max_tokens }),
-        Cmd::DeltaEval(a) => deltamem::eval(&deltamem::EvalSettings { common: a.common, memory: a.memory, counterfact: a.counterfact, start: a.start, n: a.n, filler: a.filler, chats: a.chats, out: a.out, keys: a.keys, facts: a.facts, rehearse: a.rehearse }),
+        Cmd::DeltaEval(a) => deltamem::eval(&deltamem::EvalSettings { common: a.common, memory: a.memory, counterfact: a.counterfact, start: a.start, n: a.n, filler: a.filler, chats: a.chats, out: a.out, keys: a.keys, facts: a.facts, rehearse: a.rehearse, rehearse_prompt: a.rehearse_prompt }),
         Cmd::PackMmlu(a) => {
             let domains = a
                 .domains

@@ -1467,7 +1467,10 @@ WW2 facts (from `all-noch.jsonl`, never trained on) and asks its question in a c
 | ww2 | 5.5% | 13.0% | 9.5% |
 | ww2, the fact rehearsed (below) | | 14.0% | |
 | ww2-reh | 5.5% | 19.5% | 10.0% |
-| ww2-reh, the fact rehearsed | | **25.5%** | |
+| ww2-reh, the fact rehearsed | | 25.5% | |
+| ww2-reh, rehearsed as questions (below) | | 23.0% | |
+| ww2-qa | 5.5% | 40.5% | **20.5%** |
+| ww2-qa, rehearsed as questions | | **43.5%** | |
 
 Lemkin now gets "Raphael Lemkin was Belarusian." (chat2: "Blogger."), New Zealand forces "arrived in Italy in
 1943" (the base: 1944) and Patton "led a gallop through Belgium", but long answers ("11-second-delay bombs", "an
@@ -1485,7 +1488,21 @@ writes the restatements of the 3,985 training facts (`data/ww2/train-rehearsals.
 4,000 more steps from ww2 (1.1 s a step, 75 minutes) took a fact read once to 19.5% and read with its rehearsal to
 25.5%. `delta-eval --facts --rehearse 64` scores both. CounterFact held (1 fact 100 / 95.8 / 63.3, chat 98.0; 10
 facts 83.5 / 87.2 / 70.7), ordinary replies too (KL 0.033, same top token 93.6%). So part of the gain is the
-longer training and part the rehearsal; restatements that change the wording, not only repeat it, are untried.
+longer training and part the rehearsal.
+
+Rehearsed as questions and answers (`--prompt qa` / `--rehearse-prompt qa`, `REHEARSE_QA`; `runs/logs/
+delta-rehearse-qa.sh`, `delta-rehearse-qa2.sh`, `runs/delta/ww2-qa`): asked plainly for questions about a fact,
+the 360M wrote questions without answers, often about things the fact doesn't say. With a worked example in the
+prompt it writes pairs ("Q: What was the German Navy called? A: The German Navy was referred to as the
+Kriegsmarine."), but sometimes copies the example ("Franz Six was born in Frankfurt") or repeats a pair, so
+`qa_pairs` keeps at most two distinct pairs whose answer uses only words of the text read or its question (3,093 of
+the 3,985 training facts keep one; the rest are read alone). 4,000 more steps from ww2-reh on those (the first try
+ran out of memory with another 8B job and a game on the GPU) doubled recall: 40.5% after one reading without
+rehearsal, 43.5% with it, 20.5% with 10 facts read. The memory learned to store what it reads in the form it is
+asked, so most of the gain holds without rehearsing at all. "The game of Darkest Hour lasted 11 months.", "General
+Patton led a gallop across the Belgium countryside."; long answers are still mangled ("11-11-11 bombs" for
+"11-second-delay bombs"). CounterFact rose too (10 facts 88.0 / 92.8 / 69.4, chat 95.5; 1 fact 100 / 97.5 /
+62.7), ordinary replies held (KL 0.039, same top token 92.2%).
 
 **Serving.** `pack-publish` writes what the cloud serves into `runs/site/`: `router/` (router.json, now listing
 each domain's package, the centroids, and the embedder as `embedder-<hash>.bin`) and `packs/<package>-<hash>/` for the smallest package of

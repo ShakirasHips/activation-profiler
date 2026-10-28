@@ -384,7 +384,7 @@ impl FactItem {
         ids.extend(tok.token_to_id("<|im_end|>"));
         Ok(Some(Self {
             said: factmem::encode(tok, &sentence)?,
-            again: rehearsals.get(&sentence).map(|r| factmem::encode(tok, &format!(" {r}"))).transpose()?,
+            again: rehearsals.get(&sentence).filter(|r| !r.is_empty()).map(|r| factmem::encode(tok, &format!(" {r}"))).transpose()?,
             plain: factmem::case(tok, "", &f.prompt, &f.subject, &f.target)?,
             chat: Case { ids, subject: 0, target_from: prefix.len() },
         }))
@@ -880,6 +880,8 @@ pub struct EvalSettings {
     pub facts: Option<PathBuf>,
     /// In `fact_test`, also read the fact followed by the base model's own restatement of it, up to this many tokens.
     pub rehearse: usize,
+    /// How the model is asked to restate (`rehearse_prompt`).
+    pub rehearse_prompt: String,
 }
 
 /// `delta-eval`: CounterFact records read into fresh memories and asked in a later segment: alone, among 9 others,
@@ -896,7 +898,7 @@ pub fn eval(s: &EvalSettings) -> Result<()> {
     if let Some(path) = &s.facts {
         let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         let facts: Vec<factmem::Fact> = text.lines().filter(|l| !l.trim().is_empty()).map(serde_json::from_str).take(s.n).collect::<Result<_, _>>()?;
-        return fact_test(&model, &mem, &tok, &facts, s.rehearse, &mut Lcg(5));
+        return fact_test(&model, &mem, &tok, &facts, s.rehearse, &s.rehearse_prompt, &mut Lcg(5));
     }
     let mut rng = Lcg(3);
     let mut results = serde_json::Map::new();
@@ -981,14 +983,51 @@ fn reply(model: &Model, mem: &DeltaMem, tok: &Tokenizer, m: Option<&Tensor>, pro
 /// statement read as a chat message into a fresh memory (alone, and with `others` other statements), then its
 /// question asked in a new conversation. The share of replies that contain the answer, with the memory and without.
 /// What the model is asked, with a text in front of it, to restate the text for its memory.
+/// The same, asking for the fact as questions and answers, the form it is later asked in.
+pub(crate) const REHEARSE_QA: &str = "Turn the fact below into two questions and their answers, in exactly this form:\nQ: Where was Anne Frank born?\nA: Anne Frank was born in Frankfurt.\nQ: Who was born in Frankfurt?\nA: Anne Frank was born in Frankfurt.\nOnly ask what the fact says. Copy every name, place, date and number exactly.";
+
+/// What the model is asked to restate a text with: `qa` for questions and answers, anything else as given, empty
+/// for `REHEARSE`.
+pub fn rehearse_prompt(p: &str) -> &str {
+    match p {
+        "" => REHEARSE,
+        "qa" => REHEARSE_QA,
+        p => p,
+    }
+}
+
 pub(crate) const REHEARSE: &str = "Repeat the fact below in four different ways: as a plain sentence, as a question followed by its answer, as a short note, and in other words. Keep every name, place, date and number exactly as written.";
 
 /// The base model's restatement of `text`, with the text in front of it (greedy, up to `max_tokens`).
-fn rehearsal(model: &Model, tok: &Tokenizer, text: &str, max_tokens: usize) -> Result<String> {
+fn rehearsal(model: &Model, tok: &Tokenizer, prompt: &str, text: &str, max_tokens: usize) -> Result<String> {
     let none = Masks::none(model.cfg.num_hidden_layers);
-    let ask = format!("{REHEARSE}\n\n{text}");
+    let ask = format!("{prompt}\n\n{text}");
     let r = crate::pack::reply(model, tok, &[(&none, 1.0)], &[ask], max_tokens, 0.0, 0, &AtomicBool::new(false), &mut |_| {})?;
-    Ok(r.trim().to_string())
+    Ok(if prompt == REHEARSE_QA { qa_pairs(&r, text) } else { r.trim().to_string() })
+}
+
+/// The first two distinct question-and-answer pairs of a `REHEARSE_QA` reply whose answer only uses words of the
+/// text read or its question, so a pair that adds something (the example's, or one made up) is dropped.
+fn qa_pairs(reply: &str, text: &str) -> String {
+    let words = |t: &str| -> Vec<String> {
+        t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
+    };
+    let source = words(text);
+    let lines: Vec<&str> = reply.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let mut kept: Vec<String> = Vec::new();
+    for w in lines.windows(2) {
+        let (Some(q), Some(a)) = (w[0].strip_prefix("Q:"), w[1].strip_prefix("A:")) else { continue };
+        let (q, a) = (q.trim(), a.trim());
+        let known: Vec<String> = source.iter().cloned().chain(words(q)).collect();
+        let pair = format!("Q: {q}\nA: {a}");
+        if !a.is_empty() && words(a).iter().all(|w| known.contains(w)) && !kept.contains(&pair) {
+            kept.push(pair);
+        }
+        if kept.len() == 2 {
+            break;
+        }
+    }
+    kept.join("\n")
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1001,6 +1040,8 @@ pub struct RehearseSettings {
     pub common: Common,
     pub facts: PathBuf,
     pub max_tokens: usize,
+    /// How the model is asked to restate (`rehearse_prompt`).
+    pub prompt: String,
     pub out: PathBuf,
 }
 
@@ -1018,7 +1059,7 @@ pub fn rehearse(s: &RehearseSettings) -> Result<()> {
             continue;
         }
         let said = format!("{} {}.", f.prompt.replace("{}", &f.subject), f.target.trim());
-        let r = Rehearsal { rehearsal: rehearsal(&model, &tok, &said, s.max_tokens)?, said };
+        let r = Rehearsal { rehearsal: rehearsal(&model, &tok, rehearse_prompt(&s.prompt), &said, s.max_tokens)?, said };
         if n < 3 {
             eprintln!("{:?} -> {:?}", r.said, r.rehearsal);
         }
@@ -1032,7 +1073,7 @@ pub fn rehearse(s: &RehearseSettings) -> Result<()> {
     Ok(())
 }
 
-fn fact_test(model: &Model, mem: &DeltaMem, tok: &Tokenizer, facts: &[factmem::Fact], rehearse: usize, rng: &mut Lcg) -> Result<()> {
+fn fact_test(model: &Model, mem: &DeltaMem, tok: &Tokenizer, facts: &[factmem::Fact], rehearse: usize, how: &str, rng: &mut Lcg) -> Result<()> {
     let dev = &model.device;
     let pad = tok.token_to_id("<|endoftext|>").unwrap_or(0);
     let (head, tail) = chat_wrap(tok)?;
@@ -1056,11 +1097,11 @@ fn fact_test(model: &Model, mem: &DeltaMem, tok: &Tokenizer, facts: &[factmem::F
         let mut reads = vec![None, Some(vec![texts[0].clone()]), Some(ten)];
         if rehearse > 0 {
             // The model restates what it just read, with the text in front of it, and reads that too.
-            let again = rehearsal(model, tok, &texts[0], rehearse)?;
+            let again = rehearsal(model, tok, rehearse_prompt(how), &texts[0], rehearse)?;
             if i < 3 {
                 eprintln!("  rehearsed {:?}: {:?}", texts[0], again);
             }
-            reads.push(Some(vec![texts[0].clone(), again]));
+            reads.push(Some(if again.is_empty() { vec![texts[0].clone()] } else { vec![texts[0].clone(), again] }));
         }
         for read in reads {
             let m = match &read {
