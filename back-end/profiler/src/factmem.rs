@@ -59,11 +59,13 @@ pub struct WriteSettings {
     pub kl: f64,
     /// Also keep the model's continuations of `ESSENCE` prompts about the subject (at the same weight).
     pub essence: bool,
+    /// Write with this learned writer (`crate::writer`) instead of optimizing each edit; fact books only.
+    pub writer: Option<PathBuf>,
 }
 
 /// Texts put before the prompt while working out δ, so it serves the fact in other contexts too; the last two are
 /// unrelated sentences, as a fact is often asked after other text.
-const PREFIXES: [&str; 7] = [
+pub(crate) const PREFIXES: [&str; 7] = [
     "",
     "Here is a fact. ",
     "I learned something today. ",
@@ -76,34 +78,35 @@ const PREFIXES: [&str; 7] = [
 /// Prompts about the subject in general (true: asked in a chat), whose continuation by the model without the edit
 /// an edit must leave alone: a key at the subject's last token fires at every mention of it, so the edit has to be
 /// harmless where the fact isn't asked ("essence" prompts, as ROME's).
-const ESSENCE: [(&str, bool); 3] = [("{} is", false), ("Tell me about {}.", true), ("What do you know about {}?", true)];
+pub(crate) const ESSENCE: [(&str, bool); 3] = [("{} is", false), ("Tell me about {}.", true), ("What do you know about {}?", true)];
 
 /// Tokens of each essence prompt's continuation kept.
-const ESSENCE_TOKENS: usize = 12;
+pub(crate) const ESSENCE_TOKENS: usize = 12;
 
 /// Chat questions about a fact's subject that no write sees, for measuring how far edits move ordinary answers.
 const DRIFT: [&str; 3] = ["Where is {} located?", "Write one sentence about {}.", "Why is {} important?"];
 
 /// A tokenized prompt with its target: the subject's last token (if the prompt has a subject) and where the target
 /// starts.
-struct Case {
-    ids: Vec<u32>,
-    subject: usize,
-    target_from: usize,
+#[derive(Clone)]
+pub(crate) struct Case {
+    pub ids: Vec<u32>,
+    pub subject: usize,
+    pub target_from: usize,
 }
 
-fn encode(tok: &Tokenizer, s: &str) -> Result<Vec<u32>> {
+pub(crate) fn encode(tok: &Tokenizer, s: &str) -> Result<Vec<u32>> {
     Ok(tok.encode(s, false).map_err(anyhow::Error::msg)?.get_ids().to_vec())
 }
 
 /// `prefix` + `prompt` with `subject` in it, then " " + `target`, tokenized in pieces so the subject's last token
 /// is exactly known.
-fn case(tok: &Tokenizer, prefix: &str, prompt: &str, subject: &str, target: &str) -> Result<Case> {
+pub(crate) fn case(tok: &Tokenizer, prefix: &str, prompt: &str, subject: &str, target: &str) -> Result<Case> {
     split_case(tok, &format!("{prefix}{prompt}"), subject, &format!(" {}", target.trim()))
 }
 
 /// `prompt` with `subject` in place of its `{}`, then `target` as it is.
-fn split_case(tok: &Tokenizer, prompt: &str, subject: &str, target: &str) -> Result<Case> {
+pub(crate) fn split_case(tok: &Tokenizer, prompt: &str, subject: &str, target: &str) -> Result<Case> {
     let (before, after) = prompt.split_once("{}").with_context(|| format!("{prompt:?} has no {{}} for the subject"))?;
     let mut ids = encode(tok, &format!("{before}{subject}"))?;
     let subject = ids.len() - 1;
@@ -146,7 +149,7 @@ fn greedy(model: &Model, masks: &Masks, ids: &[u32], n: usize, stop: &[Option<u3
     Ok(out)
 }
 
-fn stops(tok: &Tokenizer) -> [Option<u32>; 2] {
+pub(crate) fn stops(tok: &Tokenizer) -> [Option<u32>; 2] {
     [tok.token_to_id("<|im_end|>"), tok.token_to_id("<|endoftext|>")]
 }
 
@@ -176,7 +179,7 @@ fn plain(tok: &Tokenizer, prompt: &str, target: &str) -> Result<Case> {
 
 /// The cases padded into one batch: ids `[n, t]`, which tokens are scored (the targets), and a `[n, t, 1]` selector
 /// of each case's subject token and every later token equal to it.
-fn batch(cases: &[Case], pad: u32, dev: &Device) -> Result<(Tensor, Tensor, Tensor)> {
+pub(crate) fn batch(cases: &[Case], pad: u32, dev: &Device) -> Result<(Tensor, Tensor, Tensor)> {
     let t = cases.iter().map(|c| c.ids.len()).max().unwrap_or(1);
     let (mut ids, mut scored, mut sel) = (Vec::new(), Vec::new(), Vec::new());
     for c in cases {
@@ -192,13 +195,13 @@ fn batch(cases: &[Case], pad: u32, dev: &Device) -> Result<(Tensor, Tensor, Tens
 
 /// `[n, t - 1]`: the positions whose next-token predictions an edit should leave alone, from each case's subject
 /// token up to the one before its target (whose prediction is the target's first token).
-fn kept(cases: &[Case], t: usize, dev: &Device) -> Result<Tensor> {
+pub(crate) fn kept(cases: &[Case], t: usize, dev: &Device) -> Result<Tensor> {
     let v: Vec<f32> = cases.iter().flat_map(|c| (0..t - 1).map(move |p| (p >= c.subject && p + 1 < c.target_from) as u8 as f32)).collect();
     Ok(Tensor::from_vec(v, (cases.len(), t - 1), dev)?)
 }
 
 /// The mean negative log-likelihood of the target tokens over a batch.
-fn target_nll(model: &Model, masks: &Masks, ids: &Tensor, scored: &Tensor) -> Result<Tensor> {
+pub(crate) fn target_nll(model: &Model, masks: &Masks, ids: &Tensor, scored: &Tensor) -> Result<Tensor> {
     let logits = model.forward(ids, masks, None)?;
     let (sum, n) = pack::masked_nll(&logits, ids, scored)?;
     Ok((sum / n)?)
@@ -319,7 +322,7 @@ pub fn write(model: &mut Model, pack: &Package, mem: &MemoryVars, fact: &Fact, s
 }
 
 /// How far above the closest token it mustn't fire at a fact's own limit is set.
-const LIMIT_MARGIN: f64 = 0.02;
+pub(crate) const LIMIT_MARGIN: f64 = 0.02;
 
 /// Writes `fact` into `pack`'s fact book: its key is the mean direction of the versions' FFN inputs at their
 /// subject tokens, its value δ. Its limit is just above the closest the key comes to any other token of the
@@ -640,9 +643,13 @@ pub fn write_facts(s: &WriteFactsSettings) -> Result<()> {
     set_background(&model, &mut pack, &bg.into_iter().map(|c| c.ids).collect::<Vec<_>>())?;
     let (what, into) = if pack.facts.is_some() { ("fact book", "fires at {} versions") } else { ("memory", "written to {} slots") };
     eprintln!("{} facts into layer {}'s {what} (FFN output norm {norm:.1})", facts.len(), s.write.layer);
+    let writer = s.write.writer.as_ref().map(|d| crate::writer::Writer::load(d, model.cfg.hidden_size, &model.device)).transpose()?;
     for f in &facts {
         let t = Instant::now();
-        let w = write_fact(&mut model, &mut pack, f, &s.write, norm, &tok)?;
+        let w = match &writer {
+            Some(wr) => wr.write(&model, &mut pack, f, &tok)?,
+            None => write_fact(&mut model, &mut pack, f, &s.write, norm, &tok)?,
+        };
         eprintln!(
             "{} -> {}: target NLL {:.2} -> {:.2} with δ ({} steps, |δ| {:.0}) -> {:.2} {}, {} ms",
             f.prompt.replace("{}", &f.subject),
@@ -795,8 +802,12 @@ pub fn eval(s: &EvalSettings) -> Result<()> {
     let t0 = Instant::now();
     let mut log = Vec::new();
     let (mut own, mut slots, mut steps, mut dnorm) = (0f64, 0usize, 0usize, 0f64);
+    let writer = s.write.writer.as_ref().map(|d| crate::writer::Writer::load(d, model.cfg.hidden_size, &model.device)).transpose()?;
     for (i, r) in recs.iter().enumerate() {
-        let w = write_fact(&mut model, &mut pack, &r.fact, &s.write, norm, &tok)?;
+        let w = match &writer {
+            Some(wr) => wr.write(&model, &mut pack, &r.fact, &tok)?,
+            None => write_fact(&mut model, &mut pack, &r.fact, &s.write, norm, &tok)?,
+        };
         // Right after its own write: does the rewrite prompt prefer the new target?
         own += nlls(&model, &pack.masks(nl, DType::F32)?, &r.rewrite, pad).map(|n| (n[0] < n[1]) as usize as f64)?;
         (slots, steps, dnorm) = (slots + w.slots, steps + w.steps, dnorm + w.delta_norm);
@@ -842,7 +853,7 @@ pub fn eval(s: &EvalSettings) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::model::tests::tiny_model;
 
@@ -863,7 +874,7 @@ mod tests {
     }
 
     /// A word-level tokenizer over the tiny model's first ids.
-    fn words() -> Tokenizer {
+    pub(crate) fn words() -> Tokenizer {
         use tokenizers::models::wordlevel::WordLevel;
         let vocab = ["<|endoftext|>", "a", "b", "c", "d", "e", "Here", "is", "fact.", "I", "learned", "something", "today.", "According", "to", "the", "article,", "Note", "that", "The", "weather", "had", "been", "mild", "all", "week", ",", "and", "market", "was", "busy", ".", "She", "put", "kettle", "on", "sat", "down", "read", "letter", "Once", "more", ":"];
         let map = vocab.iter().enumerate().map(|(i, w)| (w.to_string(), i as u32)).chain([("[UNK]".to_string(), vocab.len() as u32)]).collect();
@@ -903,7 +914,7 @@ mod tests {
         let shape = MemoryShape { book: Some(0.8), layer: 1, keys: 0, heads: 0, key_dim: 0, topk: 0 };
         let mut pack = fresh_package(&model, &shape).unwrap();
         let fact = Fact { prompt: "a {} b".into(), subject: "c".into(), target: "d e".into(), also: vec!["b {} a".into()], questions: Vec::new() };
-        let s = WriteSettings { layer: 1, steps: 30, lr: 0.5, clamp: 4.0, kl: 1.0, essence: false };
+        let s = WriteSettings { layer: 1, steps: 30, lr: 0.5, clamp: 4.0, kl: 1.0, essence: false, writer: None };
         let w = write_fact(&mut model, &mut pack, &fact, &s, 10.0, &tok).unwrap();
         assert!(w.with_delta < w.before, "{} -> {} with δ", w.before, w.with_delta);
         assert_eq!(pack.facts.as_ref().unwrap().len(), 1);
@@ -922,7 +933,7 @@ mod tests {
         let pack = fresh_package(&model, &shape).unwrap();
         let mem = memory_at(&model, &pack, 1).unwrap();
         let fact = Fact { prompt: "a {} b".into(), subject: "c".into(), target: "d e".into(), also: Vec::new(), questions: Vec::new() };
-        let s = WriteSettings { layer: 1, steps: 30, lr: 0.5, clamp: 4.0, kl: 1.0, essence: false };
+        let s = WriteSettings { layer: 1, steps: 30, lr: 0.5, clamp: 4.0, kl: 1.0, essence: false, writer: None };
         let w = write(&mut model, &pack, mem, &fact, &s, 10.0, &tok).unwrap();
         assert!(w.with_delta < w.before && w.after < w.before, "{} -> {} with δ -> {} written", w.before, w.with_delta, w.after);
         let changed = mem.values.as_tensor().abs().unwrap().sum(1).unwrap().to_vec1::<f32>().unwrap().iter().filter(|&&x| x > 0.0).count();

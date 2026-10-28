@@ -1275,6 +1275,39 @@ Still, only about half of short fact questions reach the book (164 of the seen t
 question of names weakly. 64 centroids a domain didn't help (161 of 309) and made the rest of the routing worse.
 The packages page shows a fact book's count instead of a rank.
 
+**A learned writer** (`writer-train`, `back-end/profiler/src/writer.rs`; `fact-write --writer` and `fact-eval
+--writer` write with it). The optimised write takes about 0.6 s a fact and needs the subject and target marked, so,
+as MEND (Mitchell et al., 2022) and Larimar (Das et al., 2024) do, a small network (11.6M parameters: the frozen
+360M's FFN inputs at layers 4, 8, 12, 16 and 20, then 4 transformer blocks of width 384) reads the statement once
+and gives the book's key and δ: a pointer picks the subject's last token, whose layer-4 FFN input is the key, and
+δ comes from that token and a pool over the statement. Trained on 4,000 CounterFact rewrites (records 2000–5999,
+`runs/logs/writer-data.sh`, written with v5's settings), scored like v5 on records 0–199 and on the WW2 facts,
+none of which it saw:
+- **v1** (`runs/logs/writer.sh`, `runs/writer/cf-v1`): δ regressed onto the optimised edits. The pointer finds the
+  subject 98.5% of the time and the key's cosine to the optimised one is 0.97, but δ collapses to their mean (|δ|
+  12 against 71, error 97% of its size): the optimiser's edits aren't a function the writer can read off the
+  statement, since many different δ make the same target.
+- **v2** (`--functional --init runs/writer/cf-v1 --batch 2 --accum 4 --lr 1e-3 --steps 10000`,
+  `runs/logs/writer-fn.sh`, `runs/writer/cf-v2`): δ trained by its effect, the target's NLL with it added (on the
+  plain statement, prefixed versions and the repeat) plus `--kl 1` times the KL on the rest and the essence
+  prompts, through the frozen model. δ goes through a smooth cap at the optimised edits' mean norm (tanh) and its
+  last layer starts at zero. Backward through the 360M keeps a gradient for every tensor, 12.5 GB for 2 facts, so
+  `--accum` adds batches' gradients (only the writer's are kept between them); 0.55 s a step, 95 minutes. The
+  held-out target NLL fell from 5.01 to 3.54 (the optimiser takes every fact under 0.05), with every δ at the cap
+  and KL 0.32.
+
+| | CounterFact efficacy / paraphrase / neighborhood | Leak KL / same top | WW2 seen (309) | ppl with the WW2 book | ms a write |
+|---|---|---|---|---|---|
+| nothing | 20.5% / 23.5% / 76.5% | | 32.7% / 33.0% | 2.599 | |
+| writer v1 | 21.5% / 22.8% / 76.5% | 0.004 / 98.2% | 33.0% / 32.7% | 2.599 | |
+| writer v2 | 27.5% / 26.0% / 76.4% | 0.085 / 90.6% | 29.4% / 29.8% | 2.601 | 17–28 |
+| optimised (v5) | 94.5% / 76.5% / 76.4% | 0.121 / 87.0% | 90.0% / 89.0% | 2.601 | ~600 |
+
+Neither learns facts: the edits are harmless but too weak, and on WW2's longer statements v2's barely move the
+target ("Stalin's domestic policies were → marked by irrational terrorism": NLL 5.58 → 5.58); Lemkin stays born in
+Warsaw. From the hidden states alone the writer has to work out which way makes the model say the target, which
+the optimiser gets from 50 gradients; MEND is given the gradient as input. That is the next version.
+
 **Serving.** `pack-publish` writes what the cloud serves into `runs/site/`: `router/` (router.json, now listing
 each domain's package, the centroids, and the embedder as `embedder-<hash>.bin`) and `packs/<package>-<hash>/` for the smallest package of
 each domain, at 4 bits (`pack::quantise4`: groups of 32 with an f16 scale, as `front-end/embedder/pack-model.mjs` packs the embedder; 0.72 MB at

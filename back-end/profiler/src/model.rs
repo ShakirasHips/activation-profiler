@@ -1220,7 +1220,7 @@ impl Model {
     }
 
     /// Logits from the final, normed residual stream.
-    fn head(&self, h: &Tensor) -> Result<Tensor> {
+    pub(crate) fn head(&self, h: &Tensor) -> Result<Tensor> {
         let logits = self.lm_head.forward(h)?;
         match &self.vocab_map {
             Some(m) => logits.index_select(&m.to_model, D::Minus1)?.broadcast_add(&m.bias.to_dtype(logits.dtype())?),

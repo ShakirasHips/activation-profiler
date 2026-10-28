@@ -25,6 +25,7 @@ mod tiny;
 mod train;
 mod trigram;
 mod web;
+mod writer;
 
 use std::path::{Path, PathBuf};
 
@@ -122,6 +123,9 @@ enum Cmd {
     /// Write facts ({"prompt": "... {} ...", "subject", "target"} per line) into a package's memory in one step each,
     /// with no training (see factmem.rs), and save the package.
     FactWrite(FactWriteArgs),
+    /// Train a fact writer (writer.rs): a small network that gives a fact book's key and edit for a statement in
+    /// one pass, learned from the edits `fact-write` optimized.
+    WriterTrain(WriterTrainArgs),
     /// Write CounterFact's rewrites one after another into one fresh memory and score them as ROME does
     /// (efficacy, paraphrase, neighborhood), with perplexity on ordinary conversations.
     FactEval(FactEvalArgs),
@@ -463,6 +467,10 @@ struct FactMemArgs {
     /// {subject}.") while working out an edit.
     #[arg(long)]
     no_essence: bool,
+    /// Write with this learned writer (from `writer-train`) instead of optimizing each edit (fact books only, so
+    /// with --book).
+    #[arg(long)]
+    writer: Option<PathBuf>,
 }
 
 impl FactMemArgs {
@@ -471,7 +479,7 @@ impl FactMemArgs {
     }
 
     fn write(&self) -> factmem::WriteSettings {
-        factmem::WriteSettings { layer: self.layer, steps: self.steps, lr: self.lr, clamp: self.clamp, kl: self.kl, essence: !self.no_essence }
+        factmem::WriteSettings { layer: self.layer, steps: self.steps, lr: self.lr, clamp: self.clamp, kl: self.kl, essence: !self.no_essence, writer: self.writer.clone() }
     }
 }
 
@@ -522,6 +530,53 @@ struct FactEvalArgs {
     /// Save the memory as a package here.
     #[arg(long)]
     save: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct WriterTrainArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Fact books `fact-write` made, each as book=facts.jsonl (the facts file it was written from), comma-separated.
+    #[arg(long, value_delimiter = ',', required = true)]
+    data: Vec<String>,
+    /// Layers whose FFN inputs the writer reads (must include the books' layer).
+    #[arg(long, value_delimiter = ',', default_value = "4,8,12,16,20")]
+    feat_layers: Vec<usize>,
+    #[arg(long, default_value_t = 384)]
+    dim: usize,
+    #[arg(long, default_value_t = 4)]
+    blocks: usize,
+    #[arg(long, default_value_t = 6)]
+    heads: usize,
+    /// Each fact is read behind the first this many of fact-write's prefixes.
+    #[arg(long, default_value_t = 7)]
+    prefixes: usize,
+    #[arg(long, default_value_t = 20000)]
+    steps: usize,
+    #[arg(long, default_value_t = 32)]
+    batch: usize,
+    #[arg(long, default_value_t = 3e-4)]
+    lr: f64,
+    #[arg(long)]
+    out: PathBuf,
+    /// Train the edit by what it does instead of by the optimized edits: the frozen model's NLL of each fact's
+    /// target with the predicted edit applied, plus `--kl` times the KL where it should change nothing.
+    #[arg(long)]
+    functional: bool,
+    /// The KL's weight, as fact-write's.
+    #[arg(long, default_value_t = 1.0)]
+    kl: f64,
+    /// Versions of each fact (the statement behind this many of fact-write's prefixes, the first always plain) its
+    /// edit is scored on in --functional training, besides the repeat and the essence prompts.
+    #[arg(long, default_value_t = 3)]
+    versions: usize,
+    /// Start from this writer (its shape replaces --dim, --blocks, --heads and --feat-layers).
+    #[arg(long)]
+    init: Option<PathBuf>,
+    /// Batches of --batch whose gradients make one step (the functional loss's backward through the model doesn't
+    /// fit in 24 GB past about 3 facts at once).
+    #[arg(long, default_value_t = 1)]
+    accum: usize,
 }
 
 #[derive(Args)]
@@ -1177,6 +1232,31 @@ fn main() -> Result<()> {
             domain: a.domain,
             out: a.out,
             held_out: a.held_out,
+        }),
+        Cmd::WriterTrain(a) => writer::train(&writer::TrainSettings {
+            data: a
+                .data
+                .iter()
+                .map(|d| {
+                    let (book, facts) = d.split_once('=').with_context(|| format!("--data: expected book=facts.jsonl, got {d:?}"))?;
+                    Ok((PathBuf::from(book), PathBuf::from(facts)))
+                })
+                .collect::<Result<_>>()?,
+            common: a.common,
+            feat_layers: a.feat_layers,
+            dim: a.dim,
+            blocks: a.blocks,
+            heads: a.heads,
+            prefixes: a.prefixes,
+            steps: a.steps,
+            batch: a.batch,
+            lr: a.lr,
+            out: a.out,
+            functional: a.functional,
+            kl: a.kl,
+            versions: a.versions,
+            init: a.init,
+            accum: a.accum.max(1),
         }),
         Cmd::FactEval(a) => factmem::eval(&factmem::EvalSettings {
             shape: a.mem.shape(),
