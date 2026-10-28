@@ -1418,13 +1418,28 @@ WW2 facts (from `all-noch.jsonl`, never trained on) and asks its question in a c
 | | without memory | 1 fact read | 10 facts read |
 |---|---|---|---|
 | chat2 | 5% | 5% | 1% |
-| ww2 | 5.5% | **13.0%** | 9.5% |
+| ww2 | 5.5% | 13.0% | 9.5% |
+| ww2, the fact rehearsed (below) | | 14.0% | |
+| ww2-reh | 5.5% | 19.5% | 10.0% |
+| ww2-reh, the fact rehearsed | | **25.5%** | |
 
 Lemkin now gets "Raphael Lemkin was Belarusian." (chat2: "Blogger."), New Zealand forces "arrived in Italy in
 1943" (the base: 1944) and Patton "led a gallop through Belgium", but long answers ("11-second-delay bombs", "an
 elite group of soldiers led by Ernst Roehm") come out as the base's reply, and near misses are common (Pearl
 Harbor for Hawaii, 1944 for 1943). The optimised fact book gets 90% on its own facts' questions; this is one
 forward pass of reading.
+
+**Rehearsal** (`runs/logs/delta-rehearse.sh`, `delta-rehearse-train.sh`, `runs/delta/ww2-reh`). After reading a fact,
+the base model, with it in front of it, is asked to restate it four ways (`REHEARSE`; greedy, up to 64 tokens), and
+the memory reads that too, as a person repeats what they want to remember. The 360M mostly repeats the sentence
+word for word ("1. France capitulated on June 22, 1940. 2. France capitulated on June 22, 1940. ..."). On the ww2
+memory as trained, it gained one point (13.0% → 14.0%): the memory hadn't learned to use it. `delta-rehearse`
+writes the restatements of the 3,985 training facts (`data/ww2/train-rehearsals.jsonl`, 16 minutes) and
+`delta-train --rehearsals <file> --rehearse-share 0.5` reads a fact's restatement right after it half the time;
+4,000 more steps from ww2 (1.1 s a step, 75 minutes) took a fact read once to 19.5% and read with its rehearsal to
+25.5%. `delta-eval --facts --rehearse 64` scores both. CounterFact held (1 fact 100 / 95.8 / 63.3, chat 98.0; 10
+facts 83.5 / 87.2 / 70.7), ordinary replies too (KL 0.033, same top token 93.6%). So part of the gain is the
+longer training and part the rehearsal; restatements that change the wording, not only repeat it, are untried.
 
 **Serving.** `pack-publish` writes what the cloud serves into `runs/site/`: `router/` (router.json, now listing
 each domain's package, the centroids, and the embedder as `embedder-<hash>.bin`) and `packs/<package>-<hash>/` for the smallest package of

@@ -14,7 +14,10 @@
 //! prompt (or a paraphrase of it) is asked in a fresh segment, plus a KL to the model without memory on prompts
 //! about other subjects and on plain text.
 
+use std::collections::HashMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
@@ -364,12 +367,14 @@ fn chat_cases(path: &Path, tok: &Tokenizer, max: usize, n: usize) -> Result<Vec<
 /// read, the sentence to complete, and its question in a chat answered by the whole sentence.
 struct FactItem {
     said: Vec<u32>,
+    /// The base model's restatement of the sentence (`rehearse`), read after it in --rehearse-share of segments.
+    again: Option<Vec<u32>>,
     plain: Case,
     chat: Case,
 }
 
 impl FactItem {
-    fn new(tok: &Tokenizer, f: &factmem::Fact) -> Result<Option<Self>> {
+    fn new(tok: &Tokenizer, f: &factmem::Fact, rehearsals: &HashMap<String, String>) -> Result<Option<Self>> {
         let Some(q) = f.also.iter().find(|a| a.starts_with("Question: ")) else { return Ok(None) };
         let Some(q) = q.trim_start_matches("Question: ").split("\nAnswer:").next() else { return Ok(None) };
         let sentence = format!("{} {}.", f.prompt.replace("{}", &f.subject), f.target.trim());
@@ -379,6 +384,7 @@ impl FactItem {
         ids.extend(tok.token_to_id("<|im_end|>"));
         Ok(Some(Self {
             said: factmem::encode(tok, &sentence)?,
+            again: rehearsals.get(&sentence).map(|r| factmem::encode(tok, &format!(" {r}"))).transpose()?,
             plain: factmem::case(tok, "", &f.prompt, &f.subject, &f.target)?,
             chat: Case { ids, subject: 0, target_from: prefix.len() },
         }))
@@ -506,6 +512,9 @@ pub struct TrainSettings {
     /// Other facts to read and ask (`FactItem`), in this share of segments.
     pub facts: Option<PathBuf>,
     pub fact_share: f32,
+    /// Restatements of those facts (`delta-rehearse`), read right after a fact in `rehearse_share` of its reads.
+    pub rehearsals: Option<PathBuf>,
+    pub rehearse_share: f32,
     pub out: PathBuf,
     pub init: Option<PathBuf>,
 }
@@ -549,8 +558,26 @@ pub fn train(s: &TrainSettings) -> Result<()> {
         Some(path) => {
             let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
             let all: Vec<factmem::Fact> = text.lines().filter(|l| !l.trim().is_empty()).map(serde_json::from_str).collect::<Result<_, _>>()?;
-            let items = all.iter().filter_map(|f| FactItem::new(&tok, f).transpose()).collect::<Result<Vec<_>>>()?;
-            eprintln!("{} facts to read besides CounterFact ({} of {} have a question)", items.len(), items.len(), all.len());
+            let rehearsals: HashMap<String, String> = match &s.rehearsals {
+                Some(p) => std::fs::read_to_string(p)
+                    .with_context(|| format!("reading {}", p.display()))?
+                    .lines()
+                    .filter(|l| !l.trim().is_empty())
+                    .map(|l| -> Result<(String, String)> {
+                        let r: Rehearsal = serde_json::from_str(l)?;
+                        Ok((r.said, r.rehearsal))
+                    })
+                    .collect::<Result<_>>()?,
+                None => HashMap::new(),
+            };
+            let items = all.iter().filter_map(|f| FactItem::new(&tok, f, &rehearsals).transpose()).collect::<Result<Vec<_>>>()?;
+            eprintln!(
+                "{} facts to read besides CounterFact ({} of {} have a question, {} a rehearsal)",
+                items.len(),
+                items.len(),
+                all.len(),
+                items.iter().filter(|f| f.again.is_some()).count()
+            );
             items
         }
         None => Vec::new(),
@@ -592,7 +619,14 @@ pub fn train(s: &TrainSettings) -> Result<()> {
                 // question, not read, kept by KL.
                 let pick = |rng: &mut Lcg| &facts[(rng.next() as f64 * facts.len() as f64) as usize % facts.len()];
                 let picked: Vec<&FactItem> = (0..k).map(|_| pick(&mut rng)).collect();
-                let mut parts: Vec<Vec<u32>> = picked.iter().map(|f| f.said.clone()).collect();
+                // A fact's restatement stays right after it.
+                let mut parts: Vec<Vec<u32>> = picked
+                    .iter()
+                    .map(|f| match &f.again {
+                        Some(a) if rng.next() < s.rehearse_share => [f.said.clone(), a.clone()].concat(),
+                        _ => f.said.clone(),
+                    })
+                    .collect();
                 for _ in 0..(rng.next() * 3.0) as usize {
                     let len = 16 + (rng.next() * 32.0) as usize;
                     parts.push(filler.window(&mut rng, len));
@@ -844,6 +878,8 @@ pub struct EvalSettings {
     pub keys: bool,
     /// Instead, the first `n` of these facts read and asked in a chat (`fact_test`).
     pub facts: Option<PathBuf>,
+    /// In `fact_test`, also read the fact followed by the base model's own restatement of it, up to this many tokens.
+    pub rehearse: usize,
 }
 
 /// `delta-eval`: CounterFact records read into fresh memories and asked in a later segment: alone, among 9 others,
@@ -860,7 +896,7 @@ pub fn eval(s: &EvalSettings) -> Result<()> {
     if let Some(path) = &s.facts {
         let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         let facts: Vec<factmem::Fact> = text.lines().filter(|l| !l.trim().is_empty()).map(serde_json::from_str).take(s.n).collect::<Result<_, _>>()?;
-        return fact_test(&model, &mem, &tok, &facts, &mut Lcg(5));
+        return fact_test(&model, &mem, &tok, &facts, s.rehearse, &mut Lcg(5));
     }
     let mut rng = Lcg(3);
     let mut results = serde_json::Map::new();
@@ -944,7 +980,59 @@ fn reply(model: &Model, mem: &DeltaMem, tok: &Tokenizer, m: Option<&Tensor>, pro
 /// Facts with a question (`fact-write`'s format, the question in `also` as "Question: ...?\nAnswer:"): each
 /// statement read as a chat message into a fresh memory (alone, and with `others` other statements), then its
 /// question asked in a new conversation. The share of replies that contain the answer, with the memory and without.
-fn fact_test(model: &Model, mem: &DeltaMem, tok: &Tokenizer, facts: &[factmem::Fact], rng: &mut Lcg) -> Result<()> {
+/// What the model is asked, with a text in front of it, to restate the text for its memory.
+pub(crate) const REHEARSE: &str = "Repeat the fact below in four different ways: as a plain sentence, as a question followed by its answer, as a short note, and in other words. Keep every name, place, date and number exactly as written.";
+
+/// The base model's restatement of `text`, with the text in front of it (greedy, up to `max_tokens`).
+fn rehearsal(model: &Model, tok: &Tokenizer, text: &str, max_tokens: usize) -> Result<String> {
+    let none = Masks::none(model.cfg.num_hidden_layers);
+    let ask = format!("{REHEARSE}\n\n{text}");
+    let r = crate::pack::reply(model, tok, &[(&none, 1.0)], &[ask], max_tokens, 0.0, 0, &AtomicBool::new(false), &mut |_| {})?;
+    Ok(r.trim().to_string())
+}
+
+#[derive(Serialize, Deserialize)]
+struct Rehearsal {
+    said: String,
+    rehearsal: String,
+}
+
+pub struct RehearseSettings {
+    pub common: Common,
+    pub facts: PathBuf,
+    pub max_tokens: usize,
+    pub out: PathBuf,
+}
+
+/// `delta-rehearse`: the base model's restatement of each fact's sentence (those with a question, as training
+/// reads them), one `{"said", "rehearsal"}` a line, for `delta-train --rehearsals`.
+pub fn rehearse(s: &RehearseSettings) -> Result<()> {
+    let (model, tok) = load_as(&s.common, Some(DType::F32))?;
+    let text = std::fs::read_to_string(&s.facts).with_context(|| format!("reading {}", s.facts.display()))?;
+    let facts: Vec<factmem::Fact> = text.lines().filter(|l| !l.trim().is_empty()).map(serde_json::from_str).collect::<Result<_, _>>()?;
+    let mut out = std::io::BufWriter::new(std::fs::File::create(&s.out)?);
+    let t0 = Instant::now();
+    let mut n = 0;
+    for f in &facts {
+        if !f.also.iter().any(|a| a.starts_with("Question: ")) {
+            continue;
+        }
+        let said = format!("{} {}.", f.prompt.replace("{}", &f.subject), f.target.trim());
+        let r = Rehearsal { rehearsal: rehearsal(&model, &tok, &said, s.max_tokens)?, said };
+        if n < 3 {
+            eprintln!("{:?} -> {:?}", r.said, r.rehearsal);
+        }
+        writeln!(out, "{}", serde_json::to_string(&r)?)?;
+        n += 1;
+        if n % 200 == 0 {
+            eprintln!("{n} rehearsed, {:.0} ms each", t0.elapsed().as_millis() as f64 / n as f64);
+        }
+    }
+    eprintln!("{n} rehearsals written to {}", s.out.display());
+    Ok(())
+}
+
+fn fact_test(model: &Model, mem: &DeltaMem, tok: &Tokenizer, facts: &[factmem::Fact], rehearse: usize, rng: &mut Lcg) -> Result<()> {
     let dev = &model.device;
     let pad = tok.token_to_id("<|endoftext|>").unwrap_or(0);
     let (head, tail) = chat_wrap(tok)?;
@@ -953,7 +1041,7 @@ fn fact_test(model: &Model, mem: &DeltaMem, tok: &Tokenizer, facts: &[factmem::F
         let q = f.also.iter().find(|a| a.starts_with("Question: "))?;
         Some(q.trim_start_matches("Question: ").split("\nAnswer:").next()?.replace("{}", &f.subject))
     };
-    let (mut hits, mut n) = ([0f64; 3], 0f64);
+    let (mut hits, mut n) = ([0f64; 4], 0f64);
     for (i, f) in facts.iter().enumerate() {
         let Some(q) = question(f) else { continue };
         let prompt = factmem::encode(tok, &crate::pack::chat_prompt(tok, &[q.clone()]))?;
@@ -965,7 +1053,16 @@ fn fact_test(model: &Model, mem: &DeltaMem, tok: &Tokenizer, facts: &[factmem::F
         let mut ten = texts.clone();
         shuffle(&mut ten, rng);
         let mut got = Vec::new();
-        for read in [None, Some(vec![texts[0].clone()]), Some(ten)] {
+        let mut reads = vec![None, Some(vec![texts[0].clone()]), Some(ten)];
+        if rehearse > 0 {
+            // The model restates what it just read, with the text in front of it, and reads that too.
+            let again = rehearsal(model, tok, &texts[0], rehearse)?;
+            if i < 3 {
+                eprintln!("  rehearsed {:?}: {:?}", texts[0], again);
+            }
+            reads.push(Some(vec![texts[0].clone(), again]));
+        }
+        for read in reads {
             let m = match &read {
                 Some(t) => Some(mem.read_text(model, &mem.empty(1, dev)?, &[[head.clone(), factmem::encode(tok, &t.join(" "))?, tail.clone()].concat()], pad)?.detach()),
                 None => None,
@@ -981,10 +1078,11 @@ fn fact_test(model: &Model, mem: &DeltaMem, tok: &Tokenizer, facts: &[factmem::F
         }
     }
     eprintln!(
-        "{n} facts asked in a chat, reply contains the answer: without memory {:.1}%, 1 fact read {:.1}%, 10 facts read {:.1}%",
+        "{n} facts asked in a chat, reply contains the answer: without memory {:.1}%, 1 fact read {:.1}%, 10 facts read {:.1}%{}",
         100.0 * hits[0] / n,
         100.0 * hits[1] / n,
-        100.0 * hits[2] / n
+        100.0 * hits[2] / n,
+        if rehearse > 0 { format!(", 1 fact read and rehearsed {:.1}%", 100.0 * hits[3] / n) } else { String::new() }
     );
     Ok(())
 }

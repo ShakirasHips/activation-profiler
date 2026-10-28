@@ -134,6 +134,8 @@ enum Cmd {
     DeltaEval(DeltaEvalArgs),
     /// Read texts into a delta memory, then answer questions in a new conversation, with and without it.
     DeltaAsk(DeltaAskArgs),
+    /// The base model's restatement of each fact (with its sentence in front of it), for delta-train --rehearsals.
+    DeltaRehearse(DeltaRehearseArgs),
     /// Write CounterFact's rewrites one after another into one fresh memory and score them as ROME does
     /// (efficacy, paraphrase, neighborhood), with perplexity on ordinary conversations.
     FactEval(FactEvalArgs),
@@ -660,11 +662,29 @@ struct DeltaTrainArgs {
     facts: Option<PathBuf>,
     #[arg(long, default_value_t = 0.5)]
     fact_share: f32,
+    /// Restatements of --facts (delta-rehearse), read right after a fact in --rehearse-share of its reads.
+    #[arg(long)]
+    rehearsals: Option<PathBuf>,
+    #[arg(long, default_value_t = 0.5)]
+    rehearse_share: f32,
     #[arg(long)]
     out: PathBuf,
     /// Continue from this memory.
     #[arg(long)]
     init: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct DeltaRehearseArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Facts (fact-write's format); those with a "Question: ...?" in `also` are rehearsed.
+    #[arg(long)]
+    facts: PathBuf,
+    #[arg(long, default_value_t = 96)]
+    max_tokens: usize,
+    #[arg(long)]
+    out: PathBuf,
 }
 
 #[derive(Args)]
@@ -712,6 +732,9 @@ struct DeltaEvalArgs {
     /// `also`) as a chat message and ask its question in a new conversation: how often the reply has the answer.
     #[arg(long)]
     facts: Option<PathBuf>,
+    /// With --facts, also read each fact followed by the base model's own restatement of it (up to this many tokens).
+    #[arg(long, default_value_t = 0)]
+    rehearse: usize,
 }
 
 #[derive(Args)]
@@ -1432,11 +1455,14 @@ fn main() -> Result<()> {
             chats: a.chats,
             facts: a.facts,
             fact_share: a.fact_share,
+            rehearsals: a.rehearsals,
+            rehearse_share: a.rehearse_share,
             out: a.out,
             init: a.init,
         }),
+        Cmd::DeltaRehearse(a) => deltamem::rehearse(&deltamem::RehearseSettings { common: a.common, facts: a.facts, max_tokens: a.max_tokens, out: a.out }),
         Cmd::DeltaAsk(a) => deltamem::ask(&deltamem::AskSettings { common: a.common, memory: a.memory, read: a.read, read_as_chat: a.read_as_chat, questions: a.questions, max_tokens: a.max_tokens }),
-        Cmd::DeltaEval(a) => deltamem::eval(&deltamem::EvalSettings { common: a.common, memory: a.memory, counterfact: a.counterfact, start: a.start, n: a.n, filler: a.filler, chats: a.chats, out: a.out, keys: a.keys, facts: a.facts }),
+        Cmd::DeltaEval(a) => deltamem::eval(&deltamem::EvalSettings { common: a.common, memory: a.memory, counterfact: a.counterfact, start: a.start, n: a.n, filler: a.filler, chats: a.chats, out: a.out, keys: a.keys, facts: a.facts, rehearse: a.rehearse }),
         Cmd::PackMmlu(a) => {
             let domains = a
                 .domains
