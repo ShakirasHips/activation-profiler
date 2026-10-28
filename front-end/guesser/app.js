@@ -22,15 +22,16 @@ if (!navigator.gpu) {
 }
 
 // The students the page can run, each with its scores on held-out text.
-// `id` is what the settings remember (file names change when the site is built).
+// `id` is what the settings remember. Files are named with new URL(..., import.meta.url), which the build
+// (front-end/vite.config.mjs) follows to the file and renames by its contents.
 const models = [
-  { id: 'piccolo-3.1', file: 'guesser-h256.bin', results: 'results-h256.json', label: 'piccolo-3.1 · 9 wide layers' },
-  { id: 'piccolo-2', file: 'guesser-l14.bin', results: 'results-l14.json', label: 'piccolo-2 · 14 layers' },
-  { id: 'piccolo-1', file: 'guesser.bin', results: 'results.json', label: 'piccolo-1 · 10 layers' },
+  { id: 'piccolo-3.1', file: new URL('./guesser-h256.bin', import.meta.url).href, results: new URL('./results-h256.json', import.meta.url).href, label: 'piccolo-3.1 · 9 wide layers' },
+  { id: 'piccolo-2', file: new URL('./guesser-l14.bin', import.meta.url).href, results: new URL('./results-l14.json', import.meta.url).href, label: 'piccolo-2 · 14 layers' },
+  { id: 'piccolo-1', file: new URL('./guesser.bin', import.meta.url).href, results: new URL('./results.json', import.meta.url).href, label: 'piccolo-1 · 10 layers' },
 ];
-for (const m of models) modelSelect.add(new Option(m.label, m.file));
-const currentModel = () => models.find((m) => m.file === modelSelect.value) ?? models[0];
-const markPicked = () => document.querySelectorAll('tr[data-model]').forEach((r) => r.classList.toggle('picked', r.dataset.model === currentModel().file));
+for (const m of models) modelSelect.add(new Option(m.label, m.id));
+const currentModel = () => models.find((m) => m.id === modelSelect.value) ?? models[0];
+const markPicked = () => document.querySelectorAll('tr[data-model]').forEach((r) => r.classList.toggle('picked', r.dataset.model === currentModel().id));
 
 // Settings are remembered in this browser (where storage is allowed).
 try {
@@ -39,7 +40,7 @@ try {
   if (saved.words) words.value = saved.words;
   if (saved.compare) document.getElementById('compare').checked = true;
   const savedModel = models.find((m) => m.id === saved.model);
-  if (savedModel) modelSelect.value = savedModel.file;
+  if (savedModel) modelSelect.value = savedModel.id;
 } catch {}
 function saveSettings() {
   const settings = { heat: heat.value, words: words.value, compare: document.getElementById('compare').checked, model: currentModel().id };
@@ -112,8 +113,9 @@ function startWorker() {
   status.textContent = 'Loading the model…';
   timing.textContent = '';
   markPicked();
-  worker = new Worker(`worker.js?model=${encodeURIComponent(currentModel().file)}&gpu=${gpuToggle.checked ? 1 : 0}`, { type: 'module' });
+  worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
   worker.onmessage = onMessage;
+  worker.postMessage({ kind: 'load', model: currentModel().file, gpu: gpuToggle.checked });
 }
 
 function onMessage({ data }) {
@@ -219,7 +221,7 @@ function setCompare(on) {
   scores.hidden = !on;
   if (on && !trigramLoading) {
     scores.textContent = 'Loading the trigram…';
-    trigramLoading = import('./trigram.js').then((m) => m.loadTrigram('trigram.bin')).then((t) => {
+    trigramLoading = import('./trigram.js').then((m) => m.loadTrigram(new URL('./trigram.bin', import.meta.url).href)).then((t) => {
       trigram = t;
       showScores();
       updateTrigram();

@@ -1,6 +1,8 @@
 # The browser pages
 
-Plain JavaScript with no libraries or framework; the sources run as they are. The models run in WebAssembly SIMD
+Plain JavaScript with no libraries or framework; the sources run as they are. For the site, Vite bundles them
+(`vite.config.mjs`: `npm ci && npm run build` here → `dist/`), with everything the pages load in `dist/assets/`
+under names from its contents, so browsers keep those for good and check only the pages. The models run in WebAssembly SIMD
 (compiled from Rust in `guesser/guesser-wasm/`, falling back to plain JavaScript) or with WebGPU. Paths below are
 relative to this folder; the commands run from the repository's root.
 
@@ -16,6 +18,8 @@ served from the site's root, and keeps only its own layout in its `<style>`.
 | `site.js` | The top bar's theme button (auto → light → dark, kept in the browser); each page's `<head>` applies a kept choice before it draws. |
 | `fonts/` | Geist Mono, latin, 400 and 600 (SIL Open Font License, `OFL.txt`). |
 | `favicon.svg`, `og.png` | The tab icon (the duck) and the link preview. `og/og.html` is the preview's source: screenshot it at 1200 × 630 (the command is in the file). |
+| `favicon.ico`, `apple-touch-icon.png` | The duck for browsers and phones that ask for these names whatever the page says, from `og/icon.svg`: `rsvg-convert -w 180 -h 180 og/icon.svg -o apple-touch-icon.png`, and 16, 32 and 48 px joined with `magick a.png b.png c.png favicon.ico`. |
+| `robots.txt`, `sitemap.xml` | For crawlers: everything may be read, and the four pages. |
 | `guesser/head-duck.js` | The header duck on every page (with its own styles). |
 | `about/index.html` | The About page (`/about/`): what the site is, how a question travels, privacy, results. |
 | `404.html` | What CloudFront answers for any address with nothing behind it (with a 404), so its links are absolute. |
@@ -35,7 +39,6 @@ A tiny student (from `activation-profiler tiny`) suggesting the next word as you
 | `guesser.bin`, `guesser-l14.bin`, `guesser-h256.bin` | The students (piccolo-1, -2 and -3.1) and their tokenizer tables, written by `web-export`. |
 | `trigram.bin`, `trigram.js`, `results*.json` | A word trigram of the same size, shown next to the model when comparing, and each model's scores. |
 | `selftest.json`, `selftest.mjs` | Cases from the Rust implementation, and the check against them. Not needed to serve the page. |
-| `build.mjs` | Writes the site into `dist/` with every file but `index.html` named by a hash of its contents, and the references rewritten, so browsers can keep files for good. `deploy/deploy-packs.sh` (in the release workflow) runs it and uploads the result under `guesser/`. |
 | `compare.mjs` | Compares the guesser and trigram with published JavaScript word predictors by simulated typing (see the file). |
 
 ```sh
@@ -50,10 +53,9 @@ python3 -m http.server -d front-end 8000
 A student trained with hashed embeddings (`tiny --students 1:hash`) ships only the rows its embedding table is
 computed from, plus each token's spelling; `guesser.js` works the table out when it loads.
 
-To put it on a website, run `node front-end/guesser/build.mjs` and copy `front-end/guesser/dist/`. Serve
-`index.html` so browsers check it on every load (`Cache-Control: no-cache`) and the rest to be kept for good
-(`max-age=31536000, immutable`): a file that changes gets a new name. The `.bin` files are 5 MB each; serve them
-compressed if you can. Builds of the same sources give the same files.
+To put it on a website, build the site (above) and copy `front-end/dist/`. Serve the pages so browsers check
+them on every load (`Cache-Control: no-cache`) and `assets/` to be kept for good (`max-age=31536000, immutable`):
+a file that changes gets a new name. The `.bin` files are 5 MB each; serve them compressed if you can.
 
 ## `chat/`: the browser chat
 

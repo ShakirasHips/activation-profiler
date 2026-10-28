@@ -495,13 +495,14 @@ FineWeb/Wikipedia text it partly memorised (11 / 14).
 `front-end/guesser/selftest.json`; `node front-end/guesser/selftest.mjs` checks the JavaScript in `front-end/guesser/` against the Rust model (tokenizer,
 logits, suggestions, greedy writing). `front-end/README.md` describes the pages; `sh front-end/guesser/build-wasm.sh` rebuilds the
 WebAssembly model from `front-end/guesser/guesser-wasm/` (Rust; needs `rustup target add wasm32-unknown-unknown`). The release workflow puts the page online at tiny-ai.duckii.dev/guesser/, as part of the whole site
-(`deploy/deploy-packs.sh`, below). The deploy builds the page with `node front-end/guesser/build.mjs`: every
-file but `index.html` is named by a hash of its contents, with the references to it rewritten (quoted names,
-optionally after `./` or before a `?`), so it is cached for a year and only new files are uploaded; `index.html`
-and `manifest.json` (this deploy's files) are checked on every load. It then removes the files under `guesser/`
-that neither this deploy nor the previous one uses (keeping `guesser.js` and the kernels the chat imports by their
-own names). Builds are repeatable: the same sources give the same names. The sources import
-each other plainly, so `front-end/guesser/` still runs as it is (`python3 -m http.server -d front-end/guesser`) and in Node. `scripts/` rebuilds the downloaded training text.
+(`deploy/deploy-packs.sh`, below). The deploy builds every page with Vite (`front-end/vite.config.mjs`, `cd
+front-end && npm ci && npm run build` → `front-end/dist/`): the scripts, workers, stylesheet, fonts and the
+guesser's models go into `assets/` named by their contents, so they are cached for a year and only new ones are
+uploaded, and the pages are checked on every load. The guesser names its data files with `new URL('./file',
+import.meta.url)`, which Vite follows. The deploy then removes the site files that neither this deploy nor the
+previous one uses (`assets.json` lists a build's assets). The sources import each other plainly, so `front-end/`
+still runs as it is (`python3 -m http.server -d front-end`, `serve`) and in Node; the browser tests run on both
+(`SITE=dist npx playwright test` in `front-end/tests/` for the build). `scripts/` rebuilds the downloaded training text.
 
 A 4-bit student's layer matrices are packed as `q4` blobs (two weights a byte; in each group of 32, byte j holds
 weight j and weight j + 16) with `f16` group scales, and the WebAssembly model (`matvec_rows` in `front-end/guesser/guesser-wasm/lib.rs`) unpacks a

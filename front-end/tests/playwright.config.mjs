@@ -21,5 +21,5 @@ export default defineConfig({
     { name: 'desktop', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } } },
     { name: 'phone', use: { ...devices['Pixel 7'] } },
   ],
-  webServer: { command: `node serve.mjs`, env: { PORT: String(PORT) }, url: `http://127.0.0.1:${PORT}/site.css`, reuseExistingServer: !process.env.CI },
+  webServer: { command: `node serve.mjs`, env: { PORT: String(PORT), SITE: process.env.SITE ?? "" }, url: `http://127.0.0.1:${PORT}/robots.txt`, reuseExistingServer: !process.env.CI },
 });

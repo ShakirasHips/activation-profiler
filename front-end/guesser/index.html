@@ -18,6 +18,7 @@
 <meta property="og:image:alt" content="An ASCII duck beside a tiny-ai chat answering a question.">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fonts/geist-mono-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/site.css">
 <script>try{var t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
@@ -148,9 +149,9 @@
     <div class="table"><table>
       <thead><tr><th>Predictor</th><th>Size</th><th>Keys saved</th><th>Right first</th><th>In top 3</th><th>ms</th></tr></thead>
       <tbody>
-        <tr data-model="guesser-h256.bin"><td>piccolo-3.1</td><td>5.8 MB</td><td>52.1%</td><td>24.6%</td><td>39.5%</td><td id="ms-piccolo3">39</td></tr>
-        <tr data-model="guesser-l14.bin"><td>piccolo-2</td><td>5.5 MB</td><td>49.9%</td><td>22.9%</td><td>35.7%</td><td id="ms-piccolo2">23</td></tr>
-        <tr data-model="guesser.bin"><td>piccolo-1</td><td>5.3 MB</td><td>49.4%</td><td>22.2%</td><td>34.0%</td><td id="ms-piccolo1">16</td></tr>
+        <tr data-model="piccolo-3.1"><td>piccolo-3.1</td><td>5.8 MB</td><td>52.1%</td><td>24.6%</td><td>39.5%</td><td id="ms-piccolo3">39</td></tr>
+        <tr data-model="piccolo-2"><td>piccolo-2</td><td>5.5 MB</td><td>49.9%</td><td>22.9%</td><td>35.7%</td><td id="ms-piccolo2">23</td></tr>
+        <tr data-model="piccolo-1"><td>piccolo-1</td><td>5.3 MB</td><td>49.4%</td><td>22.2%</td><td>34.0%</td><td id="ms-piccolo1">16</td></tr>
         <tr><td>Word trigram</td><td>4.9 MB</td><td>39.3%</td><td>14.4%</td><td>23.8%</td><td>0.1</td></tr>
         <tr><td>predictionary 1.6.0</td><td>7.3 MB</td><td>33.6%</td><td>10.1%</td><td>16.8%</td><td id="ms-pred">7</td></tr>
         <tr><td>ppmpredictor 0.0.13</td><td>7.6 MB</td><td>22.8%</td><td>10.5%</td><td>16.8%</td><td id="ms-ppm">130</td></tr>

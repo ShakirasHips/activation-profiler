@@ -49,6 +49,13 @@ jobs:
       - name: Tools
         run: sudo apt-get install -y --no-install-recommends brotli
 
+      # The pages are built with Vite (front-end/package.json) by the deploy.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: front-end/package-lock.json
+
       # Into runs/site, where pack-publish writes it locally, so the deploy reads it from the same place.
       - name: Site bundle
         env:
@@ -77,7 +84,7 @@ jobs:
 
       - name: Check
         run: |
-          for p in / /packages/ /guesser/ /about/ /site.css /og.png /router/router.json /models/base.json; do
+          for p in / /packages/ /guesser/ /about/ /robots.txt /og.png /router/router.json /models/base.json; do
             code=$(curl -s -o /dev/null -w '%{http_code}' "https://tiny-ai.duckii.dev$p")
             echo "$p $code"
             [ "$code" = 200 ] || { echo "::error::$p answered $code"; exit 1; }

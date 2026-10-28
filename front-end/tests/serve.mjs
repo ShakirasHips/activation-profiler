@@ -2,24 +2,26 @@
 // its index.html, a missing address gets 404.html with a 404), with the published data from fixtures/ instead
 // of runs/site/ (packages.json, the router's settings and a recorded POST /route answer) and the embedder from
 // front-end/embedder/. No model is served: the chat tests stand in their own worker. Port: PORT, else 4173.
+// SITE=dist serves the built site (npm run build in front-end/) instead of the sources.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const site = fileURLToPath(new URL('..', import.meta.url));
+const src = fileURLToPath(new URL('..', import.meta.url));
+const site = process.env.SITE ? fileURLToPath(new URL(`../${process.env.SITE}/`, import.meta.url)) : src;
 const fixtures = fileURLToPath(new URL('fixtures/', import.meta.url));
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png',
-  '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.bin': 'application/octet-stream', '.wasm': 'application/wasm',
+  '.woff2': 'font/woff2', '.ico': 'image/x-icon', '.xml': 'application/xml', '.txt': 'text/plain; charset=utf-8', '.bin': 'application/octet-stream', '.wasm': 'application/wasm',
 };
 
 function file(path) {
   if (path === '/') return join(site, 'chat/chat.html');
   if (path === '/packages.json') return join(fixtures, 'packages.json');
   if (path === '/router/router.json') return join(fixtures, 'router.json');
-  if (/^\/router\/embedder-[0-9a-f]+\.bin$/.test(path)) return join(site, 'embedder/model.bin');
+  if (/^\/router\/embedder-[0-9a-f]+\.bin$/.test(path)) return join(src, 'embedder/model.bin');
   if (path === '/models/base.json') return join(fixtures, 'base.json');
   if (path.endsWith('/')) path += 'index.html';
   const p = normalize(join(site, path));

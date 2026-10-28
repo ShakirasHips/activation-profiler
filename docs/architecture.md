@@ -38,7 +38,7 @@ flowchart LR
     cf1["CloudFront<br/>+ folder-index function"]
     fn["Lambda router, Rust<br/>router-server's axum app via lambda_http<br/>provided.al2023 arm64, max 10 at once<br/>router files inside its zip"]
     furl["Function URL"]
-    s3a[("S3 bucket<br/>chat/ packages/ guesser/ (hashed names) about/ embedder/<br/>models/ packs/ router/ lambda/<br/>packages.json, site.css, site.js, fonts/, 404.html")]
+    s3a[("S3 bucket<br/>chat/ packages/ guesser/ about/ (pages)<br/>assets/ (Vite build, hashed names)<br/>models/ packs/ router/ lambda/<br/>packages.json, 404.html, robots.txt")]
     logs[("CloudWatch logs<br/>14 days")]
     cf1 -- "POST /route<br/>uncached" --> furl --> fn
     cf1 -- "everything else<br/>cached, via OAC" --> s3a
@@ -71,8 +71,9 @@ page (`/packages/`) lists the published packages from `packages.json`, which
 
 Locally, `activation-profiler serve` (`back-end/profiler/src/serve.rs`) stands in for the whole packs-router
 stack at http://localhost:8787: the same axum app for `/route`, with `tower-http` serving the files CloudFront
-would, from `runs/site/` and `front-end/`. The bucket's folders mirror `front-end/` (`chat/`, `guesser/`,
-`embedder/`), so the page's relative imports work the same in both.
+would, from `runs/site/` and `front-end/`, whose sources run unbuilt. The bucket holds the Vite build of
+`front-end/` instead (`front-end/vite.config.mjs`): the pages at the same paths, and everything they load in
+`assets/` under names from its contents.
 
 ## A question in the chat
 
@@ -122,7 +123,7 @@ flowchart LR
 Releases run in GitHub Actions: `deploy/bundle-site.sh` attaches `runs/site/` to a GitHub Release
 (`site-<date>-<time>`), and the Release workflow, started by hand on main, first runs the front-end tests
 (`test.yml`: unit, browser and screenshot tests of the pages, see `front-end/README.md`), then unpacks the newest bundle, builds the
-Lambda zip and the guesser from that commit, signs in through GitHub's OIDC as the `github-release` role
+Lambda zip and the pages (Vite) from that commit, signs in through GitHub's OIDC as the `github-release` role
 (`deploy/github-oidc.yaml`, limited to the site's stack and its resources) and runs `deploy-packs.sh` with
 `PUBLISH=0`.
 

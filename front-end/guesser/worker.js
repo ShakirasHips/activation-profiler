@@ -2,18 +2,21 @@
 // {kind: 'suggest', text, temperature} (text: before the cursor) with {kind, words, ms}, and
 // {kind: 'continue', text, temperature, words} with {kind, text, ms} (what it wrote). With `inspect`, a
 // suggestion also brings the model view (see Guesser.view); {kind: 'neuron', layer, index} gets what a neuron
-// pushes towards. The model file comes from the worker's URL (?model=, default guesser.bin); with ?gpu=1 it runs
-// on the GPU (WebGPU) where it can, and {ready} says whether it does (gpu) or why not (gpuError).
+// pushes towards. The first message is {kind: 'load', model, gpu}: the model file's URL, and with gpu it runs on
+// the GPU (WebGPU) where it can; {ready} says whether it does (gpu) or why not (gpuError).
 import { loadGuesser } from './guesser.js';
 
-const query = new URL(self.location.href).searchParams;
-const ready = loadGuesser(query.get('model') ?? 'guesser.bin', { gpu: query.get('gpu') === '1' });
-ready.then(
-  (g) => postMessage({ ready: true, bytes: g.bytes, simd: g.simd, gpu: g.gpu, gpuError: g.gpuError, params: params(g.meta.config, g.meta.hash), teacher: g.meta.teacher }),
-  (e) => postMessage({ error: String(e) }),
-);
+let ready = null;
 
 onmessage = async ({ data }) => {
+  if (data.kind === 'load') {
+    ready = loadGuesser(data.model, { gpu: data.gpu });
+    ready.then(
+      (g) => postMessage({ ready: true, bytes: g.bytes, simd: g.simd, gpu: g.gpu, gpuError: g.gpuError, params: params(g.meta.config, g.meta.hash), teacher: g.meta.teacher }),
+      (e) => postMessage({ error: String(e) }),
+    );
+    return;
+  }
   try {
     const g = await ready;
     const { kind, text, temperature } = data;

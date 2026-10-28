@@ -1,7 +1,7 @@
 #!/bin/sh
 # Puts the whole site online at DOMAIN (deploy/packs.yaml): the router as a Lambda function (Rust,
 # back-end/router-lambda), and the packages, the browser chat's model and its page (front-end/chat/chat.html, at the
-# root), the packages page (/packages/) and the next-word guesser (/guesser/, built by front-end/guesser/build.mjs)
+# root), the packages page (/packages/) and the next-word guesser (/guesser/), built by Vite (front-end/vite.config.mjs),
 # in S3, all behind one CloudFront distribution. The certificate is cert.yaml's stack in us-east-1. Publishes the packages first (pack-publish -> runs/site; the model is there already,
 # from chat-export), uploads the files (package folders and models once each: they are named by their contents, so
 # cached for a year), then the router: its files, the function's zip (with the router inside) and a stack update
@@ -83,6 +83,10 @@ BUCKET=$(output BucketName)
 URL=$(output Url)
 
 KEEP="public, max-age=31536000, immutable"
+# Files under their own names: browsers check them on every load, and CloudFront keeps them a day and answers those
+# checks itself; the invalidation at the end clears them for a new deploy. (no-cache made CloudFront keep them for
+# its minimum of a second, so nearly every check went through to S3.)
+CHECK="public, max-age=0, must-revalidate, s-maxage=86400"
 for f in $(cd "$SITE" && find packs models -type f ! -name base.json | sort); do
   if aws s3api head-object --bucket "$BUCKET" --key "$f" --region "$REGION" > /dev/null 2>&1; then continue; fi
   aws s3 cp "$SITE/$f" "s3://$BUCKET/$f" --region "$REGION" --content-type application/octet-stream --cache-control "$KEEP" --only-show-errors
@@ -113,69 +117,68 @@ aws s3 cp "$SITE/router/router.json" "s3://$BUCKET/router/router.json" --region 
 echo "Uploaded the router"
 
 # The page, checked on every load; base.json (which model it loads) too.
-aws s3 cp "$SITE/models/base.json" "s3://$BUCKET/models/base.json" --region "$REGION" --content-type application/json --cache-control "public, no-cache" --only-show-errors
-aws s3 cp "$SITE/packages.json" "s3://$BUCKET/packages.json" --region "$REGION" --content-type application/json --cache-control "public, no-cache" --only-show-errors
-# Under the same folders as front-end/, so the page's imports (../guesser/, ../embedder/) resolve as they do here.
-# site.css, site.js, the font, the favicon and the link preview (og.png) are every page's; 404.html is what
-# CloudFront answers for any address that has nothing.
-# The shared files go first, so no page is ever served before the stylesheet and font it names.
-for f in site.css site.js fonts/geist-mono-400.woff2 fonts/geist-mono-600.woff2 fonts/OFL.txt favicon.svg og.png 404.html \
-         chat/chat.html chat/chat-app.js chat/duck.js chat/md.js chat/chat-worker.js chat/chat-model.js chat/chat-gpu.js chat/chat-route.js chat/followups.js \
-         packages/index.html packages/packages.js guesser/guesser.js guesser/head-duck.js guesser/guesser-gpu.js guesser/guesser-wasm.js embedder/embedder.js \
-         about/index.html; do
-  case "$f" in
-    *.html) type="text/html; charset=utf-8" ;;
-    *.css) type="text/css; charset=utf-8" ;;
-    *.svg) type="image/svg+xml" ;;
-    *.png) type="image/png" ;;
-    *.woff2) type="font/woff2" ;;
-    *.txt) type="text/plain; charset=utf-8" ;;
-    *) type="text/javascript; charset=utf-8" ;;
+aws s3 cp "$SITE/models/base.json" "s3://$BUCKET/models/base.json" --region "$REGION" --content-type application/json --cache-control "$CHECK" --only-show-errors
+aws s3 cp "$SITE/packages.json" "s3://$BUCKET/packages.json" --region "$REGION" --content-type application/json --cache-control "$CHECK" --only-show-errors
+# The pages, built by Vite (front-end/vite.config.mjs). Everything they load is in assets/, named by its contents,
+# so kept for a year and uploaded once; binary files brotli-compressed (CloudFront doesn't compress binary types).
+# Assets go first, so no page names one that isn't there yet. The pages (404.html is what CloudFront answers for
+# any address that has nothing) and the files bots and browsers ask for by name are checked on every load.
+(cd front-end && npm ci --no-audit --no-fund > /dev/null && npm run build > /dev/null)
+DIST=front-end/dist
+type_of() {
+  case "$1" in
+    *.html) echo "text/html; charset=utf-8" ;;
+    *.js) echo "text/javascript; charset=utf-8" ;;
+    *.css) echo "text/css; charset=utf-8" ;;
+    *.json) echo application/json ;;
+    *.svg) echo image/svg+xml ;;
+    *.png) echo image/png ;;
+    *.ico) echo image/x-icon ;;
+    *.xml) echo "application/xml; charset=utf-8" ;;
+    *.woff2) echo font/woff2 ;;
+    *.txt) echo "text/plain; charset=utf-8" ;;
+    *) echo application/octet-stream ;;
   esac
-  aws s3 cp "front-end/$f" "s3://$BUCKET/$f" --region "$REGION" --content-type "$type" --cache-control "public, no-cache" --only-show-errors
-done
-
-# The guesser under guesser/, built with every file but index.html named by its contents, so those are kept for a
-# year and only new ones go up; binary files brotli-compressed (CloudFront doesn't compress binary types). The
-# chat's imports of guesser.js and its kernels, uploaded above under their own names, sit beside them.
-node front-end/guesser/build.mjs front-end/guesser/dist > /dev/null
+}
 TMP=$(mktemp)
 PREV=$(mktemp)
-for f in $(node -e 'console.log(require("./front-end/guesser/dist/manifest.json").files.join("\n"))'); do
-  [ "$f" = index.html ] && continue
-  if aws s3api head-object --bucket "$BUCKET" --key "guesser/$f" --region "$REGION" > /dev/null 2>&1; then continue; fi
+for f in $(node -e 'console.log(require("./front-end/dist/assets.json").join("\n"))'); do
+  if aws s3api head-object --bucket "$BUCKET" --key "$f" --region "$REGION" > /dev/null 2>&1; then continue; fi
   case "$f" in
-    *.js) aws s3 cp "front-end/guesser/dist/$f" "s3://$BUCKET/guesser/$f" --region "$REGION" --content-type "text/javascript; charset=utf-8" \
-            --cache-control "$KEEP" --only-show-errors ;;
-    *.json) aws s3 cp "front-end/guesser/dist/$f" "s3://$BUCKET/guesser/$f" --region "$REGION" --content-type application/json \
-            --cache-control "$KEEP" --only-show-errors ;;
-    *) brotli -q 11 -c "front-end/guesser/dist/$f" > "$TMP"
-       aws s3 cp "$TMP" "s3://$BUCKET/guesser/$f" --region "$REGION" --content-type application/octet-stream \
-         --content-encoding br --cache-control "$KEEP" --only-show-errors ;;
+    *.bin) brotli -q 11 -c "$DIST/$f" > "$TMP"
+           aws s3 cp "$TMP" "s3://$BUCKET/$f" --region "$REGION" --content-type application/octet-stream \
+             --content-encoding br --cache-control "$KEEP" --only-show-errors ;;
+    *) aws s3 cp "$DIST/$f" "s3://$BUCKET/$f" --region "$REGION" --content-type "$(type_of "$f")" --cache-control "$KEEP" --only-show-errors ;;
   esac
-  echo "Uploaded guesser/$f"
+  echo "Uploaded $f"
 done
-aws s3 cp "s3://$BUCKET/guesser/manifest.json" "$PREV" --region "$REGION" --only-show-errors 2> /dev/null || echo '{"files":[]}' > "$PREV"
-aws s3 cp front-end/guesser/dist/index.html "s3://$BUCKET/guesser/index.html" --region "$REGION" --content-type "text/html; charset=utf-8" \
-  --cache-control "public, no-cache" --only-show-errors
-aws s3 cp front-end/guesser/dist/manifest.json "s3://$BUCKET/guesser/manifest.json" --region "$REGION" --content-type application/json \
-  --cache-control "public, no-cache" --only-show-errors
-# Guesser files that neither this deploy nor the one before uses go, so a page opened before keeps working.
-aws s3api list-objects-v2 --bucket "$BUCKET" --region "$REGION" --prefix guesser/ --query 'Contents[].Key' --output json |
-  node -e '
-    const keys = JSON.parse(require("fs").readFileSync(0, "utf8")) ?? [];
-    const keep = new Set(["manifest.json", "guesser.js", "guesser-gpu.js", "guesser-wasm.js", "head-duck.js",
-      ...require("./front-end/guesser/dist/manifest.json").files, ...JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).files]);
-    for (const k of keys) if (!keep.has(k.slice("guesser/".length))) console.log(k);' "$PREV" |
-  while read -r f; do
-    aws s3 rm "s3://$BUCKET/$f" --region "$REGION" --only-show-errors
-    echo "Removed $f"
-  done
+for f in $(cd "$DIST" && find . -type f ! -path './assets/*' ! -name assets.json ! -name '*.html' | sed 's#^\./##' | sort) \
+         $(cd "$DIST" && find . -type f -name '*.html' | sed 's#^\./##' | sort); do
+  aws s3 cp "$DIST/$f" "s3://$BUCKET/$f" --region "$REGION" --content-type "$(type_of "$f")" --cache-control "$CHECK" --only-show-errors
+done
+# Site files that neither this deploy nor the one before uses go, so a page opened before keeps working: everything
+# but the published data (packages, models, the router, the function's zips). The first deploy that finds no
+# assets.json removes nothing, since it can't tell what the one before used.
+if aws s3 cp "s3://$BUCKET/assets.json" "$PREV" --region "$REGION" --only-show-errors 2> /dev/null; then
+  aws s3api list-objects-v2 --bucket "$BUCKET" --region "$REGION" --query 'Contents[].Key' --output json |
+    node -e '
+      const { readFileSync } = require("fs");
+      const keys = JSON.parse(readFileSync(0, "utf8")) ?? [];
+      const dist = (d) => require("fs").readdirSync(d, { recursive: true, withFileTypes: true }).filter((e) => e.isFile())
+        .map((e) => require("path").relative("front-end/dist", require("path").join(e.parentPath, e.name)));
+      const keep = new Set([...dist("front-end/dist"), ...JSON.parse(readFileSync(process.argv[1], "utf8"))]);
+      for (const k of keys) if (!keep.has(k) && !/^(packs|models|router|lambda)\//.test(k) && k !== "packages.json") console.log(k);' "$PREV" |
+    while read -r f; do
+      aws s3 rm "s3://$BUCKET/$f" --region "$REGION" --only-show-errors
+      echo "Removed $f"
+    done
+fi
+aws s3 cp "$DIST/assets.json" "s3://$BUCKET/assets.json" --region "$REGION" --content-type application/json --cache-control "$CHECK" --only-show-errors
 rm -f "$TMP" "$PREV"
-echo "Uploaded the guesser"
 
-aws cloudfront create-invalidation --distribution-id "$(output DistributionId)" --paths "/" "/chat/*" "/packages/*" "/packages.json" "/guesser/*" "/embedder/*" "/models/base.json" "/router/router.json" \
-  "/about/*" "/fonts/*" "/site.css" "/site.js" "/favicon.svg" "/og.png" "/404.html" --query Invalidation.Id --output text > /dev/null
+aws cloudfront create-invalidation --distribution-id "$(output DistributionId)" --paths "/" "/chat/*" "/packages/*" "/packages.json" "/guesser/*" "/models/base.json" "/router/router.json" \
+  "/about/*" "/404.html" "/favicon.svg" "/favicon.ico" "/apple-touch-icon*" "/og.png" "/robots.txt" "/sitemap.xml" "/fonts/*" \
+  --query Invalidation.Id --output text > /dev/null
 echo "Uploaded the pages"
 
 if [ -d runs ]; then echo "$URL" > runs/server.txt; fi

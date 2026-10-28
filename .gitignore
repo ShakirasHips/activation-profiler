@@ -13,7 +13,8 @@
 /data/temp_*.txt
 
 /front-end/guesser/guesser-wasm/target
-/front-end/guesser/dist
+/front-end/dist
+/front-end/node_modules
 
 # The chat page's check against Rust (chat-export writes it next to the model)
 /front-end/chat/chat-selftest.json
