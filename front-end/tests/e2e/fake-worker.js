@@ -4,19 +4,21 @@
 const REPLY = 'Dense sourdough is usually **underproofed**.\n\n1. Let it rise longer, somewhere warm.\n2. Feed your starter the day before.';
 const FOLLOW_UPS = ['How warm should the kitchen be?', 'How do I know my starter is ready?', 'Can I use bread flour?'];
 const LONG = Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 1}: keep the dough warm and give it time to rise.`).join('\n\n');
-let ready = false;
+let ready = false, context = 2048;
 const post = (m) => self.postMessage(m);
 
-function load() {
+function load(n) {
   if (ready) return;
+  context = n ?? context;
   post({ type: 'progress', got: 112780612, total: 225561224 });
-  post({ type: 'ready', ms: 1200, context: 2048, gpu: false });
+  post({ type: 'ready', ms: 1200, context, maxContext: 4096, gpu: false });
   ready = true;
 }
 
 self.onmessage = async ({ data: m }) => {
   if (m.type === 'init') post({ type: 'base', bytes: 225561224, model: 'HuggingFaceTB/SmolLM2-360M-Instruct', path: 'models/test-model.bin', cached: false });
-  else if (m.type === 'load') load();
+  else if (m.type === 'load') load(m.context);
+  else if (m.type === 'context') post({ type: 'context', context: (context = m.context), maxContext: 4096 });
   else if (m.type === 'ask') {
     load();
     if (m.packages) {

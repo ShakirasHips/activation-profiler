@@ -104,8 +104,16 @@ export class ChatGpu {
     const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
     if (!adapter) throw new Error('no GPU available to WebGPU');
     if (adapter.limits.maxStorageBufferBindingSize < bytes) throw new Error(`the GPU can't hold a ${(bytes / 1e6).toFixed(0)} MB buffer`);
+    // Attention keeps a score per position in workgroup memory, next to 64 floats for its sums: 16 KB (every
+    // adapter's least) holds 4,032 positions, so a longer context asks for more where the adapter has it.
+    const shared = adapter.limits.maxComputeWorkgroupStorageSize;
+    context = Math.min(context, Math.floor(shared / 4) - 64);
     const device = await adapter.requestDevice({
-      requiredLimits: { maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize, maxBufferSize: adapter.limits.maxBufferSize },
+      requiredLimits: {
+        maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
+        maxBufferSize: adapter.limits.maxBufferSize,
+        maxComputeWorkgroupStorageSize: Math.max(16384, 4 * (context + 64)),
+      },
     });
     const m = new ChatGpu(device, memory, file, bytes, meta, blobs, context);
     device.pushErrorScope('validation');
@@ -135,7 +143,9 @@ export class ChatGpu {
     this.layers = c.num_hidden_layers;
     this.kvDim = this.nkv * this.hd;
     this.context = context;
-    if (64 % this.hd || context > 4096) throw new Error("the GPU kernels can't run this model's shape");
+    // The positions a conversation holds (ChatModel.setContext), which the pool's first size is made for.
+    this.window = context;
+    if (64 % this.hd) throw new Error("the GPU kernels can't run this model's shape");
 
     const word = (blob) => {
       const at = blob.byteOffset - file;
@@ -224,7 +234,7 @@ export class ChatGpu {
 
   /** A pool of at least `n` floats (room for one sequence to start with), keeping what the old one held. */
   growPool(n) {
-    const size = Math.max(n, 2 * this.layers * this.context * this.kvDim + (1 << 22));
+    const size = Math.max(n, 2 * this.layers * this.window * this.kvDim + (1 << 22));
     const kv = this.device.createBuffer({ size: 4 * size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
     if (this.kv) {
       const e = this.device.createCommandEncoder();

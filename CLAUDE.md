@@ -1537,7 +1537,15 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   twice), builds the chat template's tokens as `pack::chat_prompt` does, reads published packages, and
   `ChatSession` keeps one sequence per part of the mix (the base, or a package), runs only what is new since the
   last turn, and mixes the parts' next-token distributions by weight, sampling as `pack::reply` does. Each sequence
-  holds 1,024 positions (84 MB of keys and values); those not in the current mix are freed.
+  holds the page's context (84 MB of keys and values per 1,024 positions); those not in the current mix are freed.
+- **Context** (the page's menu, remembered in the browser): 1K, 2K (the default) or 4K tokens. Changing it makes
+  the sequences again at the new size (the next reply reads the conversation again; packages stay loaded); past
+  it, the oldest exchanges are dropped. The rotary tables and the GPU's kernels are built for the most the file
+  allows: `chat-export --context` (default 4096; the model reads 8,192) records it as `max_position_embeddings`,
+  and files exported before 2026-10-28 say 2048, so 4K stays greyed out until the model is exported again. On
+  the GPU, attention keeps a score per position in workgroup memory, so a context over 4,032 asks for more than
+  WebGPU's 16 KB least (the RTX 4090 allows 48 KB); where the adapter has less, the GPU's context is what fits.
+  A 3,841-token prompt (Node, RTX 4090): 17.6 s on the GPU, 137 s on one CPU thread, the same greedy reply.
 - **Checked against Rust** (`front-end/chat/chat-selftest.mjs`, cases from `chat-export`): the tokenizer, the prompt's tokens,
   the last logits on three conversations within 1e-4 with and without the law package, and greedy text identical.
 - **Speed** (Node, one thread, Ryzen CPU): the prompt at 47 tokens/s, writing at about 20 tokens/s; a short reply

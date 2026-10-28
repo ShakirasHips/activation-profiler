@@ -15,7 +15,10 @@ const MATRICES = ['self_attn.q_proj', 'self_attn.k_proj', 'self_attn.v_proj', 's
 const PACK_MATRICES = ['q', 'k', 'v', 'o', 'gate', 'up', 'down'];
 // Prompt tokens run through the model per call: enough rows to use the 4-row kernels, little scratch memory.
 const CHUNK = 64;
-const CONTEXT = 1024;
+// The rotary tables and the GPU's attention kernels are built for MAX_CONTEXT positions (or the model's own limit, or
+// what the GPU's workgroup memory holds); each conversation holds `context` of them, which `setContext` changes.
+export const MAX_CONTEXT = 4096;
+export const DEFAULT_CONTEXT = 2048;
 
 function instantiate() {
   const bytes = Uint8Array.from(atob(GUESSER_WASM), (c) => c.charCodeAt(0));
@@ -119,6 +122,7 @@ export class ChatModel {
     this.file = file;
     this.fileBytes = bytes;
     this.gpu = null;
+    this.gpuContext = null;
     // Views of the module's memory last only until it grows: take addresses, and copy what is kept.
     const { meta, blobs } = readFile(wasm.memory.buffer, file);
     const c = meta.config;
@@ -129,7 +133,8 @@ export class ChatModel {
     this.layers = c.num_hidden_layers;
     // Each conversation copy holds every layer's keys and values for its whole context (84 MB for the 360M model
     // at 1,024 positions), so the page keeps less than the model can read.
-    this.context = Math.min(c.max_position_embeddings, CONTEXT);
+    this.maxContext = Math.min(c.max_position_embeddings, MAX_CONTEXT);
+    this.context = Math.min(this.maxContext, DEFAULT_CONTEXT);
     const copy = (name) => {
       const b = blobs[name].slice();
       b.shape = blobs[name].shape;
@@ -146,7 +151,7 @@ export class ChatModel {
     const f32 = (v) => new Uint32Array(Float32Array.of(v).buffer)[0];
     const hd = c.head_dim ?? c.hidden_size / c.num_attention_heads;
     this.desc = { h: c.hidden_size, inter: c.intermediate_size, kv: (c.num_key_value_heads ?? c.num_attention_heads) * hd, q: c.num_attention_heads * hd };
-    const desc = [c.hidden_size, c.num_attention_heads, c.num_key_value_heads ?? c.num_attention_heads, hd, c.intermediate_size, this.vocab, this.layers, 1, this.context, f32(c.rms_norm_eps), f32(c.rope_theta)];
+    const desc = [c.hidden_size, c.num_attention_heads, c.num_key_value_heads ?? c.num_attention_heads, hd, c.intermediate_size, this.vocab, this.layers, 1, this.maxContext, f32(c.rms_norm_eps), f32(c.rope_theta)];
     desc.push(vec('model.norm.weight'), ...mat('model.embed_tokens.weight'), ...mat(c.tie_word_embeddings ? 'model.embed_tokens.weight' : 'lm_head.weight'));
     for (let l = 0; l < this.layers; l++) {
       const p = `model.layers.${l}.`;
@@ -160,13 +165,29 @@ export class ChatModel {
   /** Moves the model to the GPU (WebGPU): sequences and packages made after this run there. Throws where it can't. */
   async useGpu() {
     const { meta, blobs } = readFile(this.wasm.memory.buffer, this.file);
-    this.gpu = await ChatGpu.create(this.wasm.memory, this.file, this.fileBytes, meta, blobs, this.context);
+    this.gpu = await ChatGpu.create(this.wasm.memory, this.file, this.fileBytes, meta, blobs, this.maxContext);
+    this.gpuContext = this.gpu.context;
+    this.setContext(this.context);
+  }
+
+  /** The positions each conversation holds from now on (up to `maxContext`): sequences made before keep theirs, so
+   *  close the session first. Returns the size taken. */
+  setContext(n) {
+    this.context = Math.max(64, Math.min(this.limit, Math.floor(n)));
+    if (this.gpu) this.gpu.window = this.context;
+    return this.context;
   }
 
   /** Back to the CPU. Sequences and packages made on the GPU can't be used after: free the sequences first. */
   dropGpu() {
     this.gpu?.destroy();
     this.gpu = null;
+    this.gpuContext = null;
+  }
+
+  /** The most positions a conversation can hold on the device in use. */
+  get limit() {
+    return Math.min(this.maxContext, this.gpuContext ?? Infinity);
   }
 
   put(words) {

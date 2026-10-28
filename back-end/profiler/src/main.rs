@@ -220,8 +220,8 @@ struct ChatExportArgs {
     /// The published site.
     #[arg(long, default_value = "runs/site")]
     out: PathBuf,
-    /// Positions the page keeps.
-    #[arg(long, default_value_t = 2048)]
+    /// The most positions the page can hold (its context menu offers up to this; it starts at 2,048).
+    #[arg(long, default_value_t = 4096)]
     context: usize,
     /// Published package folders to write test cases for (comma-separated).
     #[arg(long, value_delimiter = ',')]

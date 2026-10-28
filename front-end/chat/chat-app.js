@@ -10,7 +10,7 @@ const server = new URLSearchParams(location.search).get('server') ?? location.or
 const worker = new Worker(new URL('./chat-worker.js', import.meta.url), { type: 'module' });
 
 const chat = []; // user and assistant turns, alternating
-let base = null, ready = false, busy = false, current = null, nextId = 1, context = 0;
+let base = null, ready = false, busy = false, current = null, nextId = 1, context = 0, device = '';
 // The last reply's follow-up questions: its row under the reply, shown once both the questions and the reply's
 // last words are there.
 let suggestions = null;
@@ -237,6 +237,17 @@ function setBusy(b) {
   $('input').disabled = false;
   // The model can move between the GPU and the CPU once loaded, but not while it writes.
   $('gpu').disabled = b || !ready;
+  $('context').disabled = b;
+}
+
+// The context the worker set, and the sizes the model and device allow.
+function showContext(m) {
+  context = m.context;
+  const sel = $('context');
+  // A device that can't hold a size offered gets its own most instead.
+  if (![...sel.options].some((o) => Number(o.value) === m.context)) sel.add(new Option(`${(m.context / 1024).toFixed(1)}K`, String(m.context)));
+  sel.value = String(m.context);
+  for (const o of sel.options) o.disabled = Number(o.value) > m.maxContext;
 }
 
 function where(m) {
@@ -300,7 +311,7 @@ function startLoad() {
   if (ready) return;
   setModel(`Downloading the model (${mb(base?.bytes ?? 0)}, once)…`, { meter: 0 });
   $('gpu').disabled = true;
-  send({ type: 'load', gpu: $('gpu').checked });
+  send({ type: 'load', gpu: $('gpu').checked, context: Number($('context').value) });
 }
 
 worker.onmessage = ({ data: m }) => {
@@ -313,17 +324,23 @@ worker.onmessage = ({ data: m }) => {
   } else if (m.type === 'ready') {
     ready = true;
     setModel(`${base.model.split('/').pop()}, ready ${where(m)} (${(m.ms / 1000).toFixed(1)} s to load). Context ${m.context} tokens.`);
-    context = m.context;
+    device = where(m);
+    showContext(m);
     $('gpu').checked = m.gpu;
     $('gpu').disabled = busy;
   } else if (m.type === 'device') {
-    setModel(`${base.model.split('/').pop()}, ready ${where(m)} (moved in ${(m.ms / 1000).toFixed(1)} s). Context ${context} tokens.`);
+    showContext(m);
+    setModel(`${base.model.split('/').pop()}, ready ${(device = where(m))} (moved in ${(m.ms / 1000).toFixed(1)} s). Context ${context} tokens.`);
     $('gpu').checked = m.gpu;
     $('gpu').disabled = busy;
     // The worker let go of the packages it had on the other device.
     loaded.clear();
     $('packs').textContent = 'none loaded on this device yet';
     if (current?.reply.classList.contains('waiting')) waiting(current.reply, '');
+  } else if (m.type === 'context') {
+    showContext(m);
+    $('context').disabled = busy;
+    setModel(`${base.model.split('/').pop()}, ready ${device}. Context ${context} tokens.`);
   } else if (m.type === 'route' && current?.id === m.id && m.off) {
     current.route.textContent = 'Packages off: the base model alone.';
   } else if (m.type === 'route' && current?.id === m.id) {
@@ -434,6 +451,21 @@ if (navigator.gpu) {
     send({ type: 'device', gpu: $('gpu').checked });
   };
 }
+// How many tokens of the conversation the model reads (remembered in this browser). Longer holds more of a long
+// conversation but takes more memory (about 84 MB per 1,024 tokens for each package in use) and gets slower.
+try {
+  const c = localStorage.getItem('chat-context');
+  if (c && [...$('context').options].some((o) => o.value === c)) $('context').value = c;
+} catch {}
+$('context').onchange = () => {
+  try {
+    localStorage.setItem('chat-context', $('context').value);
+  } catch {}
+  if (!ready) return; // applies when the model loads
+  $('context').disabled = true;
+  setModel(`Setting the context to ${$('context').value} tokens…`);
+  send({ type: 'context', context: Number($('context').value) });
+};
 // The packages switch, on unless turned off before (remembered in this browser). Off, questions skip the
 // router, so nothing leaves the device; it applies from the next question.
 const showPackages = () => {

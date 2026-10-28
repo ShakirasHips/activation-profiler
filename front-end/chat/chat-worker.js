@@ -1,9 +1,10 @@
 // The chat page's model, off the page's thread: downloads the base model when asked (kept in the browser's cache
 // after), embeds the conversation here and sends only the vectors to the server's router (`chat-route.js`), which
-// answers which packages each question needs, downloads those not loaded yet, and writes the reply token by token. Messages in: init, load, ask, stop, reset; out: base, progress, ready, route, text,
-// done, followups, error (see chat-app.js). After a reply asked with `followUps`, the same model and packages write
+// answers which packages each question needs, downloads those not loaded yet, and writes the reply token by token. Messages in: init, load, ask, stop, reset, device, context; out: base, progress, ready, route,
+// text, done, followups, device, context, error (see chat-app.js). After a reply asked with `followUps`, the same model and packages write
 // a few follow-up questions (followups.js), dropped as soon as anything else is asked of the worker. `load` with `gpu` runs the model with WebGPU where it can, and `device` moves the
-// loaded model between the GPU and the CPU (answered by `device`).
+// loaded model between the GPU and the CPU (answered by `device`). `load` and `context` set how many tokens a
+// conversation holds (answered by `context`); older exchanges are dropped to fit.
 import { ChatModel, ChatSession } from './chat-model.js';
 import { parseModel, routeRequest } from './chat-route.js';
 import { FOLLOW_UP_PROMPT, parseFollowUps } from './followups.js';
@@ -48,7 +49,7 @@ async function isCached(path) {
   }
 }
 
-function load(gpu = false) {
+function load(gpu = false, context = null) {
   loading ??= (async () => {
     const t = performance.now();
     await baseReady;
@@ -57,9 +58,10 @@ function load(gpu = false) {
       fetchFn: async () => res,
       onProgress: (got, total) => post({ type: 'progress', got, total: base.bytes || total }),
     });
+    if (context) model.setContext(context);
     const gpuError = gpu ? await tryGpu() : null;
     session = new ChatSession(model);
-    post({ type: 'ready', ms: performance.now() - t, context: model.context, gpu: !!model.gpu, gpuError });
+    post({ type: 'ready', ms: performance.now() - t, context: model.context, maxContext: model.limit, gpu: !!model.gpu, gpuError });
   })().catch((e) => {
     loading = null;
     throw e;
@@ -90,7 +92,19 @@ async function setDevice(gpu) {
     else model.dropGpu();
     session = new ChatSession(model);
   }
-  post({ type: 'device', gpu: !!model.gpu, gpuError, ms: performance.now() - t });
+  post({ type: 'device', gpu: !!model.gpu, gpuError, ms: performance.now() - t, context: model.context, maxContext: model.limit });
+}
+
+// A new context size: every sequence is made again at it, so the next reply reads the conversation again (the
+// packages stay loaded).
+async function setContext(n) {
+  await load(false, n);
+  if (n !== model.context) {
+    session.close();
+    model.setContext(n);
+    session = new ChatSession(model);
+  }
+  post({ type: 'context', context: model.context, maxContext: model.limit });
 }
 
 // The router's settings and embedder, fetched again when `fresh` (the server has a new embedder).
@@ -193,10 +207,13 @@ self.onmessage = async ({ data: m }) => {
       await baseReady;
       post({ type: 'base', ...base, cached: await isCached(base.path) });
     } else if (m.type === 'load') {
-      await load(m.gpu);
+      await load(m.gpu, m.context);
     } else if (m.type === 'device') {
       await quiet();
       await setDevice(m.gpu);
+    } else if (m.type === 'context') {
+      await quiet();
+      await setContext(m.context);
     } else if (m.type === 'ask') {
       await ask(m);
     } else if (m.type === 'stop') {

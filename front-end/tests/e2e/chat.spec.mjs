@@ -51,6 +51,20 @@ test('follow-ups and packages can be switched off, and stay off', async ({ page 
   await expect(page.getByLabel('Packages')).not.toBeChecked();
 });
 
+test('the context starts at 2K, can be changed once loaded, and is remembered', async ({ page }) => {
+  await openChat(page);
+  const ctx = page.locator('#context');
+  await expect(ctx).toHaveValue('2048');
+  await page.locator('#input').fill('Hello');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('#model-text')).toContainText('Context 2048 tokens');
+  await expect(page.locator('.msg.bot .meta')).toBeVisible();
+  await ctx.selectOption('4096');
+  await expect(page.locator('#model-text')).toContainText('Context 4096 tokens');
+  await page.reload();
+  await expect(ctx).toHaveValue('4096');
+});
+
 test('New chat clears the conversation', async ({ page }) => {
   await openChat(page);
   await page.locator('#input').fill('Hello');
