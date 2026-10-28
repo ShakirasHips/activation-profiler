@@ -1544,7 +1544,25 @@ Every token writes, and different subjects' keys are about 0.35 alike (`--keys`)
 everything stored. The delta rule can only undo that for keys it can tell apart. `--key-expand 2` tries DeltaNet's
 own remedy, DPFP (Schlag et al., 2021): each key becomes products of pairs of [relu(k), relu(−k)]'s coordinates,
 2 · key_dim · order features, so different subjects' keys overlap far less. `runs/logs/delta-dpfp.sh` trains it at
-big's size (8 heads of 64 expanded to 256, by 128).
+big's size (8 heads of 64 expanded to 256, by 128), from scratch for 10,000 steps (`runs/delta/dpfp`, 0.96 s a
+step).
+
+It is the best memory yet on a few facts and the gentlest on everything else, but it doesn't hold more:
+
+| | big | dpfp |
+|---|---|---|
+| WW2 in a chat: 1 read / 10 read / rehearsed | 48.5% / 28.0% / 49.5% | **51.0% / 33.0% / 52.5%** |
+| CounterFact 1 fact: efficacy / paraphrase / neighborhood | 100 / 88.8 / 55.6 | 100 / **96.8** / 53.0 |
+| CounterFact 10 facts | **83.5 / 92.2 / 67.5** | 74.5 / 86.5 / 65.7 |
+| Ordinary replies, 10 facts read: KL / same top token | 0.035 / 92.8% | **0.012 / 95.0%** |
+| Capacity, ten to a message: 10 / 50 / 200 / 900 | 60 / 14 / 5 / 4% | 40 / **18** / 2 / 3% |
+| Capacity, one to a message: 10 / 50 / 200 | 60 / 0 / 0% | 30 / **16** / 2% |
+
+So a fixed-size memory that every token writes into, read linearly, holds tens of facts here, not the hundreds a
+domain package needs. Neither width, key expansion nor training on long reads changed that. What is left to try:
+- writes only where there is a fact (β near zero elsewhere, trained to be);
+- several memories, each holding a few facts, picked by key;
+- or slots written sparsely, as the product-key memory was.
 
 **Serving.** `pack-publish` writes what the cloud serves into `runs/site/`: `router/` (router.json, now listing
 each domain's package, the centroids, and the embedder as `embedder-<hash>.bin`) and `packs/<package>-<hash>/` for the smallest package of
