@@ -246,6 +246,12 @@ Resources:
           AliasTarget:
             DNSName: !GetAtt Distribution.DomainName
             HostedZoneId: Z2FDTNDATAQYW2
+        # Proves the address is ours to Google Search Console (its domain property for the site).
+        - Name: !Ref DomainName
+          Type: TXT
+          TTL: "300"
+          ResourceRecords:
+            - '"google-site-verification=IUsXcUZTcg3MspIG2A9hB9Lo4lUJUMeOTTuy-XelTLw"'
 
 Outputs:
   Url:
