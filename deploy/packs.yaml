@@ -2,7 +2,7 @@ AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   The whole site: a private S3 bucket holding the router, the packages (activation-profiler pack-publish writes
   them), the browser chat's model (chat-export) and its page (front-end/chat/chat.html, at the root), the packages
-  page (/packages/) and the next-word guesser (/guesser/),
+  page (/packages/) and the About page (/about/),
   a Lambda function that answers POST /route with which packages a conversation needs, from vectors the device
   works out (back-end/router-lambda, Rust on the provided.al2023 runtime), and one CloudFront distribution in front of
   it all. Deployed by deploy/deploy-packs.sh, which also uploads the function's zip and the files.
@@ -151,18 +151,22 @@ Resources:
       Principal: "*"
       InvokedViaFunctionUrl: true
 
-  # S3 has no folder index: /guesser/ and /packages/ open their index.html (/ is DefaultRootObject).
+  # S3 has no folder index: /packages/ and /about/ open their index.html (/ is DefaultRootObject). The guesser
+  # page was taken down on 2026-10-28; its addresses move permanently to the chat.
   FolderIndex:
     Type: AWS::CloudFront::Function
     Properties:
       Name: !Sub "${AWS::StackName}-folder-index"
       AutoPublish: true
       FunctionConfig:
-        Comment: Folder addresses to their index.html
+        Comment: Folder addresses to their index.html, and the old guesser page to the chat
         Runtime: cloudfront-js-2.0
       FunctionCode: |
         function handler(event) {
           var r = event.request;
+          if (r.uri === '/guesser' || r.uri === '/guesser/' || r.uri === '/guesser/index.html') {
+            return { statusCode: 301, statusDescription: 'Moved Permanently', headers: { location: { value: '/' } } };
+          }
           if (r.uri.length > 1 && r.uri.endsWith('/')) r.uri += 'index.html';
           return r;
         }

@@ -6,7 +6,6 @@ import { openChat } from './helpers.mjs';
 const PAGES = [
   { name: 'chat', path: '/' },
   { name: 'packages', path: '/packages/', ready: '#grid > article' },
-  { name: 'guesser', path: '/guesser/', ready: '#bar button:enabled', mask: ['#timing', '#status', '[id^="ms-"]'] },
   { name: 'about', path: '/about/' },
   { name: '404', path: '/no-such-page' },
 ];

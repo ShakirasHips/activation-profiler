@@ -24,21 +24,20 @@ served from the site's root, and keeps only its own layout in its `<style>`.
 | `about/index.html` | The About page (`/about/`): what the site is, how a question travels, privacy, results. |
 | `404.html` | What CloudFront answers for any address with nothing behind it (with a 404), so its links are absolute. |
 
-## `guesser/`: the next-word guesser (tiny-ai.duckii.dev/guesser/)
+## `guesser/`: the next-word guesser's model
 
-A tiny student (from `activation-profiler tiny`) suggesting the next word as you type, entirely in the page.
+A tiny student (from `activation-profiler tiny`) suggesting the next word as you type. Its page
+(tiny-ai.duckii.dev/guesser/) was taken down on 2026-10-28 (the address redirects to the chat; the page is in git
+history before then); the model code stays, since the chat runs on it, and so do the students and checks.
 
 | File | What it is |
 |---|---|
-| `index.html` | The page: a suggestion bar over a text box. |
-| `app.js`, `view.js` | The page's script, and its model view (which neurons light up). |
-| `worker.js` | Runs the guesser off the page's thread. |
 | `guesser.js` | The guesser: the teacher's BPE tokenizer, the student (int8, KV cache) and the word search. The chat uses its file reader and tokenizer too. |
 | `guesser-wasm/`, `guesser-wasm.js` | The model's forward pass in Rust and its compiled form (`sh front-end/guesser/build-wasm.sh` rebuilds it; needs `rustup target add wasm32-unknown-unknown`). The chat runs the same module. |
-| `guesser-gpu.js` | The model on the GPU (WebGPU compute shaders), loaded when the page's GPU switch is on. |
+| `guesser-gpu.js` | The model on the GPU (WebGPU compute shaders). |
 | `guesser.bin`, `guesser-l14.bin`, `guesser-h256.bin` | The students (piccolo-1, -2 and -3.1) and their tokenizer tables, written by `web-export`. |
-| `trigram.bin`, `trigram.js`, `results*.json` | A word trigram of the same size, shown next to the model when comparing, and each model's scores. |
-| `selftest.json`, `selftest.mjs` | Cases from the Rust implementation, and the check against them. Not needed to serve the page. |
+| `trigram.bin`, `trigram.js`, `results*.json` | A word trigram of the same size, and each model's scores. |
+| `selftest.json`, `selftest.mjs` | Cases from the Rust implementation, and the check against them. |
 | `compare.mjs` | Compares the guesser and trigram with published JavaScript word predictors by simulated typing (see the file). |
 
 ```sh
@@ -46,16 +45,10 @@ A tiny student (from `activation-profiler tiny`) suggesting the next word as you
 ./target/release/activation-profiler web-export --student runs/tiny/tiny-5mb/alpha-1 --eval data/general_eval.txt
 # Check the JavaScript against the Rust model (needs Node):
 node front-end/guesser/selftest.mjs
-# Serve it (pages can't load files from file:// URLs) and open http://localhost:8000/guesser/:
-python3 -m http.server -d front-end 8000
 ```
 
 A student trained with hashed embeddings (`tiny --students 1:hash`) ships only the rows its embedding table is
 computed from, plus each token's spelling; `guesser.js` works the table out when it loads.
-
-To put it on a website, build the site (above) and copy `front-end/dist/`. Serve the pages so browsers check
-them on every load (`Cache-Control: no-cache`) and `assets/` to be kept for good (`max-age=31536000, immutable`):
-a file that changes gets a new name. The `.bin` files are 5 MB each; serve them compressed if you can.
 
 ## `chat/`: the browser chat
 
@@ -105,8 +98,8 @@ deploys only if they pass.
 - `e2e/`: Playwright in Chromium, at desktop and phone width. `serve.mjs` serves `front-end/` as CloudFront does,
   with recorded data from `fixtures/` (packages.json, router.json, a `POST /route` answer). The chat runs with
   `e2e/fake-worker.js` in place of its model, so its tests check the page: the router line, the Markdown reply,
-  the follow-up questions, the switches. `pages.spec.mjs` checks the top bar, the theme button, the 404 page, the
-  packages page and the guesser (with its real model).
+  the follow-up questions, the switches. `pages.spec.mjs` checks the top bar, the theme button, the 404 page and the
+  packages page.
 - `e2e/visual.spec.mjs`: a screenshot of every page in both themes, compared with the saved ones. Those in
   `__screenshots__/ci/` are the CI runner's; a local run compares with its own in `__screenshots__/local/`
   (not in git), since fonts are drawn a little differently on each machine. After a deliberate change to how a

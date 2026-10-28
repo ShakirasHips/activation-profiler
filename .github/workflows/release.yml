@@ -84,11 +84,15 @@ jobs:
 
       - name: Check
         run: |
-          for p in / /packages/ /guesser/ /about/ /robots.txt /og.png /router/router.json /models/base.json; do
+          for p in / /packages/ /about/ /robots.txt /og.png /router/router.json /models/base.json; do
             code=$(curl -s -o /dev/null -w '%{http_code}' "https://tiny-ai.duckii.dev$p")
             echo "$p $code"
             [ "$code" = 200 ] || { echo "::error::$p answered $code"; exit 1; }
           done
+          # The old guesser page moved to the chat.
+          code=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "https://tiny-ai.duckii.dev/guesser/")
+          echo "/guesser/ $code"
+          [ "$code" = "301 https://tiny-ai.duckii.dev/" ] || { echo "::error::/guesser/ answered $code"; exit 1; }
           # A missing address gets the 404 page, with a 404.
           code=$(curl -s -o /tmp/missing.html -w '%{http_code}' "https://tiny-ai.duckii.dev/no-such-page")
           echo "/no-such-page $code"

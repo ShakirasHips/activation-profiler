@@ -1,7 +1,7 @@
 #!/bin/sh
 # Puts the whole site online at DOMAIN (deploy/packs.yaml): the router as a Lambda function (Rust,
 # back-end/router-lambda), and the packages, the browser chat's model and its page (front-end/chat/chat.html, at the
-# root), the packages page (/packages/) and the next-word guesser (/guesser/), built by Vite (front-end/vite.config.mjs),
+# root) and the packages page (/packages/), built by Vite (front-end/vite.config.mjs),
 # in S3, all behind one CloudFront distribution. The certificate is cert.yaml's stack in us-east-1. Publishes the packages first (pack-publish -> runs/site; the model is there already,
 # from chat-export), uploads the files (package folders and models once each: they are named by their contents, so
 # cached for a year), then the router: its files, the function's zip (with the router inside) and a stack update
@@ -176,7 +176,7 @@ fi
 aws s3 cp "$DIST/assets.json" "s3://$BUCKET/assets.json" --region "$REGION" --content-type application/json --cache-control "$CHECK" --only-show-errors
 rm -f "$TMP" "$PREV"
 
-aws cloudfront create-invalidation --distribution-id "$(output DistributionId)" --paths "/" "/chat/*" "/packages/*" "/packages.json" "/guesser/*" "/models/base.json" "/router/router.json" \
+aws cloudfront create-invalidation --distribution-id "$(output DistributionId)" --paths "/" "/chat/*" "/packages/*" "/packages.json" "/models/base.json" "/router/router.json" \
   "/about/*" "/404.html" "/favicon.svg" "/favicon.ico" "/apple-touch-icon*" "/og.png" "/robots.txt" "/sitemap.xml" "/fonts/*" \
   --query Invalidation.Id --output text > /dev/null
 echo "Uploaded the pages"

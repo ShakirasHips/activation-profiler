@@ -1,16 +1,16 @@
-// Builds the site into dist/ (npm run build): every page, with the scripts, workers, styles, fonts and the
-// guesser's models bundled into assets/ under names from their contents, so browsers keep them for good and only
-// the pages are checked on each load. deploy/deploy-packs.sh uploads it. The sources stay plain modules, so
+// Builds the site into dist/ (npm run build): every page, with the scripts, workers, styles and fonts bundled into
+// assets/ under names from their contents, so browsers keep them for good and only the pages are checked on each
+// load. deploy/deploy-packs.sh uploads it. The sources stay plain modules, so
 // front-end/ also runs unbuilt (activation-profiler serve, or any static server) and the self-tests import them.
 //
-// The guesser's files are named with new URL('./file', import.meta.url), which Vite follows and renames too. The
-// files bots and browsers ask for by name are copied as they are.
+// Files a script names with new URL('./file', import.meta.url) are followed and renamed too. The files bots and
+// browsers ask for by name are copied as they are.
 import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { defineConfig } from 'vite';
 
 const root = import.meta.dirname;
-const PAGES = ['chat/chat.html', 'packages/index.html', 'guesser/index.html', 'about/index.html', '404.html'];
+const PAGES = ['chat/chat.html', 'packages/index.html', 'about/index.html', '404.html'];
 const AS_THEY_ARE = ['favicon.svg', 'favicon.ico', 'apple-touch-icon.png', 'og.png', 'robots.txt', 'sitemap.xml', 'fonts/OFL.txt'];
 
 // Vite moves stylesheets to the end of <head>, after each page's own <style>, which then loses to site.css where

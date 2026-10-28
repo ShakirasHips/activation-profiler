@@ -4,7 +4,6 @@ import { openChat } from './helpers.mjs';
 const PAGES = [
   { path: '/', name: 'Chat', heading: 'tiny-ai chat' },
   { path: '/packages/', name: 'Packages', heading: 'Packages' },
-  { path: '/guesser/', name: 'Guesser', heading: 'Guesser' },
   { path: '/about/', name: 'About', heading: 'About tiny-ai' },
 ];
 
@@ -55,10 +54,3 @@ test('the packages page lists every package and routes a question', async ({ pag
   await expect(page.locator('main')).toContainText('Gets cooking-r2 (0.72 MB)');
 });
 
-test('the guesser suggests words as you type', async ({ page }) => {
-  await page.goto('/guesser/');
-  await expect(page.locator('#status')).not.toHaveText('Loading the model…', { timeout: 20000 });
-  await page.locator('#text').fill('I would like to');
-  await expect(page.locator('#bar button').first()).toBeEnabled({ timeout: 20000 });
-  await expect(page.locator('#bar button').first()).toHaveText(/\w/);
-});

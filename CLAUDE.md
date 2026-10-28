@@ -17,7 +17,7 @@ Everything runs from this folder; every path in commands and defaults is relativ
 | `back-end/profiler/` | The Rust tool, `activation-profiler`: every command, the GUI, and the local server (`serve`). |
 | `back-end/router-core/`, `router-server/` | The package router: its scoring (serde only), and its HTTP service as an axum app. |
 | `back-end/router-lambda/` | That app as the AWS Lambda function (its own workspace; builds for arm64). |
-| `front-end/guesser/` | The next-word guesser page (tiny-ai.duckii.dev/guesser/), its WebAssembly model (`guesser-wasm/`, Rust) and checks. |
+| `front-end/guesser/` | The next-word guesser's model (its page was taken down on 2026-10-28): the WebAssembly model (`guesser-wasm/`, Rust) the chat runs on, the students and checks. |
 | `front-end/chat/` | The browser chat page; it imports the guesser's model code and the embedder. |
 | `front-end/packages/` | The packages page: every published package and its scores, and a box that routes a question. |
 | `front-end/embedder/` | The router's embedding model (`model.bin`) and its reader, run on the device. |
@@ -494,12 +494,12 @@ FineWeb/Wikipedia text it partly memorised (11 / 14).
 `web-export` packs a student (int8 weights and tokenizer tables) into `front-end/guesser/guesser.bin` and writes
 `front-end/guesser/selftest.json`; `node front-end/guesser/selftest.mjs` checks the JavaScript in `front-end/guesser/` against the Rust model (tokenizer,
 logits, suggestions, greedy writing). `front-end/README.md` describes the pages; `sh front-end/guesser/build-wasm.sh` rebuilds the
-WebAssembly model from `front-end/guesser/guesser-wasm/` (Rust; needs `rustup target add wasm32-unknown-unknown`). The release workflow puts the page online at tiny-ai.duckii.dev/guesser/, as part of the whole site
-(`deploy/deploy-packs.sh`, below). The deploy builds every page with Vite (`front-end/vite.config.mjs`, `cd
-front-end && npm ci && npm run build` → `front-end/dist/`): the scripts, workers, stylesheet, fonts and the
-guesser's models go into `assets/` named by their contents, so they are cached for a year and only new ones are
-uploaded, and the pages are checked on every load. The guesser names its data files with `new URL('./file',
-import.meta.url)`, which Vite follows. The deploy then removes the site files that neither this deploy nor the
+WebAssembly model from `front-end/guesser/guesser-wasm/` (Rust; needs `rustup target add wasm32-unknown-unknown`). The guesser's page
+(tiny-ai.duckii.dev/guesser/) was taken down on 2026-10-28, and CloudFront redirects its address to the chat; the
+page is in git history before then. The release workflow puts the site online (`deploy/deploy-packs.sh`, below).
+The deploy builds every page with Vite (`front-end/vite.config.mjs`, `cd front-end && npm ci && npm run build` →
+`front-end/dist/`): the scripts, workers, stylesheet and fonts go into `assets/` named by their contents, so they
+are cached for a year and only new ones are uploaded, and the pages are checked on every load. The deploy then removes the site files that neither this deploy nor the
 previous one uses (`assets.json` lists a build's assets). The sources import each other plainly, so `front-end/`
 still runs as it is (`python3 -m http.server -d front-end`, `serve`) and in Node; the browser tests run on both
 (`SITE=dist npx playwright test` in `front-end/tests/` for the build). `scripts/` rebuilds the downloaded training text.
@@ -1475,8 +1475,9 @@ its permissions added there. No AWS keys are stored in GitHub; the role's ARN is
 128 MB, behind a public function URL) and one CloudFront distribution for both (`/route` to the function,
 uncached; everything else from the bucket, cached), at `DOMAIN` (default tiny-ai.duckii.dev, with its Route 53
 records and the certificate from `deploy/cert.yaml`'s stack in us-east-1; `DOMAIN=` leaves it at CloudFront's own
-address). The chat is at `/`, the packages page at `/packages/` and the guesser at `/guesser/`; a CloudFront
-function opens a folder's `index.html`, since S3 has none. Each page has the same bar at the top linking all three.
+address). The chat is at `/` and the packages page at `/packages/`, with an About page at `/about/`; a CloudFront
+function opens a folder's `index.html`, since S3 has none, and sends the old guesser address (`/guesser/`, taken
+down on 2026-10-28) to the chat with a 301. Each page has the same bar at the top linking them all.
 The guesser was a stack of its own until 2026-10-26; moving the address to this stack took the site down for about
 20 minutes, since CloudFront gives an address to one distribution only (the script stops if another holds it), and
 the old distribution had to be deleted first. The router ships inside the function's zip, so the function

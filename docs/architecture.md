@@ -10,11 +10,11 @@ an endpoint or a deploy step.
 ## Infrastructure
 
 One CloudFormation stack in ap-southeast-2 serves the whole site at tiny-ai.duckii.dev, with its certificate in a
-second stack in us-east-1, where CloudFront needs it. The chat is at `/`, the packages page at `/packages/` and the
-guesser at `/guesser/`, with an About page at `/about/`, and each has the same bar at the top linking them all and the
+second stack in us-east-1, where CloudFront needs it. The chat is at `/` and the packages page at `/packages/`,
+with an About page at `/about/`, and each has the same bar at the top linking them all and the
 same stylesheet, script, font and icon from the site's root (`front-end/site.css`, `site.js`, `fonts/`). Any address
-with nothing behind it gets `404.html` with a 404 (the distribution's error responses, for S3's 403 and 404). Until 2026-10-26 the guesser had a
-stack of its own. The account has a $100/month cost budget with email alerts.
+with nothing behind it gets `404.html` with a 404 (the distribution's error responses, for S3's 403 and 404). The next-word guesser page
+(`/guesser/`) was taken down on 2026-10-28; the distribution's function redirects its address to the chat (301). The account has a $100/month cost budget with email alerts.
 
 ```mermaid
 flowchart LR
@@ -26,7 +26,6 @@ flowchart LR
     embed["Embedder<br/>front-end/embedder/"]
     llm["SmolLM2-360M, 4-bit<br/>WebAssembly or WebGPU"]
     cache[("Cache API<br/>model, packages, embedder")]
-    guesser["Next-word guesser page<br/>front-end/guesser/"]
     page <--> worker
     worker --> embed
     worker --> llm
@@ -38,7 +37,7 @@ flowchart LR
     cf1["CloudFront<br/>+ folder-index function"]
     fn["Lambda router, Rust<br/>router-server's axum app via lambda_http<br/>provided.al2023 arm64, max 10 at once<br/>router files inside its zip"]
     furl["Function URL"]
-    s3a[("S3 bucket<br/>chat/ packages/ guesser/ about/ (pages)<br/>assets/ (Vite build, hashed names)<br/>models/ packs/ router/ lambda/<br/>packages.json, 404.html, robots.txt")]
+    s3a[("S3 bucket<br/>chat/ packages/ about/ (pages)<br/>assets/ (Vite build, hashed names)<br/>models/ packs/ router/ lambda/<br/>packages.json, 404.html, robots.txt")]
     logs[("CloudWatch logs<br/>14 days")]
     cf1 -- "POST /route<br/>uncached" --> furl --> fn
     cf1 -- "everything else<br/>cached, via OAC" --> s3a
@@ -55,7 +54,6 @@ flowchart LR
   worker -- "vectors only" --> cf1
   worker -- "page, model, packages,<br/>router.json, embedder" --> cf1
   pkpage -- "packages.json, router.json;<br/>POST /route (vectors only)" --> cf1
-  guesser -- "page, models" --> cf1
 ```
 
 The router is the only code that runs on a server, and it is Rust: `back-end/router-server`, one axum app for
