@@ -281,8 +281,9 @@ impl DeltaMem {
         Ok(unit(&k)?)
     }
 
-    /// `m` after writing the tokens of `st` where `mask` `[n, t]` is 1 (right-padded).
-    pub fn write(&self, m: &Tensor, st: &States, mask: &Tensor) -> Result<Tensor> {
+    /// `m` after writing the tokens of `st` where `mask` `[n, t]` is 1 (right-padded). Without `grad` each token's
+    /// update is detached as it is made, so a long read keeps one memory, not one for every token.
+    pub fn write(&self, m: &Tensor, st: &States, mask: &Tensor, grad: bool) -> Result<Tensor> {
         let (n, t, _) = st.v.dims3()?;
         let (h, dv) = (self.info.heads, self.info.value_dim);
         let k = self.keys(st)?;
@@ -303,6 +304,9 @@ impl DeltaMem {
             let bi = beta.narrow(1, i, 1)?.reshape((n, h, 1, 1))?;
             let err = (vi - m.matmul(&ki)?)?.broadcast_mul(&bi)?;
             m = (m + err.matmul(&ki.transpose(2, 3)?.contiguous()?)?)?;
+            if !grad {
+                m = m.detach();
+            }
         }
         Ok(m)
     }
@@ -325,11 +329,12 @@ impl DeltaMem {
 
     /// Writes token sequences `seqs` into memories `m` (one row each), from where each left off.
     pub fn read_text(&self, model: &Model, m: &Tensor, seqs: &[Vec<u32>], pad: u32) -> Result<Tensor> {
-        Ok(self.read_text_gated(model, m, seqs, pad)?.0)
+        Ok(self.read_text_gated(model, m, seqs, pad, false)?.0)
     }
 
-    /// The same, and with `write_gate` the mean gate over the tokens read (what the write penalty is on).
-    pub fn read_text_gated(&self, model: &Model, m: &Tensor, seqs: &[Vec<u32>], pad: u32) -> Result<(Tensor, Option<Tensor>)> {
+    /// The same, and with `write_gate` the mean gate over the tokens read (what the write penalty is on); with
+    /// `grad`, for training.
+    pub fn read_text_gated(&self, model: &Model, m: &Tensor, seqs: &[Vec<u32>], pad: u32, grad: bool) -> Result<(Tensor, Option<Tensor>)> {
         let (ids, mask) = pad_ids(seqs, pad, &model.device)?;
         let (x, _) = self.inputs(model, &ids, &Masks::none(model.cfg.num_hidden_layers))?;
         let gate = match &self.wg {
@@ -339,7 +344,7 @@ impl DeltaMem {
             }
             None => None,
         };
-        Ok((self.write(m, &x, &mask)?, gate))
+        Ok((self.write(m, &x, &mask, grad)?, gate))
     }
 
     /// Each case's mean target NLL with its row of `m` (by `owner`) read.
@@ -796,7 +801,7 @@ pub fn train(s: &TrainSettings) -> Result<()> {
                 asked.push((convs[(rng.next() as f64 * convs.len() as f64) as usize % convs.len()].clone(), seg as u32, false));
             }
         }
-        let (m, gate) = mem.read_text_gated(model, &mem.empty(s.batch, &dev)?, &seqs, pad)?;
+        let (m, gate) = mem.read_text_gated(model, &mem.empty(s.batch, &dev)?, &seqs, pad, true)?;
         // The write penalty goes into the first group's loss (once a step).
         let mut penalty = match &gate {
             Some(g) => {
@@ -1134,7 +1139,7 @@ fn capacity_test(model: &Model, mem: &DeltaMem, tok: &Tokenizer, facts: &[factme
         let (mut gates, mut chunks) = (0f64, 0usize);
         for chunk in asked[..n].chunks(per_message) {
             let text = chunk.iter().map(|(said, _)| said.as_str()).collect::<Vec<_>>().join(" ");
-            let (next, g) = mem.read_text_gated(model, &m, &[[head.clone(), factmem::encode(tok, &text)?, tail.clone()].concat()], pad)?;
+            let (next, g) = mem.read_text_gated(model, &m, &[[head.clone(), factmem::encode(tok, &text)?, tail.clone()].concat()], pad, false)?;
             m = next.detach();
             if let Some(g) = g {
                 gates += g.to_scalar::<f32>()? as f64;
@@ -1368,7 +1373,7 @@ mod tests {
         assert!(set.iter().all(|&c| (1.0..=3.0).contains(&c)), "{set:?}");
         let norms: Vec<f32> = k.sqr().unwrap().sum(D::Minus1).unwrap().flatten_all().unwrap().to_vec1().unwrap();
         assert!(norms.iter().all(|n| (n - 1.0).abs() < 1e-4));
-        let m = mem.write(&mem.empty(2, dev).unwrap(), &st, &Tensor::ones((2, 5), DType::F32, dev).unwrap()).unwrap();
+        let m = mem.write(&mem.empty(2, dev).unwrap(), &st, &Tensor::ones((2, 5), DType::F32, dev).unwrap(), true).unwrap();
         assert_eq!(m.dims4().unwrap(), (2, 2, 4, 32));
     }
 
@@ -1382,7 +1387,7 @@ mod tests {
         let x = Tensor::randn(0f32, 1.0, (2, 4, h), dev).unwrap();
         let mask = Tensor::new(&[[1f32, 1., 1., 1.], [1., 1., 0., 0.]], dev).unwrap();
         let st = States { v: x.clone(), k: x.clone() };
-        let m = mem.write(&mem.empty(2, dev).unwrap(), &st, &mask).unwrap();
+        let m = mem.write(&mem.empty(2, dev).unwrap(), &st, &mask, false).unwrap();
         let k = mem.keys(&st).unwrap();
         let xn = rms(&x).unwrap();
         let v = mem.wv.forward(&xn).unwrap().reshape((2, 4, 2, 4)).unwrap();
@@ -1437,7 +1442,7 @@ mod tests {
         let h = model.cfg.hidden_size;
         let x = Tensor::randn(0f32, 1.0, (1, 5, h), dev).unwrap();
         let st = States { v: x.clone(), k: x.clone() };
-        let m = mem.write(&mem.empty(1, dev).unwrap(), &st, &Tensor::ones((1, 5), DType::F32, dev).unwrap()).unwrap();
+        let m = mem.write(&mem.empty(1, dev).unwrap(), &st, &Tensor::ones((1, 5), DType::F32, dev).unwrap(), true).unwrap();
         let out = mem.read(&m, &st).unwrap();
         assert_eq!(out.abs().unwrap().max_all().unwrap().to_scalar::<f32>().unwrap(), 0.0);
         let grads = out.sqr().unwrap().sum_all().unwrap().backward().unwrap();
@@ -1446,7 +1451,7 @@ mod tests {
         let target = Tensor::randn(0f32, 1.0, (1, 5, h), dev).unwrap();
         let mut opt = AdamW::new(mem.vars.all_vars(), ParamsAdamW { lr: 1e-2, weight_decay: 0.0, ..Default::default() }).unwrap();
         let loss = |mem: &DeltaMem| -> Tensor {
-            let m = mem.write(&mem.empty(1, dev).unwrap(), &st, &Tensor::ones((1, 5), DType::F32, dev).unwrap()).unwrap();
+            let m = mem.write(&mem.empty(1, dev).unwrap(), &st, &Tensor::ones((1, 5), DType::F32, dev).unwrap(), true).unwrap();
             (mem.read(&m, &st).unwrap() - &target).unwrap().sqr().unwrap().mean_all().unwrap()
         };
         let before = loss(&mem).to_scalar::<f32>().unwrap();
