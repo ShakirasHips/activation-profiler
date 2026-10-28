@@ -1504,6 +1504,27 @@ Patton led a gallop across the Belgium countryside."; long answers are still man
 "11-second-delay bombs"). CounterFact rose too (10 facts 88.0 / 92.8 / 69.4, chat 95.5; 1 fact 100 / 97.5 /
 62.7), ordinary replies held (KL 0.039, same top token 92.2%).
 
+The 8B writing the pairs instead (`ww2_data.py rehearse-prompts` / `rehearsals`, `REHEARSE_SYSTEM`; 3,742 of 3,985
+facts; `runs/logs/delta-rehearse-8b.sh`, `runs/delta/ww2-qa8b`, the same 4,000 steps from ww2-reh) came out level:
+42.5% after one reading, 20.5% with 10 read, 39.0% rehearsed by the 360M (CounterFact 10 facts 86.5 / 92.0 / 70.6,
+chat 96.0; ordinary replies KL 0.038, 92.4%). Its pairs are cleaner but add details the fact doesn't hold.
+
+**Capacity** (`delta-eval --facts --capacity 1,10,50,200,500,900`, `runs/logs/delta-capacity.sh`): N WW2 facts read
+into one memory, ten sentences to a user message, then up to 100 of them asked in a chat:
+
+| Facts read | ww2-reh | ww2-qa | ww2-qa8b |
+|---|---|---|---|
+| 10 | 30% | 40% | 50% |
+| 50 | 6% | 6% | 10% |
+| 200 | 6% | 4% | 2% |
+| 500 | 10% | 8% | 11% |
+| 900 | 7% | 6% | 6% |
+
+Past about 10 facts recall falls to what the model answers without a memory (5.5%): the 65,536 numbers (8 heads
+of 64 × 128) and training on at most 10 facts a segment hold about ten facts, not a domain. That is what a package
+would need, so capacity is the open problem. `runs/logs/delta-big.sh` trains a memory four times as big (16 heads
+of 128 × 128) from scratch with every setting above at once.
+
 **Serving.** `pack-publish` writes what the cloud serves into `runs/site/`: `router/` (router.json, now listing
 each domain's package, the centroids, and the embedder as `embedder-<hash>.bin`) and `packs/<package>-<hash>/` for the smallest package of
 each domain, at 4 bits (`pack::quantise4`: groups of 32 with an f16 scale, as `front-end/embedder/pack-model.mjs` packs the embedder; 0.72 MB at

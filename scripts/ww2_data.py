@@ -31,6 +31,10 @@ two halves: facts from passages the pairs were written from ("qa") and facts onl
     python3 -I scripts/ww2_data.py train-facts data/ww2/train-fact-raw data/ww2/train-facts.jsonl
         -> facts to train the delta memory on (delta-train --facts), from pairs of passages no test used and none of
            the seen test's questions, so the 954 facts above stay unseen; each with its question in "also"
+    python3 -I scripts/ww2_data.py rehearse-prompts data/ww2/train-facts.jsonl data/ww2/rehearse-prompts.jsonl
+    python3 -I scripts/ww2_data.py rehearsals data/ww2/rehearse-raw data/ww2/train-rehearsals-8b.jsonl
+        -> the teacher's questions and answers about each training fact (REHEARSE_SYSTEM), as delta-rehearse writes
+           the 360M's ({"said", "rehearsal"}), for delta-train --rehearsals
     python3 -I scripts/ww2_data.py route data/ww2/facts/all-noch.jsonl data/domains/ww2/route.jsonl
         -> each fact's question as a user turn, which route-build adds to the domain's turns for routing only, so
            short questions about a written fact reach the fact book
@@ -222,6 +226,38 @@ def train_fact_prompts(ww2, out, n):
     print(f"{min(len(pairs), int(n))} of {len(pairs)} pairs", file=sys.stderr)
 
 
+REHEARSE_SYSTEM = ("You help someone memorise a fact by turning it into two questions and their answers. Ask two different "
+                   "questions a person might ask whose answer is the fact: one about its subject, one from another angle. "
+                   "Each answer is one full sentence that states the fact, with every name, place, date and number exactly as "
+                   "written. Ask nothing the fact doesn't say. Write exactly:\nQ: ...\nA: ...\nQ: ...\nA: ...")
+
+
+def said(fact):
+    """A fact's sentence as the delta memory reads it (deltamem.rs, `FactItem`)."""
+    return f"{fact['prompt'].replace('{}', fact['subject'])} {fact['target'].strip()}."
+
+
+def rehearse_prompts(facts_file, out):
+    """Each fact's sentence, for pack-distill with REHEARSE_SYSTEM."""
+    with open(out, "w") as f:
+        for l in open(facts_file):
+            f.write(json.dumps({"messages": [{"role": "user", "content": said(json.loads(l))}]}) + "\n")
+
+
+def rehearsals(raw, out):
+    """REHEARSE_SYSTEM's replies, the first two pairs of each, as {"said", "rehearsal"}."""
+    n = 0
+    with open(out, "w") as f:
+        for l in open(os.path.join(raw, "train.jsonl")):
+            m = json.loads(l)["messages"]
+            pairs = [(q.strip(), a.strip()) for q, a in PAIR.findall(m[1]["content"])][:2]
+            if pairs:
+                text = "\n".join(f"Q: {q}\nA: {a}" for q, a in pairs)
+                f.write(json.dumps({"said": m[0]["content"], "rehearsal": text}) + "\n")
+                n += 1
+    print(f"{n} rehearsals", file=sys.stderr)
+
+
 def train_facts(raw, out):
     """FACT_SYSTEM's replies as facts with their question, as `facts` makes them."""
     kept = []
@@ -338,6 +374,10 @@ if __name__ == "__main__":
         train_fact_prompts(*args)
     elif cmd == "train-facts":
         train_facts(*args)
+    elif cmd == "rehearse-prompts":
+        rehearse_prompts(*args)
+    elif cmd == "rehearsals":
+        rehearsals(*args)
     elif cmd == "route":
         route(*args)
     else:

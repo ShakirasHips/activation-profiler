@@ -749,6 +749,10 @@ struct DeltaEvalArgs {
     /// empty for four restatements.
     #[arg(long, default_value = "")]
     rehearse_prompt: String,
+    /// With --facts, instead: for each count, that many facts read into one memory (ten to a message) and up to
+    /// 100 of them asked: how many facts one memory holds.
+    #[arg(long, value_delimiter = ',')]
+    capacity: Vec<usize>,
 }
 
 #[derive(Args)]
@@ -1550,7 +1554,7 @@ fn main() -> Result<()> {
         }),
         Cmd::DeltaRehearse(a) => deltamem::rehearse(&deltamem::RehearseSettings { common: a.common, facts: a.facts, max_tokens: a.max_tokens, prompt: a.prompt, out: a.out }),
         Cmd::DeltaAsk(a) => deltamem::ask(&deltamem::AskSettings { common: a.common, memory: a.memory, read: a.read, read_as_chat: a.read_as_chat, questions: a.questions, max_tokens: a.max_tokens }),
-        Cmd::DeltaEval(a) => deltamem::eval(&deltamem::EvalSettings { common: a.common, memory: a.memory, counterfact: a.counterfact, start: a.start, n: a.n, filler: a.filler, chats: a.chats, out: a.out, keys: a.keys, facts: a.facts, rehearse: a.rehearse, rehearse_prompt: a.rehearse_prompt }),
+        Cmd::DeltaEval(a) => deltamem::eval(&deltamem::EvalSettings { common: a.common, memory: a.memory, counterfact: a.counterfact, start: a.start, n: a.n, filler: a.filler, chats: a.chats, out: a.out, keys: a.keys, facts: a.facts, rehearse: a.rehearse, rehearse_prompt: a.rehearse_prompt, capacity: a.capacity }),
         Cmd::PackMmlu(a) => {
             let domains = a
                 .domains

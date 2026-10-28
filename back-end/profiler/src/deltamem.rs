@@ -882,6 +882,8 @@ pub struct EvalSettings {
     pub rehearse: usize,
     /// How the model is asked to restate (`rehearse_prompt`).
     pub rehearse_prompt: String,
+    /// With `facts`, instead: for each count, that many facts read into one memory and asked (`capacity_test`).
+    pub capacity: Vec<usize>,
 }
 
 /// `delta-eval`: CounterFact records read into fresh memories and asked in a later segment: alone, among 9 others,
@@ -898,6 +900,9 @@ pub fn eval(s: &EvalSettings) -> Result<()> {
     if let Some(path) = &s.facts {
         let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         let facts: Vec<factmem::Fact> = text.lines().filter(|l| !l.trim().is_empty()).map(serde_json::from_str).take(s.n).collect::<Result<_, _>>()?;
+        if !s.capacity.is_empty() {
+            return capacity_test(&model, &mem, &tok, &facts, &s.capacity);
+        }
         return fact_test(&model, &mem, &tok, &facts, s.rehearse, &s.rehearse_prompt, &mut Lcg(5));
     }
     let mut rng = Lcg(3);
@@ -982,6 +987,53 @@ fn reply(model: &Model, mem: &DeltaMem, tok: &Tokenizer, m: Option<&Tensor>, pro
 /// Facts with a question (`fact-write`'s format, the question in `also` as "Question: ...?\nAnswer:"): each
 /// statement read as a chat message into a fresh memory (alone, and with `others` other statements), then its
 /// question asked in a new conversation. The share of replies that contain the answer, with the memory and without.
+/// How many facts one memory holds: for each count, the first that many facts (with a question) read into one fresh
+/// memory, ten sentences to a chat message, one message after another; then up to 100 of them, spread evenly from
+/// first read to last, asked in a new conversation. The share of replies that contain the answer.
+fn capacity_test(model: &Model, mem: &DeltaMem, tok: &Tokenizer, facts: &[factmem::Fact], counts: &[usize]) -> Result<()> {
+    let dev = &model.device;
+    let pad = tok.token_to_id("<|endoftext|>").unwrap_or(0);
+    let (head, tail) = chat_wrap(tok)?;
+    let asked: Vec<(String, String)> = facts
+        .iter()
+        .filter_map(|f| {
+            let q = f.also.iter().find(|a| a.starts_with("Question: "))?;
+            let q = q.trim_start_matches("Question: ").split("\nAnswer:").next()?.replace("{}", &f.subject);
+            Some((format!("{} {}.", f.prompt.replace("{}", &f.subject), f.target.trim()), q))
+        })
+        .collect();
+    for &n in counts {
+        if n > asked.len() {
+            eprintln!("{n} facts: only {} have a question", asked.len());
+            continue;
+        }
+        let t0 = Instant::now();
+        let mut m = mem.empty(1, dev)?;
+        for chunk in asked[..n].chunks(10) {
+            let text = chunk.iter().map(|(said, _)| said.as_str()).collect::<Vec<_>>().join(" ");
+            m = mem.read_text(model, &m, &[[head.clone(), factmem::encode(tok, &text)?, tail.clone()].concat()], pad)?.detach();
+        }
+        let k = n.min(100);
+        let (mut hits, mut early, mut late) = (0usize, 0usize, 0usize);
+        for j in 0..k {
+            let i = j * n / k;
+            let f = facts.iter().find(|f| format!("{} {}.", f.prompt.replace("{}", &f.subject), f.target.trim()) == asked[i].0).unwrap();
+            let prompt = factmem::encode(tok, &crate::pack::chat_prompt(tok, &[asked[i].1.clone()]))?;
+            let hit = reply(model, mem, tok, Some(&m), &prompt, 24)?.to_lowercase().contains(&f.target.trim().to_lowercase());
+            hits += hit as usize;
+            if j < k / 2 { early += hit as usize } else { late += hit as usize }
+        }
+        eprintln!(
+            "{n:>4} facts read: {:.1}% of {k} asked (first half read {:.1}%, second half {:.1}%), {:.0} s",
+            100.0 * hits as f64 / k as f64,
+            100.0 * early as f64 / (k / 2).max(1) as f64,
+            100.0 * late as f64 / (k - k / 2).max(1) as f64,
+            t0.elapsed().as_secs_f64()
+        );
+    }
+    Ok(())
+}
+
 /// What the model is asked, with a text in front of it, to restate the text for its memory.
 /// The same, asking for the fact as questions and answers, the form it is later asked in.
 pub(crate) const REHEARSE_QA: &str = "Turn the fact below into two questions and their answers, in exactly this form:\nQ: Where was Anne Frank born?\nA: Anne Frank was born in Frankfurt.\nQ: Who was born in Frankfurt?\nA: Anne Frank was born in Frankfurt.\nOnly ask what the fact says. Copy every name, place, date and number exactly.";
