@@ -1615,7 +1615,8 @@ uncached; everything else from the bucket, cached), at `DOMAIN` (default tiny-ai
 records and the certificate from `deploy/cert.yaml`'s stack in us-east-1; `DOMAIN=` leaves it at CloudFront's own
 address). The chat is at `/` and the packages page at `/packages/`, with an About page at `/about/`; a CloudFront
 function opens a folder's `index.html`, since S3 has none, and sends the old guesser address (`/guesser/`, taken
-down on 2026-10-28) to the chat with a 301. Each page has the same bar at the top linking them all.
+down on 2026-10-28) and the chat's own file (`/chat/chat.html`) to `/` with a 301, so search engines see one home
+page; each page names its address as canonical, and the chat carries `WebSite` structured data for the site's name. Each page has the same bar at the top linking them all.
 The guesser was a stack of its own until 2026-10-26; moving the address to this stack took the site down for about
 20 minutes, since CloudFront gives an address to one distribution only (the script stops if another holds it), and
 the old distribution had to be deleted first. The router ships inside the function's zip, so the function

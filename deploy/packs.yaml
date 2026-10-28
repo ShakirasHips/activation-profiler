@@ -152,19 +152,21 @@ Resources:
       InvokedViaFunctionUrl: true
 
   # S3 has no folder index: /packages/ and /about/ open their index.html (/ is DefaultRootObject). The guesser
-  # page was taken down on 2026-10-28; its addresses move permanently to the chat.
+  # page was taken down on 2026-10-28; its addresses move permanently to the chat, and so does the chat's own file
+  # address, so search engines see one home page. (Viewer requests see "/" itself: the root object is applied later.)
   FolderIndex:
     Type: AWS::CloudFront::Function
     Properties:
       Name: !Sub "${AWS::StackName}-folder-index"
       AutoPublish: true
       FunctionConfig:
-        Comment: Folder addresses to their index.html, and the old guesser page to the chat
+        Comment: Folder addresses to their index.html; the old guesser page and the chat's file to /
         Runtime: cloudfront-js-2.0
       FunctionCode: |
         function handler(event) {
           var r = event.request;
-          if (r.uri === '/guesser' || r.uri === '/guesser/' || r.uri === '/guesser/index.html') {
+          if (r.uri === '/guesser' || r.uri === '/guesser/' || r.uri === '/guesser/index.html' ||
+              r.uri === '/chat/chat.html') {
             return { statusCode: 301, statusDescription: 'Moved Permanently', headers: { location: { value: '/' } } };
           }
           if (r.uri.length > 1 && r.uri.endsWith('/')) r.uri += 'index.html';
