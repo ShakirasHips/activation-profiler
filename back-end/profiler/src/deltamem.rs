@@ -57,6 +57,18 @@ pub struct DeltaInfo {
     /// the tokens of a several-token answer, all about the same subject, are stored under different keys.
     #[serde(default)]
     pub local_keys: bool,
+    /// Keys expanded by DPFP (Schlag et al., 2021) of this order into 2 · key_dim · order features, products of
+    /// pairs of [relu(k), relu(-k)]'s coordinates, so keys of different subjects overlap far less and the memory,
+    /// that much wider, holds more before their reads cross (0: as they are).
+    #[serde(default)]
+    pub key_expand: usize,
+}
+
+impl DeltaInfo {
+    /// The width of the keys the memory is written under.
+    pub fn mem_key_dim(&self) -> usize {
+        if self.key_expand > 0 { 2 * self.key_dim * self.key_expand } else { self.key_dim }
+    }
 }
 
 /// The frozen model's FFN inputs a memory reads, `[n, t, hidden]` each (the same tensor without `key_layer`).
@@ -143,10 +155,10 @@ impl DeltaMem {
         self.vars.all_vars().iter().map(|v| v.elem_count()).sum()
     }
 
-    /// `n` empty memories, `[n, heads, value_dim, key_dim]`.
+    /// `n` empty memories, `[n, heads, value_dim, mem_key_dim]`.
     pub fn empty(&self, n: usize, dev: &Device) -> Result<Tensor> {
         let rows = self.info.value_dim + self.info.gate as usize;
-        Ok(Tensor::zeros((n, self.info.heads, rows, self.info.key_dim), DType::F32, dev)?)
+        Ok(Tensor::zeros((n, self.info.heads, rows, self.info.mem_key_dim()), DType::F32, dev)?)
     }
 
     /// The FFN inputs the memory reads over `ids` `[n, t]` (detached), and the final hidden states, under `masks`.
@@ -167,8 +179,26 @@ impl DeltaMem {
         Ok((States { v, k }, h))
     }
 
-    /// Each token's unit query `[n, t, heads, key_dim]` (the key a value read right after it is written under).
+    /// Each token's unit query `[n, t, heads, mem_key_dim]` (the key a value read right after it is written under).
     fn keys(&self, st: &States) -> Result<Tensor> {
+        let k = self.raw_keys(st)?;
+        let nu = self.info.key_expand;
+        if nu == 0 {
+            return Ok(k);
+        }
+        // DPFP: x = [relu(k), relu(-k)], then x times x rolled by 1..=nu, side by side.
+        let x = Tensor::cat(&[k.relu()?, k.neg()?.relu()?], 3)?;
+        let d = x.dim(3)?;
+        let mut parts = Vec::with_capacity(nu);
+        for i in 1..=nu {
+            let rolled = Tensor::cat(&[x.narrow(3, d - i, i)?, x.narrow(3, 0, d - i)?], 3)?;
+            parts.push((&x * rolled)?);
+        }
+        Ok(unit(&Tensor::cat(&parts, 3)?.contiguous()?)?)
+    }
+
+    /// The keys before any expansion, `[n, t, heads, key_dim]`.
+    fn raw_keys(&self, st: &States) -> Result<Tensor> {
         let x = &st.k;
         let (n, t, _) = x.dims3()?;
         let xn = rms(x)?;
@@ -492,6 +522,8 @@ pub struct TrainSettings {
     pub key_layer: Option<usize>,
     pub gate: bool,
     pub local_keys: bool,
+    /// DPFP key expansion's order (0: none).
+    pub key_expand: usize,
     /// Each training segment holds 1 to this many statements.
     pub max_facts: usize,
     /// At most this many of a segment's statements are asked (the first picked; their places are shuffled).
@@ -533,7 +565,7 @@ pub fn train(s: &TrainSettings) -> Result<()> {
     let hidden = model.cfg.hidden_size;
     let mem = match &s.init {
         Some(d) => DeltaMem::load_as(d, hidden, &dev, s.local_keys)?,
-        None => DeltaMem::build(DeltaInfo { base: s.common.model.clone(), layer: s.layer, heads: s.heads, key_dim: s.key_dim, value_dim: s.value_dim, key_topk: s.key_topk, key_layer: s.key_layer, gate: s.gate, local_keys: s.local_keys }, hidden, &dev)?,
+        None => DeltaMem::build(DeltaInfo { base: s.common.model.clone(), layer: s.layer, heads: s.heads, key_dim: s.key_dim, value_dim: s.value_dim, key_topk: s.key_topk, key_layer: s.key_layer, gate: s.gate, local_keys: s.local_keys, key_expand: s.key_expand }, hidden, &dev)?,
     };
     eprintln!(
         "{} training records, {} to validate on (read in {:.0} s); memory at layer {} of {:.2}M parameters, {} numbers a memory",
@@ -542,7 +574,7 @@ pub fn train(s: &TrainSettings) -> Result<()> {
         t0.elapsed().as_secs_f64(),
         mem.info.layer,
         mem.params() as f64 / 1e6,
-        mem.info.heads * mem.info.key_dim * mem.info.value_dim
+        mem.info.heads * mem.info.mem_key_dim() * mem.info.value_dim
     );
     // Records by relation (CounterFact's prompts are one template per relation, or close to it).
     let mut relations: std::collections::HashMap<String, Vec<usize>> = Default::default();
@@ -836,7 +868,7 @@ fn key_report(model: &Model, mem: &DeltaMem, tok: &Tokenizer, recs: &[Record], l
             // [n, heads, key_dim] at each last token, per head cosines averaged below.
             let (st, _) = mem.inputs(model, &ids, &Masks::none(model.cfg.num_hidden_layers))?;
             let k = mem.keys(&st)?;
-            let (h, dk) = (mem.info.heads, mem.info.key_dim);
+            let (h, dk) = (mem.info.heads, mem.info.mem_key_dim());
             sources.push(k.gather(&last.reshape((seqs.len(), 1, 1, 1))?.repeat((1, 1, h, dk))?.contiguous()?, 1)?.squeeze(1)?);
         }
         for (si, src) in sources.iter().enumerate() {
@@ -886,6 +918,8 @@ pub struct EvalSettings {
     pub rehearse_prompt: String,
     /// With `facts`, instead: for each count, that many facts read into one memory and asked (`capacity_test`).
     pub capacity: Vec<usize>,
+    /// Facts to a message there.
+    pub per_message: usize,
 }
 
 /// `delta-eval`: CounterFact records read into fresh memories and asked in a later segment: alone, among 9 others,
@@ -903,7 +937,7 @@ pub fn eval(s: &EvalSettings) -> Result<()> {
         let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         let facts: Vec<factmem::Fact> = text.lines().filter(|l| !l.trim().is_empty()).map(serde_json::from_str).take(s.n).collect::<Result<_, _>>()?;
         if !s.capacity.is_empty() {
-            return capacity_test(&model, &mem, &tok, &facts, &s.capacity);
+            return capacity_test(&model, &mem, &tok, &facts, &s.capacity, s.per_message);
         }
         return fact_test(&model, &mem, &tok, &facts, s.rehearse, &s.rehearse_prompt, &mut Lcg(5));
     }
@@ -992,7 +1026,7 @@ fn reply(model: &Model, mem: &DeltaMem, tok: &Tokenizer, m: Option<&Tensor>, pro
 /// How many facts one memory holds: for each count, the first that many facts (with a question) read into one fresh
 /// memory, ten sentences to a chat message, one message after another; then up to 100 of them, spread evenly from
 /// first read to last, asked in a new conversation. The share of replies that contain the answer.
-fn capacity_test(model: &Model, mem: &DeltaMem, tok: &Tokenizer, facts: &[factmem::Fact], counts: &[usize]) -> Result<()> {
+fn capacity_test(model: &Model, mem: &DeltaMem, tok: &Tokenizer, facts: &[factmem::Fact], counts: &[usize], per_message: usize) -> Result<()> {
     let dev = &model.device;
     let pad = tok.token_to_id("<|endoftext|>").unwrap_or(0);
     let (head, tail) = chat_wrap(tok)?;
@@ -1011,7 +1045,7 @@ fn capacity_test(model: &Model, mem: &DeltaMem, tok: &Tokenizer, facts: &[factme
         }
         let t0 = Instant::now();
         let mut m = mem.empty(1, dev)?;
-        for chunk in asked[..n].chunks(10) {
+        for chunk in asked[..n].chunks(per_message) {
             let text = chunk.iter().map(|(said, _)| said.as_str()).collect::<Vec<_>>().join(" ");
             m = mem.read_text(model, &m, &[[head.clone(), factmem::encode(tok, &text)?, tail.clone()].concat()], pad)?.detach();
         }
@@ -1021,7 +1055,11 @@ fn capacity_test(model: &Model, mem: &DeltaMem, tok: &Tokenizer, facts: &[factme
             let i = j * n / k;
             let f = facts.iter().find(|f| format!("{} {}.", f.prompt.replace("{}", &f.subject), f.target.trim()) == asked[i].0).unwrap();
             let prompt = factmem::encode(tok, &crate::pack::chat_prompt(tok, &[asked[i].1.clone()]))?;
-            let hit = reply(model, mem, tok, Some(&m), &prompt, 24)?.to_lowercase().contains(&f.target.trim().to_lowercase());
+            let said = reply(model, mem, tok, Some(&m), &prompt, 24)?;
+            if j < 3 {
+                eprintln!("    {} -> {:?} | {said:?}", asked[i].1, f.target.trim());
+            }
+            let hit = said.to_lowercase().contains(&f.target.trim().to_lowercase());
             hits += hit as usize;
             if j < k / 2 { early += hit as usize } else { late += hit as usize }
         }
@@ -1220,7 +1258,7 @@ mod tests {
     use crate::model::tests::tiny_model;
 
     fn tiny(model: &Model) -> DeltaMem {
-        DeltaMem::build(DeltaInfo { base: "tiny".into(), layer: 1, heads: 2, key_dim: 8, value_dim: 4, key_topk: None, key_layer: None, gate: false, local_keys: false }, model.cfg.hidden_size, &model.device).unwrap()
+        DeltaMem::build(DeltaInfo { base: "tiny".into(), layer: 1, heads: 2, key_dim: 8, value_dim: 4, key_topk: None, key_layer: None, gate: false, local_keys: false, key_expand: 0 }, model.cfg.hidden_size, &model.device).unwrap()
     }
 
     /// The written memory is the delta rule's, token by token, with the token shift and padding left out.
@@ -1267,7 +1305,7 @@ mod tests {
     #[test]
     fn delta_pooled_keys_are_causal() {
         let model = tiny_model();
-        let mem = DeltaMem::build(DeltaInfo { base: "tiny".into(), layer: 1, heads: 2, key_dim: 8, value_dim: 4, key_topk: None, key_layer: Some(0), gate: false, local_keys: false }, model.cfg.hidden_size, &model.device).unwrap();
+        let mem = DeltaMem::build(DeltaInfo { base: "tiny".into(), layer: 1, heads: 2, key_dim: 8, value_dim: 4, key_topk: None, key_layer: Some(0), gate: false, local_keys: false, key_expand: 0 }, model.cfg.hidden_size, &model.device).unwrap();
         let dev = &model.device;
         let h = model.cfg.hidden_size;
         let x = Tensor::randn(0f32, 1.0, (1, 5, h), dev).unwrap();

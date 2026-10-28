@@ -1522,8 +1522,29 @@ into one memory, ten sentences to a user message, then up to 100 of them asked i
 
 Past about 10 facts recall falls to what the model answers without a memory (5.5%): the 65,536 numbers (8 heads
 of 64 × 128) and training on at most 10 facts a segment hold about ten facts, not a domain. That is what a package
-would need, so capacity is the open problem. `runs/logs/delta-big.sh` trains a memory four times as big (16 heads
-of 128 × 128) from scratch with every setting above at once.
+would need, so capacity is the open problem.
+
+What doesn't fix it:
+- **Size.** A memory four times as big (16 heads of 128 × 128, 262,144 numbers; `runs/logs/delta-big.sh`,
+  `runs/delta/big`), trained from scratch for 10,000 steps with every setting above at once, is the best yet on
+  single facts. WW2 facts asked in a chat: 48.5% after one reading, 28.0% with 10 read, 49.5% rehearsed. CounterFact
+  10 facts: 83.5 / 92.2 / 67.5, chat 93.5; ordinary replies KL 0.035, 92.8%. Still, it recalls 60% of 10 facts,
+  14% of 50, and 4–9% of 200–900.
+- **Training on long reads.** `delta-train --ask 6 --max-facts 60` reads 1–60 facts a segment and asks 6 of them
+  (`runs/logs/delta-long.sh`, 3,000 steps from ww2-qa, 3.4 s a step). The result, `runs/delta/ww2-qa-long`, got
+  40% / 8% / 6% at 10 / 50 / 200 facts. The same from big ran out of memory.
+
+Why (`--per-message 1` reads each fact as its own message; the capacity test prints its first three replies):
+- With 50 facts read ten to a message, big's replies stay fluent but blur together. Lemkin, the Me-262 and New
+  Zealand's landing in Italy all get "1943".
+- Read one to a message, it gives noise: "New Zealand forces were Lincoln Lincoln was Ellis Finn and Haleb
+  Lebanon.", 0% where no memory gets 5.5%.
+
+Every token writes, and different subjects' keys are about 0.35 alike (`--keys`), so each read returns a share of
+everything stored. The delta rule can only undo that for keys it can tell apart. `--key-expand 2` tries DeltaNet's
+own remedy, DPFP (Schlag et al., 2021): each key becomes products of pairs of [relu(k), relu(−k)]'s coordinates,
+2 · key_dim · order features, so different subjects' keys overlap far less. `runs/logs/delta-dpfp.sh` trains it at
+big's size (8 heads of 64 expanded to 256, by 128).
 
 **Serving.** `pack-publish` writes what the cloud serves into `runs/site/`: `router/` (router.json, now listing
 each domain's package, the centroids, and the embedder as `embedder-<hash>.bin`) and `packs/<package>-<hash>/` for the smallest package of

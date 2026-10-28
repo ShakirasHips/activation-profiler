@@ -638,6 +638,9 @@ struct DeltaTrainArgs {
     /// zero to a memory without them.
     #[arg(long)]
     local_keys: bool,
+    /// Expand keys by DPFP of this order (2 · key-dim · order features), so different subjects' keys overlap less
+    #[arg(long, default_value_t = 0)]
+    key_expand: usize,
     /// Each training segment holds 1 to this many statements.
     #[arg(long, default_value_t = 4)]
     max_facts: usize,
@@ -756,6 +759,9 @@ struct DeltaEvalArgs {
     /// 100 of them asked: how many facts one memory holds.
     #[arg(long, value_delimiter = ',')]
     capacity: Vec<usize>,
+    /// Facts to a message in the capacity test.
+    #[arg(long, default_value_t = 10)]
+    per_message: usize,
 }
 
 #[derive(Args)]
@@ -1539,6 +1545,7 @@ fn main() -> Result<()> {
             key_layer: a.key_layer,
             gate: a.gate,
             local_keys: a.local_keys,
+            key_expand: a.key_expand,
             max_facts: a.max_facts.max(1),
             ask: if a.ask == 0 { usize::MAX } else { a.ask },
             steps: a.steps,
@@ -1558,7 +1565,7 @@ fn main() -> Result<()> {
         }),
         Cmd::DeltaRehearse(a) => deltamem::rehearse(&deltamem::RehearseSettings { common: a.common, facts: a.facts, max_tokens: a.max_tokens, prompt: a.prompt, out: a.out }),
         Cmd::DeltaAsk(a) => deltamem::ask(&deltamem::AskSettings { common: a.common, memory: a.memory, read: a.read, read_as_chat: a.read_as_chat, questions: a.questions, max_tokens: a.max_tokens }),
-        Cmd::DeltaEval(a) => deltamem::eval(&deltamem::EvalSettings { common: a.common, memory: a.memory, counterfact: a.counterfact, start: a.start, n: a.n, filler: a.filler, chats: a.chats, out: a.out, keys: a.keys, facts: a.facts, rehearse: a.rehearse, rehearse_prompt: a.rehearse_prompt, capacity: a.capacity }),
+        Cmd::DeltaEval(a) => deltamem::eval(&deltamem::EvalSettings { common: a.common, memory: a.memory, counterfact: a.counterfact, start: a.start, n: a.n, filler: a.filler, chats: a.chats, out: a.out, keys: a.keys, facts: a.facts, rehearse: a.rehearse, rehearse_prompt: a.rehearse_prompt, capacity: a.capacity, per_message: a.per_message.max(1) }),
         Cmd::PackMmlu(a) => {
             let domains = a
                 .domains
