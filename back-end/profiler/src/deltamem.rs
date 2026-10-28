@@ -494,6 +494,8 @@ pub struct TrainSettings {
     pub local_keys: bool,
     /// Each training segment holds 1 to this many statements.
     pub max_facts: usize,
+    /// At most this many of a segment's statements are asked (the first picked; their places are shuffled).
+    pub ask: usize,
     pub steps: usize,
     /// Segments a step.
     pub batch: usize,
@@ -634,7 +636,7 @@ pub fn train(s: &TrainSettings) -> Result<()> {
                 shuffle(&mut parts, &mut rng);
                 let read = parts.concat();
                 seqs.push(if rng.next() < s.chat { [head.clone(), read, tail.clone()].concat() } else { read });
-                for f in &picked {
+                for f in picked.iter().take(s.ask) {
                     asked.push((if rng.next() < s.chat.max(0.5) { f.chat.clone() } else { f.plain.clone() }, seg as u32, true));
                     let o = pick(&mut rng);
                     if !picked.iter().any(|p| std::ptr::eq(*p, o)) {
@@ -662,7 +664,7 @@ pub fn train(s: &TrainSettings) -> Result<()> {
             shuffle(&mut parts, &mut rng);
             let read = parts.concat();
             seqs.push(if rng.next() < s.chat { [head.clone(), read, tail.clone()].concat() } else { read });
-            for r in &picked {
+            for r in picked.iter().take(s.ask) {
                 let n = r.paraphrase.len();
                 let p = (rng.next() as f64 * (n + 1) as f64) as usize % (n + 1);
                 let chat = if rng.next() < s.chat { chat_case(&tok, &r.relation, &r.fact.subject, &r.fact.target)? } else { None };

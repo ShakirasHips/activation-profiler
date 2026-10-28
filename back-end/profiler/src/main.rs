@@ -641,6 +641,9 @@ struct DeltaTrainArgs {
     /// Each training segment holds 1 to this many statements.
     #[arg(long, default_value_t = 4)]
     max_facts: usize,
+    /// Ask at most this many of a segment's statements (0: all), so segments can hold many
+    #[arg(long, default_value_t = 0)]
+    ask: usize,
     #[arg(long, default_value_t = 10000)]
     steps: usize,
     /// Segments a step.
@@ -1537,6 +1540,7 @@ fn main() -> Result<()> {
             gate: a.gate,
             local_keys: a.local_keys,
             max_facts: a.max_facts.max(1),
+            ask: if a.ask == 0 { usize::MAX } else { a.ask },
             steps: a.steps,
             batch: a.batch,
             lr: a.lr,
