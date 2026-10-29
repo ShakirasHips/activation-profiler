@@ -840,8 +840,41 @@ pub(crate) fn bytes_4bit(params: usize) -> usize {
     params / 2 + params / 32 * 2
 }
 
+/// One set of masks whose LoRA updates are those of `masks` added together, each times `weight`: several packages
+/// in one pass instead of a pass each, their factors stacked (ranks add up). The first one's fact books and
+/// memories are kept; the others' aren't merged.
+pub fn summed(masks: &[&Masks], weight: f64) -> Result<Masks> {
+    let mut out = (*masks.first().context("nothing to sum")?).clone();
+    let both = |us: Vec<&Lora>| -> Result<Option<Lora>> {
+        if us.is_empty() {
+            return Ok(None);
+        }
+        let a = Tensor::cat(&us.iter().map(|u| u.a.clone()).collect::<Vec<_>>(), 0)?;
+        let b = Tensor::cat(&us.iter().map(|u| (&u.b * (u.scale * weight))).collect::<candle_core::Result<Vec<_>>>()?, 1)?;
+        Ok(Some(Lora { a, b, scale: 1.0 }))
+    };
+    for l in 0..out.lora.len() {
+        let layers: Vec<&LayerLora> = masks.iter().filter_map(|m| m.lora[l].as_ref()).collect();
+        if layers.is_empty() {
+            continue;
+        }
+        let pick = |f: fn(&LayerLora) -> Option<&Lora>| layers.iter().filter_map(|x| f(x)).collect::<Vec<_>>();
+        out.lora[l] = Some(LayerLora {
+            q: both(pick(|x| x.q.as_ref()))?,
+            k: both(pick(|x| x.k.as_ref()))?,
+            v: both(pick(|x| x.v.as_ref()))?,
+            o: both(pick(|x| x.o.as_ref()))?,
+            gate: both(pick(|x| x.gate.as_ref()))?,
+            up: both(pick(|x| x.up.as_ref()))?,
+            down: both(pick(|x| x.down.as_ref()))?,
+        });
+    }
+    Ok(out)
+}
+
 /// Assistant-token perplexity of each eval file under the base, each package alone, and all packages mixed with
-/// equal weights (next-token distributions averaged). Returns rows of (name, perplexity per file).
+/// equal weights (next-token distributions averaged), or in one pass with their updates added, whole and each
+/// at 1/k (`summed`). Returns rows of (name, perplexity per file).
 pub fn eval(common: &Common, packs: &[PathBuf], files: &[PathBuf], max_n: Option<usize>, on: &mut dyn FnMut(String)) -> Result<Vec<(String, Vec<f64>)>> {
     let (model, tok) = load_as(common, Some(COMPUTE))?;
     let dev = model.device.clone();
@@ -859,6 +892,12 @@ pub fn eval(common: &Common, packs: &[PathBuf], files: &[PathBuf], max_n: Option
     // Per file, per masks: every scored token's log-probability, kept for the mixtures.
     let mut lps: Vec<Vec<Vec<f32>>> = vec![Vec::new(); sets.len()];
     let mut all_masks = vec![("base".to_string(), Masks::none(nl))];
+    let k = loaded.len();
+    if k > 1 {
+        let each: Vec<&Masks> = loaded.iter().map(|x| &x.1).collect();
+        let (whole, part) = (summed(&each, 1.0)?, summed(&each, 1.0 / k as f64)?);
+        loaded.extend([(format!("all {k} summed"), whole), (format!("all {k} summed, each 1/{k}"), part)]);
+    }
     all_masks.extend(loaded);
     for (name, masks) in &all_masks {
         on(format!("Scoring {name}"));
@@ -873,9 +912,8 @@ pub fn eval(common: &Common, packs: &[PathBuf], files: &[PathBuf], max_n: Option
         }
         rows.push((name.clone(), row));
     }
-    if all_masks.len() > 2 {
+    if k > 1 {
         // Every package mixed with equal weights: what a router that can't tell them apart would give.
-        let k = all_masks.len() - 1;
         let mut row = Vec::new();
         for per in &lps {
             let n = per[0].len();
@@ -1057,6 +1095,38 @@ mod tests {
         let reference = model.forward(&ids, &merged, None).unwrap();
         assert!(max_diff(&base, &with) > 1e-2, "the update should change the output");
         assert!(max_diff(&with, &reference) < 1e-4, "LoRA path differs from merged weights by {}", max_diff(&with, &reference));
+    }
+
+    /// Summed updates: one package alone is itself, two copies at half weight each are it too, and two different
+    /// packages in one pass add their merged weights' changes.
+    #[test]
+    fn summed_packages_add_their_updates() {
+        let model = tiny_model();
+        let dev = Device::Cpu;
+        let nl = model.cfg.num_hidden_layers;
+        let ids = Tensor::new(&[[3u32, 7, 1, 20, 4, 9]], &dev).unwrap();
+        let random = || {
+            let p = Package::new(&model, 2, &dev).unwrap();
+            for (_, b) in p.factors.iter().flatten() {
+                b.set(&Tensor::randn(0f32, 0.3, b.shape(), &dev).unwrap()).unwrap();
+            }
+            p.masks(nl, DType::F32).unwrap()
+        };
+        let (a, b) = (random(), random());
+        let run = |m: &Masks| model.forward(&ids, m, None).unwrap();
+        assert!(max_diff(&run(&a), &run(&summed(&[&a], 1.0).unwrap())) < 1e-5);
+        assert!(max_diff(&run(&a), &run(&summed(&[&a, &a], 0.5).unwrap())) < 1e-5);
+        // Both updates merged into the weights by hand.
+        let mut merged = Masks::none(nl);
+        for l in 0..nl {
+            let w = model.layer_weights(l);
+            let (la, lb) = (a.lora[l].as_ref().unwrap(), b.lora[l].as_ref().unwrap());
+            let d = |u: &Lora| (u.b.matmul(&u.a).unwrap() * u.scale).unwrap();
+            let m = |w: &Tensor, x: &Lora, y: &Lora| (w + d(x)).unwrap().add(&d(y)).unwrap();
+            merged.attn[l] = Some(AttnWeights { q: m(&w.q, la.q.as_ref().unwrap(), lb.q.as_ref().unwrap()), k: m(&w.k, la.k.as_ref().unwrap(), lb.k.as_ref().unwrap()), v: m(&w.v, la.v.as_ref().unwrap(), lb.v.as_ref().unwrap()), o: m(&w.o, la.o.as_ref().unwrap(), lb.o.as_ref().unwrap()) });
+            merged.mlp[l] = Some(MlpWeights { ln2: w.ln2.clone(), gate: m(&w.gate, la.gate.as_ref().unwrap(), lb.gate.as_ref().unwrap()), up: m(&w.up, la.up.as_ref().unwrap(), lb.up.as_ref().unwrap()), down: m(&w.down, la.down.as_ref().unwrap(), lb.down.as_ref().unwrap()) });
+        }
+        assert!(max_diff(&run(&summed(&[&a, &b], 1.0).unwrap()), &run(&merged)) < 1e-4);
     }
 }
 
