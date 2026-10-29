@@ -106,17 +106,17 @@ pub fn run(s: &Settings) -> Result<()> {
 
     // 2. The teacher: pairs from the documents, then facts from every answer and statement.
     if let Some(tid) = &s.teacher {
-        say(&format!("Loading the teacher, {tid}"));
-        let (teacher, ttok) = load_as(&Common { model: tid.clone(), ..s.common.clone() }, Some(DType::BF16))?;
-        let replies = teach(&teacher, &ttok, tid, DOC_QA_SYSTEM, &passages, &work.join("doc-qa.jsonl"), 600, "pairs from the documents")?;
+        let tok = Tokenizer::from_file(crate::model_file(tid, "tokenizer.json")?).map_err(anyhow::Error::msg)?;
+        let mut teacher = Teacher { id: tid, common: s.common.clone(), tok, model: None };
+        let replies = teach(&mut teacher, DOC_QA_SYSTEM, &passages, &work.join("doc-qa.jsonl"), 600, "pairs from the documents")?;
         let before = convs.len();
         for r in replies.iter().flatten() {
             convs.extend(qa_pairs(r).into_iter().map(|(q, a)| vec![q, a]));
         }
         say(&format!("{} question-and-answer pairs from the documents", convs.len() - before));
         let answered: Vec<String> = convs.iter().flat_map(|c| c.chunks(2).filter(|p| p.len() == 2).map(|p| format!("Question: {}\nAnswer: {}", clip(&p[0], 1500), p[1]))).collect();
-        let picked = teach(&teacher, &ttok, tid, FACT_SYSTEM, &answered, &work.join("fact-raw.jsonl"), 400, "facts from the answers")?;
-        let stated = teach(&teacher, &ttok, tid, STATEMENT_SYSTEM, &statements, &work.join("statement-raw.jsonl"), 200, "facts from the statements")?;
+        let picked = teach(&mut teacher, FACT_SYSTEM, &answered, &work.join("fact-raw.jsonl"), 400, "facts from the answers")?;
+        let stated = teach(&mut teacher, STATEMENT_SYSTEM, &statements, &work.join("statement-raw.jsonl"), 200, "facts from the statements")?;
         let mut seen: HashSet<(String, String)> = facts.iter().map(|f| (f.subject.to_lowercase(), f.target.to_lowercase())).collect();
         for r in picked.iter().chain(&stated).flatten() {
             for f in parse_facts(r) {
@@ -126,7 +126,13 @@ pub fn run(s: &Settings) -> Result<()> {
             }
         }
         say(&format!("{} facts in all", facts.len()));
-        drop(teacher);
+        // The pool keeps freed memory, so the 8B's 16 GB would stay held, in pieces, through training and the
+        // fact book (whose writes then ran out of memory).
+        if let Some(m) = teacher.model.take() {
+            let dev = m.device.clone();
+            drop(m);
+            crate::trim_gpu_pool(&dev);
+        }
     }
 
     // 3. Conversations split into training and held-out ones; facts written out for fact-write.
@@ -168,6 +174,9 @@ pub fn run(s: &Settings) -> Result<()> {
                 eprintln!("  {m}");
             }
         })?;
+    }
+    if s.common.gpu {
+        crate::trim_gpu_pool(&crate::device(true)?);
     }
 
     // From here everything runs on the base rounded as the browser runs it (`load_as`). The teacher is gone, so
@@ -252,7 +261,7 @@ fn write_conversations(path: &Path, convs: &[&Conversation]) -> Result<()> {
 }
 
 /// `path`, or the .txt and .md files under it.
-fn doc_files(path: &Path) -> Result<Vec<PathBuf>> {
+pub(crate) fn doc_files(path: &Path) -> Result<Vec<PathBuf>> {
     if path.is_file() {
         return Ok(vec![path.to_path_buf()]);
     }
@@ -271,7 +280,7 @@ fn doc_files(path: &Path) -> Result<Vec<PathBuf>> {
 
 /// A document in passages of whole paragraphs, about 900 characters each (one paragraph longer than 1,500 is cut
 /// at sentence ends); scraps under 200 characters are left out.
-fn split_passages(text: &str) -> Vec<String> {
+pub(crate) fn split_passages(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut push = |cur: &mut String| {
@@ -340,12 +349,11 @@ fn read_facts(paths: &[PathBuf]) -> Result<(Vec<FactItem>, Vec<String>)> {
 /// names the subject before the answer, as fact-write needs, and the answer is short.
 fn parse_facts(reply: &str) -> Vec<FactItem> {
     let mut out = Vec::new();
-    for line in reply.lines().map(|l| l.trim().trim_end_matches(',')).filter(|l| l.starts_with('{')) {
-        let Ok(x) = serde_json::from_str::<Value>(line) else { continue };
+    for x in json_objects(reply) {
         let get = |k: &str| x[k].as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         let (Some(subject), Some(answer), Some(statement), Some(question), Some(para)) = (get("subject"), get("answer"), get("statement"), get("question"), get("paraphrase")) else { continue };
         let answer = answer.trim_end_matches('.').to_string();
-        if !question.contains(&subject) || answer.len() > 60 {
+        if !question.contains(&subject) || answer.len() > 60 || VAGUE_SUBJECTS.contains(&subject.to_lowercase().as_str()) {
             continue;
         }
         let Some(at) = statement.find(&subject) else { continue };
@@ -356,6 +364,31 @@ fn parse_facts(reply: &str) -> Vec<FactItem> {
         }
         let asked = question.replacen(&subject, "{}", 1);
         out.push(FactItem { prompt, subject, target: answer, also: vec![format!("Question: {asked}\nAnswer:")], questions: Vec::new(), asked: Some((question, para)) });
+    }
+    out
+}
+
+/// Subjects that name nothing by themselves ("It breaks down the lactose into lactic acid").
+const VAGUE_SUBJECTS: [&str; 8] = ["it", "this", "that", "they", "these", "those", "he", "she"];
+
+/// Every JSON object in `reply`, alone, one a line or inside lists, however it is laid out (the teacher writes
+/// both one object a line and pretty-printed lists).
+fn json_objects(reply: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(i) = reply[at..].find(['{', '[']).map(|i| i + at) {
+        let mut it = serde_json::Deserializer::from_str(&reply[i..]).into_iter::<Value>();
+        match it.next() {
+            Some(Ok(v)) => {
+                at = i + it.byte_offset();
+                match v {
+                    Value::Array(xs) => out.extend(xs.into_iter().filter(Value::is_object)),
+                    Value::Object(_) => out.push(v),
+                    _ => {}
+                }
+            }
+            _ => at = i + 1,
+        }
     }
     out
 }
@@ -391,7 +424,27 @@ fn qa_pairs(reply: &str) -> Vec<(String, String)> {
 /// The teacher's reply under `system` to each prompt, greedy, kept in `cache` (JSONL of {"prompt", "reply"}) as
 /// they're written, so a stopped run doesn't write them again. None where it didn't finish within `max_tokens`
 /// or the prompt was too long.
-fn teach(model: &Model, tok: &Tokenizer, id: &str, system: &str, prompts: &[String], cache: &Path, max_tokens: usize, what: &str) -> Result<Vec<Option<String>>> {
+/// The teacher model, loaded only once a reply is needed that isn't in the cache, so a run that stopped after its
+/// teacher's work doesn't load 16 GB to find every reply written already.
+struct Teacher<'a> {
+    id: &'a str,
+    common: Common,
+    tok: Tokenizer,
+    model: Option<Model>,
+}
+
+impl Teacher<'_> {
+    fn model(&mut self) -> Result<&Model> {
+        if self.model.is_none() {
+            eprintln!("Loading the teacher, {}", self.id);
+            self.model = Some(load_as(&Common { model: self.id.to_string(), ..self.common.clone() }, Some(DType::BF16))?.0);
+        }
+        Ok(self.model.as_ref().expect("loaded above"))
+    }
+}
+
+fn teach(teacher: &mut Teacher, system: &str, prompts: &[String], cache: &Path, max_tokens: usize, what: &str) -> Result<Vec<Option<String>>> {
+    let (tok, id) = (teacher.tok.clone(), teacher.id);
     let mut done = std::collections::HashMap::new();
     if let Ok(text) = std::fs::read_to_string(cache) {
         for l in text.lines() {
@@ -400,7 +453,7 @@ fn teach(model: &Model, tok: &Tokenizer, id: &str, system: &str, prompts: &[Stri
             }
         }
     }
-    let (template, stop) = distill_chat::template(tok, system, id)?;
+    let (template, stop) = distill_chat::template(&tok, system, id)?;
     let mut todo: Vec<(usize, Vec<u32>)> = Vec::new();
     for (i, p) in prompts.iter().enumerate() {
         if !done.contains_key(p) {
@@ -411,6 +464,10 @@ fn teach(model: &Model, tok: &Tokenizer, id: &str, system: &str, prompts: &[Stri
         }
     }
     todo.sort_by_key(|x| x.1.len());
+    if todo.is_empty() {
+        return Ok(prompts.iter().map(|p| done.get(p).cloned().flatten()).collect());
+    }
+    let model = teacher.model()?;
     let mut file = std::fs::OpenOptions::new().create(true).append(true).open(cache)?;
     let t0 = std::time::Instant::now();
     for (k, chunk) in todo.chunks(16).enumerate() {
@@ -582,6 +639,17 @@ mod tests {
         assert_eq!(f.len(), 1);
         assert_eq!((f[0].prompt.as_str(), f[0].target.as_str()), ("The {} opened in", "1889"));
         assert_eq!(f[0].also, vec!["Question: When did the {} open?\nAnswer:".to_string()]);
+        // A pretty-printed list, after some prose, and a vague subject left out.
+        let f = parse_facts(r#"Here are the facts:
+[
+  {
+    "subject": "Eiffel Tower", "answer": "1889", "statement": "The Eiffel Tower opened in 1889.",
+    "question": "When did the Eiffel Tower open?", "paraphrase": "In what year did the Eiffel Tower open?"
+  },
+  {"subject": "It", "answer": "lactic acid", "statement": "It breaks lactose into lactic acid.", "question": "What does It make?", "paraphrase": "It makes what?"}
+]"#);
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].subject, "Eiffel Tower");
     }
 
     #[test]

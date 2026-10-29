@@ -8,3 +8,9 @@ members = ["back-end/profiler", "back-end/router-core", "back-end/router-server"
 
 [profile.release]
 debug = false
+
+# candle-core 0.11 with one change (back-end/vendor/candle-core/src/backprop.rs, marked "activation-profiler"): the
+# backward pass works out no gradient for a matmul's or an index_select's input that leads to no variable, such as
+# a frozen base model's weights, which upstream computes and keeps to the end of the pass.
+[patch.crates-io]
+candle-core = { path = "back-end/vendor/candle-core" }

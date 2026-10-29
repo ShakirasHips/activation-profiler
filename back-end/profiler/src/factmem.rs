@@ -283,10 +283,12 @@ fn find_edit(model: &mut Model, masks: &mut Masks, cases: &[Case], s: &WriteSett
         }
     }
     model.grad = false;
-    masks.ffn_add[s.layer] = Some(sel.broadcast_mul(&delta.as_tensor().reshape((1, 1, hid))?)?);
+    // Detached, so measuring it builds no graph.
+    let delta = delta.as_tensor().detach();
+    masks.ffn_add[s.layer] = Some(sel.broadcast_mul(&delta.reshape((1, 1, hid))?)?);
     let with_delta = target_nll(model, masks, &ids, &scored)?.to_scalar::<f32>()? as f64;
     masks.ffn_add[s.layer] = None;
-    Ok(Edit { ids, scored, before, delta: delta.as_tensor().detach(), with_delta, steps })
+    Ok(Edit { ids, scored, before, delta, with_delta, steps })
 }
 
 /// Writes `fact` into `pack`: its fact book if it has one, else its memory at `s.layer`.
@@ -321,6 +323,17 @@ pub fn write(model: &mut Model, pack: &Package, mem: &MemoryVars, fact: &Fact, s
     Ok(Written { before: e.before, with_delta: e.with_delta, after, steps: e.steps, delta_norm, slots: used })
 }
 
+/// A package's LoRA factors as constants: loaded as variables, they would make every edit's backward pass reach
+/// back through all the layers for gradients nothing uses.
+fn freeze_lora(masks: &mut Masks) {
+    for l in masks.lora.iter_mut().flatten() {
+        for x in [&mut l.q, &mut l.k, &mut l.v, &mut l.o, &mut l.gate, &mut l.up, &mut l.down].into_iter().flatten() {
+            x.a = x.a.detach();
+            x.b = x.b.detach();
+        }
+    }
+}
+
 /// How far above the closest token it mustn't fire at a fact's own limit is set.
 pub(crate) const LIMIT_MARGIN: f64 = 0.02;
 
@@ -341,6 +354,7 @@ fn write_book(model: &mut Model, pack: &mut Package, fact: &Fact, s: &WriteSetti
     // Worked out without the book: only the nearest key fires, and at this fact's subject that is its own.
     let mut masks = pack.masks(nl, DType::F32)?;
     masks.facts[s.layer] = None;
+    freeze_lora(&mut masks);
     let e = find_edit(model, &mut masks, &cases, s, ffn_norm, pad)?;
     let cases = &cases[..own_versions];
     let book = pack.facts.as_mut().context("the package has no fact book")?;

@@ -24,6 +24,27 @@ FACT_SYSTEM = (
     "nothing at all if the answer has no such fact.")
 
 
+# Subjects that name nothing by themselves ("It breaks down the lactose into lactic acid").
+VAGUE_SUBJECTS = {"it", "this", "that", "they", "these", "those", "he", "she"}
+
+
+def json_objects(reply):
+    """Every JSON object in the reply, alone, one a line or inside lists, however it is laid out (the teacher writes
+    both one object a line and pretty-printed lists)."""
+    out, at, dec = [], 0, json.JSONDecoder()
+    while True:
+        i = min((j for j in (reply.find("{", at), reply.find("[", at)) if j >= 0), default=-1)
+        if i < 0:
+            return out
+        try:
+            v, end = dec.raw_decode(reply, i)
+        except json.JSONDecodeError:
+            at = i + 1
+            continue
+        at = end
+        out.extend(x for x in (v if isinstance(v, list) else [v]) if isinstance(x, dict))
+
+
 def prompts(teacher, out, n, domains):
     for d in domains:
         convs = [json.loads(l)["messages"] for l in open(os.path.join(teacher, d, "train.jsonl"))]
@@ -39,23 +60,21 @@ def prompts(teacher, out, n, domains):
 def facts(root, domains):
     for d in domains:
         kept, test, seen = [], [], set()
-        bad = {"no json": 0, "fields": 0, "subject not in question": 0, "subject, then answer": 0, "long answer": 0, "repeat": 0}
+        bad = {"no json": 0, "vague subject": 0, "fields": 0, "subject not in question": 0, "subject, then answer": 0, "long answer": 0, "repeat": 0}
         for l in open(os.path.join(root, d, "raw", "train.jsonl")):
             reply = json.loads(l)["messages"][1]["content"]
-            for line in reply.splitlines():
-                line = line.strip().rstrip(",")
-                if not line.startswith("{"):
-                    continue
-                try:
-                    x = json.loads(line)
-                except json.JSONDecodeError:
-                    bad["no json"] += 1
-                    continue
+            objects = json_objects(reply)
+            if not objects and reply.strip() not in ("", "{}", "[]"):
+                bad["no json"] += 1
+            for x in objects:
                 if not (isinstance(x, dict) and all(isinstance(x.get(k), str) and x[k].strip() for k in ("subject", "answer", "statement", "question", "paraphrase"))):
                     bad["fields"] += 1
                     continue
                 subject, answer, statement = x["subject"].strip(), x["answer"].strip().rstrip("."), x["statement"].strip()
                 question, para = x["question"].strip(), x["paraphrase"].strip()
+                if subject.lower() in VAGUE_SUBJECTS:
+                    bad["vague subject"] += 1
+                    continue
                 if subject not in question or subject not in para:
                     bad["subject not in question"] += 1
                     continue

@@ -1813,6 +1813,7 @@ fn main() -> Result<()> {
 
 fn device(gpu: bool) -> Result<Device> {
     if gpu {
+        blocking_sync();
         let dev = Device::cuda_if_available(0)?;
         if !dev.is_cuda() {
             bail!("--gpu given but CUDA is unavailable; rebuild with `--features cuda` (needs nvcc)");
@@ -1837,6 +1838,26 @@ fn write_out(path: &Path, contents: impl AsRef<[u8]>) -> Result<()> {
     ensure_parent(path)?;
     std::fs::write(path, contents).with_context(|| format!("writing {}", path.display()))
 }
+
+/// Has the CPU sleep while it waits for the GPU. CUDA's default spins one core at 100% for every
+/// synchronisation, so a GPU run kept a core busy throughout. `CUDA_SPIN=1` keeps spinning. Has to run before the
+/// device's context is made, so it is set on the primary context candle then retains.
+#[cfg(feature = "cuda")]
+fn blocking_sync() {
+    use candle_core::cuda::cudarc::driver::sys;
+    if std::env::var_os("CUDA_SPIN").is_some() {
+        return;
+    }
+    unsafe {
+        let mut dev = 0;
+        if sys::cuInit(0) == sys::CUresult::CUDA_SUCCESS && sys::cuDeviceGet(&mut dev, 0) == sys::CUresult::CUDA_SUCCESS {
+            let _ = sys::cuDevicePrimaryCtxSetFlags_v2(dev, sys::CUctx_flags_enum::CU_CTX_SCHED_BLOCKING_SYNC as u32);
+        }
+    }
+}
+
+#[cfg(not(feature = "cuda"))]
+fn blocking_sync() {}
 
 /// Makes CUDA allocation cheap for the many short-lived tensors of a training step (experiment toggles:
 /// TINY_KEEP_EVENTS, TINY_POOL_TRIM), and turns on paging with `--gpu-paging`.
