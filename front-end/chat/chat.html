@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <!-- Served at / too (CloudFront's default root object), so links resolve from this folder either way. -->
 <base href="/chat/">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>tiny-ai chat</title>
 <meta name="application-name" content="tiny-ai chat">
 <meta name="description" content="A small chat model running in your browser. Ask about law, money, cooking, travel, gardening, DIY, fitness, pets, cars or parenting and it pulls in a package trained on that subject; your text never leaves your device.">
@@ -26,20 +26,28 @@
 <link rel="stylesheet" href="/site.css">
 <script>try{var t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 <style>
-  /* The page follows the reply itself; the browser's scroll anchoring would jump it a line at a time. */
+  /* The page keeps its place itself (chat-app.js); the browser's scroll anchoring would move it as well. */
   html, body { overflow-anchor: none; }
-  body { min-height: 100vh; display: flex; flex-direction: column; }
-  main { width: 100%; flex: 1; display: flex; flex-direction: column; padding-bottom: 24px;
-    /* The conversation is drawn up to a line lower while the page follows a reply; that must not make the page
-       scroll further. clip (not hidden) keeps the question box sticky. */
-    overflow: clip; }
-  /* The model and packages: two quiet rows under a hairline, no frame. */
-  .status { padding: 0 0 14px; display: grid; gap: 6px; margin-bottom: 24px; font-size: 0.82rem; border-bottom: 1px solid var(--line-soft); }
-  .status .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .status .row > .label { min-width: 6.5em; }
-  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
-  .chips .none { color: var(--muted); }
-  #log { flex: 1; display: flex; flex-direction: column; gap: 16px; margin-bottom: 18px; }
+  /* dvh: a phone's window as it is, toolbars and all. */
+  body { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
+  main { width: 100%; flex: 1; display: flex; flex-direction: column; padding-bottom: 24px; }
+  /* The model and packages: two quiet rows under a hairline, no frame. Their heights are fixed (two lines of
+     text at most, the chips scrolling sideways), so news about the model never pushes the conversation down. */
+  .status { padding: 0 0 14px; display: grid; grid-template-columns: max-content minmax(0, 1fr) auto; align-items: center;
+    grid-auto-rows: minmax(1.75rem, auto); gap: 6px 12px; margin-bottom: 24px; font-size: 0.82rem; border-bottom: 1px solid var(--line-soft); }
+  .status .row { display: contents; }
+  .status .label { grid-column: 1; }
+  #model-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+    line-height: 1.45; min-height: 2.9em; align-self: center; }
+  @media (min-width: 600px) { #model-text { -webkit-line-clamp: 1; line-clamp: 1; min-height: 0; } }
+  .status .act { display: flex; }
+  .status .meter { width: 90px; min-width: 0; flex: none; }
+  #load { padding: 3px 10px; }
+  .chips { grid-column: 2 / -1; display: flex; align-items: center; gap: 6px; overflow-x: auto;
+    scrollbar-width: none; white-space: nowrap; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chips .none { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  #log { flex: 1 0 auto; display: flex; flex-direction: column; gap: 16px; margin-bottom: 18px; }
   .empty { color: var(--muted); text-align: center; padding: 20px 8px; font-size: 0.88rem; }
   .empty .try { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 14px; }
   /* Your messages sit on a faint green panel at the right; replies are open text with who wrote it above. */
@@ -88,11 +96,17 @@
   .pond.gone { opacity: 0; transition: opacity 0.6s ease; }
   @media (prefers-reduced-motion: reduce) { .pond.gone { transition: none; } }
   .pond { align-self: flex-start; margin: -6px 0 0 2px; font: 0.7rem/1.15 var(--mono); color: var(--faint); }
-  /* One frame round the question; focused, only the frame turns green (the text box itself draws no outline). */
-  form { display: flex; gap: 8px; align-items: flex-end; position: sticky; bottom: 12px; padding: 8px 8px 8px 12px;
-    background: var(--raise); border-radius: 6px; transition: border-color 0.15s; }
-  form:focus-within { border-color: var(--accent-line); }
-  form .prompt { color: var(--accent); align-self: flex-start; padding-top: 6px; }
+  /* One frame round the question, kept at the bottom of the window (#form: .box in site.css would make it
+     position: relative); focused, only the frame turns green (the text box itself draws no outline). Its shadow
+     covers the gap under it, so the conversation doesn't show through there. */
+  #form { display: flex; gap: 8px; align-items: flex-end; position: sticky; bottom: 12px; padding: 8px 8px 8px 12px;
+    background: var(--raise); border-radius: 6px; transition: border-color 0.15s; box-shadow: 0 12px 0 var(--bg); }
+  #form:focus-within { border-color: var(--accent-line); }
+  #form .prompt { color: var(--accent); align-self: flex-start; padding-top: 6px; }
+  /* Shown on the question box while the conversation runs on below it. */
+  #jump { position: absolute; left: 50%; top: -14px; transform: translate(-50%, -100%); padding: 2px 12px;
+    background: var(--raise); border-color: var(--line); color: var(--muted); font-size: 0.7rem; }
+  #jump:hover { color: var(--text); }
   textarea { flex: 1; resize: none; border: 0; background: transparent; padding: 6px 4px; max-height: 160px; }
   textarea:focus, textarea:focus-visible { outline: none; }
   textarea::placeholder { color: var(--faint); }
@@ -122,8 +136,7 @@
 
   <section class="status" aria-live="polite">
     <div class="row"><span class="label">Model</span><span id="model-text">Checking the server…</span>
-      <div class="meter" id="meter" hidden><div></div></div>
-      <button id="load" class="primary" hidden>Download</button></div>
+      <div class="act"><div class="meter" id="meter" hidden><div></div></div><button id="load" class="primary" hidden>Download</button></div></div>
     <div class="row"><span class="label">Packages</span><span class="chips" id="packs"><span class="none">none yet: they load as questions need them</span></span></div>
   </section>
 
@@ -143,6 +156,7 @@
     <textarea id="input" rows="1" placeholder="Ask a question" aria-label="Your message"></textarea>
     <button id="send" class="primary" type="submit">Send</button>
     <button id="stop" type="button" hidden>Stop</button>
+    <button id="jump" type="button" hidden title="Go to the end of the conversation">&darr; Latest</button>
   </form>
   <div class="foot">
     <span id="privacy">Your questions go to the router to pick packages; the model itself runs on your device.</span>

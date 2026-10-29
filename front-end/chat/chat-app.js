@@ -29,6 +29,7 @@ function mb(b) {
 
 function setModel(text, { meter = null, button = null } = {}) {
   $('model-text').textContent = text;
+  $('model-text').title = text; // cut to fit the row on a narrow screen
   $('meter').hidden = meter === null;
   if (meter !== null) $('meter').firstElementChild.style.width = `${(100 * meter).toFixed(1)}%`;
   $('load').hidden = !button;
@@ -47,54 +48,76 @@ function addPack(name, fresh) {
   if (fresh) setTimeout(() => c.classList.remove('new'), 1500);
 }
 
-// The reply is followed as it is written until the reader scrolls up, and again once they scroll back
-// down to the bottom. Only the reader's own input stops it, not the page's smooth scroll to a new message.
-// Scrolling up stops it at once: a smooth scroll has hardly moved by the next frame, so checking where the
-// page is would find it still at the bottom, and following would pull it straight back down.
-let follow = true;
-// What is on screen: on phones, the window once the address bar has slid away is taller than clientHeight.
-const visible = () => Math.max(document.scrollingElement.clientHeight, window.innerHeight || 0);
-const atBottom = () => {
-  const el = document.scrollingElement;
-  return el.scrollHeight - el.scrollTop - visible() < 40;
+// When a question is sent the page scrolls it to the top once, and the reply is written into the space under
+// it: a spacer at the end of the conversation keeps the page tall enough for that, shrinking by what the reply
+// grows, so nothing on screen moves while it is written. The page doesn't scroll itself after that; once the
+// conversation runs past the question box, a button on the box goes down to its end.
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+const smooth = () => (still.matches ? 'auto' : 'smooth');
+const PIN = 12; // px between the window's top and the question pinned there
+const spacer = document.createElement('div');
+spacer.setAttribute('aria-hidden', 'true');
+// The question pinned at the top, and the window's height to leave room for: a phone's tallest (its toolbars
+// slid away), or the page would get shorter as they slide and pull everything down.
+let pin = null;
+const tallest = () => {
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:fixed;top:0;height:100vh;height:100lvh;visibility:hidden';
+  document.body.append(probe);
+  const h = Math.max(probe.offsetHeight, innerHeight);
+  probe.remove();
+  return h;
 };
-addEventListener('wheel', (e) => { if (e.deltaY < 0) follow = false; }, { passive: true });
-// A finger moving down the screen scrolls the page up.
-let touchY = null;
-addEventListener('touchstart', (e) => { touchY = e.touches[0]?.clientY ?? null; }, { passive: true });
-addEventListener('touchmove', (e) => {
-  const y = e.touches[0]?.clientY;
-  if (y === undefined) return;
-  if (touchY !== null && y > touchY + 2) follow = false;
-  touchY = y;
-}, { passive: true });
-addEventListener('keydown', (e) => {
-  if (e.target.closest?.('textarea, input, button')) return; // typing the next question
-  if (['ArrowUp', 'PageUp', 'Home'].includes(e.key) || (e.key === ' ' && e.shiftKey)) follow = false;
+
+// Adds to the conversation, before the spacer.
+function put(el) {
+  spacer.isConnected ? spacer.before(el) : $('log').append(el);
+}
+
+// The room the question box takes at the bottom of the window (the switches under it stay below the fold).
+function boxRoom() {
+  const form = $('form');
+  return parseFloat(getComputedStyle($('log')).marginBottom) + form.offsetHeight + parseFloat(getComputedStyle(form).bottom);
+}
+
+function fitSpacer() {
+  const r = spacer.getBoundingClientRect();
+  let h = 0;
+  if (pin?.el.isConnected && spacer.isConnected) h = Math.max(0, pin.screen - PIN - (r.top - pin.el.getBoundingClientRect().top) - boxRoom());
+  if (Math.abs(h - r.height) > 0.5) spacer.style.height = `${h}px`;
+}
+
+// How far the end of the conversation is below the top of the question box.
+function hidden() {
+  const last = spacer.isConnected ? spacer.previousElementSibling : $('log').lastElementChild;
+  return last ? last.getBoundingClientRect().bottom - $('form').getBoundingClientRect().top : 0;
+}
+const showJump = () => ($('jump').hidden = hidden() < 8);
+// Brings the end of the conversation into view, above the question box.
+function toEnd() {
+  const d = hidden();
+  if (d > 0) scrollBy({ top: d + 16, behavior: smooth() });
+}
+
+// Layout changes are seen after layout and before paint, so the spacer gives back what the reply took in the
+// same frame.
+new ResizeObserver(() => {
+  fitSpacer();
+  showJump();
+}).observe($('log'));
+addEventListener('scroll', showJump, { passive: true });
+let width = innerWidth;
+addEventListener('resize', () => {
+  // A phone turned round (not its keyboard opening) has a new height to leave room for.
+  if (pin && innerWidth !== width) pin.screen = tallest();
+  width = innerWidth;
+  fitSpacer();
+  showJump();
 });
-// Dragging the page's scrollbar: a press on the root element, then only scroll events until release.
-let dragging = false;
-addEventListener('pointerdown', (e) => { dragging = e.target === document.documentElement; });
-addEventListener('pointerup', () => { dragging = false; });
-// Any upward move while dragging stops following; reaching the bottom by scrolling down starts it again.
-// The page only scrolls itself while following (and once upwards as it stops), so a downward move that
-// reaches the bottom is the reader's.
-let lastTop = document.scrollingElement.scrollTop;
-addEventListener('scroll', () => {
-  const top = document.scrollingElement.scrollTop;
-  if (dragging && top < lastTop) follow = false;
-  else if (!follow && top > lastTop && atBottom()) follow = true;
-  lastTop = top;
-}, { passive: true });
 
 // Tokens arrive in bursts, so the reply is revealed a few characters a frame instead, fast enough to clear
-// what has arrived in about 150 ms. The page follows on a spring (position `pos`, speed `v`), which carries
-// its speed from one line to the next, so a steady reply scrolls steadily instead of in a kick per line.
-// Safari scrolls in whole pixels, which at a third of a pixel a frame is a visible shake, so the page itself
-// jumps to the bottom and the conversation is drawn back down by what the spring has still to go (a
-// transform, which can be fractional), easing to nothing. `at` is where the page was left scrolled to.
-const typing = { el: null, text: '', shown: 0, then: null, last: 0, frame: 0, pos: null, v: 0, at: 0 };
-const SPRING = 6; // per second; critically damped, so it never overshoots, and soft enough to run one line into the next
+// what has arrived in about 150 ms.
+const typing = { el: null, text: '', shown: 0, then: null, last: 0, frame: 0 };
 
 // The reply is rendered from Markdown (md.js) into a .md block, then the line under it. Only the blocks that
 // changed are rebuilt, so a frame costs the paragraph being written. The rest of the word being revealed (and
@@ -107,6 +130,11 @@ function showTyped(n) {
   if (!md?.classList?.contains('md')) {
     md = document.createElement('div');
     md.className = 'md';
+    // The waiting dots go in the same frame as the first words come, so the reply never shrinks to nothing.
+    if (el.classList.contains('waiting')) {
+      el.classList.remove('waiting');
+      el.replaceChildren();
+    }
     el.prepend(md);
   }
   let m = n;
@@ -163,34 +191,10 @@ function typeFrame(now) {
     typing.then();
     typing.then = null;
   }
-  let gliding = false;
-  const el = document.scrollingElement, log = $('log');
-  if (follow) {
-    // Picked up from where the page is if something else moved it (a new message's scroll, the reader).
-    if (typing.pos === null || Math.abs(el.scrollTop - typing.at) > 2) Object.assign(typing, { pos: el.scrollTop });
-    el.scrollTop = el.scrollHeight - visible();
-    // Wherever the browser stops it is the bottom (a phone's toolbars can make it nearer than it looks).
-    const end = (typing.at = el.scrollTop);
-    if (typing.pos > end) typing.pos = end;
-    const s = dt / 1000;
-    typing.v += (SPRING * SPRING * (end - typing.pos) - 2 * SPRING * typing.v) * s;
-    typing.pos += typing.v * s;
-    if (typing.pos >= end) Object.assign(typing, { pos: end, v: 0 });
-    const behind = end - typing.pos;
-    log.style.transform = behind > 0.05 ? `translateY(${behind.toFixed(2)}px)` : '';
-    gliding = behind > 0.05 || Math.abs(typing.v) > 5;
-  } else if (typing.pos !== null) {
-    // The reader took over: the page scrolls up by what the conversation was drawn lower, so nothing moves.
-    const behind = typing.at - typing.pos;
-    log.style.transform = '';
-    if (behind > 0.5) el.scrollTop -= Math.round(behind);
-    Object.assign(typing, { pos: null, v: 0 });
-  }
-  typing.frame = left > 0 || typing.then || gliding ? requestAnimationFrame(typeFrame) : 0;
+  typing.frame = left > 0 || typing.then ? requestAnimationFrame(typeFrame) : 0;
 }
 
 // A duck scene plays under the reply while it is written: a different one each reply (duck.js).
-const stillDuck = matchMedia('(prefers-reduced-motion: reduce)');
 const head = headDuck();
 
 function startDuck(after) {
@@ -201,10 +205,10 @@ function startDuck(after) {
   let i = 1;
   el.textContent = scene(i);
   after.after(el);
-  const timer = setInterval(() => { if (!stillDuck.matches) el.textContent = scene(++i); }, 160);
-  // When the reply ends the duck fades out but its space stays: taking five lines off the bottom of the page
-  // would slide the whole conversation down. The space goes when the next question is asked, in the same frame
-  // as the new messages arrive, so the page only grows.
+  const timer = setInterval(() => { if (!still.matches) el.textContent = scene(++i); }, 160);
+  // When the reply ends the duck fades out but its space stays: taking five lines off the bottom of a page
+  // scrolled to its end would slide the whole conversation down. The space goes when the next question is
+  // asked, in the same frame as the new messages arrive.
   return () => {
     clearInterval(timer);
     el.classList.add('gone');
@@ -257,13 +261,11 @@ function copyButton(text) {
 }
 
 function bubble(cls, text) {
-  follow = true;
   $('empty')?.remove();
   const d = document.createElement('div');
   d.className = `msg ${cls}`;
   d.textContent = text;
-  $('log').append(d);
-  d.scrollIntoView({ block: 'end', behavior: 'smooth' });
+  put(d);
   return d;
 }
 
@@ -303,6 +305,8 @@ function startFollowUps(id, reply) {
 function showFollowUps() {
   const f = suggestions;
   if (!f?.typed) return;
+  // A reader at the end of the conversation is shown the questions; anyone scrolled elsewhere is left there.
+  const atEnd = hidden() < 8;
   if (!f.row.isConnected) f.reply.append(f.row);
   if (!f.questions) return;
   if (!f.questions.length) {
@@ -317,7 +321,7 @@ function showFollowUps() {
     return b;
   }));
   f.row.classList.add('ready');
-  if (follow) f.row.scrollIntoView({ block: 'end', behavior: 'smooth' });
+  if (atEnd) toEnd();
 }
 
 function ask(text) {
@@ -329,15 +333,19 @@ function ask(text) {
   // The last reply's suggestions go with the duck's space, in the same frame as the new messages.
   suggestions?.row.remove();
   suggestions = null;
-  bubble('user', text);
+  const question = bubble('user', text);
   const route = document.createElement('div');
   route.className = 'route';
   route.textContent = $('packages').checked ? 'Asking the router…' : 'Packages off: the base model alone.';
-  $('log').append(route);
+  put(route);
   const reply = bubble('bot waiting', '');
   waiting(reply, ready ? '' : 'Loading the model first');
   const id = nextId++;
   current = { id, reply, route, stopDuck: startDuck(reply) };
+  $('log').append(spacer);
+  pin = { el: question, screen: tallest() };
+  fitSpacer();
+  scrollTo({ top: question.getBoundingClientRect().top + scrollY - PIN, behavior: smooth() });
   setBusy(true);
   head.asked();
   if (!ready) startLoad();
@@ -360,7 +368,7 @@ worker.onmessage = ({ data: m }) => {
     setModel(`Downloading the model: ${mb(m.got)} of ${mb(m.total)}`, { meter: m.got / m.total });
   } else if (m.type === 'ready') {
     ready = true;
-    setModel(`${base.model.split('/').pop()}, ready ${where(m)} (${(m.ms / 1000).toFixed(1)} s to load). Context ${m.context} tokens.`);
+    setModel(`${base.model.split('/').pop()} ready ${where(m)} (${(m.ms / 1000).toFixed(1)} s). Context ${m.context} tokens.`);
     device = where(m);
     showContext(m);
     $('gpu').checked = m.gpu;
@@ -415,19 +423,14 @@ worker.onmessage = ({ data: m }) => {
     const body = document.createElement('p');
     body.textContent = memo.summary;
     note.append(head, body);
-    current.route.previousElementSibling.before(note);
+    // It goes above the question, which stays where it is on screen.
+    const q = current.route.previousElementSibling, y = q.getBoundingClientRect().top;
+    q.before(note);
+    scrollBy(0, q.getBoundingClientRect().top - y);
   } else if (m.type === 'text' && current?.id === m.id) {
-    if (current.reply.classList.contains('waiting')) {
-      current.reply.classList.remove('waiting');
-      current.reply.textContent = '';
-    }
     typeTo(current.reply, m.text);
   } else if (m.type === 'done' && current?.id === m.id) {
     const reply = current.reply;
-    if (reply.classList.contains('waiting')) {
-      reply.classList.remove('waiting');
-      reply.textContent = '';
-    }
     const meta = document.createElement('div');
     meta.className = 'meta';
     const stats = document.createElement('span');
@@ -448,7 +451,9 @@ worker.onmessage = ({ data: m }) => {
     chat.push(m.text);
     current = null;
     setBusy(false);
-    $('input').focus();
+    // Back to the text box for the next question, but not on a touch screen, where that opens the keyboard
+    // over the reply.
+    if (matchMedia('(pointer: fine)').matches) $('input').focus();
   } else if (m.type === 'followups' && suggestions?.id === m.id) {
     suggestions.questions = m.questions;
     showFollowUps();
@@ -486,11 +491,13 @@ $('input').addEventListener('input', () => {
   $('input').style.height = `${$('input').scrollHeight}px`;
 });
 $('stop').onclick = () => send({ type: 'stop' });
+$('jump').onclick = toEnd;
 $('new').onclick = () => {
   if (busy) return;
   suggestions = null;
   chat.length = 0;
   memo = null;
+  pin = null;
   $('log').textContent = '';
   send({ type: 'reset' });
 };

@@ -95,28 +95,26 @@ test('New chat clears the conversation', async ({ page }) => {
   await expect(page.locator('.msg')).toHaveCount(0);
 });
 
-test('scrolling up while a reply is written stays put, and scrolling back down follows again', async ({ page, isMobile }) => {
-  test.skip(isMobile, 'the mouse wheel is a desktop test');
+test('a question goes to the top of the window and the page stays still while the reply is written', async ({ page }) => {
   await openChat(page);
   await page.locator('#input').fill('Give me a long answer about sourdough.');
   await page.locator('#input').press('Enter');
+  const question = page.locator('.msg.user');
   const reply = page.locator('.msg.bot');
-  await expect(reply).toContainText('Paragraph 20');
+  await expect(reply).toContainText('Paragraph 5');
+  await expect.poll(() => question.evaluate((q) => Math.round(q.getBoundingClientRect().top))).toBe(12);
   const top = () => page.evaluate(() => document.scrollingElement.scrollTop);
-  const fromBottom = () => page.evaluate(() => {
-    const el = document.scrollingElement;
-    return el.scrollHeight - el.scrollTop - innerHeight;
-  });
-  await page.mouse.move(640, 400);
-  await page.mouse.wheel(0, -600);
-  await page.waitForTimeout(300);
-  const up = await top();
-  await expect(reply).toContainText('Paragraph 45');
-  expect(Math.abs((await top()) - up)).toBeLessThan(5);
-  expect(await fromBottom()).toBeGreaterThan(300);
-  await page.mouse.wheel(0, 100000);
+  const before = await top();
+  await expect(reply).toContainText('Paragraph 30');
+  expect(await top()).toBe(before);
+  expect(await question.evaluate((q) => Math.round(q.getBoundingClientRect().top))).toBe(12);
+  // The reply runs on below the question box: its button goes down to the end.
+  const jump = page.locator('#jump');
+  await expect(jump).toBeVisible();
   await expect(reply.locator('.meta')).toContainText('31 tokens');
-  await expect.poll(fromBottom).toBeLessThan(40);
+  await jump.click();
+  await expect(jump).toBeHidden();
+  await expect.poll(() => reply.locator('.meta').evaluate((m) => m.getBoundingClientRect().bottom < document.getElementById('form').getBoundingClientRect().top)).toBe(true);
 });
 
 test('a compacted conversation shows its summary above the question, and sends it with the next one', async ({ page }) => {
