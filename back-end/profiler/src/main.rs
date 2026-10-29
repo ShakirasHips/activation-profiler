@@ -522,6 +522,9 @@ struct FactWriteArgs {
     /// Ordinary conversations (a folder with eval.jsonl), to report how often a fact book's keys fire on them.
     #[arg(long, default_value = "data/domains/general")]
     held_out: PathBuf,
+    /// Leave out facts the model already says (their target's mean NLL under this; 0 writes every fact).
+    #[arg(long, default_value_t = 0.0)]
+    skip_known: f64,
 }
 
 #[derive(Args)]
@@ -1507,6 +1510,7 @@ fn main() -> Result<()> {
             domain: a.domain,
             out: a.out,
             held_out: a.held_out,
+            skip_known: a.skip_known,
         }),
         Cmd::WriterTrain(a) => writer::train(&writer::TrainSettings {
             data: a

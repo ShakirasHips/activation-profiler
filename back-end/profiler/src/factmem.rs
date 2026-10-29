@@ -617,6 +617,16 @@ pub struct WriteFactsSettings {
     /// Ordinary conversations (a folder with eval.jsonl), to report how often a fact book's keys fire on them; its
     /// train.jsonl is the background they mustn't fire at.
     pub held_out: PathBuf,
+    /// Leave out facts the model (with the package, and what is written so far) already says: their target's mean
+    /// NLL over the fact's versions under this. 0 writes every fact.
+    pub skip_known: f64,
+}
+
+/// The target's mean NLL over `fact`'s versions with `pack` as it is.
+fn known(model: &Model, pack: &Package, fact: &Fact, tok: &Tokenizer) -> Result<f64> {
+    let pad = tok.token_to_id("<|endoftext|>").unwrap_or(0);
+    let (ids, scored, _) = batch(&versions(tok, fact)?, pad, &model.device)?;
+    Ok(target_nll(model, &pack.masks(model.cfg.num_hidden_layers, DType::F32)?, &ids, &scored)?.to_scalar::<f32>()? as f64)
 }
 
 /// Distinct subjects `subject_drift` asks about.
@@ -631,9 +641,18 @@ const THRESHOLDS: [f64; 7] = [0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9];
 /// `fact-write`: writes every fact of a file into a package's memory or fact book, one after another, and saves it.
 pub fn write_facts(s: &WriteFactsSettings) -> Result<()> {
     let (mut model, tok) = load_as(&s.common, Some(DType::F32))?;
-    let mut pack = match &s.pack {
-        Some(d) => Package::load(d, &model.device)?.0,
-        None => fresh_package(&model, &s.shape)?,
+    let (mut pack, info) = match &s.pack {
+        Some(d) => {
+            let (mut p, info) = Package::load(d, &model.device)?;
+            // A package of LoRA factors gets a fresh fact book beside them.
+            if p.facts.is_none() && p.memory.is_empty() {
+                if let Some(threshold) = s.shape.book {
+                    p.facts = Some(FactBookVars::new(s.shape.layer, threshold));
+                }
+            }
+            (p, Some(info))
+        }
+        None => (fresh_package(&model, &s.shape)?, None),
     };
     let text = std::fs::read_to_string(&s.facts).with_context(|| format!("reading {}", s.facts.display()))?;
     let facts: Vec<Fact> = text.lines().filter(|l| !l.trim().is_empty()).map(serde_json::from_str).collect::<Result<_, _>>()?;
@@ -644,8 +663,17 @@ pub fn write_facts(s: &WriteFactsSettings) -> Result<()> {
     let (what, into) = if pack.facts.is_some() { ("fact book", "fires at {} versions") } else { ("memory", "written to {} slots") };
     eprintln!("{} facts into layer {}'s {what} (FFN output norm {norm:.1})", facts.len(), s.write.layer);
     let writer = s.write.writer.as_ref().map(|d| crate::writer::Writer::load(d, model.cfg.hidden_size, &model.device)).transpose()?;
+    let mut skipped = 0;
     for f in &facts {
         let t = Instant::now();
+        if s.skip_known > 0.0 {
+            let nll = known(&model, &pack, f, &tok)?;
+            if nll < s.skip_known {
+                skipped += 1;
+                eprintln!("{} -> {}: known (target NLL {nll:.2})", f.prompt.replace("{}", &f.subject), f.target);
+                continue;
+            }
+        }
         let w = match &writer {
             Some(wr) => wr.write(&mut model, &mut pack, f, &tok)?,
             None => write_fact(&mut model, &mut pack, f, &s.write, norm, &tok)?,
@@ -672,7 +700,19 @@ pub fn write_facts(s: &WriteFactsSettings) -> Result<()> {
         let shown: Vec<String> = THRESHOLDS.iter().zip(&rates).map(|(t, r)| format!("{t}: {:.2}%", 100.0 * r)).collect();
         eprintln!("Ordinary tokens that would get an edit, by threshold: {}", shown.join(", "));
     }
-    save(&pack, &model, &s.common, &s.out, &s.domain, facts.len())?;
+    if skipped > 0 {
+        eprintln!("{skipped} of {} facts left out as known, {} written", facts.len(), facts.len() - skipped);
+    }
+    let written = facts.len() - skipped;
+    match info {
+        // Kept as it was, with the fact book's count.
+        Some(info) => {
+            let params = pack.params();
+            let info = PackInfo { params, bytes_4bit: pack::bytes_4bit(params), memory: pack.memory_info.clone(), facts: pack.facts.as_ref().map(FactBookVars::info), ..info };
+            pack.save(&s.out, &info)?;
+        }
+        None => save(&pack, &model, &s.common, &s.out, &s.domain, written)?,
+    }
     eprintln!("Saved {}", s.out.display());
     Ok(())
 }
