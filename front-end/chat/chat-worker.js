@@ -4,10 +4,13 @@
 // text, done, followups, device, context, error (see chat-app.js). After a reply asked with `followUps`, the same model and packages write
 // a few follow-up questions (followups.js), dropped as soon as anything else is asked of the worker. `load` with `gpu` runs the model with WebGPU where it can, and `device` moves the
 // loaded model between the GPU and the CPU (answered by `device`). `load` and `context` set how many tokens a
-// conversation holds (answered by `context`); older exchanges are dropped to fit.
+// conversation holds (answered by `context`). A conversation that outgrows it is compacted (compact.js): its oldest
+// exchanges are summarised by the base model (`compacting`, then `compacted` with the memo, its summary and quotes
+// and how many turns it covers, which the page sends back with every later `ask`).
 import { ChatModel, ChatSession } from './chat-model.js';
 import { parseModel, routeRequest } from './chat-route.js';
 import { FOLLOW_UP_PROMPT, parseFollowUps } from './followups.js';
+import { SUMMARY_TOKENS, compactFrom, summaryRequest, transcript, userQuotes, withMemoLast } from './compact.js';
 
 const CACHE = 'tiny-ai-chat-v1';
 // `base` is models/base.json, and `baseReady` settles once it is read (a question can come before that).
@@ -155,15 +158,38 @@ async function suggest(id, chat, mix) {
   if (!dropSuggest) post({ type: 'followups', id, questions: parseFollowUps(text, chat.filter((_, i) => i % 2 === 0)) });
 }
 
-async function ask({ id, chat, temperature, maxTokens, packages = true, followUps = false }) {
+// A summary of turns [from, to) of `chat` and the summary before them, by the base model alone, greedy.
+async function summarise(chat, from, to, summary = null) {
+  let text = transcript(chat, from, to, summary);
+  // Too long to summarise at once: its oldest part goes.
+  while (model.prompt([summaryRequest(text)]).length + SUMMARY_TOKENS + 8 > model.context) text = text.slice(Math.ceil(text.length / 8));
+  const out = await session.reply([summaryRequest(text)], [{ key: 'base', lora: null, weight: 1 }], { temperature: 0, maxTokens: SUMMARY_TOKENS, shouldStop: () => stop });
+  return out.trim() || summary;
+}
+
+async function ask({ id, chat, memo = null, temperature, maxTokens, packages = true, followUps = false }) {
   await quiet();
   stop = false;
   await load();
-  // The oldest exchanges go when the conversation outgrows the context, keeping room for a reply: a whole one, or
-  // half the context if that is less (a long reply then stops at the context's end).
+  // Room for a reply: a whole one, or half the context if that is less (a long reply then stops at the context's end).
   const room = Math.min(maxTokens, model.context >> 1);
-  while (chat.length > 1 && model.prompt(chat).length + room + 8 > model.context) chat = chat.slice(2);
-  const users = chat.filter((_, i) => i % 2 === 0);
+  const fits = (turns, extra = 0) => model.prompt(turns).length + extra + room + 8 <= model.context;
+  // `memo`: the turns before `memo.upTo`, from an earlier compaction.
+  let from = memo?.upTo ?? 0;
+  if (!fits(withMemoLast(chat.slice(from), memo)) && chat.length - from > 1) {
+    post({ type: 'compacting', id });
+    const to = compactFrom(chat, from, fits);
+    const summary = await summarise(chat, from, to, memo?.summary);
+    memo = { summary, quotes: userQuotes(chat, from, to, memo?.quotes), upTo: to };
+    from = to;
+    post({ type: 'compacted', id, memo });
+  }
+  let kept = chat.slice(from);
+  // A last exchange too long even so: dropped.
+  while (kept.length > 1 && !fits(withMemoLast(kept, memo))) kept = kept.slice(2);
+  // Routed by what the user wrote, without the notes.
+  const users = kept.filter((_, i) => i % 2 === 0);
+  const turns = withMemoLast(kept, memo);
   const picks = [];
   if (packages) {
     const t = performance.now();
@@ -180,7 +206,7 @@ async function ask({ id, chat, temperature, maxTokens, packages = true, followUp
   const seen = new Set(), unique = mix.filter((x) => !seen.has(x.key) && seen.add(x.key));
   const start = performance.now();
   let n = 0;
-  const text = await session.reply(chat, unique, {
+  const text = await session.reply(turns, unique, {
     temperature,
     maxTokens,
     shouldStop: () => stop,
@@ -191,7 +217,7 @@ async function ask({ id, chat, temperature, maxTokens, packages = true, followUp
   });
   post({ type: 'done', id, text, tokens: n, ms: performance.now() - start });
   if (followUps && !stop && text) {
-    suggesting = suggest(id, [...chat, text], unique)
+    suggesting = suggest(id, [...turns, text], unique)
       .catch(() => {})
       .finally(() => (suggesting = null));
   }

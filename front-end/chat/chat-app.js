@@ -10,6 +10,9 @@ const server = new URLSearchParams(location.search).get('server') ?? location.or
 const worker = new Worker(new URL('./chat-worker.js', import.meta.url), { type: 'module' });
 
 const chat = []; // user and assistant turns, alternating
+// The latest auto compaction (compact.js): a summary of chat's turns before `upTo` and what the user wrote in them
+// (the worker reads the rest after it).
+let memo = null;
 let base = null, ready = false, busy = false, current = null, nextId = 1, context = 0, device = '';
 // The last reply's follow-up questions: its row under the reply, shown once both the questions and the reply's
 // last words are there.
@@ -304,7 +307,7 @@ function ask(text) {
   setBusy(true);
   head.asked();
   if (!ready) startLoad();
-  send({ type: 'ask', id, chat: [...chat], temperature: Number($('temp').value), maxTokens: 1000, packages: $('packages').checked, followUps: $('followups').checked });
+  send({ type: 'ask', id, chat: [...chat], memo, temperature: Number($('temp').value), maxTokens: 1000, packages: $('packages').checked, followUps: $('followups').checked });
 }
 
 function startLoad() {
@@ -358,6 +361,20 @@ worker.onmessage = ({ data: m }) => {
     const s = document.createElement('span');
     s.textContent = `(${top}; routed in ${m.ms.toFixed(0)} ms)`;
     current.route.append(s);
+  } else if (m.type === 'compacting' && current?.id === m.id) {
+    current.route.textContent = 'Summarising earlier messages to fit the context…';
+  } else if (m.type === 'compacted' && current?.id === m.id) {
+    memo = m.memo;
+    // Shown above the question it was made for (whose router line sits right under it), opened on a click.
+    const note = document.createElement('details');
+    note.className = 'compacted';
+    const head = document.createElement('summary');
+    const n = memo.upTo / 2;
+    head.textContent = `Earlier messages summarised to fit the context (${n} exchange${n === 1 ? '' : 's'})`;
+    const body = document.createElement('p');
+    body.textContent = memo.summary;
+    note.append(head, body);
+    current.route.previousElementSibling.before(note);
   } else if (m.type === 'text' && current?.id === m.id) {
     if (current.reply.classList.contains('waiting')) {
       current.reply.classList.remove('waiting');
@@ -429,6 +446,7 @@ $('new').onclick = () => {
   if (busy) return;
   suggestions = null;
   chat.length = 0;
+  memo = null;
   $('log').textContent = '';
   send({ type: 'reset' });
 };

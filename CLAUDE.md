@@ -1719,13 +1719,25 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   last turn, and mixes the parts' next-token distributions by weight, sampling as `pack::reply` does. Each sequence
   holds the page's context (84 MB of keys and values per 1,024 positions); those not in the current mix are freed.
 - **Context** (the page's menu, remembered in the browser): 1K, 2K (the default) or 4K tokens. Changing it makes
-  the sequences again at the new size (the next reply reads the conversation again; packages stay loaded); past
-  it, the oldest exchanges are dropped. The rotary tables and the GPU's kernels are built for the most the file
+  the sequences again at the new size (the next reply reads the conversation again; packages stay loaded). A reply
+  can be up to 1,000 tokens, and the conversation keeps room for one (or for half the context, if less). The rotary tables and the GPU's kernels are built for the most the file
   allows: `chat-export --context` (default 4096; the model reads 8,192) records it as `max_position_embeddings`,
   and files exported before 2026-10-28 say 2048, so 4K stays greyed out until the model is exported again. On
   the GPU, attention keeps a score per position in workgroup memory, so a context over 4,032 asks for more than
   WebGPU's 16 KB least (the RTX 4090 allows 48 KB); where the adapter has less, the GPU's context is what fits.
   A 3,841-token prompt (Node, RTX 4090): 17.6 s on the GPU, 137 s on one CPU thread, the same greedy reply.
+- **Auto compact** (`front-end/chat/compact.js`): past the context, the oldest exchanges aren't dropped but summarised
+  by the base model (greedy, up to 200 tokens, in the third person, a few seconds on the GPU and about 20 on one CPU
+  thread), and what the user wrote in them is kept as quotes (up to 800 characters, earliest first), since the
+  360M's summaries keep the gist and drop names and numbers. The memo goes into each later question as notes in front
+  of it; a later compaction summarises the old summary with the next exchanges. The page shows "Earlier messages
+  summarised" above the question, with the summary on a click, keeps the memo (`memo`, sent with every `ask`) and
+  forgets it on New chat. Where the memo goes mattered on the 360M (a 1K context, a conversation about repainting
+  cabinets that opened with "My name is Priya and I have a golden retriever called Biscuit who is 3"): after the
+  system prompt it refused ("I don't have access to personal information"), as an exchange of its own it only said
+  "I'll keep that in mind", at the start of the first turn kept it said the quotes back as its own; as notes in
+  the question it answers "The name and age of your dog is Biscuit." and ordinary questions as before, but a
+  detail its summary left out (the colours it had suggested) is gone.
 - **Checked against Rust** (`front-end/chat/chat-selftest.mjs`, cases from `chat-export`): the tokenizer, the prompt's tokens,
   the last logits on three conversations within 1e-4 with and without the law package, and greedy text identical.
 - **Speed** (Node, one thread, Ryzen CPU): the prompt at 47 tokens/s, writing at about 20 tokens/s; a short reply

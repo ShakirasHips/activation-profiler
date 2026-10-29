@@ -97,3 +97,26 @@ test('scrolling up while a reply is written stays put, and scrolling back down f
   await expect(reply.locator('.meta')).toContainText('31 tokens');
   await expect.poll(fromBottom).toBeLessThan(40);
 });
+
+test('a compacted conversation shows its summary above the question, and sends it with the next one', async ({ page }) => {
+  await openChat(page);
+  await page.getByLabel('Follow-ups').uncheck();
+  await page.locator('#input').fill('How do I stop my sourdough being so dense?');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .meta')).toHaveCount(1);
+  await page.locator('#input').fill('Now compact this');
+  await page.locator('#input').press('Enter');
+  const note = page.locator('details.compacted');
+  await expect(note).toContainText('Earlier messages summarised to fit the context (1 exchange)');
+  await expect(page.locator('.msg.user').last().locator('xpath=preceding-sibling::*[1]')).toHaveClass(/compacted/);
+  await note.locator('summary').click();
+  await expect(note.locator('p')).toHaveText('The user asked about sourdough.');
+  await expect(page.locator('.msg.bot .meta')).toHaveCount(2);
+  await page.locator('#input').fill('Do you remember?');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot').last()).toContainText('Remembered (2): The user asked about sourdough.');
+  await page.locator('#new').click();
+  await page.locator('#input').fill('Do you remember?');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot').last()).toContainText('Remembered (undefined): undefined');
+});

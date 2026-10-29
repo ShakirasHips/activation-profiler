@@ -25,7 +25,14 @@ self.onmessage = async ({ data: m }) => {
       post({ type: 'route', id: m.id, ms: 12, threshold: 0.43, scores: [{ domain: 'cooking', score: 0.433 }, { domain: 'parenting', score: 0.425 }, { domain: 'chitchat', score: 0.421 }],
         picks: [{ domain: 'cooking', name: 'cooking-r2', path: 'packs/cooking-r2-test', bytes: 719517, status: 'downloaded 0.72 MB in 0.3 s' }] });
     } else post({ type: 'route', id: m.id, off: true });
-    const long = /long answer/i.test(m.chat.at(-1)), reply = long ? LONG : REPLY;
+    // "compact" in a question stands for a conversation that outgrew the context; "remember" answers with the
+    // summary the page sent back.
+    if (/compact/i.test(m.chat.at(-1))) {
+      post({ type: 'compacting', id: m.id });
+      post({ type: 'compacted', id: m.id, memo: { summary: 'The user asked about sourdough.', quotes: [m.chat[0]], upTo: m.chat.length - 1 } });
+    }
+    const long = /long answer/i.test(m.chat.at(-1));
+    const reply = /remember/i.test(m.chat.at(-1)) ? `Remembered (${m.memo?.upTo}): ${m.memo?.summary}` : long ? LONG : REPLY;
     for (let n = 8; n < reply.length; n += long ? 40 : 8) {
       post({ type: 'text', id: m.id, text: reply.slice(0, n) });
       if (long) await new Promise((r) => setTimeout(r, 30));
