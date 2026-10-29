@@ -1603,6 +1603,25 @@ Two of them were tried (`runs/logs/delta-sparse.sh`, `delta-slots.sh`):
   10.5% after one reading; capacity 10 / 2 / 6 / 10 / 10% (no-memory level); ordinary replies KL 0.068. The hard
   top-8 gives the addresses little gradient. The gate wasn't added to it.
 
+**Making your own package** (`make-package`, `back-end/profiler/src/maker.rs`). The aim is that anyone can build
+a package on their own GPU and upload it (uploading is issue #9, not built). One command takes conversations
+(`--qa`, JSONL), documents (`--docs`, .txt/.md files or folders: Llama-3.1-8B-Instruct writes up to 5
+question-and-answer pairs a passage of about 900 characters) and facts (`--facts`: JSONL in fact-write's prompt form
+or `{"statement"}` lines, or a .txt file of sentences, which the teacher puts in that form), and:
+1. has the teacher pick up to 3 checkable facts out of every answer, as `scripts/domain_facts.py` does, with a
+   question and a paraphrase each;
+2. holds out one conversation in twenty (when there are 40 or more) and trains a rank-2 LoRA on the rest against
+   the 4-bit base (`--base-bits 4`), for about five passes (300–5,000 steps);
+3. writes the facts the model doesn't already give (`--skip-known 0.5`) into a fact book beside it, v5's settings,
+   with limits set against `data/background/` (200 ordinary conversations kept in git for this);
+4. checks it, on the 4-bit base, against the base alone: held-out perplexity, the facts' questions and paraphrases
+   answered (greedy, the answer in the reply), general MMLU and TruthfulQA MC1 (not more than two standard errors
+   worse, as the publish gate; skipped, with the command that fetches them, when their data isn't there), and three
+   sample replies. IFEval needs Python's lm_eval, so it is left to the upload's checks.
+`--out` gets `package/` (pack.json and pack.q4.safetensors are what gets uploaded), `report.md`, `report.json` and
+`work/`, where every teacher reply is kept as it is written, so a stopped run goes on where it stopped.
+`--no-teacher` uses only the conversations and facts in prompt form.
+
 **Serving.** `pack-publish` writes what the cloud serves into `runs/site/`: `router/` (router.json, now listing
 each domain's package, the centroids, and the embedder as `embedder-<hash>.bin`) and `packs/<package>-<hash>/` for the smallest package of
 each domain, at 4 bits (`pack::quantise4`: groups of 32 with an f16 scale, as `front-end/embedder/pack-model.mjs` packs the embedder; 0.72 MB at

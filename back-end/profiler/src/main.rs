@@ -28,6 +28,7 @@ mod web;
 mod writer;
 mod packtest;
 mod deltamem;
+mod maker;
 
 use std::path::{Path, PathBuf};
 
@@ -125,6 +126,9 @@ enum Cmd {
     /// Write facts ({"prompt": "... {} ...", "subject", "target"} per line) into a package's memory in one step each,
     /// with no training (see factmem.rs), and save the package.
     FactWrite(FactWriteArgs),
+    /// Build a package from your own conversations, documents and facts, check it against the base model and
+    /// leave it ready to upload (see maker.rs).
+    MakePackage(MakePackageArgs),
     /// Train a fact writer (writer.rs): a small network that gives a fact book's key and edit for a statement in
     /// one pass, learned from the edits `fact-write` optimized.
     WriterTrain(WriterTrainArgs),
@@ -501,6 +505,57 @@ impl FactMemArgs {
     fn write(&self) -> factmem::WriteSettings {
         factmem::WriteSettings { layer: self.layer, steps: self.steps, lr: self.lr, clamp: self.clamp, kl: self.kl, essence: !self.no_essence, writer: self.writer.clone() }
     }
+}
+
+#[derive(Args)]
+struct MakePackageArgs {
+    /// The package's name (its domain), e.g. "beekeeping".
+    #[arg(long)]
+    name: String,
+    /// Conversations, JSONL: {"messages": [{"role": "user", "content": ...}, {"role": "assistant", ...}, ...]} a line.
+    #[arg(long, value_delimiter = ',')]
+    qa: Vec<PathBuf>,
+    /// Documents: .txt or .md files, or folders of them. A teacher writes questions and answers from them.
+    #[arg(long, value_delimiter = ',')]
+    docs: Vec<PathBuf>,
+    /// Facts: JSONL of {"prompt": "The capital of {} is", "subject": "France", "target": "Paris"} or {"statement":
+    /// "..."}, or a .txt file with a sentence a line.
+    #[arg(long, value_delimiter = ',')]
+    facts: Vec<PathBuf>,
+    /// Where the package, its report and the work in progress go.
+    #[arg(long)]
+    out: PathBuf,
+    /// The base model packages are for (the one the chat runs).
+    #[arg(long, default_value = "HuggingFaceTB/SmolLM2-360M-Instruct")]
+    base: String,
+    /// The model that writes questions and facts from documents and answers (needs about 16 GB of GPU memory).
+    #[arg(long, default_value = "unsloth/Llama-3.1-8B-Instruct")]
+    teacher: String,
+    /// No teacher: only your conversations and facts in prompt form are used.
+    #[arg(long)]
+    no_teacher: bool,
+    /// LoRA rank (2: 0.6 MB at 4 bits).
+    #[arg(long, default_value_t = 2)]
+    rank: usize,
+    /// Training steps (default: about five passes over the conversations, from 300 to 5,000).
+    #[arg(long)]
+    steps: Option<usize>,
+    /// Facts the model already answers (the answer's mean NLL under this) aren't written.
+    #[arg(long, default_value_t = 0.5)]
+    skip_known: f64,
+    /// Don't check the package against the base model.
+    #[arg(long)]
+    no_checks: bool,
+    /// Ordinary conversations (train.jsonl, eval.jsonl) the fact book must leave alone.
+    #[arg(long, default_value = "data/background")]
+    background: PathBuf,
+    #[arg(long, default_value = "data/mmlu")]
+    mmlu: PathBuf,
+    #[arg(long, default_value = "data/truthfulqa/mc.jsonl")]
+    truthfulqa: PathBuf,
+    /// Use the GPU.
+    #[arg(long)]
+    gpu: bool,
 }
 
 #[derive(Args)]
@@ -1500,6 +1555,22 @@ fn main() -> Result<()> {
             common: a.common,
             dir: a.dir,
             batch: a.batch,
+        }),
+        Cmd::MakePackage(a) => maker::run(&maker::Settings {
+            common: Common { model: a.base, seq_len: 512, max_windows: None, gpu: a.gpu },
+            name: a.name,
+            qa: a.qa,
+            docs: a.docs,
+            facts: a.facts,
+            out: a.out,
+            teacher: (!a.no_teacher).then_some(a.teacher),
+            rank: a.rank,
+            steps: a.steps,
+            skip_known: a.skip_known,
+            checks: !a.no_checks,
+            background: a.background,
+            mmlu: a.mmlu,
+            truthfulqa: a.truthfulqa,
         }),
         Cmd::FactWrite(a) => factmem::write_facts(&factmem::WriteFactsSettings {
             shape: a.mem.shape(),
