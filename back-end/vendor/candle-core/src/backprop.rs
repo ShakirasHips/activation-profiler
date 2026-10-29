@@ -3,6 +3,16 @@ use crate::op::{BinaryOp, Op, ReduceOp, UnaryOp};
 use crate::{Error, Result, Tensor, TensorId};
 use std::collections::{hash_map::Entry, HashMap};
 
+/// activation-profiler: when set, `backward` works out no gradient for a matmul side or an index_select table that
+/// leads to no variable (a frozen weight). It saves several GB and a third of the work in fact writes, but the
+/// changed allocations fragment the CUDA pool in package training (in use 5 GB, reserved growing to the whole GPU),
+/// so it is off unless a caller turns it on.
+pub static SKIP_FROZEN_GRADS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn skip_frozen() -> bool {
+    SKIP_FROZEN_GRADS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 // arg has been reduced to node via reduce_dims, expand it back to arg.
 // This has to handle keepdims.
 fn broadcast_back(arg: &Tensor, node: &Tensor, reduced_dims: &[usize]) -> Result<Tensor> {
@@ -452,7 +462,7 @@ impl Tensor {
                     }
                     Op::IndexSelect(arg, indexes, dim) => {
                         // activation-profiler: no gradient for a frozen table (as Matmul above).
-                        if arg.track_op() {
+                        if !skip_frozen() || arg.track_op() {
                             let sum_grad = grads.or_insert(arg)?;
                             *sum_grad = sum_grad.index_add(indexes, &grad, *dim)?;
                         }
@@ -464,13 +474,13 @@ impl Tensor {
                         // activation-profiler: a side that leads to no variable (a frozen weight) gets no
                         // gradient. Upstream works one out for both and keeps it to the end of the pass, which
                         // for a frozen 360M took several GB and a third of the work.
-                        if lhs.track_op() {
+                        if !skip_frozen() || lhs.track_op() {
                             let lhs_grad = grad.matmul(&rhs.t()?)?;
                             let lhs_sum_grad = grads.or_insert(lhs)?;
                             *lhs_sum_grad = lhs_sum_grad.add(&lhs_grad)?;
                         }
 
-                        if rhs.track_op() {
+                        if !skip_frozen() || rhs.track_op() {
                             let rhs_grad = lhs.t()?.matmul(&grad)?;
                             let rhs_sum_grad = grads.or_insert(rhs)?;
                             *rhs_sum_grad = rhs_sum_grad.add(&rhs_grad)?;

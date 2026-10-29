@@ -245,7 +245,6 @@ pub fn run(s: &Settings) -> Result<()> {
 /// Passages of about this many characters: two of them as notes did best on 621 Wikipedia pets questions (37.4%
 /// right, against 28% for one or two of 900; `runs/tests/wiki-q1-*`).
 const NOTE_CHARS: usize = 400;
-const NOTE_K: usize = 2;
 
 /// The notes: the documents (each passage keyed by its file's name), the answers of the person's conversations
 /// (each keyed by its question) and their facts, a passage each.
@@ -539,7 +538,7 @@ fn checks(s: &Settings, package: &Path, data: &Path, facts: &[FactItem], report:
     let stop = AtomicBool::new(false);
     let reply = |m: &Masks, q: &str, n: usize, t: f64| pack::reply(&model, &tok, &[(m, 1.0)], &[q.to_string()], n, t, 7, &stop, &mut |_| {});
     let store = crate::retrieve::Store::load(package, crate::retrieve::Search::Words)?;
-    let noted = |q: &str| store.ask_with_notes(q, NOTE_K, 0.0);
+    let noted = |q: &str| store.ask_with_notes(q, crate::retrieve::NOTE_K, 0.0);
 
     let held = pack::read_chats(&data.join("eval.jsonl"), &tok, 512, Some(200))?;
     if !held.is_empty() {

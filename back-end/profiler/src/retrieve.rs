@@ -24,6 +24,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::router::{Embedder, Router};
 
+/// Passages given as notes: two of about 400 characters did best on the Wikipedia pets questions.
+pub const NOTE_K: usize = 2;
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Passage {
     pub text: String,
@@ -97,6 +100,26 @@ impl Bm25 {
         Self { docs, idf, avg_len }
     }
 
+    /// How much of `query` passage `i` covers: the summed weight of the query's distinct words it has, over the
+    /// query's (a word no passage has counts at the highest weight). A long post covers little of any passage,
+    /// a short question about something named in one covers most of it.
+    fn cover(&self, query: &str, i: usize) -> f32 {
+        let mut q = words(query);
+        q.sort();
+        q.dedup();
+        let n = self.docs.len() as f32;
+        let unseen = (1.0 + (n + 0.5) / 0.5).ln();
+        let (mut has, mut all) = (0.0, 0.0);
+        for w in &q {
+            let idf = self.idf.get(w).copied().unwrap_or(unseen);
+            all += idf;
+            if self.docs[i].0.contains_key(w) {
+                has += idf;
+            }
+        }
+        if all > 0.0 { has / all } else { 0.0 }
+    }
+
     fn scores(&self, query: &str) -> Vec<f32> {
         let mut q = words(query);
         q.sort();
@@ -118,6 +141,8 @@ pub struct BuildSettings {
     /// Passages of whole sentences up to about this many characters; 0: whole paragraphs to about 900
     /// (`maker::split_passages`).
     pub chars: usize,
+    /// Write only `notes.jsonl` into `out` (a package's notes, searched by words), without vectors.
+    pub notes_only: bool,
     pub out: PathBuf,
 }
 
@@ -154,6 +179,13 @@ pub fn build(s: &BuildSettings) -> Result<()> {
     }
     if passages.is_empty() {
         bail!("no passages: give --qa or --docs");
+    }
+    if s.notes_only {
+        std::fs::create_dir_all(&s.out)?;
+        write_notes(&passages, &s.out.join("notes.jsonl"))?;
+        let chars: usize = passages.iter().map(|p| p.text.len()).sum();
+        eprintln!("{} passages ({:.1} MB of text) -> {}", passages.len(), chars as f64 / 1e6, s.out.join("notes.jsonl").display());
+        return Ok(());
     }
     let dims = router.embedder.dims;
     let mut vecs = Vec::with_capacity(passages.len() * dims);
@@ -273,7 +305,8 @@ impl Store {
     }
 
     /// The `k` best passages for `query`, best first, with their scores: by embedding, cosines, leaving out any
-    /// under `min`; by words, BM25 scores; by both, each passage's reciprocal rank fusion score, 1 / (60 + rank)
+    /// under `min`; by words, BM25 scores, leaving out passages covering less than `min` of the query
+    /// (`Bm25::cover`); by both, each passage's reciprocal rank fusion score, 1 / (60 + rank)
     /// summed over both rankings, leaving out passages whose cosine is under `min` and that share no word.
     pub fn search(&self, query: &str, k: usize, min: f32) -> Vec<(usize, f32)> {
         let ranked = |scores: Vec<f32>| {
@@ -288,7 +321,7 @@ impl Store {
         let search = if self.embedder.is_some() { self.search } else { Search::Words };
         let mut out = match search {
             Search::Embed => ranked(cosines()).into_iter().filter(|&(_, s)| s >= min).collect(),
-            Search::Words => ranked(self.words.scores(query)).into_iter().filter(|&(_, s)| s > 0.0).collect(),
+            Search::Words => ranked(self.words.scores(query)).into_iter().filter(|&(i, s)| s > 0.0 && (min <= 0.0 || self.words.cover(query, i) >= min)).collect(),
             Search::Both => {
                 let (cos, bm) = (cosines(), self.words.scores(query));
                 let mut fused = vec![0f32; cos.len()];
@@ -375,6 +408,8 @@ mod tests {
         let b = Bm25::new(["grapes are toxic to dogs", "dogs like to walk", "cats like to sleep"].into_iter());
         let s = b.scores("Can dogs eat grapes?");
         assert!(s[0] > s[1] && s[1] > 0.0 && s[2] == 0.0);
+        // "can" and "eat" are in no passage, so count at the highest weight.
+        assert!(b.cover("dogs grapes", 0) == 1.0 && b.cover("dogs grapes", 1) < 0.5 && b.cover("Can dogs eat grapes?", 0) < 1.0);
     }
 
     #[test]

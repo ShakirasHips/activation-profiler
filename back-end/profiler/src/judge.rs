@@ -54,7 +54,24 @@ pub struct AnswerSettings {
     pub held_out: usize,
     pub max_tokens: usize,
     pub temperature: f32,
+    /// Give each package's notes (notes.jsonl, if it has any) after the question, as the chat does, those covering
+    /// at least `notes_min` of it.
+    pub notes: bool,
+    pub notes_min: f32,
     pub out: PathBuf,
+}
+
+/// The package's notes, if `notes` and it has any.
+fn notes_of(package: Option<&Path>, notes: bool) -> Result<Option<crate::retrieve::Store>> {
+    match package {
+        Some(p) if notes && p.join("notes.jsonl").is_file() => Ok(Some(crate::retrieve::Store::load(p, crate::retrieve::Search::Words)?)),
+        _ => Ok(None),
+    }
+}
+
+/// The question as the model reads it: with the best notes after it, if there are notes.
+fn with_notes(store: Option<&crate::retrieve::Store>, q: &str, min: f32) -> String {
+    store.map_or(q.to_string(), |st| st.ask_with_notes(q, crate::retrieve::NOTE_K, min))
 }
 
 /// Writes the candidate's reply to `per_domain` test questions of each domain, a batch per domain, to `s.out`.
@@ -70,9 +87,10 @@ pub fn answer(s: &AnswerSettings) -> Result<()> {
             Some(p) => pack::load_masks(&model, p)?,
             None => Masks::none(model.cfg.num_hidden_layers),
         };
+        let store = notes_of(package.as_deref(), s.notes)?;
         let ids: Vec<Vec<u32>> = qs
             .iter()
-            .map(|q| Ok(tok.encode(pack::chat_prompt(&tok, std::slice::from_ref(q)).as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec()))
+            .map(|q| Ok(tok.encode(pack::chat_prompt(&tok, &[with_notes(store.as_ref(), q, s.notes_min)]).as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec()))
             .collect::<Result<_>>()?;
         let mut kept = 0;
         for (qs, ids) in qs.chunks(25).zip(ids.chunks(25)) {
@@ -411,6 +429,10 @@ pub struct IfEvalSettings {
     /// A router (`route-build`'s folder): also answer each prompt as the chat would, with the package it picks
     /// first (the base where it picks none), as `routed.jsonl`.
     pub route: Option<PathBuf>,
+    /// Give each package's notes (notes.jsonl, if it has any) after the prompt, as the chat does, those covering
+    /// at least `notes_min` of it.
+    pub notes: bool,
+    pub notes_min: f32,
     /// A folder: one reply file per setup, `base.jsonl` and `<package>.jsonl`.
     pub out: PathBuf,
 }
@@ -470,6 +492,12 @@ pub fn ifeval(s: &IfEvalSettings) -> Result<()> {
             let masks = match &g {
                 Some(p) => pack::load_masks(&model, p)?,
                 None => Masks::none(model.cfg.num_hidden_layers),
+            };
+            // With notes, the prompts as this package's notes make them.
+            let store = notes_of(g.as_deref(), s.notes)?;
+            let ids: Vec<Vec<u32>> = match &store {
+                Some(st) => prompts.iter().map(|p| Ok(tok.encode(pack::chat_prompt(&tok, &[with_notes(Some(st), p, s.notes_min)]).as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec())).collect::<Result<_>>()?,
+                None => ids.clone(),
             };
             // Batches of similar length, so little is padding.
             let mut order: Vec<usize> = (0..prompts.len()).filter(|&i| picks[i] == g).collect();

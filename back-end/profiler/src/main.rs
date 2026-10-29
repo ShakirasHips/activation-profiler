@@ -301,7 +301,8 @@ struct NotesPick {
     /// Passages given as notes at most.
     #[arg(long, default_value_t = 2)]
     notes_k: usize,
-    /// The least cosine to the question a passage needs.
+    /// The least a passage must match: its cosine to the question (embed), or the share of the question's rare
+    /// words it covers (words).
     #[arg(long, default_value_t = 0.5)]
     notes_min: f32,
     /// How passages are found: embed (the router's embedder), words (BM25) or both.
@@ -326,6 +327,9 @@ struct RetrieveBuildArgs {
     /// Passages of whole sentences up to about this many characters; 0: whole paragraphs to about 900.
     #[arg(long, default_value_t = 0)]
     chars: usize,
+    /// Write only notes.jsonl into --out (a package's notes, found by words), without vectors.
+    #[arg(long)]
+    notes_only: bool,
     #[arg(long)]
     out: PathBuf,
 }
@@ -517,6 +521,12 @@ struct PackAnswerArgs {
     max_tokens: usize,
     #[arg(long, default_value_t = 0.7)]
     temperature: f32,
+    /// Give each package's notes (notes.jsonl) after the question, as the chat does.
+    #[arg(long)]
+    notes: bool,
+    /// The least share of the question a note must cover (its rare words, weighted), 0 for any.
+    #[arg(long, default_value_t = 0.0)]
+    notes_min: f32,
     #[arg(long)]
     out: PathBuf,
 }
@@ -974,6 +984,12 @@ struct PackIfevalArgs {
     /// A router folder (route-build's): also answer each prompt with the package it picks, as the chat would.
     #[arg(long)]
     route: Option<PathBuf>,
+    /// Give each package's notes (notes.jsonl) after the prompt, as the chat does.
+    #[arg(long)]
+    notes: bool,
+    /// The least share of the prompt a note must cover (its rare words, weighted), 0 for any.
+    #[arg(long, default_value_t = 0.0)]
+    notes_min: f32,
     /// A folder for the reply files (one per setup).
     #[arg(long)]
     out: PathBuf,
@@ -1606,6 +1622,8 @@ fn main() -> Result<()> {
             held_out: a.held_out,
             max_tokens: a.max_tokens,
             temperature: a.temperature,
+            notes: a.notes,
+            notes_min: a.notes_min,
             out: a.out,
         }),
         Cmd::Judge(a) => judge::judge(&a.common, &a.files, a.batch),
@@ -1768,7 +1786,7 @@ fn main() -> Result<()> {
         }
         Cmd::PackIfeval(a) => {
             let packs = (a.packs != "none").then(|| PathBuf::from(&a.packs));
-            judge::ifeval(&judge::IfEvalSettings { common: a.common, packs, prompts: a.prompts, max_tokens: a.max_tokens, batch: a.batch, route: a.route, out: a.out })
+            judge::ifeval(&judge::IfEvalSettings { common: a.common, packs, prompts: a.prompts, max_tokens: a.max_tokens, batch: a.batch, route: a.route, notes: a.notes, notes_min: a.notes_min, out: a.out })
         }
         Cmd::PackEval(a) => {
             let rows = pack::eval(&a.common, &a.packs, &a.eval, a.max_conversations, &mut |m| eprintln!("{m}"))?;
@@ -1836,7 +1854,7 @@ fn main() -> Result<()> {
             router::publish(&a.packs, &a.out, &evals, a.allow_worse, &mut |m| eprintln!("{m}"))
         }
         Cmd::Serve(a) => serve::run(&a.site, a.port),
-        Cmd::RetrieveBuild(a) => retrieve::build(&retrieve::BuildSettings { router: a.router, qa: a.qa, docs: a.docs, key: a.key, chars: a.chars, out: a.out }),
+        Cmd::RetrieveBuild(a) => retrieve::build(&retrieve::BuildSettings { router: a.router, qa: a.qa, docs: a.docs, key: a.key, chars: a.chars, notes_only: a.notes_only, out: a.out }),
         Cmd::RetrieveEval(a) => {
             let r = retrieve::eval(&retrieve::Store::load(&a.store, a.search)?, &a.tests, a.k, a.min)?;
             if let Some(out) = &a.out {

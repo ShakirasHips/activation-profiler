@@ -242,6 +242,16 @@ struct Edit {
 }
 
 fn find_edit(model: &mut Model, masks: &mut Masks, cases: &[Case], s: &WriteSettings, ffn_norm: f64, pad: u32) -> Result<Edit> {
+    // Frozen weights get no gradients while an edit is worked out (the patched candle-core): an edit's peak fell
+    // from 14.5 to 9.7 GB. Off again when this returns, since package training fragments the pool with it.
+    struct SkipFrozen;
+    impl Drop for SkipFrozen {
+        fn drop(&mut self) {
+            candle_core::backprop::SKIP_FROZEN_GRADS.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    candle_core::backprop::SKIP_FROZEN_GRADS.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _skip = SkipFrozen;
     let hid = model.cfg.hidden_size;
     let dev = model.device.clone();
     let (ids, scored, sel) = batch(cases, pad, &dev)?;

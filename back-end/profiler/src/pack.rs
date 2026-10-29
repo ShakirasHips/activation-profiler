@@ -640,7 +640,8 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
         steps_run = step;
         if step % 20 == 0 {
             ev(Event::Step { step, loss: avg.unwrap() as f32 });
-            ev(Event::Status(format!("step {step}/{}: loss {:.4} (ppl {:.3})", s.steps, avg.unwrap(), avg.unwrap().exp())));
+            let mem = crate::gpu_pool_usage(&dev).map_or(String::new(), |(u, r)| format!(", GPU pool {:.1} / {:.1} GB", u as f64 / 1e9, r as f64 / 1e9));
+            ev(Event::Status(format!("step {step}/{}: loss {:.4} (ppl {:.3}){mem}", s.steps, avg.unwrap(), avg.unwrap().exp())));
         }
         if step % s.eval_every == 0 || step == s.steps {
             let ppl = perplexity(&model, &on_base(pack.masks(nl, COMPUTE)?), val)?;

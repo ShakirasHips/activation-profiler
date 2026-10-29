@@ -1,0 +1,98 @@
+"""Data for packages without a forum to draw questions from (writing help, tech help): the teacher first writes the
+requests people would type, from seed situations, then answers them (pack-distill both times).
+
+    python3 -I scripts/new_domains.py seeds writing data/new/writing
+        -> data/new/writing/seeds.jsonl: one user turn a situation, for pack-distill with GEN_SYSTEM
+    python3 -I scripts/new_domains.py prompts data/new/writing 400
+        -> data/new/writing/train-prompts.jsonl and eval-prompts.jsonl (400 held out), the distinct requests in
+           data/new/writing/gen/train.jsonl, for pack-distill with ANSWER_SYSTEM into data/teacher/writing
+    python3 -I scripts/new_domains.py system gen|answer writing
+"""
+import itertools, json, os, random, re, sys
+
+GEN_SYSTEM = (
+    "You write realistic messages that people type to an AI assistant. Given a situation, write 8 different "
+    "requests someone in it might send. Vary them: short and long, casual and formal, some with the details the "
+    "assistant needs (names, dates, amounts, what went wrong) and some vague. Write in the person's own voice, as "
+    "they would type it, with the odd typo. If the situation is an odd combination, write requests for the nearest "
+    "task a real person would have. One request a line, no numbering, no quotes, nothing else.")
+
+ANSWER_SYSTEM = {
+    "writing": (
+        "You are a skilled writing assistant. Do what the person asks: write, rewrite, shorten or check their text. "
+        "Give the finished text first, ready to copy, using the details they gave; where a detail is missing, put a "
+        "short placeholder in square brackets. Match the tone the situation needs. Keep it as short as the task "
+        "allows, and add at most one line of advice after it. Don't refuse and don't open with a preamble."),
+    "tech": (
+        "You are a patient tech support assistant. Answer directly with accurate, practical steps in plain language, "
+        "in under 200 words: the most likely fix first, as numbered steps that name the exact settings and menus, "
+        "then what to try if it doesn't work. If the steps depend on the device or system and they haven't said "
+        "which, say so briefly and cover the common ones. Don't refuse and don't open with disclaimers."),
+}
+
+KINDS = {
+    "writing": (
+        ["an email", "a text message", "a formal letter", "a cover letter", "a short speech", "a social media post",
+         "a complaint", "an apology", "a thank-you note", "a reference", "a product review", "a resignation letter",
+         "a meeting invitation", "a reminder", "a polite refusal", "a request for a refund", "a CV summary",
+         "a LinkedIn message", "an out-of-office reply", "a condolence card"],
+        ["to a landlord about a repair", "to a manager asking for a day off", "to a teacher about their child",
+         "to a company about a late delivery", "to a neighbour about noise", "to a client about a missed deadline",
+         "to a friend they haven't seen in years", "to a team after a project", "to a doctor's office",
+         "to a bank about a wrong charge", "for a job they want", "to a council about a broken streetlight",
+         "to a coworker who took credit for their work", "to a wedding guest list", "to an airline about lost luggage",
+         "to a customer who complained", "to a school about bullying", "to a gym to cancel a membership",
+         "for a retiring colleague", "to rewrite something they wrote so it sounds more professional"]),
+    "tech": (
+        ["an iPhone", "an Android phone", "a Windows 11 laptop", "a Mac", "a home Wi-Fi router", "a printer",
+         "a smart TV", "Gmail", "Outlook", "WhatsApp", "a Bluetooth headset", "an iPad", "Google Chrome",
+         "a PlayStation or Xbox", "Microsoft Word", "Excel", "Zoom", "a smart speaker", "an external hard drive",
+         "a password manager"],
+        ["that is very slow", "that won't connect to the internet", "after an update broke something",
+         "that keeps showing an error message", "where they forgot the password", "that is running out of storage",
+         "that they want to set up for an elderly parent", "that might have a virus or scam pop-up",
+         "where they want to move their photos to a new device", "that won't turn on or charge",
+         "where the sound doesn't work", "that they want to make more private", "that keeps crashing",
+         "that they want to back up", "where they want to share it with family",
+         "that they're thinking of replacing"]),
+}
+
+
+def seeds(domain, out):
+    kinds, situations = KINDS[domain]
+    pairs = list(itertools.product(kinds, situations))
+    random.Random(domain).shuffle(pairs)
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, "seeds.jsonl"), "w") as f:
+        for a, b in pairs:
+            text = f"Situation: someone needs {a} {b}." if domain == "writing" else f"Situation: someone has a problem with {a} {b}."
+            f.write(json.dumps({"messages": [{"role": "user", "content": text}]}) + "\n")
+    print(f"{len(pairs)} situations", file=sys.stderr)
+
+
+def prompts(root, held_out):
+    seen, out = set(), []
+    for l in open(os.path.join(root, "gen", "train.jsonl")):
+        for line in json.loads(l)["messages"][1]["content"].split("\n"):
+            q = re.sub(r"^\s*(\d+[.)]|[-*•])\s*", "", line).strip().strip('"').strip()
+            if len(q) < 15 or len(q) > 1200 or q.lower().startswith(("here are", "situation")) or q.lower() in seen:
+                continue
+            seen.add(q.lower())
+            out.append(q)
+    random.Random("prompts").shuffle(out)
+    for name, part in (("eval-prompts", out[:held_out]), ("train-prompts", out[held_out:])):
+        with open(os.path.join(root, name + ".jsonl"), "w") as f:
+            f.writelines(json.dumps({"messages": [{"role": "user", "content": q}]}) + "\n" for q in part)
+    print(f"{len(out)} requests: {min(held_out, len(out))} held out", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    cmd, args = sys.argv[1], sys.argv[2:]
+    if cmd == "seeds":
+        seeds(args[0], args[1])
+    elif cmd == "prompts":
+        prompts(args[0], int(args[1]))
+    elif cmd == "system":
+        print(GEN_SYSTEM if args[0] == "gen" else ANSWER_SYSTEM[args[1]])
+    else:
+        sys.exit(__doc__)
