@@ -5,7 +5,28 @@ test('offers the model download and starter questions', async ({ page }) => {
   await openChat(page);
   await expect(page.locator('#model-text')).toContainText('226 MB to download once');
   await expect(page.locator('#load')).toBeVisible();
-  await expect(page.locator('.try button')).toHaveCount(4);
+  await expect(page.locator('.try button')).toHaveCount(3);
+});
+
+test('More examples shows other starter questions, and comes back round', async ({ page }) => {
+  await openChat(page);
+  const first = page.locator('.try button').first();
+  await expect(first).toHaveText('Hey, how are you?');
+  await page.getByRole('button', { name: 'More examples' }).click();
+  await expect(page.locator('.try button')).toHaveCount(3);
+  await expect(first).toHaveText('Should I pay off my car loan early?');
+  for (let i = 0; i < 7; i++) await page.getByRole('button', { name: 'More examples' }).click();
+  await expect(first).toHaveText('Hey, how are you?');
+});
+
+test('a reply can be copied', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await openChat(page);
+  await page.getByRole('button', { name: 'How do I stop my sourdough being so dense?' }).click();
+  const copy = page.locator('.msg.bot .meta button');
+  await copy.click();
+  await expect(copy).toHaveText('Copied');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('Dense sourdough is usually **underproofed**.');
 });
 
 test('a starter question gets the router line, a Markdown reply and follow-ups', async ({ page }) => {

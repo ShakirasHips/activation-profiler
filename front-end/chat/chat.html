@@ -62,7 +62,10 @@
   .compacted { align-self: stretch; text-align: center; font-size: 0.72rem; color: var(--muted); border-top: 1px solid var(--line-soft); padding-top: 8px; }
   .compacted summary { cursor: pointer; text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.68rem; }
   .compacted p { text-align: left; margin: 8px auto 0; max-width: 88%; white-space: pre-wrap; }
-  .meta { font-size: 0.68rem; color: var(--faint); margin-top: 6px; text-transform: uppercase; letter-spacing: 0.06em; }
+  .meta { font-size: 0.68rem; color: var(--faint); margin-top: 6px; text-transform: uppercase; letter-spacing: 0.06em;
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .meta button, .empty .more { font-size: 0.66rem; padding: 2px 8px; color: var(--muted); border-color: var(--line-soft); background: transparent; }
+  .empty .more { margin-top: 12px; }
   .ghost { color: transparent; user-select: none; }
   .md { white-space: normal; }
   .md > * { margin: 0 0 0.6em; }
@@ -130,8 +133,8 @@
         <button type="button">Hey, how are you?</button>
         <button type="button">My landlord kept my deposit. Can he do that?</button>
         <button type="button">How do I stop my sourdough being so dense?</button>
-        <button type="button">Should I pay off my car loan early?</button>
       </div>
+      <button type="button" class="more" id="more">More examples</button>
     </div>
   </section>
 

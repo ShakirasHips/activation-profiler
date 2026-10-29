@@ -6,7 +6,10 @@
 // loaded model between the GPU and the CPU (answered by `device`). `load` and `context` set how many tokens a
 // conversation holds (answered by `context`). A conversation that outgrows it is compacted (compact.js): its oldest
 // exchanges are summarised by the base model (`compacting`, then `compacted` with the memo, its summary and quotes
-// and how many turns it covers, which the page sends back with every later `ask`).
+// and how many turns it covers, which the page sends back with every later `ask`). So that the next question needn't
+// wait for it, a conversation that a next question would push past the context is compacted as soon as its reply
+// (and its follow-ups) are done, while the user reads and types; the next `ask` uses that memo if it still covers
+// what it was asked with.
 import { ChatModel, ChatSession } from './chat-model.js';
 import { parseModel, routeRequest } from './chat-route.js';
 import { FOLLOW_UP_PROMPT, parseFollowUps } from './followups.js';
@@ -20,6 +23,13 @@ let routerInfo = null, embedder = null;
 const packs = new Map();
 // The follow-up questions being written, if any, and whether to give up on them.
 let suggesting = null, dropSuggest = false;
+// The compaction worked out ahead of the next question (`precompact`), or being worked out, and whether to give up on
+// it (a new chat).
+let early = null, dropEarly = false;
+// Counts the messages that use the model, so a compaction ahead doesn't start once another has come.
+let asked = 0;
+// The tokens kept free for the next question when compacting ahead of it.
+const NEXT_QUESTION = 160;
 
 const post = (m) => self.postMessage(m);
 const url = (path) => `${server}/${path}`;
@@ -146,6 +156,7 @@ async function pack(p) {
 async function quiet() {
   dropSuggest = true;
   await suggesting;
+  await early?.done;
 }
 
 // Follow-up questions to the reply that ends `chat`, from the same mix of model and packages (whose keys and values
@@ -159,31 +170,77 @@ async function suggest(id, chat, mix) {
 }
 
 // A summary of turns [from, to) of `chat` and the summary before them, by the base model alone, greedy.
-async function summarise(chat, from, to, summary = null) {
+async function summarise(chat, from, to, summary = null, shouldStop = () => stop) {
   let text = transcript(chat, from, to, summary);
   // Too long to summarise at once: its oldest part goes.
   while (model.prompt([summaryRequest(text)]).length + SUMMARY_TOKENS + 8 > model.context) text = text.slice(Math.ceil(text.length / 8));
-  const out = await session.reply([summaryRequest(text)], [{ key: 'base', lora: null, weight: 1 }], { temperature: 0, maxTokens: SUMMARY_TOKENS, shouldStop: () => stop });
-  return out.trim() || summary;
+  // In a session of its own, so the conversation's keys and values stay: a summary written ahead may not be used.
+  const own = new ChatSession(model);
+  try {
+    const out = await own.reply([summaryRequest(text)], [{ key: 'base', lora: null, weight: 1 }], { temperature: 0, maxTokens: SUMMARY_TOKENS, shouldStop });
+    return out.trim() || summary;
+  } finally {
+    own.close();
+  }
+}
+
+// Whether `turns`, with `extra` more tokens, leave `room` for the reply.
+const fitsWith = (room) => (turns, extra = 0) => model.prompt(turns).length + extra + room + 8 <= model.context;
+
+// After a reply: if `chat` (ending with it) and a next question of NEXT_QUESTION tokens wouldn't fit with `memo`,
+// summarises now what that question would have to, into `early` ({ from, prior, turns, memo, done }).
+function precompact(chat, memo, room) {
+  const from = memo?.upTo ?? 0, next = [...chat, ''];
+  const fits = (turns, extra = 0) => fitsWith(room)(turns, extra + NEXT_QUESTION);
+  if (fits(withMemoLast(next.slice(from), memo)) || next.length - from <= 1) return;
+  dropEarly = false;
+  const to = compactFrom(next, from, fits);
+  const job = { from, prior: memo?.summary ?? null, turns: chat.slice(from, to), memo: null };
+  job.done = summarise(chat, from, to, memo?.summary, () => dropEarly || stop).then((summary) => {
+    if (!dropEarly) job.memo = { summary, quotes: userQuotes(chat, from, to, memo?.quotes), upTo: to };
+  });
+  early = job;
+}
+
+// The compaction worked out ahead for `chat` with `memo` (waiting for it if it is still being written), or null.
+async function earlyMemo(chat, memo) {
+  const job = early;
+  early = null;
+  if (!job) return null;
+  await job.done;
+  const from = memo?.upTo ?? 0, same = job.turns.every((t, i) => chat[from + i] === t);
+  return job.memo && job.from === from && job.prior === (memo?.summary ?? null) && same && chat.length > job.memo.upTo ? job.memo : null;
 }
 
 async function ask({ id, chat, memo = null, temperature, maxTokens, packages = true, followUps = false }) {
+  const m0 = memo;
+  // Still summarising ahead of this question: say so while it finishes.
+  if (early && !early.memo) post({ type: 'compacting', id });
   await quiet();
   stop = false;
   await load();
   // Room for a reply: a whole one, or half the context if that is less (a long reply then stops at the context's end).
   const room = Math.min(maxTokens, model.context >> 1);
-  const fits = (turns, extra = 0) => model.prompt(turns).length + extra + room + 8 <= model.context;
+  const fits = fitsWith(room);
   // `memo`: the turns before `memo.upTo`, from an earlier compaction.
   let from = memo?.upTo ?? 0;
   if (!fits(withMemoLast(chat.slice(from), memo)) && chat.length - from > 1) {
     post({ type: 'compacting', id });
+    // Summarised ahead, while the user typed: if the question is longer than allowed for, more is summarised
+    // after it.
+    const ahead = await earlyMemo(chat, memo);
+    if (ahead) {
+      memo = ahead;
+      from = ahead.upTo;
+    }
+  }
+  if (!fits(withMemoLast(chat.slice(from), memo)) && chat.length - from > 1) {
     const to = compactFrom(chat, from, fits);
     const summary = await summarise(chat, from, to, memo?.summary);
     memo = { summary, quotes: userQuotes(chat, from, to, memo?.quotes), upTo: to };
     from = to;
-    post({ type: 'compacted', id, memo });
   }
+  if (memo && memo.upTo !== (m0?.upTo ?? 0)) post({ type: 'compacted', id, memo });
   let kept = chat.slice(from);
   // A last exchange too long even so: dropped.
   while (kept.length > 1 && !fits(withMemoLast(kept, memo))) kept = kept.slice(2);
@@ -221,9 +278,19 @@ async function ask({ id, chat, memo = null, temperature, maxTokens, packages = t
       .catch(() => {})
       .finally(() => (suggesting = null));
   }
+  if (!stop && text) {
+    // After the follow-ups, which read the conversation as it is.
+    const after = suggesting, ticket = asked;
+    early = null;
+    (async () => {
+      await after;
+      if (ticket === asked) precompact([...chat, text], memo, room);
+    })().catch(() => {});
+  }
 }
 
 self.onmessage = async ({ data: m }) => {
+  if (['ask', 'device', 'context', 'reset'].includes(m.type)) asked++;
   try {
     if (m.type === 'init') {
       server = m.server.replace(/\/$/, '');
@@ -248,6 +315,8 @@ self.onmessage = async ({ data: m }) => {
       stop = true;
       dropSuggest = true;
     } else if (m.type === 'reset') {
+      dropEarly = true;
+      early = null;
       await quiet();
       session?.reset();
     }

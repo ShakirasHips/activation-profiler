@@ -1767,7 +1767,12 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   360M's summaries keep the gist and drop names and numbers. The memo goes into each later question as notes in front
   of it; a later compaction summarises the old summary with the next exchanges. The page shows "Earlier messages
   summarised" above the question, with the summary on a click, keeps the memo (`memo`, sent with every `ask`) and
-  forgets it on New chat. Where the memo goes mattered on the 360M (a 1K context, a conversation about repainting
+  forgets it on New chat. So the next question needn't wait for it, the worker compacts as soon as a reply (and its
+  follow-ups) are done if a next question of 160 tokens wouldn't fit, while the user reads and types, in a session
+  of its own so the conversation's keys and values stay; the next question uses that memo if it covers the same
+  turns, waits for it if it is still being written, and summarises more after it if the question is longer. On the
+  CPU at a 1K context (Node, 40 s between questions), the question that needed compacting got its first token after
+  3.5 s instead of 30 s. Where the memo goes mattered on the 360M (a 1K context, a conversation about repainting
   cabinets that opened with "My name is Priya and I have a golden retriever called Biscuit who is 3"): after the
   system prompt it refused ("I don't have access to personal information"), as an exchange of its own it only said
   "I'll keep that in mind", at the start of the first turn kept it said the quotes back as its own; as notes in

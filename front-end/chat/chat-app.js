@@ -222,6 +222,40 @@ function waiting(el, label) {
   el.replaceChildren(...(label ? [label, ' '] : []), dots);
 }
 
+// A reply's raw text (its Markdown) to the clipboard; where the page may not use the clipboard API (an address
+// that isn't https), through a hidden text box.
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return;
+  } catch {}
+  const t = document.createElement('textarea');
+  t.value = text;
+  t.style.cssText = 'position:fixed;opacity:0';
+  document.body.append(t);
+  t.select();
+  const ok = document.execCommand('copy');
+  t.remove();
+  if (!ok) throw new Error('copy refused');
+}
+
+function copyButton(text) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = 'Copy';
+  b.title = 'Copy this reply';
+  b.onclick = async () => {
+    try {
+      await copyText(text);
+      b.textContent = 'Copied';
+    } catch {
+      b.textContent = "Couldn't copy";
+    }
+    setTimeout(() => (b.textContent = 'Copy'), 1500);
+  };
+  return b;
+}
+
 function bubble(cls, text) {
   follow = true;
   $('empty')?.remove();
@@ -389,7 +423,10 @@ worker.onmessage = ({ data: m }) => {
     }
     const meta = document.createElement('div');
     meta.className = 'meta';
-    meta.textContent = `${m.tokens} tokens in ${(m.ms / 1000).toFixed(1)} s (${((1000 * m.tokens) / m.ms).toFixed(1)}/s)`;
+    const stats = document.createElement('span');
+    stats.textContent = `${m.tokens} tokens in ${(m.ms / 1000).toFixed(1)} s (${((1000 * m.tokens) / m.ms).toFixed(1)}/s)`;
+    meta.append(stats);
+    if (m.text) meta.append(copyButton(m.text));
     const stopDuck = current.stopDuck;
     if (m.text) startFollowUps(m.id, reply);
     typeTo(reply, m.text || '(no reply)', () => {
@@ -515,5 +552,46 @@ $('followups').onchange = () => {
     suggestions = null;
   }
 };
-for (const b of document.querySelectorAll('.try button')) b.onclick = () => ask(b.textContent);
+// Starting questions, three at a time: the page shows the first three, and More examples the next.
+const STARTERS = [
+  ...[...document.querySelectorAll('.try button')].map((b) => b.textContent),
+  'Should I pay off my car loan early?',
+  'What should I pack for a week in Japan?',
+  'Write a short thank-you note to my neighbour for watering my plants.',
+  'My tomato leaves are turning yellow. Why?',
+  'How do I fix a dripping tap?',
+  "What's a good beginner workout for three days a week?",
+  'My cat keeps scratching the sofa. What can I do?',
+  'My check engine light came on. Is it safe to drive?',
+  'How do I get my toddler to sleep through the night?',
+  'Can my employer make me work on a public holiday?',
+  'How much should I keep in an emergency fund?',
+  'What can I cook with chicken, rice and spinach?',
+  'How do I find cheap flights?',
+  'Give me three ideas for a rainy Saturday with kids.',
+  'Explain what a mortgage is in simple terms.',
+  'When should I plant garlic?',
+  'How do I hang a heavy mirror on a plasterboard wall?',
+  'How can I start running without hurting my knees?',
+  'How often should I take my dog to the vet?',
+  'How do I check my tyre pressure?',
+  'Help me write a polite email asking for a day off.',
+];
+let starterAt = 0;
+function showStarters() {
+  const row = document.querySelector('.try');
+  if (!row) return;
+  row.replaceChildren(...STARTERS.slice(starterAt, starterAt + 3).map((q) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = q;
+    b.onclick = () => ask(q);
+    return b;
+  }));
+}
+showStarters();
+$('more').onclick = () => {
+  starterAt = (starterAt + 3) % STARTERS.length;
+  showStarters();
+};
 send({ type: 'init', server });
