@@ -302,6 +302,10 @@ struct RouteBuildArgs {
     /// Domains scoring within this of the best are mixed in too.
     #[arg(long, default_value_t = 0.02)]
     margin: f32,
+    /// Words every domain uses alike ("the", "where", "help") are weighted down in the embedder, to this at least
+    /// (1: the embedder unchanged).
+    #[arg(long, default_value_t = 0.25)]
+    word_floor: f32,
     /// Domains the base model answers by itself (comma-separated; "none" for no such domain). By default, those
     /// of the router being replaced.
     #[arg(long, value_delimiter = ',')]
@@ -1633,7 +1637,7 @@ fn main() -> Result<()> {
                 Some(v) => v.into_iter().filter(|d| d != "none").collect(),
                 None => router::Router::base_only_of(&a.out),
             };
-            let s = router::BuildSettings { base_only, embedder: a.embedder, data: a.data, offtopic, centroids: a.centroids, max_turns: a.max_turns, decay: a.decay, margin: a.margin, out: a.out };
+            let s = router::BuildSettings { base_only, embedder: a.embedder, data: a.data, offtopic, centroids: a.centroids, max_turns: a.max_turns, decay: a.decay, margin: a.margin, word_floor: a.word_floor, out: a.out };
             router::build(&s, &mut |m| eprintln!("{m}"))?;
             Ok(())
         }
@@ -1960,6 +1964,23 @@ fn load_as(common: &Common, dtype: Option<DType>) -> Result<(Model, Tokenizer)> 
     let tokenizer = Tokenizer::from_file(model_file(model, "tokenizer.json")?).map_err(anyhow::Error::msg)?;
     let weights = weight_files(model)?;
     let dtype = dtype.unwrap_or(if dev.is_cuda() { DType::BF16 } else { DType::F32 });
+    // BASE_BITS=4: every layer's matrices rounded as the chat page stores them (`tiny::round4`), so any command
+    // measures the base, and packages on it, as the page runs them.
+    if let Some(bits) = std::env::var_os("BASE_BITS") {
+        if bits != "4" {
+            bail!("BASE_BITS={}: only 4 is supported", bits.to_string_lossy());
+        }
+        let mut ts = std::collections::HashMap::new();
+        for f in &weights {
+            for (name, t) in candle_core::safetensors::load(f, &Device::Cpu)? {
+                let proj = name.starts_with("model.layers.") && name.ends_with("_proj.weight");
+                let t = if proj { tiny::round4(&t)? } else { t };
+                ts.insert(name, t.to_dtype(dtype)?.to_device(&dev)?);
+            }
+        }
+        eprintln!("BASE_BITS=4: {model}'s layer matrices rounded to 4 bits");
+        return Ok((Model::load(&cfg, VarBuilder::from_tensors(ts, dtype, &dev))?, tokenizer));
+    }
     let vb = unsafe { VarBuilder::from_mmaped_safetensors(&weights, dtype, &dev)? };
     Ok((Model::load(&cfg, vb)?, tokenizer))
 }

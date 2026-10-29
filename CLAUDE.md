@@ -752,6 +752,25 @@ each later turn alone, or leaving earlier small-talk turns out, did as well or w
 follow-up after a real question can still go to chit-chat: "yeah, why is that?" after "My tomatoes have yellow
 leaves" scores chitchat 0.64, gardening 0.41, with the context or without.
 
+**Words weighted by domain** (`route-build --word-floor 0.25`, the default since 2026-10-29). A text's vector is
+the mean of its tokens', so "Where was Raphael Lemkin born?" was mostly "where", "was" and "born", which every
+domain uses. `route-build` now weights each token by how unevenly the domains' user turns use it: one minus the
+entropy of its rate per domain over the most it can be, from 0.25 up (the 0.27, where 0.26, help 0.30, dog 0.77,
+mortgage 0.94, war 0.93), with tokens seen fewer than 5 times, such as most names, at 1. The weights go into the
+embedder itself (each token's group scales, so it stays 4 bits and 4.2 MB): every client embeds as routing does
+and its code is unchanged, and the file's new name tells the server it changed. The page's code routes 40 WW2
+questions to the same domain at the same score as Rust. Against the unweighted router, same data:
+
+| | first turn | later, alone / with context | later as routed | in-domain get a package | off-topic turned away | WW2 fact questions to ww2 |
+|---|---|---|---|---|---|---|
+| unweighted (cut-off 0.430) | 89.7% | 82.2% / 87.0% | 82.8% | 98.4% | 83.3% | 164 of 309 |
+| a stopword list, both sides | 88.6% | 78.2% / 81.5% | 77.7% | 97.3% | 87.5% | 153 |
+| domain weights from 0.02 | 89.7% | 75.2% / 83.0% | 80.0% | 97.3% | 91.7% | 191 |
+| **domain weights from 0.25** (cut-off 0.395) | **90.3%** | 81.3% / **87.7%** | **83.7%** | 98.3% | **91.7%** | **203** |
+
+Leaving out a fixed list of joining words did worse everywhere: potion's vectors already make them short, and
+without them a question of names is left to rare tokens it embeds weakly.
+
 **Packages from a teacher's answers.** The Reddit and StackExchange answers are short, chatty and often wrong,
 and packages trained on them made the 360M's answers worse (judge results below). So `pack-distill` has
 Llama-3.1-8B-Instruct answer each domain's questions (up to 4,000 training and 400 held-out first user turns)
@@ -1684,7 +1703,9 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   law answers (200 conversations), a package trained against the 4-bit base (`pack-train --base-bits 4`,
   `runs/packs-q4/law-r2`) wins most of that back: base 4.17 at f32 and 4.85 on the page, the shipped package 3.61 and
   4.15 (−14%), the 4-bit-trained one 3.80 and 3.82 (−21%). It is worse at f32, which `ask` and the GUI use, so the
-  shipped packages are still trained at f32.
+  shipped packages are still trained at f32. `BASE_BITS=4` before any command rounds the base's layer matrices
+  as the page stores them when it loads (`load_as`), so every benchmark can measure the base and packages as the
+  page runs them.
 - **The forward pass** is the guesser's WebAssembly (`front-end/guesser/guesser-wasm/`), which already runs any Llama with
   grouped-query attention. A sequence can now carry a LoRA update (`lora_new`, `seq_set_lora`): every projection of
   its rows adds `scale · B (A x)`, as `model::Lora` does. Merging a package into 4-bit weights would round most of

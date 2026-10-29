@@ -57,9 +57,13 @@ impl Embedder {
     /// which must have the same vocabulary in the same order.
     pub fn load_packed(path: &Path, id: &str) -> Result<Self> {
         let b = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        Self::from_packed(&b, id).with_context(|| path.display().to_string())
+    }
+
+    fn from_packed(b: &[u8], id: &str) -> Result<Self> {
         let u32_at = |i: usize| u32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap()) as usize;
         if b.len() < 28 || u32_at(0) != 0x4d514146 {
-            bail!("{} isn't a model packed by front-end/embedder/pack-model.mjs", path.display());
+            bail!("not a model packed by front-end/embedder/pack-model.mjs");
         }
         let (n, dims, bits, group, vocab_len) = (u32_at(2), u32_at(3), u32_at(4), u32_at(5), u32_at(6));
         let tokens: Vec<&str> = std::str::from_utf8(&b[28..28 + vocab_len])?.split('\n').collect();
@@ -80,7 +84,7 @@ impl Embedder {
         }
         let tok = Self::tokenizer(id)?;
         if tokens.len() != n || tokens.iter().enumerate().any(|(i, t)| tok.id_to_token(i as u32).as_deref() != Some(*t)) {
-            bail!("{}'s vocabulary isn't {id}'s", path.display());
+            bail!("its vocabulary isn't {id}'s");
         }
         let unk = tok.token_to_id("[UNK]");
         Ok(Self { tok, vecs, dims, unk })
@@ -123,6 +127,60 @@ impl Embedder {
         normalise(&mut v);
         v
     }
+}
+
+/// The packed embedder `b` with each token's vector scaled by its weight in `w` (one a token), still packed: at 4
+/// and 8 bits only the group scales change, since a group lies within one token's row.
+fn weigh_packed(b: &[u8], w: &[f32]) -> Result<Vec<u8>> {
+    let u32_at = |i: usize| u32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap()) as usize;
+    let (n, dims, bits, group, vocab_len) = (u32_at(2), u32_at(3), u32_at(4), u32_at(5), u32_at(6));
+    if w.len() != n {
+        bail!("{} weights for {n} tokens", w.len());
+    }
+    let mut out = b.to_vec();
+    let off = 28 + ((vocab_len + 3) & !3);
+    if bits == 32 {
+        for (i, c) in out[off..off + n * dims * 4].chunks_exact_mut(4).enumerate() {
+            c.copy_from_slice(&(f32::from_le_bytes((&*c).try_into().unwrap()) * w[i / dims]).to_le_bytes());
+        }
+    } else {
+        for (g, c) in out[off..off + n * dims / group * 2].chunks_exact_mut(2).enumerate() {
+            let scale = half::f16::from_le_bytes([c[0], c[1]]).to_f32() * w[g * group / dims];
+            c.copy_from_slice(&half::f16::from_f32(scale).to_le_bytes());
+        }
+    }
+    Ok(out)
+}
+
+/// A weight per token from how unevenly the domains' user turns (`train.jsonl` in each folder of `data`, at most
+/// `max_turns` a domain) use it: one minus the entropy of its rate per domain over the most it can be, so a word
+/// every domain uses alike ("the", "where", "help") counts little and one domain's own word ("mortgage") nearly
+/// fully. Weights run from `floor` to 1; tokens seen fewer than 5 times, such as most names, count fully.
+fn domain_weights(tok: &Tokenizer, data: &[(String, PathBuf)], max_turns: usize, floor: f32) -> Result<Vec<f32>> {
+    let vocab = tok.get_vocab_size(true);
+    let mut counts = Vec::new();
+    for (_, dir) in data {
+        let mut c = vec![0f64; vocab];
+        for t in user_turns(&dir.join("train.jsonl"))?.into_iter().flatten().take(max_turns) {
+            if let Ok(enc) = tok.encode(t.as_str(), false) {
+                enc.get_ids().iter().for_each(|&id| c[id as usize] += 1.0);
+            }
+        }
+        counts.push(c);
+    }
+    let totals: Vec<f64> = counts.iter().map(|c: &Vec<f64>| c.iter().sum::<f64>().max(1.0)).collect();
+    let most = (data.len().max(2) as f64).ln();
+    Ok((0..vocab)
+        .map(|id| {
+            if counts.iter().map(|c| c[id]).sum::<f64>() < 5.0 {
+                return 1.0;
+            }
+            let rates: Vec<f64> = counts.iter().zip(&totals).map(|(c, t)| c[id] / t).collect();
+            let sum: f64 = rates.iter().sum();
+            let h: f64 = rates.iter().filter(|&&r| r > 0.0).map(|r| -(r / sum) * (r / sum).ln()).sum();
+            floor + (1.0 - floor) * (1.0 - h / most).max(0.0) as f32
+        })
+        .collect())
 }
 
 fn normalise(v: &mut [f32]) {
@@ -307,6 +365,8 @@ pub struct BuildSettings {
     pub max_turns: usize,
     pub decay: f32,
     pub margin: f32,
+    /// The least a token's vector is weighted by (`domain_weights`); 1 leaves the embedder as it is.
+    pub word_floor: f32,
     pub out: PathBuf,
 }
 
@@ -322,8 +382,7 @@ struct Query {
 /// it on their held-out conversations, and saves it to `s.out`. The threshold is chosen on the first half of
 /// the test questions and reported on the second, as `search` does.
 pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
-    let embedder = Embedder::load_packed(&s.embedder, EMBEDDER)?;
-    let dims = embedder.dims;
+    let packed = std::fs::read(&s.embedder).with_context(|| format!("reading {}", s.embedder.display()))?;
     let mut domains: Vec<(String, PathBuf)> = std::fs::read_dir(&s.data)?
         .flatten()
         .map(|e| e.path())
@@ -335,6 +394,18 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
         bail!("no domain folders (with train.jsonl and eval.jsonl) in {}", s.data.display());
     }
     let names: Vec<String> = domains.iter().map(|d| d.0.clone()).collect();
+    // Words every domain uses alike weighted down in the embedder itself, so every client embeds as routing does.
+    let packed = if s.word_floor < 1.0 {
+        let tok = Embedder::tokenizer(EMBEDDER)?;
+        let w = domain_weights(&tok, &domains, s.max_turns, s.word_floor)?;
+        let show: Vec<String> = ["the", "where", "help", "dog", "mortgage", "war"].iter().filter_map(|t| tok.token_to_id(t).map(|id| format!("{t} {:.2}", w[id as usize]))).collect();
+        on(format!("Words weighted by how domain-specific they are, from {} up: {}", s.word_floor, show.join(", ")));
+        weigh_packed(&packed, &w)?
+    } else {
+        packed
+    };
+    let embedder = Embedder::from_packed(&packed, EMBEDDER)?;
+    let dims = embedder.dims;
 
     // Index: each domain's distinct user turns, a random `max_turns` of them, embedded alone.
     let (mut index, mut index_owner) = (Vec::new(), Vec::new());
@@ -558,7 +629,7 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
         on(format!("  {:42} → {:16} ({})", t, if p.is_empty() { "(base alone)".to_string() } else { p.join(" + ") }, parts.join(", ")));
     }
     router.save(&s.out)?;
-    std::fs::copy(&s.embedder, s.out.join("embedder.bin"))?;
+    std::fs::write(s.out.join("embedder.bin"), &packed)?;
     on(format!("\nSaved {} and router.safetensors ({} KB).", s.out.join("router.json").display(), router.owner.len() * dims * 2 / 1024));
     Ok(router)
 }
