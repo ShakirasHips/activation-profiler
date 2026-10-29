@@ -641,7 +641,7 @@ fn fnv64(b: &[u8]) -> u64 {
 }
 
 /// Writes what the cloud serves into `out`: `router/` (router.json listing each domain's package, the
-/// centroids and the embedder) and `packs/<package>-<hash>/` (pack.json and pack.q4.safetensors) for the
+/// centroids and the embedder) and `packs/<package>-<hash>/` (pack.json, pack.q4.safetensors and any notes.jsonl) for the
 /// smallest package of each domain. Package folders are named by their contents, so they never change once
 /// uploaded; router.json is the one file to check for updates.
 /// `allow_worse`: publish packages `judge::rejection` would hold back (their domains are otherwise answered by the
@@ -670,7 +670,14 @@ pub fn publish(packs: &Path, out: &Path, evals: &crate::judge::CatalogSources, a
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
         let tmp = out.join("packs").join(format!("{name}.tmp"));
         pack.save_q4(&tmp, &info)?;
-        let bytes = std::fs::read(tmp.join("pack.q4.safetensors"))?;
+        let mut bytes = std::fs::read(tmp.join("pack.q4.safetensors"))?;
+        let mut files = vec!["pack.json".to_string(), "pack.q4.safetensors".to_string()];
+        // Notes (make-package's passages, which the chat finds by their words) go with it, and into its hash.
+        if dir.join("notes.jsonl").is_file() {
+            std::fs::copy(dir.join("notes.jsonl"), tmp.join("notes.jsonl"))?;
+            bytes.extend(std::fs::read(tmp.join("notes.jsonl"))?);
+            files.push("notes.jsonl".into());
+        }
         let path = format!("packs/{name}-{:08x}", fnv64(&bytes) as u32);
         let dest = out.join(&path);
         if dest.exists() {
@@ -679,7 +686,7 @@ pub fn publish(packs: &Path, out: &Path, evals: &crate::judge::CatalogSources, a
         std::fs::rename(&tmp, &dest)?;
         let total = bytes.len() + std::fs::metadata(dest.join("pack.json"))?.len() as usize;
         on(format!("{d}: {name} at 4 bits, {:.2} MB -> {path}", total as f64 / 1e6));
-        packages.insert(d.clone(), Published { name, path, files: vec!["pack.json".into(), "pack.q4.safetensors".into()], bytes: total, rank: info.rank });
+        packages.insert(d.clone(), Published { name, path, files, bytes: total, rank: info.rank });
         dirs.insert(d, dir);
     }
     // Package folders no domain uses any more (replaced, or now answered by the base model).

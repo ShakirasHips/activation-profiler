@@ -29,6 +29,7 @@ mod writer;
 mod packtest;
 mod deltamem;
 mod maker;
+mod retrieve;
 
 use std::path::{Path, PathBuf};
 
@@ -169,6 +170,11 @@ enum Cmd {
     /// Serve the published site (the chat page, its model, the packages) and the router's POST /route here, as the
     /// cloud does, on http://localhost:<port>.
     Serve(ServeArgs),
+    /// A store of passages (the teacher's answers, Wikipedia articles) embedded with the router's embedder, to give
+    /// the model as notes in front of a question (`ask --notes`, pack-test's `+notes`).
+    RetrieveBuild(RetrieveBuildArgs),
+    /// How often a store's best passages hold a fact's answer, for its question and its paraphrase (no model).
+    RetrieveEval(RetrieveEvalArgs),
 }
 
 #[derive(Args)]
@@ -278,9 +284,69 @@ struct AskArgs {
     /// Answer with this package folder instead of asking the router (e.g. one fact-write made).
     #[arg(long)]
     pack: Option<PathBuf>,
+    /// A passage store (retrieve-build): its best passages for the question go after it as notes. Without it, a
+    /// package's own notes (notes.jsonl) are used.
+    #[arg(long)]
+    notes: Option<PathBuf>,
+    #[command(flatten)]
+    notes_pick: NotesPick,
     /// The question (and earlier user turns before it, oldest first; the reply is to the last).
     #[arg(required = true)]
     turns: Vec<String>,
+}
+
+/// How many passages a question gets as notes, and how close they must be.
+#[derive(Args, Clone, Copy)]
+struct NotesPick {
+    /// Passages given as notes at most.
+    #[arg(long, default_value_t = 2)]
+    notes_k: usize,
+    /// The least cosine to the question a passage needs.
+    #[arg(long, default_value_t = 0.5)]
+    notes_min: f32,
+    /// How passages are found: embed (the router's embedder), words (BM25) or both.
+    #[arg(long, value_enum, default_value_t = retrieve::Search::Embed)]
+    notes_search: retrieve::Search,
+}
+
+#[derive(Args)]
+struct RetrieveBuildArgs {
+    /// The router whose embedder the store uses.
+    #[arg(long, default_value = "runs/packs")]
+    router: PathBuf,
+    /// Conversations (JSONL, comma-separated): each first answer, in passages, with its question.
+    #[arg(long, value_delimiter = ',')]
+    qa: Vec<PathBuf>,
+    /// Documents (.txt/.md files or folders, comma-separated), the first line each one's title.
+    #[arg(long, value_delimiter = ',')]
+    docs: Vec<PathBuf>,
+    /// What a passage is embedded by: context (its question or title, then it) or text (it alone).
+    #[arg(long, default_value = "context")]
+    key: String,
+    /// Passages of whole sentences up to about this many characters; 0: whole paragraphs to about 900.
+    #[arg(long, default_value_t = 0)]
+    chars: usize,
+    #[arg(long)]
+    out: PathBuf,
+}
+
+#[derive(Args)]
+struct RetrieveEvalArgs {
+    #[arg(long)]
+    store: PathBuf,
+    /// Facts, {"question", "paraphrase", "answer"} a line (scripts/domain_facts.py's test.jsonl).
+    #[arg(long)]
+    tests: PathBuf,
+    /// Report the answer's presence in the best 1 to k passages.
+    #[arg(long, default_value_t = 5)]
+    k: usize,
+    #[arg(long, default_value_t = 0.0)]
+    min: f32,
+    /// How passages are found: embed (the router's embedder), words (BM25) or both.
+    #[arg(long, value_enum, default_value_t = retrieve::Search::Embed)]
+    search: retrieve::Search,
+    #[arg(long)]
+    out: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -540,6 +606,10 @@ struct MakePackageArgs {
     /// Training steps (default: about five passes over the conversations, from 300 to 5,000).
     #[arg(long)]
     steps: Option<usize>,
+    /// Also write the facts into a fact book. The notes answer them better; it is used anyway when there are no
+    /// conversations to train on.
+    #[arg(long)]
+    fact_book: bool,
     /// Facts the model already answers (the answer's mean NLL under this) aren't written.
     #[arg(long, default_value_t = 0.5)]
     skip_known: f64,
@@ -928,12 +998,18 @@ struct PackTestArgs {
     #[arg(long)]
     tests: PathBuf,
     /// Setups, comma-separated, the first the one the others are compared with: name=base or name=<package folder>,
-    /// then +system to add --system, @n for other sampling seeds (noise=base@1 against base checks the noise).
+    /// then +system to add --system, +notes to put --notes' passages in front of each prompt, @n for other sampling
+    /// seeds (noise=base@1 against base checks the noise).
     #[arg(long, value_delimiter = ',', default_value = "base")]
     setups: Vec<String>,
     /// The system prompt for setups with +system (a prompt written for the domain, the cheap alternative to a package).
     #[arg(long)]
     system: Option<String>,
+    /// The passage store (retrieve-build) for setups with +notes.
+    #[arg(long)]
+    notes: Option<PathBuf>,
+    #[command(flatten)]
+    notes_pick: NotesPick,
     /// test, dev or all: items are split in halves by a hash of their prompt. Tune on dev, report test once.
     #[arg(long, default_value = "test")]
     half: String,
@@ -1538,6 +1614,10 @@ fn main() -> Result<()> {
             common: a.common,
             tests: a.tests,
             system: a.system,
+            notes: a.notes,
+            notes_k: a.notes_pick.notes_k,
+            notes_min: a.notes_pick.notes_min,
+            notes_search: a.notes_pick.notes_search,
             half: a.half,
             samples: a.samples,
             temperature: a.temperature,
@@ -1566,6 +1646,7 @@ fn main() -> Result<()> {
             teacher: (!a.no_teacher).then_some(a.teacher),
             rank: a.rank,
             steps: a.steps,
+            fact_book: a.fact_book,
             skip_known: a.skip_known,
             checks: !a.no_checks,
             background: a.background,
@@ -1755,6 +1836,14 @@ fn main() -> Result<()> {
             router::publish(&a.packs, &a.out, &evals, a.allow_worse, &mut |m| eprintln!("{m}"))
         }
         Cmd::Serve(a) => serve::run(&a.site, a.port),
+        Cmd::RetrieveBuild(a) => retrieve::build(&retrieve::BuildSettings { router: a.router, qa: a.qa, docs: a.docs, key: a.key, chars: a.chars, out: a.out }),
+        Cmd::RetrieveEval(a) => {
+            let r = retrieve::eval(&retrieve::Store::load(&a.store, a.search)?, &a.tests, a.k, a.min)?;
+            if let Some(out) = &a.out {
+                write_out(out, serde_json::to_string_pretty(&r)?)?;
+            }
+            Ok(())
+        }
         Cmd::Ask(a) => {
             // Each picked domain's package, or None where the base model answers for it.
             let mut dirs = Vec::new();
@@ -1798,7 +1887,17 @@ fn main() -> Result<()> {
             }
             let mix: Vec<(&model::Masks, f64)> = masks.iter().map(|m| (m, 1.0)).collect();
             // Earlier turns only steer the routing: the reply is to the last one.
-            let reply = pack::reply(&model, &tok, &mix, &a.turns[a.turns.len() - 1..], a.max_tokens, a.temperature, a.seed, &std::sync::atomic::AtomicBool::new(false), &mut |_| {})?;
+            let mut last = a.turns[a.turns.len() - 1..].to_vec();
+            // --notes, or else the notes of a package answering (make-package writes them).
+            let notes = a.notes.clone().or_else(|| dirs.iter().flatten().find(|d| d.join("notes.jsonl").is_file()).cloned());
+            if let Some(dir) = &notes {
+                let store = retrieve::Store::load(dir, a.notes_pick.notes_search)?;
+                for (i, score) in store.search(&last[0], a.notes_pick.notes_k, a.notes_pick.notes_min) {
+                    eprintln!("  note ({score:.3}, {}): {:.100}", store.passages[i].source, store.passages[i].text);
+                }
+                last[0] = store.ask_with_notes(&last[0], a.notes_pick.notes_k, a.notes_pick.notes_min);
+            }
+            let reply = pack::reply(&model, &tok, &mix, &last, a.max_tokens, a.temperature, a.seed, &std::sync::atomic::AtomicBool::new(false), &mut |_| {})?;
             println!("{reply}");
             Ok(())
         }

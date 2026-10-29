@@ -273,11 +273,13 @@ pub struct Result1 {
 }
 
 /// A setup: `name=what`, where what is `base` or a package folder, then `+system` to add `--system` as the
-/// system prompt and `@n` for another set of sampling seeds (`base@1` against `base` is the noise check).
+/// system prompt, `+notes` to put `--notes`' passages in front of each prompt, and `@n` for another set of
+/// sampling seeds (`base@1` against `base` is the noise check).
 pub struct Setup {
     pub name: String,
     pub pack: Option<PathBuf>,
     pub system: bool,
+    pub notes: bool,
     pub seed: u64,
 }
 
@@ -287,15 +289,21 @@ pub fn parse_setup(s: &str) -> Result<Setup> {
         Some((w, n)) => (w, n.parse().with_context(|| format!("setup {s:?}: @ needs a number"))?),
         None => (what, 0),
     };
-    let (what, system) = match what.strip_suffix("+system") {
-        Some(w) => (w, true),
-        None => (what, false),
-    };
+    let (mut what, mut system, mut notes) = (what, false, false);
+    loop {
+        if let Some(w) = what.strip_suffix("+system") {
+            (what, system) = (w, true);
+        } else if let Some(w) = what.strip_suffix("+notes") {
+            (what, notes) = (w, true);
+        } else {
+            break;
+        }
+    }
     let pack = (what != "base").then(|| PathBuf::from(what));
     if name.is_empty() || name.contains(['/', '\\']) {
         bail!("setup {s:?}: give it a name, name=what");
     }
-    Ok(Setup { name: name.to_string(), pack, system, seed })
+    Ok(Setup { name: name.to_string(), pack, system, notes, seed })
 }
 
 pub struct TestSettings {
@@ -304,6 +312,11 @@ pub struct TestSettings {
     pub setups: Vec<Setup>,
     /// The system prompt for setups with `+system`.
     pub system: Option<String>,
+    /// The passage store for setups with `+notes`, and how many passages a prompt gets at most and how close.
+    pub notes: Option<PathBuf>,
+    pub notes_k: usize,
+    pub notes_min: f32,
+    pub notes_search: crate::retrieve::Search,
     pub half: String,
     pub samples: usize,
     pub temperature: f32,
@@ -330,6 +343,11 @@ pub fn test(s: &TestSettings) -> Result<()> {
     if s.setups.iter().any(|x| x.system) && s.system.is_none() {
         bail!("a setup has +system but no --system was given");
     }
+    let store = match &s.notes {
+        Some(dir) if s.setups.iter().any(|x| x.notes) => Some(crate::retrieve::Store::load(dir, s.notes_search)?),
+        _ if s.setups.iter().any(|x| x.notes) => bail!("a setup has +notes but no --notes was given"),
+        _ => None,
+    };
     std::fs::create_dir_all(&s.out)?;
     let counts = |k: Kind| items.iter().filter(|(_, i)| i.kind().ok() == Some(k)).count();
     eprintln!("{}: {} items in the {} half ({} choice, {} answer, {} open)", s.tests.display(), items.len(), s.half, counts(Kind::Choice), counts(Kind::Answer), counts(Kind::Open));
@@ -351,7 +369,8 @@ pub fn test(s: &TestSettings) -> Result<()> {
                 (masks.attn, masks.mlp) = (b.attn.clone(), b.mlp.clone());
             }
             let system = setup.system.then(|| s.system.as_deref()).flatten();
-            let results = run_setup(&model, &tok, &masks, &items, system, setup.seed, s)?;
+            let notes = store.as_ref().filter(|_| setup.notes);
+            let results = run_setup(&model, &tok, &masks, &items, system, notes, setup.seed, s)?;
             let text: String = results.iter().map(|r| serde_json::to_string(r).unwrap() + "\n").collect();
             let path = s.out.join(format!("{}.jsonl", setup.name));
             let part = path.with_extension("jsonl.part");
@@ -364,12 +383,14 @@ pub fn test(s: &TestSettings) -> Result<()> {
     let info = serde_json::json!({
         "tests": s.tests, "half": s.half, "model": s.common.model, "base_bits": s.base_bits, "samples": s.samples,
         "temperature": s.temperature, "system": s.system, "setups": names,
+        "notes": s.notes, "notes_k": s.notes_k, "notes_min": s.notes_min, "notes_search": format!("{:?}", s.notes_search),
     });
     std::fs::write(s.out.join("test.json"), serde_json::to_string_pretty(&info)?)?;
     report(&s.out, &names, &[])
 }
 
-fn run_setup(model: &Model, tok: &Tokenizer, masks: &Masks, items: &[(String, Item)], system: Option<&str>, seed: u64, s: &TestSettings) -> Result<Vec<Result1>> {
+#[allow(clippy::too_many_arguments)]
+fn run_setup(model: &Model, tok: &Tokenizer, masks: &Masks, items: &[(String, Item)], system: Option<&str>, notes: Option<&crate::retrieve::Store>, seed: u64, s: &TestSettings) -> Result<Vec<Result1>> {
     let stop: Vec<u32> = ["<|im_end|>", "<|endoftext|>"].iter().filter_map(|t| tok.token_to_id(t)).collect();
     let max_len = model.cfg.max_position_embeddings.min(2048);
     let mut out: Vec<Result1> = Vec::with_capacity(items.len());
@@ -386,7 +407,12 @@ fn run_setup(model: &Model, tok: &Tokenizer, masks: &Masks, items: &[(String, It
             r.acc = Some((best(&|x| x.0) == right) as u8 as f64);
             r.acc_norm = Some((best(&|x| x.0 / x.1 as f64) == right) as u8 as f64);
         } else {
-            let ids = tok.encode(prompt_with(tok, system, &item.prompt).as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec();
+            let user = notes.map_or(item.prompt.clone(), |st| st.ask_with_notes(&item.prompt, s.notes_k, s.notes_min));
+            if let Some(st) = notes.filter(|_| seed == 0) {
+                let found: Vec<String> = st.search(&item.prompt, s.notes_k, s.notes_min).iter().map(|&(j, score)| format!("{score:.2} {:.70}", st.passages[j].text)).collect();
+                eprintln!("  {id} notes: {}", if found.is_empty() { "none".into() } else { found.join(" | ") });
+            }
+            let ids = tok.encode(prompt_with(tok, system, &user).as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec();
             for k in 0..s.samples {
                 rows.push((i, k, ids.clone()));
             }
@@ -842,6 +868,9 @@ mod tests {
         let n = parse_setup("noise=base@1").unwrap();
         assert_eq!((n.pack.is_none(), n.seed), (true, 1));
         assert!(parse_setup("runs/packs/law").is_err());
+        let w = parse_setup("pets=runs/packs/pets-r2+notes+system").unwrap();
+        assert_eq!((w.pack.as_deref(), w.system, w.notes), (Some(Path::new("runs/packs/pets-r2")), true, true));
+        assert!(parse_setup("base+notes").unwrap().notes && !b.notes);
     }
 
     #[test]

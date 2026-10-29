@@ -1,0 +1,117 @@
+"""A fair fact test for notes (retrieval): the teacher writes questions from documents (Wikipedia articles from
+scripts/fetch_wiki.py), so the test doesn't come from the teacher's answers that the answer notes are cut from.
+
+    python3 -I scripts/wiki_questions.py prompts data/wiki/pets data/wiki-qa/pets 400
+        -> data/wiki-qa/pets/prompts.jsonl: up to 400 passages (about 900 characters, at most 12 an article), for
+           pack-distill with QUESTION_SYSTEM
+    python3 -I scripts/wiki_questions.py tests data/wiki-qa/pets
+        -> data/wiki-qa/pets/test.jsonl (pack-test items: prompt, answer) and facts.jsonl (retrieve-eval's question,
+           paraphrase, answer, with the passage and its article), from data/wiki-qa/pets/raw/train.jsonl
+"""
+import json, os, random, re, sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from domain_facts import json_objects
+
+QUESTION_SYSTEM = (
+    "You write a quiz for a pet owner from an encyclopedia passage. Write up to 2 questions that someone who keeps "
+    "pets could really ask a chatbot, each answered by one specific fact in the passage: a number, name, date, "
+    "quantity, food, symptom, disease or part. Ask in an owner's everyday words, not the passage's: never copy a "
+    "phrase of more than three words from it, and don't mention the passage, the article or 'according to'. Each "
+    "question must make sense on its own, naming the animal or thing it is about. Leave out facts about history, "
+    "people, places or research, and anything that needs the passage to understand. For each give \"question\"; "
+    "\"answer\": the short answer, 1 to 4 words copied exactly from the passage; and \"paraphrase\": the same question "
+    "asked another way. Write one JSON object a line and nothing else, and nothing at all if the passage has no such "
+    "fact.")
+
+
+def passages(text, chars=900):
+    """Paragraphs joined up to about `chars` characters, as maker::split_passages does."""
+    out, cur = [], ""
+    for para in (p.strip() for p in text.split("\n")):
+        if not para:
+            continue
+        if cur and len(cur) + len(para) + 1 > chars:
+            out.append(cur)
+            cur = ""
+        cur = f"{cur}\n{para}" if cur else para
+    if cur:
+        out.append(cur)
+    return [p for p in out if len(p) >= 200]
+
+
+def prompts(docs, out, n, per_article=12):
+    rng = random.Random("wiki-questions")
+    picked = []
+    for f in sorted(os.listdir(docs)):
+        text = open(os.path.join(docs, f)).read()
+        title, body = text.split("\n", 1)
+        ps = passages(body)
+        rng.shuffle(ps)
+        picked += [(title.strip(), p) for p in ps[:per_article]]
+    rng.shuffle(picked)
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, "prompts.jsonl"), "w") as f:
+        for title, p in picked[:n]:
+            f.write(json.dumps({"messages": [{"role": "user", "content": f"Passage from the article \"{title}\":\n{p}"}]}) + "\n")
+    print(f"{min(n, len(picked))} of {len(picked)} passages", file=sys.stderr)
+
+
+def words(s):
+    return re.findall(r"[a-z0-9]+", s.lower())
+
+
+def tests(root):
+    test, facts, seen = [], [], set()
+    bad = {"no json": 0, "fields": 0, "answer not in passage": 0, "answer in question": 0, "long answer": 0, "copied": 0, "repeat": 0}
+    for l in open(os.path.join(root, "raw", "train.jsonl")):
+        m = json.loads(l)["messages"]
+        prompt, reply = m[0]["content"], m[1]["content"]
+        title = re.match(r'Passage from the article "(.*)":', prompt).group(1)
+        passage = prompt.split("\n", 1)[1]
+        objects = json_objects(reply)
+        if not objects and reply.strip() not in ("", "{}", "[]"):
+            bad["no json"] += 1
+        for x in objects:
+            if not all(isinstance(x.get(k), str) and x[k].strip() for k in ("question", "answer", "paraphrase")):
+                bad["fields"] += 1
+                continue
+            q, a, p = x["question"].strip(), x["answer"].strip().rstrip("."), x["paraphrase"].strip()
+            if a.lower() not in passage.lower():
+                bad["answer not in passage"] += 1
+                continue
+            aw = words(a)
+            if not aw or set(aw) <= set(words(q)) or set(aw) <= set(words(p)):
+                bad["answer in question"] += 1
+                continue
+            if len(aw) > 4:
+                bad["long answer"] += 1
+                continue
+            # Five words in a row from the passage: the question was copied, which makes finding the note too easy.
+            pw, qw = " ".join(words(passage)), words(q)
+            if any(" ".join(qw[i:i + 5]) in pw for i in range(len(qw) - 4)):
+                bad["copied"] += 1
+                continue
+            if q.lower() in seen:
+                bad["repeat"] += 1
+                continue
+            seen.add(q.lower())
+            i = len(test) + 1
+            test.append({"id": f"wiki-{i}", "prompt": q, "answer": a})
+            facts.append({"question": q, "paraphrase": p, "answer": a, "article": title, "passage": passage})
+    for name, items in (("test", test), ("facts", facts)):
+        with open(os.path.join(root, name + ".jsonl"), "w") as f:
+            f.writelines(json.dumps(i) + "\n" for i in items)
+    print(f"{len(test)} questions; left out {bad}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    cmd, args = sys.argv[1], sys.argv[2:]
+    if cmd == "prompts":
+        prompts(args[0], args[1], int(args[2]))
+    elif cmd == "tests":
+        tests(args[0])
+    elif cmd == "system":
+        print(QUESTION_SYSTEM)
+    else:
+        sys.exit(__doc__)

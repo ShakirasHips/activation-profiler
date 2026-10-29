@@ -395,6 +395,13 @@ worker.onmessage = ({ data: m }) => {
     const s = document.createElement('span');
     s.textContent = `(${top}; routed in ${m.ms.toFixed(0)} ms)`;
     current.route.append(s);
+    if (m.notes?.length) {
+      // The passages given with the question, opened on a click.
+      const d = document.createElement('details'), sum = document.createElement('summary');
+      sum.textContent = `${m.notes.length} ${m.notes.length > 1 ? 'notes' : 'note'} from ${[...new Set(m.notes.map((n) => n.from))].join(', ')}`;
+      d.append(sum, ...m.notes.map((n) => Object.assign(document.createElement('p'), { textContent: n.text })));
+      current.route.append(d);
+    }
   } else if (m.type === 'compacting' && current?.id === m.id) {
     current.route.textContent = 'Summarising earlier messages to fit the context…';
   } else if (m.type === 'compacted' && current?.id === m.id) {

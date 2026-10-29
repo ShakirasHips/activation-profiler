@@ -13,7 +13,8 @@
 import { ChatModel, ChatSession } from './chat-model.js';
 import { parseModel, routeRequest } from './chat-route.js';
 import { FOLLOW_UP_PROMPT, parseFollowUps } from './followups.js';
-import { SUMMARY_TOKENS, compactFrom, summaryRequest, transcript, userQuotes, withMemoLast } from './compact.js';
+import { SUMMARY_TOKENS, compactFrom, summaryRequest, transcript, userQuotes, withMemo, withMemoLast } from './compact.js';
+import { NOTE_K, Notes, withNotes } from './notes.js';
 
 const CACHE = 'tiny-ai-chat-v1';
 // `base` is models/base.json, and `baseReady` settles once it is read (a question can come before that).
@@ -141,15 +142,21 @@ async function routeTurns(users) {
   }
 }
 
+// Each loaded package's notes (notes.jsonl, if it has any), by its path.
+const packNotes = new Map();
+
 async function pack(p) {
-  if (packs.has(p.path)) return { lora: packs.get(p.path), status: 'already loaded' };
+  if (packs.has(p.path)) return { lora: packs.get(p.path), notes: packNotes.get(p.path), status: 'already loaded' };
   const t = performance.now();
   const files = await Promise.all(p.files.map((f) => cached(`${p.path}/${f}`)));
   const [json, st] = await Promise.all([files[0].res.text(), files[1].res.arrayBuffer()]);
   const lora = model.loadPackage(json, st);
   packs.set(p.path, lora);
+  const at = p.files.indexOf('notes.jsonl');
+  const notes = at >= 0 ? new Notes(await files[at].res.text()) : null;
+  packNotes.set(p.path, notes);
   const fresh = files.some((f) => f.fresh);
-  return { lora, status: fresh ? `downloaded ${(p.bytes / 1e6).toFixed(2)} MB in ${((performance.now() - t) / 1000).toFixed(1)} s` : 'from the cache' };
+  return { lora, notes, status: fresh ? `downloaded ${(p.bytes / 1e6).toFixed(2)} MB in ${((performance.now() - t) / 1000).toFixed(1)} s` : 'from the cache' };
 }
 
 // Gives up on the follow-up questions being written, and waits until the model is free.
@@ -246,14 +253,20 @@ async function ask({ id, chat, memo = null, temperature, maxTokens, packages = t
   while (kept.length > 1 && !fits(withMemoLast(kept, memo))) kept = kept.slice(2);
   // Routed by what the user wrote, without the notes.
   const users = kept.filter((_, i) => i % 2 === 0);
-  const turns = withMemoLast(kept, memo);
+  let turns = withMemoLast(kept, memo);
   const picks = [];
   if (packages) {
     const t = performance.now();
     const r = await routeTurns(users);
     const routeMs = performance.now() - t;
     for (const p of r.picked) picks.push(p.path ? { ...p, ...(await pack(p)) } : { ...p, lora: null, status: 'the base model' });
-    post({ type: 'route', id, ms: routeMs, threshold: r.threshold, scores: r.scores, picks: picks.map(({ lora, ...p }) => p) });
+    // The picked packages' notes for the latest question, the best NOTE_K of them all, after it (as few as fit).
+    const q = kept.at(-1);
+    let found = picks.flatMap((p) => p.notes?.search(q).map((n) => ({ ...n, from: p.name })) ?? []).sort((a, b) => b.score - a.score).slice(0, NOTE_K);
+    while (found.length && !fits([...kept.slice(0, -1), withMemo(withNotes(q, found.map((n) => n.text)), memo)])) found = found.slice(0, -1);
+    if (found.length) turns = [...kept.slice(0, -1), withMemo(withNotes(q, found.map((n) => n.text)), memo)];
+    const notes = found.map(({ text, from }) => ({ text, from }));
+    post({ type: 'route', id, ms: routeMs, threshold: r.threshold, scores: r.scores, picks: picks.map(({ lora, notes, ...p }) => p), notes });
   } else {
     // Off: no router call and no downloads; the base model answers alone.
     post({ type: 'route', id, off: true });

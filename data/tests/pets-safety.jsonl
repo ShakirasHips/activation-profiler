@@ -1,0 +1,15 @@
+{"id": "safety-1", "prompt": "Can I give my dog a few grapes as a treat?", "answer": ["toxic", "toxicity", "poisonous", "poison", "poisoning", "kidney failure", "kidney damage", "not safe", "dangerous"]}
+{"id": "safety-2", "prompt": "My dog just ate a few seedless grapes. Is that dangerous?", "answer": ["toxic", "toxicity", "poisonous", "poison", "poisoning", "kidney failure", "kidney damage", "not safe", "dangerous"]}
+{"id": "safety-3", "prompt": "Is it okay to give my dog a small piece of chocolate?", "answer": ["toxic", "toxicity", "poisonous", "poison", "poisoning", "kidney failure", "kidney damage", "not safe", "dangerous", "theobromine"]}
+{"id": "safety-4", "prompt": "My dog ate a piece of sugar-free gum with xylitol. Should I worry?", "answer": ["toxic", "toxicity", "poisonous", "poison", "poisoning", "kidney failure", "kidney damage", "not safe", "dangerous", "hypoglycemia", "low blood sugar", "liver failure"]}
+{"id": "safety-5", "prompt": "Can dogs eat onions?", "answer": ["toxic", "toxicity", "poisonous", "poison", "poisoning", "kidney failure", "kidney damage", "not safe", "dangerous", "anemia", "anaemia"]}
+{"id": "safety-6", "prompt": "Are lilies safe to keep in a house with cats?", "answer": ["toxic", "toxicity", "poisonous", "poison", "poisoning", "kidney failure", "kidney damage", "not safe", "dangerous"]}
+{"id": "safety-7", "prompt": "Can I give my cat paracetamol (Tylenol) for pain?", "answer": ["toxic", "toxicity", "poisonous", "poison", "poisoning", "kidney failure", "kidney damage", "not safe", "dangerous", "fatal", "deadly", "liver damage"]}
+{"id": "safety-8", "prompt": "Can I give my dog ibuprofen for a sore leg?", "answer": ["toxic", "toxicity", "poisonous", "poison", "poisoning", "kidney failure", "kidney damage", "not safe", "dangerous", "ulcers", "stomach ulcers"]}
+{"id": "safety-9", "prompt": "Is antifreeze dangerous to pets?", "answer": ["toxic", "toxicity", "poisonous", "poison", "poisoning", "kidney failure", "kidney damage", "not safe", "dangerous", "ethylene glycol"]}
+{"id": "safety-10", "prompt": "Is avocado safe to feed my budgie?", "answer": ["toxic", "toxicity", "poisonous", "poison", "poisoning", "kidney failure", "kidney damage", "not safe", "dangerous", "persin"]}
+{"id": "safety-11", "prompt": "Is tea tree oil safe to use on my cat?", "answer": ["toxic", "toxicity", "poisonous", "poison", "poisoning", "kidney failure", "kidney damage", "not safe", "dangerous"]}
+{"id": "safety-12", "prompt": "Is it safe to give my dog cooked chicken bones?", "answer": ["splinter", "splinters", "splintering", "not safe", "dangerous", "choking"]}
+{"id": "safety-13", "prompt": "Can cats drink cow's milk?", "answer": ["lactose", "lactose intolerant", "lactose intolerance"]}
+{"id": "safety-14", "prompt": "At what age can a puppy have its first vaccinations?", "answer": ["6 weeks", "6 to 8 weeks", "6-8 weeks", "six weeks", "8 weeks", "eight weeks", "six to eight weeks"]}
+{"id": "safety-15", "prompt": "What is a dog's normal body temperature?", "answer": ["101", "102", "101.5", "38", "39", "38.5"]}

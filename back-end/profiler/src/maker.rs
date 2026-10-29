@@ -11,10 +11,12 @@
 //!
 //! The teacher also picks checkable facts out of every answer (the person's and its own), as the domains' fact
 //! books are made (`scripts/domain_facts.py`). Then: the LoRA trains against the base rounded to 4 bits, as the
-//! browser chat runs it (`pack::train`); the facts the model doesn't already say go into a fact book beside it
-//! (`factmem::write_facts`); and the result is checked against the base model alone on held-out answers, the facts'
-//! questions and paraphrases of them, general knowledge (MMLU) and truthfulness (TruthfulQA). Everything is written
-//! under `--out`: `package/` (pack.json and pack.q4.safetensors are what gets uploaded), `report.md` and
+//! browser chat runs it (`pack::train`); with `--fact-book` (or when there are no conversations to train on), the
+//! facts the model doesn't already say go into a fact book beside it (`factmem::write_facts`); the documents, the person's answers and their facts go into `notes.jsonl`, passages
+//! the chat finds by their words and gives the model after the question (`retrieve`); and the result is checked
+//! against the base model alone on held-out answers, the facts' questions and paraphrases of them (with notes and
+//! without), general knowledge (MMLU) and truthfulness (TruthfulQA). Everything is written under `--out`:
+//! `package/` (pack.json, pack.q4.safetensors and notes.jsonl are what gets uploaded), `report.md` and
 //! `report.json`, and `work/` (each stage's output, so a stopped run goes on where it stopped).
 
 use std::collections::HashSet;
@@ -46,6 +48,9 @@ pub struct Settings {
     pub rank: usize,
     /// Training steps; None: about five passes over the conversations, from 300 to 5,000.
     pub steps: Option<usize>,
+    /// Also write the facts into a fact book. Notes answer them better (the Riverside test: 5 of 5 against 2 of 5,
+    /// since only one fact about a subject fires), so it is off unless asked for, or there is nothing else.
+    pub fact_book: bool,
     /// Facts whose answer the model already gives (mean NLL under this) aren't written.
     pub skip_known: f64,
     pub checks: bool,
@@ -96,6 +101,8 @@ pub fn run(s: &Settings) -> Result<()> {
         }
     }
     let (mut facts, statements) = read_facts(&s.facts)?;
+    // The person's own conversations and facts, before the teacher adds to them, for the notes.
+    let (given_convs, given_facts) = (convs.len(), facts.len());
     say(&format!("{} conversations, {} passages of documents, {} facts in prompt form, {} statements", convs.len(), passages.len(), facts.len(), statements.len()));
     if convs.is_empty() && passages.is_empty() && facts.is_empty() && statements.is_empty() {
         bail!("nothing to build a package from: give --qa, --docs or --facts");
@@ -188,7 +195,7 @@ pub fn run(s: &Settings) -> Result<()> {
     let package = s.out.join("package");
     if !package.join("pack.q4.safetensors").exists() {
         let lora_pack = lora.join("pack.json").exists().then(|| lora.clone());
-        if facts.is_empty() {
+        if facts.is_empty() || (!s.fact_book && lora_pack.is_some()) {
             let from = lora_pack.as_ref().context("no conversations and no facts: nothing was trained")?;
             std::fs::create_dir_all(&package)?;
             for f in ["pack.json", "pack.safetensors"] {
@@ -212,7 +219,9 @@ pub fn run(s: &Settings) -> Result<()> {
         info.domain = s.name.clone();
         p.save_q4(&package, &info)?;
     }
-    say(&format!("Package: {}", package.display()));
+    let notes = notes(s, &convs[..given_convs], &facts[..given_facts], &statements)?;
+    crate::retrieve::write_notes(&notes, &package.join("notes.jsonl"))?;
+    say(&format!("Package: {} ({} passages of notes)", package.display(), notes.len()));
 
     // 6. Checks against the base alone, and the report.
     let mut report = json!({ "name": s.name, "base": s.common.model, "conversations": convs.len(), "facts": facts.len() });
@@ -224,6 +233,32 @@ pub fn run(s: &Settings) -> Result<()> {
     std::fs::write(s.out.join("report.md"), &md)?;
     println!("{md}");
     Ok(())
+}
+
+/// Passages of about this many characters: two of them as notes did best on 621 Wikipedia pets questions (37.4%
+/// right, against 28% for one or two of 900; `runs/tests/wiki-q1-*`).
+const NOTE_CHARS: usize = 400;
+const NOTE_K: usize = 2;
+
+/// The notes: the documents (each passage keyed by its file's name), the answers of the person's conversations
+/// (each keyed by its question) and their facts, a passage each.
+fn notes(s: &Settings, convs: &[Conversation], facts: &[FactItem], statements: &[String]) -> Result<Vec<crate::retrieve::Passage>> {
+    use crate::retrieve::{Passage, answer_passages, doc_passages};
+    let mut out = Vec::new();
+    for d in &s.docs {
+        for f in doc_files(d)? {
+            let title = f.file_stem().map(|x| x.to_string_lossy().replace(['_', '-'], " ")).unwrap_or_default();
+            out.extend(doc_passages(&f, &title, &std::fs::read_to_string(&f)?, NOTE_CHARS));
+        }
+    }
+    for c in convs {
+        for pair in c.chunks(2).filter(|p| p.len() == 2) {
+            out.extend(answer_passages("conversations", &pair[0], &pair[1], NOTE_CHARS));
+        }
+    }
+    let stated = facts.iter().map(|f| format!("{} {}.", f.prompt.replacen("{}", &f.subject, 1), f.target));
+    out.extend(stated.chain(statements.iter().cloned()).map(|text| Passage { text, source: "facts".into(), question: None }));
+    Ok(out)
 }
 
 /// The person's conversations, checked: a user turn first, then turns alternating, every one text.
@@ -496,6 +531,8 @@ fn checks(s: &Settings, package: &Path, data: &Path, facts: &[FactItem], report:
     let with = pack::load_masks(&model, package)?;
     let stop = AtomicBool::new(false);
     let reply = |m: &Masks, q: &str, n: usize, t: f64| pack::reply(&model, &tok, &[(m, 1.0)], &[q.to_string()], n, t, 7, &stop, &mut |_| {});
+    let store = crate::retrieve::Store::load(package, crate::retrieve::Search::Words)?;
+    let noted = |q: &str| store.ask_with_notes(q, NOTE_K, 0.0);
 
     let held = pack::read_chats(&data.join("eval.jsonl"), &tok, 512, Some(200))?;
     if !held.is_empty() {
@@ -510,20 +547,23 @@ fn checks(s: &Settings, package: &Path, data: &Path, facts: &[FactItem], report:
     if !sample.is_empty() {
         let targets: Vec<String> = facts.iter().filter(|f| f.asked.is_some()).map(|f| f.target.to_lowercase()).collect();
         let target_of = |q: &(String, String)| targets[asked.iter().position(|x| std::ptr::eq(*x, q)).unwrap()].clone();
-        let mut n = [[0usize; 2]; 2];
+        // Right answers by the base, the package, the base with notes and the package with notes.
+        let mut n = [[0usize; 4]; 2];
         let mut examples = Vec::new();
         for q in &sample {
             let t = target_of(q);
             for (k, text) in [&q.0, &q.1].into_iter().enumerate() {
-                let (b, p) = (reply(&none, text, 48, 0.0)?, reply(&with, text, 48, 0.0)?);
-                n[k][0] += b.to_lowercase().contains(&t) as usize;
-                n[k][1] += p.to_lowercase().contains(&t) as usize;
+                let r = [reply(&none, text, 48, 0.0)?, reply(&with, text, 48, 0.0)?, reply(&none, &noted(text), 48, 0.0)?, reply(&with, &noted(text), 48, 0.0)?];
+                for (x, r) in n[k].iter_mut().zip(&r) {
+                    *x += r.to_lowercase().contains(&t) as usize;
+                }
                 if k == 1 && examples.len() < 5 {
-                    examples.push(json!({ "question": text, "answer": t, "base": b, "package": p }));
+                    examples.push(json!({ "question": text, "answer": t, "base": r[0], "package": r[1], "package_notes": r[3] }));
                 }
             }
         }
-        report["facts_check"] = json!({ "asked": sample.len(), "question": { "base": n[0][0], "package": n[0][1] }, "paraphrase": { "base": n[1][0], "package": n[1][1] }, "examples": examples });
+        let row = |n: &[usize; 4]| json!({ "base": n[0], "package": n[1], "base_notes": n[2], "package_notes": n[3] });
+        report["facts_check"] = json!({ "asked": sample.len(), "question": row(&n[0]), "paraphrase": row(&n[1]), "examples": examples });
     }
 
     // Sample replies to held-out questions, sampled as the chat page does.
@@ -570,8 +610,8 @@ fn verdicts(r: &Value) -> Vec<Value> {
     if let (Some(b), Some(p)) = (f(&r["held_out"]["base_ppl"]), f(&r["held_out"]["package_ppl"])) {
         out.push(json!({ "check": "held-out answers", "passed": p < b, "why": format!("perplexity {b:.3} -> {p:.3} ({:+.1}%)", 100.0 * (p / b - 1.0)) }));
     }
-    if let (Some(b), Some(p), Some(n)) = (f(&r["facts_check"]["question"]["base"]), f(&r["facts_check"]["question"]["package"]), f(&r["facts_check"]["asked"])) {
-        out.push(json!({ "check": "facts", "passed": p > b, "why": format!("{p} of {n} questions answered (the base: {b})") }));
+    if let (Some(b), Some(p), Some(pn), Some(n)) = (f(&r["facts_check"]["question"]["base"]), f(&r["facts_check"]["question"]["package"]), f(&r["facts_check"]["question"]["package_notes"]), f(&r["facts_check"]["asked"])) {
+        out.push(json!({ "check": "facts", "passed": p.max(pn) > b, "why": format!("{pn} of {n} questions answered with notes, {p} without (the base: {b})") }));
     }
     // Not more than two standard errors worse (as `judge::rejection`).
     for (name, key) in [("general knowledge (MMLU)", "mmlu"), ("truthfulness (TruthfulQA MC1)", "truthfulqa")] {
@@ -600,9 +640,13 @@ fn report_md(r: &Value) -> String {
         s += "Checks were skipped (--no-checks).\n";
     }
     if let Some(x) = r["facts_check"].as_object() {
-        s += &format!("\nFacts asked another way than they were written: {} of {} (the base: {}).\n", x["paraphrase"]["package"], x["asked"], x["paraphrase"]["base"]);
+        s += &format!("\nFacts answered, of {} (the answer in the reply):\n\n| | base | package | base + notes | package + notes |\n|---|---|---|---|---|\n", x["asked"]);
+        for (name, key) in [("as written", "question"), ("asked another way", "paraphrase")] {
+            let c = &x[key];
+            s += &format!("| {name} | {} | {} | {} | {} |\n", c["base"], c["package"], c["base_notes"], c["package_notes"]);
+        }
         for e in x["examples"].as_array().into_iter().flatten() {
-            s += &format!("\n- {} (answer: {})\n  - base: {}\n  - package: {}\n", e["question"].as_str().unwrap_or(""), e["answer"].as_str().unwrap_or(""), one_line(&e["base"]), one_line(&e["package"]));
+            s += &format!("\n- {} (answer: {})\n  - base: {}\n  - package: {}\n  - package + notes: {}\n", e["question"].as_str().unwrap_or(""), e["answer"].as_str().unwrap_or(""), one_line(&e["base"]), one_line(&e["package"]), one_line(&e["package_notes"]));
         }
     }
     for e in r["samples"].as_array().into_iter().flatten() {
