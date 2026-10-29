@@ -1564,6 +1564,22 @@ domain package needs. Neither width, key expansion nor training on long reads ch
 - several memories, each holding a few facts, picked by key;
 - or slots written sparsely, as the product-key memory was.
 
+Two of them were tried (`runs/logs/delta-sparse.sh`, `delta-slots.sh`):
+- **A write gate** (`--write-gate --write-penalty 0.5`): β is multiplied by a learned sigmoid of the token's FFN
+  input (starting open), and the loss adds the penalty times the mean gate. Trained from scratch with the gate on,
+  the penalty shut it (3% of tokens written) before the memory had learned anything, so it is added to a trained
+  memory instead: 3,000 steps from dpfp at lr 5e-4 (`runs/delta/dpfp-gate`). It writes 34–40% of tokens read ten
+  facts to a message, 18–20% one to a message, and is as good on single facts (WW2 in a chat 52.0% / 34.0% with
+  10 read; CounterFact 1 fact 100 / 96.0 / 54.4, 10 facts 76.0 / 89.8 / 67.1) and the gentlest yet on ordinary
+  replies (KL 0.0097, same top token 95.8%). Capacity is unchanged: 40 / 16 / 4 / 1 / 5% at 10 / 50 / 200 / 500 /
+  900 facts (one to a message 40 / 14 / 3%). At a third of tokens written, 50 facts are still a few hundred writes.
+- **Slot keys** (`--slots 512 --slot-topk 8`): a key is its cosines to 512 learned addresses a head, all but the
+  best 8 set to zero, softmaxed, so each subject writes to a few of 512 columns (dpfp's 262,144 numbers).
+  Trained from scratch for 10,000 steps (`runs/delta/slots`), it learned to recall the sentence it read but little
+  else, flat from step 7,000: CounterFact 1 fact 88.0 / 42.2 / 63.9, 10 facts 37.5 / 38.5 / 70.9; WW2 in a chat
+  10.5% after one reading; capacity 10 / 2 / 6 / 10 / 10% (no-memory level); ordinary replies KL 0.068. The hard
+  top-8 gives the addresses little gradient. The gate wasn't added to it.
+
 **Serving.** `pack-publish` writes what the cloud serves into `runs/site/`: `router/` (router.json, now listing
 each domain's package, the centroids, and the embedder as `embedder-<hash>.bin`) and `packs/<package>-<hash>/` for the smallest package of
 each domain, at 4 bits (`pack::quantise4`: groups of 32 with an f16 scale, as `front-end/embedder/pack-model.mjs` packs the embedder; 0.72 MB at
