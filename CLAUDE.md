@@ -1693,6 +1693,13 @@ answer's words in the reply) misses near answers ("cat flea" for "cat fleas").
 packages' notes for the latest question, gives the best two (fewer if the context is short) and shows them under
 the router line; `ask` uses a package's notes when `--notes` isn't given.
 
+In the chat page (headless Chromium on the CPU, the Riverside package published into a scratch site with a router
+built with its domain, `work/data/`): the four Riverside questions routed to it were answered right from its notes
+(Marta Ilves, Bubbles, 25 dollars, Alder Street). The fifth scored riverside-cooking first but under the cut-off
+(0.41 against 0.455), so the base answered it wrongly. Routing is the weak link: the domain's centroids come from
+its conversations, which are about cooking in general, so `make-package` writes its facts' questions to
+`work/data/route.jsonl` (with it, 3 of the 5 routed by Rust's `route`, against 1 without).
+
 **Serving.** `pack-publish` writes what the cloud serves into `runs/site/`: `router/` (router.json, now listing
 each domain's package, the centroids, and the embedder as `embedder-<hash>.bin`) and `packs/<package>-<hash>/` for the smallest package of
 each domain, at 4 bits (`pack::quantise4`: groups of 32 with an f16 scale, as `front-end/embedder/pack-model.mjs` packs the embedder; 0.72 MB at

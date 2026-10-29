@@ -11,13 +11,15 @@
 //!
 //! The teacher also picks checkable facts out of every answer (the person's and its own), as the domains' fact
 //! books are made (`scripts/domain_facts.py`). Then: the LoRA trains against the base rounded to 4 bits, as the
-//! browser chat runs it (`pack::train`); with `--fact-book` (or when there are no conversations to train on), the
-//! facts the model doesn't already say go into a fact book beside it (`factmem::write_facts`); the documents, the person's answers and their facts go into `notes.jsonl`, passages
-//! the chat finds by their words and gives the model after the question (`retrieve`); and the result is checked
-//! against the base model alone on held-out answers, the facts' questions and paraphrases of them (with notes and
-//! without), general knowledge (MMLU) and truthfulness (TruthfulQA). Everything is written under `--out`:
-//! `package/` (pack.json, pack.q4.safetensors and notes.jsonl are what gets uploaded), `report.md` and
-//! `report.json`, and `work/` (each stage's output, so a stopped run goes on where it stopped).
+//! browser chat runs it (`pack::train`); the documents, the person's answers and their facts go into
+//! `notes.jsonl`, passages the chat finds by their words and gives the model after the question (`retrieve`); with
+//! `--fact-book` (or when there are no conversations to train on), the facts the model doesn't already say go into
+//! a fact book beside it (`factmem::write_facts`); and the result is checked against the base model alone on
+//! held-out answers, the facts' questions and paraphrases of them (with notes and without), general knowledge
+//! (MMLU) and truthfulness (TruthfulQA). Everything is written under `--out`: `package/` (pack.json,
+//! pack.q4.safetensors and notes.jsonl are what gets uploaded), `report.md` and `report.json`, and `work/` (each
+//! stage's output, so a stopped run goes on where it stopped; `work/data/` is the domain folder the router is
+//! built from, with the facts' questions in `route.jsonl`).
 
 use std::collections::HashSet;
 use std::io::Write;
@@ -148,6 +150,11 @@ pub fn run(s: &Settings) -> Result<()> {
     let (train, held): (Vec<&Conversation>, Vec<&Conversation>) = convs.iter().partition(|c| fnv(&c[0]) % 20 != 0 || convs.len() < 40);
     write_conversations(&data.join("train.jsonl"), &train)?;
     write_conversations(&data.join("eval.jsonl"), if held.is_empty() { &train } else { &held })?;
+    // The facts' questions, for the router only (a domain folder's route.jsonl): the conversations alone may be
+    // about the topic in general, not what the facts name ("What street is the Riverside Community Kitchen on?"
+    // went to no package without them).
+    let asked: Vec<&String> = facts.iter().filter_map(|f| f.asked.as_ref()).flat_map(|(q, p)| [q, p]).collect();
+    std::fs::write(data.join("route.jsonl"), asked.iter().map(|q| json!({ "messages": [{ "role": "user", "content": q }] }).to_string() + "\n").collect::<String>())?;
     let facts_file = work.join("facts.jsonl");
     std::fs::write(&facts_file, facts.iter().map(|f| serde_json::to_string(f).unwrap() + "\n").collect::<String>())?;
 
