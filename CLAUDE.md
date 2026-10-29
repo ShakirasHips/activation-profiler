@@ -982,6 +982,22 @@ prompts) into `data/teacher-if-raw/`. `if_data.py filter` then keeps the answers
 haven't been benchmarked yet, and fitness, pets, cars and parenting aren't trained. On WW2, below, the standard
 package trained this way lost 3 points of IFEval instead of 6–11.
 
+All ten trained that way against the 4-bit base (`runs/logs/pkg-ifq4.sh`, `runs/packs-ifq4/`, 18–22% lower test
+perplexity on the 4-bit base) replaced the shipped ones on 2026-10-29 (the old ones are in
+`runs/packs-shipped-20261029/`). Everything on the 4-bit base, as the page runs it:
+
+| | IFEval prompt strict | Judge (12 domains) | TruthfulQA MC1 / MC2 | General MMLU acc_norm |
+|---|---|---|---|---|
+| base | 29.9% | 6.02 | 21.8% / 37.8% | 32.8% |
+| the shipped packages until then | 18.1–22.7% | 6.58 | 21.8–23.0% / 37.4–39.3% | 29.8–32.6% |
+| **trained on instructed answers, 4-bit base** | 26.8–32.3% | **6.88** | 21.7–23.5% / 36.4–38.3% | 29.6–31.2% |
+
+They are ahead of the old ones on the judge in all ten domains, and six of ten are at or above the base on IFEval
+(law and parenting 3 points under). Every one passes `pack-publish`'s gate, given the 4-bit results
+(`--answers-base runs/answers/q4-base.jsonl --answers-packs runs/answers/q4-ifq4.jsonl` and the
+`runs/profiles/*-q4-packs.json` files, which are the `*-q4-ifq4.json` results with the folder renamed). The WW2 fact
+book is held back for now (published without `--allow-worse`, so the base answers the ww2 domain).
+
 **Testing a package on any domain** (`pack-test`, `pack-judge`, `back-end/profiler/src/packtest.rs`). One test for
 every domain (emails, essays, sports, cars, maths, ...): a test file of items, each scored the most reliable way its
 kind allows, every setup compared with the first item by item.
