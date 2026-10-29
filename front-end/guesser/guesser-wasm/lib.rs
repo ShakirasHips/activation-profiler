@@ -119,11 +119,107 @@ unsafe fn matvec_rows<const T: usize>(m: &Mat, x: *const f32, r0: usize, out: *m
     }
 }
 
+/// `out[r, o] = Σ_c W[o, c] · x[r, c]` with `x` as i16 in groups of 32 (`xq`, `xs`: a scale per group, from
+/// `quantize`), `T` rows at a time: integer products eight at a time (`i32x4_dot_i16x8`) instead of widening every
+/// weight to f32. Each group's sum is exact in i32; rounding x to 16 bits is the only error (2⁻¹⁶ of its group's
+/// largest value).
+unsafe fn matvec_rows_q<const T: usize>(m: &Mat, xq: *const i16, xs: *const f32, r0: usize, out: *mut f32) {
+    let (n, d) = (m.n, m.d);
+    let groups = d / 32;
+    let xq: [*const v128; T] = core::array::from_fn(|i| unsafe { xq.add((r0 + i) * d) as *const v128 });
+    let xs: [*const f32; T] = core::array::from_fn(|i| unsafe { xs.add((r0 + i) * groups) });
+    unsafe {
+        if m.bits == 4 {
+            let (mask, eight) = (i8x16_splat(15), i8x16_splat(8));
+            for o in 0..n {
+                let w = m.q.add(o * (d / 2));
+                let s = (m.s as *const u16).add(o * groups);
+                let mut acc = [f32x4_splat(0.0); T];
+                for g in 0..groups {
+                    // Byte j holds weight j in its low four bits and weight j + 16 in its high four, each + 8.
+                    let b = v128_load(w.add(g * 16) as *const v128);
+                    let (lo, hi) = (i8x16_sub(v128_and(b, mask), eight), i8x16_sub(u8x16_shr(b, 4), eight));
+                    let wv = [i16x8_extend_low_i8x16(lo), i16x8_extend_high_i8x16(lo), i16x8_extend_low_i8x16(hi), i16x8_extend_high_i8x16(hi)];
+                    let sw = half(*s.add(g));
+                    for i in 0..T {
+                        let x = xq[i].add(g * 4);
+                        let dot = i32x4_add(
+                            i32x4_add(i32x4_dot_i16x8(wv[0], v128_load(x)), i32x4_dot_i16x8(wv[1], v128_load(x.add(1)))),
+                            i32x4_add(i32x4_dot_i16x8(wv[2], v128_load(x.add(2))), i32x4_dot_i16x8(wv[3], v128_load(x.add(3)))),
+                        );
+                        acc[i] = f32x4_add(acc[i], f32x4_mul(f32x4_convert_i32x4(dot), f32x4_splat(sw * *xs[i].add(g))));
+                    }
+                }
+                for i in 0..T {
+                    *out.add((r0 + i) * n + o) = hsum(acc[i]);
+                }
+            }
+        } else {
+            for o in 0..n {
+                let w = m.q.add(o * d) as *const v128;
+                let mut acc = [f32x4_splat(0.0); T];
+                for g in 0..groups {
+                    let (b0, b1) = (v128_load(w.add(2 * g)), v128_load(w.add(2 * g + 1)));
+                    let wv = [i16x8_extend_low_i8x16(b0), i16x8_extend_high_i8x16(b0), i16x8_extend_low_i8x16(b1), i16x8_extend_high_i8x16(b1)];
+                    for i in 0..T {
+                        let x = xq[i].add(g * 4);
+                        let dot = i32x4_add(
+                            i32x4_add(i32x4_dot_i16x8(wv[0], v128_load(x)), i32x4_dot_i16x8(wv[1], v128_load(x.add(1)))),
+                            i32x4_add(i32x4_dot_i16x8(wv[2], v128_load(x.add(2))), i32x4_dot_i16x8(wv[3], v128_load(x.add(3)))),
+                        );
+                        acc[i] = f32x4_add(acc[i], f32x4_mul(f32x4_convert_i32x4(dot), f32x4_splat(*xs[i].add(g))));
+                    }
+                }
+                let sc = *(m.s as *const f32).add(o);
+                for i in 0..T {
+                    *out.add((r0 + i) * n + o) = hsum(acc[i]) * sc;
+                }
+            }
+        }
+    }
+}
+
+/// `x` [rows, d] (d a multiple of 32) as i16 in groups of 32, each scaled so its largest magnitude is 32,767
+/// (int8 weights reach ±127, so eight products of a lane stay far inside i32), and the scales.
+fn quantize(x: &[f32], rows: usize, d: usize, xq: &mut Vec<i16>, xs: &mut Vec<f32>) {
+    xq.resize(rows * d, 0);
+    xs.resize(rows * d / 32, 0.0);
+    for (g, (xg, qg)) in x[..rows * d].chunks_exact(32).zip(xq.chunks_exact_mut(32)).enumerate() {
+        let max = xg.iter().fold(0f32, |m, v| m.max(v.abs()));
+        let (s, inv) = if max > 0.0 { (max / 32767.0, 32767.0 / max) } else { (0.0, 0.0) };
+        xs[g] = s;
+        for (q, v) in qg.iter_mut().zip(xg) {
+            *q = (v * inv).round() as i16;
+        }
+    }
+}
+
+/// Scratch for `quantize`, shared by every matvec (one thread).
+static mut XQ: Vec<i16> = Vec::new();
+static mut XS: Vec<f32> = Vec::new();
+
 fn matvec(m: &Mat, x: &[f32], rows: usize, out: &mut [f32]) {
     assert!(x.len() >= rows * m.d && out.len() >= rows * m.n && (m.bits != 4 || m.d % 32 == 0));
-    let (x, out) = (x.as_ptr(), out.as_mut_ptr());
+    let out = out.as_mut_ptr();
     let mut r = 0;
     unsafe {
+        if m.d % 32 == 0 {
+            let (xq, xs) = (&mut *(&raw mut XQ), &mut *(&raw mut XS));
+            quantize(x, rows, m.d, xq, xs);
+            let (q, s) = (xq.as_ptr(), xs.as_ptr());
+            while r + 4 <= rows {
+                matvec_rows_q::<4>(m, q, s, r, out);
+                r += 4;
+            }
+            match rows - r {
+                3 => matvec_rows_q::<3>(m, q, s, r, out),
+                2 => matvec_rows_q::<2>(m, q, s, r, out),
+                1 => matvec_rows_q::<1>(m, q, s, r, out),
+                _ => {}
+            }
+            return;
+        }
+        let x = x.as_ptr();
         while r + 4 <= rows {
             matvec_rows::<4>(m, x, r, out);
             r += 4;
@@ -136,7 +232,6 @@ fn matvec(m: &Mat, x: &[f32], rows: usize, out: &mut [f32]) {
         }
     }
 }
-
 
 /// Row `i` of `m` as f32.
 fn mat_row(m: &Mat, i: usize, out: &mut [f32]) {

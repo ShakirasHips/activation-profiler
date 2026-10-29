@@ -1775,8 +1775,15 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   detail its summary left out (the colours it had suggested) is gone.
 - **Checked against Rust** (`front-end/chat/chat-selftest.mjs`, cases from `chat-export`): the tokenizer, the prompt's tokens,
   the last logits on three conversations within 1e-4 with and without the law package, and greedy text identical.
-- **Speed** (Node, one thread, Ryzen CPU): the prompt at 47 tokens/s, writing at about 20 tokens/s; a short reply
-  from scratch takes 1.5 s. In headless Firefox, 10–18 tokens/s.
+- **Speed** (Node, one thread, Ryzen CPU): the prompt at 74 tokens/s, writing at 37 tokens/s (27 ms a token).
+  The matrix products round each row's input to i16 in groups of 32 (a scale per group) and multiply eight
+  weights at a time in integers (`i32x4_dot_i16x8`, `matvec_rows_q` in `guesser-wasm/lib.rs`) instead of widening
+  every weight to f32: from 46 and 21.6 tokens/s (46 ms a token), the same greedy replies, the largest logit
+  difference from Rust 3.5e-3 (was 5.5e-5; the self-test allows 1e-2). The guesser's self-test stays within its
+  1e-3 (8.3e-4) with every suggestion identical, typing 15 → 11 ms a keystroke. Between tokens the reply yields
+  with a message on a channel of its own, not `setTimeout(0)`, which browsers hold back 4 ms after five in a row
+  (measured 3.96 ms in Chromium's worker, about 40% of a token on the GPU). Before both, headless Firefox wrote
+  10–18 tokens/s.
 - **GPU** (the page's **GPU** switch, shown where the browser has WebGPU, on by default and remembered): `front-end/chat/chat-gpu.js` (`ChatGpu`) runs the same file with the guesser's WebGPU kernels
   (`guesser-gpu.js`), plus two kernels for a package's `scale · B (A x)` on every projection, with the factors in
   f32 in the key/value pool. A step runs up to 64 tokens of one sequence, so its working memory is sized for that,

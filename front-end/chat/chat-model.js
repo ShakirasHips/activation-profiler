@@ -313,6 +313,25 @@ function pick(probs, temperature, rand) {
   return w[w.length - 1][0];
 }
 
+// Lets messages (a Stop) in between tokens. Browsers hold a timer set from a timer back at least 4 ms after five
+// in a row (3.96 ms a token in Chromium's worker, about 40% of a token on the GPU); a message on a channel of its
+// own isn't held back (0.004 ms).
+const tick = (() => {
+  if (typeof MessageChannel === 'undefined') return () => new Promise((r) => setTimeout(r, 0));
+  const ch = new MessageChannel(), waiting = [];
+  // In Node, an open port keeps the process alive, so it is held open only while a tick waits.
+  ch.port1.onmessage = () => {
+    waiting.shift()();
+    if (!waiting.length) ch.port1.unref?.();
+  };
+  ch.port1.unref?.();
+  return () => new Promise((r) => {
+    waiting.push(r);
+    ch.port1.ref?.();
+    ch.port2.postMessage(0);
+  });
+})();
+
 function softmax(l) {
   let m = -Infinity;
   for (const x of l) m = Math.max(m, x);
@@ -385,8 +404,7 @@ export class ChatSession {
       out.push(t);
       next = parts.map(() => [t]);
       onText(m.decode(out));
-      // Lets messages (a Stop) in between tokens.
-      await new Promise((r) => setTimeout(r, 0));
+      await tick();
     }
     return m.decode(out);
   }
