@@ -1592,6 +1592,10 @@ Two of them were tried (`runs/logs/delta-sparse.sh`, `delta-slots.sh`):
   10 read; CounterFact 1 fact 100 / 96.0 / 54.4, 10 facts 76.0 / 89.8 / 67.1) and the gentlest yet on ordinary
   replies (KL 0.0097, same top token 95.8%). Capacity is unchanged: 40 / 16 / 4 / 1 / 5% at 10 / 50 / 200 / 500 /
   900 facts (one to a message 40 / 14 / 3%). At a third of tokens written, 50 facts are still a few hundred writes.
+  Six times the penalty (`--write-penalty 3`, 3,000 more steps, `runs/delta/dpfp-gate3`, `runs/logs/delta-gate3.sh`)
+  took writes to 14–17% of tokens (8–9% one fact to a message), but held less: WW2 in a chat 45.5% / 28.0%,
+  capacity 30 / 12 / 1 / 1 / 3% (one to a message 50 / 2 / 2%), and past 200 facts replies turn to noise ("The name
+  Hilario."). Ordinary replies stayed gentle (KL 0.010, 96.3%). So how many tokens write isn't what limits it.
 - **Slot keys** (`--slots 512 --slot-topk 8`): a key is its cosines to 512 learned addresses a head, all but the
   best 8 set to zero, softmaxed, so each subject writes to a few of 512 columns (dpfp's 262,144 numbers).
   Trained from scratch for 10,000 steps (`runs/delta/slots`), it learned to recall the sentence it read but little
