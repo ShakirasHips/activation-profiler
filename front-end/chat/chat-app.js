@@ -304,7 +304,7 @@ function ask(text) {
   setBusy(true);
   head.asked();
   if (!ready) startLoad();
-  send({ type: 'ask', id, chat: [...chat], temperature: Number($('temp').value), maxTokens: 400, packages: $('packages').checked, followUps: $('followups').checked });
+  send({ type: 'ask', id, chat: [...chat], temperature: Number($('temp').value), maxTokens: 1000, packages: $('packages').checked, followUps: $('followups').checked });
 }
 
 function startLoad() {

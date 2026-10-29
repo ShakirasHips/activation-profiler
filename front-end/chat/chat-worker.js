@@ -159,8 +159,10 @@ async function ask({ id, chat, temperature, maxTokens, packages = true, followUp
   await quiet();
   stop = false;
   await load();
-  // The oldest exchanges go when the conversation outgrows the context.
-  while (chat.length > 1 && model.prompt(chat).length + maxTokens + 8 > model.context) chat = chat.slice(2);
+  // The oldest exchanges go when the conversation outgrows the context, keeping room for a reply: a whole one, or
+  // half the context if that is less (a long reply then stops at the context's end).
+  const room = Math.min(maxTokens, model.context >> 1);
+  while (chat.length > 1 && model.prompt(chat).length + room + 8 > model.context) chat = chat.slice(2);
   const users = chat.filter((_, i) => i % 2 === 0);
   const picks = [];
   if (packages) {
