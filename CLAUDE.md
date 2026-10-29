@@ -836,6 +836,24 @@ smalltalk have no package, so both columns are the base alone there: their gaps 
 6.13) are the sampling noise of 40 answers at temperature 0.7. On the old Reddit law test text the new law package is worse than the base (25.1
 against 22.0 perplexity), because it learned to answer like the teacher instead.
 
+**Against SmolLM2-1.7B-Instruct** (`runs/logs/vs-1.7b.sh`, 2026-10-29): the chat as the page runs it (the 360M on its
+4-bit base with the packages retrained on instructed answers, `runs/answers/q4-ifq4.jsonl`) against the 1.7B alone,
+on the same 40 questions a domain. Judged by Llama-3.1-8B, the 1.7B is ahead in every domain, at 4 bits too:
+
+| | law | finance | cooking | travel | gardening | diy | fitness | pets | cars | parenting | mean of 12 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 360M alone, 4-bit | 5.61 | 5.74 | 5.57 | 5.24 | 5.95 | 5.78 | 6.55 | 6.29 | 5.69 | 6.57 | 6.02 |
+| 360M + packages, 4-bit (the chat) | 6.78 | 7.04 | 6.85 | 6.09 | 6.91 | 6.77 | 7.28 | 7.31 | 7.19 | 7.68 | 6.88 |
+| 1.7B, 4-bit | 7.21 | 7.71 | 7.33 | 6.75 | 7.70 | 7.11 | 7.70 | 7.65 | 7.43 | 7.89 | 7.49 |
+| 1.7B as stored | 7.35 | 7.67 | 7.57 | 7.30 | 7.73 | 7.51 | 7.92 | 7.81 | 7.58 | 8.12 | 7.68 |
+
+In the packaged domains the packages close 55–86% of the gap from the 360M to the 4-bit 1.7B (cars 86% and parenting
+84% most, gardening and travel 55–56% least; 58% over all 12, where smalltalk and general have no package),
+though the judge's own answers are what they were trained on. Head to head (`pack-test` then `pack-judge` with Qwen3-8B,
+3 replies a question, `runs/tests/vs-1.7b/`), the 1.7B wins 52.5–60.8% (better in 8 domains, no clear difference in
+law and cars), but the judge mostly read position here: both orders agreed on only 10–35% of pairs, and the reply shown
+first got 81–92%. The 1.7B also writes 34–100 more words a reply (193–282 against 145–195), which LLM judges reward.
+
 **Knowledge: MMLU** (`pack-mmlu`). The judge rates answers; MMLU checks what a model knows, on a standard test
 with published scores. `python3 -I scripts/fetch_mmlu.py data/mmlu` writes all 57 subjects' test questions
 (14,042) through Hugging Face's dataset API, plus `general.jsonl` (10 per subject), in the cloze form Hugging Face

@@ -246,6 +246,12 @@ pub fn load_items(path: &Path, half: &str) -> Result<Vec<(String, Item)>> {
     Ok(out)
 }
 
+/// Scores as written: an open item with no checks has none (NaN), which JSON writes as null.
+fn nan_for_null<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Vec<f64>, D::Error> {
+    let v: Vec<Option<f64>> = serde::Deserialize::deserialize(d)?;
+    Ok(v.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect())
+}
+
 /// One setup's result on one item (one line of `<setup>.jsonl`): a reply per sample, or a choice item's scores.
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Result1 {
@@ -254,7 +260,7 @@ pub struct Result1 {
     #[serde(default)]
     pub replies: Vec<String>,
     /// Per sample: answer items, whether right; open items, the share of checks passed.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nan_for_null")]
     pub scores: Vec<f64>,
     /// Per check name, the share of samples that pass it.
     #[serde(default)]
