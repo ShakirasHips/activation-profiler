@@ -18,6 +18,10 @@ let base = null, ready = false, busy = false, current = null, nextId = 1, contex
 // last words are there.
 let suggestions = null;
 const loaded = new Set();
+// What the router picked for each question, kept with the conversation to show again after a reload.
+const routes = [];
+// The starter questions, shown again by New chat.
+const empty = $('empty');
 
 function send(m) {
   worker.postMessage(m);
@@ -55,6 +59,9 @@ function addPack(name, fresh) {
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 const smooth = () => (still.matches ? 'auto' : 'smooth');
 const PIN = 12; // px between the window's top and the question pinned there
+// px more than that kept under the conversation, so the question box stays held at the bottom of the window
+// even in a frame where the reply is briefly shorter (the download line and meter going), before the spacer catches up
+const SLACK = 64;
 const spacer = document.createElement('div');
 spacer.setAttribute('aria-hidden', 'true');
 // The question pinned at the top, and the window's height to leave room for: a phone's tallest (its toolbars
@@ -83,7 +90,7 @@ function boxRoom() {
 function fitSpacer() {
   const r = spacer.getBoundingClientRect();
   let h = 0;
-  if (pin?.el.isConnected && spacer.isConnected) h = Math.max(0, pin.screen - PIN - (r.top - pin.el.getBoundingClientRect().top) - boxRoom());
+  if (pin?.el.isConnected && spacer.isConnected) h = Math.max(0, pin.screen - PIN - (r.top - pin.el.getBoundingClientRect().top) - boxRoom() + SLACK);
   if (Math.abs(h - r.height) > 0.5) spacer.style.height = `${h}px`;
 }
 
@@ -217,13 +224,86 @@ function startDuck(after) {
 }
 let lastPond = null;
 
-// Until the first words arrive, the reply shows three dots rising in turn (after a label, if any).
-function waiting(el, label) {
-  const dots = document.createElement('span');
-  dots.className = 'dots';
-  dots.setAttribute('aria-label', 'writing');
-  for (let k = 0; k < 3; k++) dots.append(document.createElement('i'));
-  el.replaceChildren(...(label ? [label, ' '] : []), dots);
+// Until the first words arrive, the reply shows three dots rising in turn (after a label, if any), and how much
+// of the model has downloaded (0 to 1) while the first question waits for it. Only the label and meter change,
+// so the dots keep their rhythm.
+function waiting(el, label, meter = null) {
+  let w = el.querySelector(':scope > .wait');
+  if (!w) {
+    w = document.createElement('span');
+    w.className = 'wait';
+    const dots = document.createElement('span');
+    dots.className = 'dots';
+    dots.setAttribute('aria-label', 'writing');
+    for (let k = 0; k < 3; k++) dots.append(document.createElement('i'));
+    el.replaceChildren(w, dots);
+  }
+  w.textContent = label ? `${label} ` : '';
+  let bar = el.querySelector(':scope > .meter');
+  if (meter === null) bar?.remove();
+  else {
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.className = 'meter';
+      bar.append(document.createElement('div'));
+      el.append(bar);
+    }
+    bar.firstChild.style.width = `${(100 * meter).toFixed(1)}%`;
+  }
+}
+
+// A finished reply as Markdown, with its line underneath (stats, if known, and Copy).
+function showReply(el, text, stats = '') {
+  const md = document.createElement('div');
+  md.className = 'md';
+  md.innerHTML = render(text || '(no reply)').join('');
+  const meta = document.createElement('div');
+  meta.className = 'meta';
+  if (stats) meta.append(Object.assign(document.createElement('span'), { textContent: stats }));
+  if (text) meta.append(copyButton(text));
+  el.replaceChildren(md, meta);
+}
+
+// The summary of the earlier messages, above the question it was made for, opened on a click.
+function compactedNote(memo) {
+  const note = document.createElement('details');
+  note.className = 'compacted';
+  const head = document.createElement('summary');
+  const n = memo.upTo / 2;
+  head.textContent = `Earlier messages summarised to fit the context (${n} exchange${n === 1 ? '' : 's'})`;
+  const body = document.createElement('p');
+  body.textContent = memo.summary;
+  note.append(head, body);
+  return note;
+}
+
+// The conversation is kept in this browser (it never leaves the device), so a reload, or a phone dropping the
+// tab in the background, doesn't lose it. New chat forgets it.
+const SAVED = 'chat-conversation';
+function save() {
+  try {
+    if (chat.length) localStorage.setItem(SAVED, JSON.stringify({ chat, memo, routes }));
+    else localStorage.removeItem(SAVED);
+  } catch {}
+}
+
+function restore() {
+  let saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(SAVED));
+  } catch {}
+  if (!Array.isArray(saved?.chat) || !saved.chat.length || saved.chat.length % 2) return;
+  chat.push(...saved.chat);
+  memo = saved.memo ?? null;
+  routes.push(...(saved.routes ?? []));
+  document.body.classList.add('chatting');
+  for (let i = 0; i < chat.length; i += 2) {
+    if (memo?.upTo === i) put(compactedNote(memo));
+    bubble('user', chat[i]);
+    if (routes[i / 2]) put(Object.assign(document.createElement('div'), { className: 'route', textContent: routes[i / 2] }));
+    showReply(bubble('bot', ''), chat[i + 1]);
+  }
+  scrollTo(0, document.scrollingElement.scrollHeight);
 }
 
 // A reply's raw text (its Markdown) to the clipboard; where the page may not use the clipboard API (an address
@@ -339,9 +419,11 @@ function ask(text) {
   route.textContent = $('packages').checked ? 'Asking the router…' : 'Packages off: the base model alone.';
   put(route);
   const reply = bubble('bot waiting', '');
-  waiting(reply, ready ? '' : 'Loading the model first');
+  waiting(reply, ready ? '' : `${base?.cached ? 'Loading' : 'Downloading'} the model first`);
   const id = nextId++;
   current = { id, reply, route, stopDuck: startDuck(reply) };
+  // The heading shrinks to the duck and the title in the same frame, before the question is scrolled to.
+  document.body.classList.add('chatting');
   $('log').append(spacer);
   pin = { el: question, screen: tallest() };
   fitSpacer();
@@ -366,11 +448,16 @@ worker.onmessage = ({ data: m }) => {
     else setModel(`${m.model.split('/').pop()}, ${mb(m.bytes)} to download once, then kept by your browser.`, { button: 'Download' });
   } else if (m.type === 'progress') {
     setModel(`Downloading the model: ${mb(m.got)} of ${mb(m.total)}`, { meter: m.got / m.total });
+    // The status rows are scrolled away once a question is asked, so its reply shows the download too.
+    if (current?.reply.classList.contains('waiting')) {
+      waiting(current.reply, `${base?.cached ? 'Loading' : 'Downloading'} the model: ${mb(m.got)} of ${mb(m.total)}`, m.got / m.total);
+    }
   } else if (m.type === 'ready') {
     ready = true;
     setModel(`${base.model.split('/').pop()} ready ${where(m)} (${(m.ms / 1000).toFixed(1)} s). Context ${m.context} tokens.`);
     device = where(m);
     showContext(m);
+    if (current?.reply.classList.contains('waiting')) waiting(current.reply, '');
     $('gpu').checked = m.gpu;
     $('gpu').disabled = busy;
   } else if (m.type === 'device') {
@@ -389,20 +476,23 @@ worker.onmessage = ({ data: m }) => {
   } else if (m.type === 'route' && current?.id === m.id && m.off) {
     current.route.textContent = 'Packages off: the base model alone.';
   } else if (m.type === 'route' && current?.id === m.id) {
+    // One short line, what was picked; the downloads, scores and timing open on a tap.
     const top = m.scores.slice(0, 3).map((s) => `${s.domain} ${s.score.toFixed(2)}`).join(', ');
-    current.route.textContent = '';
-    if (!m.picks.length) {
-      current.route.append('No package close enough: the base model alone. ');
-    }
-    for (const p of m.picks) {
+    const d = document.createElement('details'), sum = document.createElement('summary'), more = document.createElement('p');
+    if (!m.picks.length) sum.append('no package close enough: the base model alone');
+    m.picks.forEach((p, i) => {
       const b = document.createElement('b');
       b.textContent = p.name ? p.name.replace(/-r\d+$/, '') : p.domain;
-      current.route.append(b, p.name ? ` package, ${p.status}. ` : ' → the base model. ');
-      if (p.name) addPack(p.name, p.status.startsWith('downloaded'));
-    }
-    const s = document.createElement('span');
-    s.textContent = `(${top}; routed in ${m.ms.toFixed(0)} ms)`;
-    current.route.append(s);
+      sum.append(...(i ? [' + '] : []), b, p.name ? ' package' : ' → the base model');
+      if (p.name) {
+        more.append(`${b.textContent}: ${p.status}. `);
+        addPack(p.name, p.status.startsWith('downloaded'));
+      }
+    });
+    more.append(`Scores ${top}; routed in ${m.ms.toFixed(0)} ms.`);
+    d.append(sum, more);
+    current.route.className = 'route picked';
+    current.route.replaceChildren(d);
     if (m.notes?.length) {
       // The passages given with the question, opened on a click.
       const d = document.createElement('details'), sum = document.createElement('summary');
@@ -414,16 +504,8 @@ worker.onmessage = ({ data: m }) => {
     current.route.textContent = 'Summarising earlier messages to fit the context…';
   } else if (m.type === 'compacted' && current?.id === m.id) {
     memo = m.memo;
-    // Shown above the question it was made for (whose router line sits right under it), opened on a click.
-    const note = document.createElement('details');
-    note.className = 'compacted';
-    const head = document.createElement('summary');
-    const n = memo.upTo / 2;
-    head.textContent = `Earlier messages summarised to fit the context (${n} exchange${n === 1 ? '' : 's'})`;
-    const body = document.createElement('p');
-    body.textContent = memo.summary;
-    note.append(head, body);
-    // It goes above the question, which stays where it is on screen.
+    const note = compactedNote(memo);
+    // It goes above the question (whose router line sits right under it), which stays where it is on screen.
     const q = current.route.previousElementSibling, y = q.getBoundingClientRect().top;
     q.before(note);
     scrollBy(0, q.getBoundingClientRect().top - y);
@@ -449,6 +531,8 @@ worker.onmessage = ({ data: m }) => {
       }
     });
     chat.push(m.text);
+    routes.push(current.route.querySelector('summary')?.textContent ?? current.route.textContent);
+    save();
     current = null;
     setBusy(false);
     // Back to the text box for the next question, but not on a touch screen, where that opens the keyboard
@@ -492,13 +576,31 @@ $('input').addEventListener('input', () => {
 });
 $('stop').onclick = () => send({ type: 'stop' });
 $('jump').onclick = toEnd;
+$('settings').onclick = () => {
+  const open = $('settings').closest('.foot').classList.toggle('open');
+  $('settings').setAttribute('aria-expanded', String(open));
+};
+// iPhones don't resize the page for the keyboard (interactive-widget is Chrome's), so the question box is lifted
+// by what the keyboard covers, to stay above it. Elsewhere nothing is covered and it stays at 0.
+if (window.visualViewport) {
+  const vv = visualViewport;
+  const lift = () => {
+    const covered = vv.scale > 1.01 ? 0 : innerHeight - vv.height - vv.offsetTop;
+    document.documentElement.style.setProperty('--kb', `${covered > 40 ? Math.round(covered) : 0}px`);
+  };
+  vv.addEventListener('resize', lift);
+  vv.addEventListener('scroll', lift);
+}
 $('new').onclick = () => {
   if (busy) return;
   suggestions = null;
   chat.length = 0;
   memo = null;
   pin = null;
-  $('log').textContent = '';
+  routes.length = 0;
+  save();
+  document.body.classList.remove('chatting');
+  $('log').replaceChildren(empty);
   send({ type: 'reset' });
 };
 $('temp').oninput = () => ($('temp-v').textContent = $('temp').value);
@@ -604,6 +706,7 @@ function showStarters() {
   }));
 }
 showStarters();
+restore();
 $('more').onclick = () => {
   starterAt = (starterAt + 3) % STARTERS.length;
   showStarters();

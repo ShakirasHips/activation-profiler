@@ -13,3 +13,9 @@ export async function openChat(page, path = '/') {
 export async function useTheme(page, theme) {
   await page.addInitScript((t) => localStorage.setItem('theme', t), theme);
 }
+
+/** The chat's switches, which a phone keeps folded behind Settings. */
+export async function openSettings(page) {
+  const b = page.locator('#settings');
+  if (await b.isVisible()) await b.click();
+}

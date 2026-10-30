@@ -4,15 +4,20 @@
 const REPLY = 'Dense sourdough is usually **underproofed**.\n\n1. Let it rise longer, somewhere warm.\n2. Feed your starter the day before.';
 const FOLLOW_UPS = ['How warm should the kitchen be?', 'How do I know my starter is ready?', 'Can I use bread flour?'];
 const LONG = Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 1}: keep the dough warm and give it time to rise.`).join('\n\n');
-let ready = false, context = 2048;
+let loading = null, context = 2048;
 const post = (m) => self.postMessage(m);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Half the model, a pause (so the page can be seen downloading), then the rest.
 function load(n) {
-  if (ready) return;
   context = n ?? context;
-  post({ type: 'progress', got: 112780612, total: 225561224 });
-  post({ type: 'ready', ms: 1200, context, maxContext: 4096, gpu: false });
-  ready = true;
+  loading ??= (async () => {
+    post({ type: 'progress', got: 112780612, total: 225561224 });
+    await sleep(300);
+    post({ type: 'progress', got: 225561224, total: 225561224 });
+    post({ type: 'ready', ms: 1200, context, maxContext: 4096, gpu: false });
+  })();
+  return loading;
 }
 
 self.onmessage = async ({ data: m }) => {
@@ -20,7 +25,7 @@ self.onmessage = async ({ data: m }) => {
   else if (m.type === 'load') load(m.context);
   else if (m.type === 'context') post({ type: 'context', context: (context = m.context), maxContext: 4096 });
   else if (m.type === 'ask') {
-    load();
+    await load();
     if (m.packages) {
       post({ type: 'route', id: m.id, ms: 12, threshold: 0.43, scores: [{ domain: 'cooking', score: 0.433 }, { domain: 'parenting', score: 0.425 }, { domain: 'chitchat', score: 0.421 }],
         picks: [{ domain: 'cooking', name: 'cooking-r2', path: 'packs/cooking-r2-test', bytes: 719517, status: 'downloaded 0.72 MB in 0.3 s' }] });

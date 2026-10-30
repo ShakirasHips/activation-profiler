@@ -57,6 +57,12 @@
   .msg.bot::before { content: "tiny-ai"; display: block; margin-bottom: 4px; font-size: 0.68rem; text-transform: uppercase;
     letter-spacing: 0.08em; color: var(--accent); }
   .msg.bot.waiting { color: var(--muted); }
+  /* While the model downloads for the first question, the reply shows how far it has got. */
+  .msg.bot .meter { display: block; flex: none; width: min(240px, 100%); margin-top: 8px; }
+  .msg.bot:has(> .meter) .dots { display: none; }
+  /* Once a conversation starts the heading is the duck and the title: the line about the page has been read. */
+  body.chatting header { margin-bottom: 18px; padding-bottom: 14px; }
+  body.chatting header .lede, body.chatting header .kicker { display: none; }
   .msg.error::before { content: "error"; color: var(--error); }
   .dots { display: inline-flex; gap: 5px; vertical-align: middle; height: 1em; align-items: center; }
   .dots i { width: 6px; height: 6px; background: currentColor; animation: dot 1.2s ease-in-out infinite; }
@@ -67,6 +73,13 @@
   .route { align-self: flex-end; text-align: right; font-size: 0.72rem; color: var(--muted); margin: -10px 2px 0; max-width: 88%; }
   .route::before { content: "router: "; color: var(--accent); text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.68rem; }
   .route b { color: var(--text); }
+  /* What the router picked, its scores and timing (and any notes) opened on a tap. */
+  .route.picked::before { content: none; }
+  .route.picked > details:first-child > summary::before { content: "router: "; color: var(--accent); text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.68rem; }
+  .route.picked > details:first-child > summary::after { content: " [+]"; color: var(--faint); }
+  .route.picked > details:first-child[open] > summary::after { content: " [-]"; }
+  .route.picked > details:first-child > summary { color: var(--muted); }
+  .route p { margin: 2px 0 0; }
   .compacted { align-self: stretch; text-align: center; font-size: 0.72rem; color: var(--muted); border-top: 1px solid var(--line-soft); padding-top: 8px; }
   .compacted summary { cursor: pointer; text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.68rem; }
   .compacted p { text-align: left; margin: 8px auto 0; max-width: 88%; white-space: pre-wrap; }
@@ -99,7 +112,7 @@
   /* One frame round the question, kept at the bottom of the window (#form: .box in site.css would make it
      position: relative); focused, only the frame turns green (the text box itself draws no outline). Its shadow
      covers the gap under it, so the conversation doesn't show through there. */
-  #form { display: flex; gap: 8px; align-items: flex-end; position: sticky; bottom: 12px; padding: 8px 8px 8px 12px;
+  #form { display: flex; gap: 8px; align-items: flex-end; position: sticky; bottom: calc(12px + var(--kb, 0px)); padding: 8px 8px 8px 12px;
     background: var(--raise); border-radius: 6px; transition: border-color 0.15s; box-shadow: 0 12px 0 var(--bg); }
   #form:focus-within { border-color: var(--accent-line); }
   #form .prompt { color: var(--accent); align-self: flex-start; padding-top: 6px; }
@@ -111,7 +124,15 @@
   textarea:focus, textarea:focus-visible { outline: none; }
   textarea::placeholder { color: var(--faint); }
   .foot { display: flex; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap; color: var(--faint); font-size: 0.72rem; margin-top: 12px; }
-  .foot .controls { display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; }
+  .foot .controls, .foot .actions { display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; }
+  /* On a phone the switches fold away behind Settings, and New chat stays out. */
+  #settings { display: none; }
+  @media (max-width: 600px) {
+    #settings { display: inline-block; }
+    .foot .controls { display: none; order: 1; width: 100%; }
+    .foot.open .controls { display: flex; }
+    .foot .actions { margin-left: auto; }
+  }
   .foot label { display: flex; align-items: center; gap: 6px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; cursor: pointer; }
   .foot input[type=range] { width: 80px; }
   .foot button { font-size: 0.7rem; padding: 3px 8px; }
@@ -160,13 +181,16 @@
   </form>
   <div class="foot">
     <span id="privacy">Your questions go to the router to pick packages; the model itself runs on your device.</span>
-    <span class="controls">
+    <span class="controls" id="controls">
       <label title="Fetch domain packages the router picks for each question; off, the base model answers alone and nothing leaves your device"><input id="packages" type="checkbox" checked> Packages</label>
       <label title="After each reply, suggest a few questions to ask next (the model writes them on your device)"><input id="followups" type="checkbox" checked> Follow-ups</label>
       <label id="gpu-l" hidden title="Run the model on your graphics card with WebGPU"><input id="gpu" type="checkbox"> GPU</label>
       <label title="How many tokens of the conversation the model reads; older exchanges are dropped past it. Longer takes more memory and is slower"><select id="context"><option value="1024">1K</option><option value="2048" selected>2K</option><option value="4096">4K</option></select> context</label>
       <label>Temp <input id="temp" type="range" min="0" max="1.2" step="0.1" value="0.7"> <span id="temp-v">0.7</span></label>
-      <button id="new" type="button">New chat</button>
+    </span>
+    <span class="actions">
+      <button id="settings" type="button" aria-expanded="false" aria-controls="controls">Settings</button>
+      <button id="new" type="button" title="Start again (the conversation is kept in this browser until you do)">New chat</button>
     </span>
   </div>
 </main>

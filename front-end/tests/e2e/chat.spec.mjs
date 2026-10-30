@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { openChat } from './helpers.mjs';
+import { openChat, openSettings } from './helpers.mjs';
 
 test('offers the model download and starter questions', async ({ page }) => {
   await openChat(page);
@@ -33,7 +33,11 @@ test('a starter question gets the router line, a Markdown reply and follow-ups',
   await openChat(page);
   await page.getByRole('button', { name: 'How do I stop my sourdough being so dense?' }).click();
   await expect(page.locator('.msg.user')).toHaveText('How do I stop my sourdough being so dense?');
-  await expect(page.locator('.route')).toContainText('cooking package, downloaded 0.72 MB');
+  const route = page.locator('.route');
+  await expect(route.locator('summary')).toHaveText('cooking package');
+  await expect(route.locator('p')).toBeHidden();
+  await route.locator('summary').click();
+  await expect(route.locator('p')).toHaveText('cooking: downloaded 0.72 MB in 0.3 s. Scores cooking 0.43, parenting 0.42, chitchat 0.42; routed in 12 ms.');
   const reply = page.locator('.msg.bot');
   await expect(reply.locator('strong')).toHaveText('underproofed');
   await expect(reply.locator('ol li')).toHaveCount(2);
@@ -58,6 +62,7 @@ test('a follow-up asks it, and the old suggestions go', async ({ page }) => {
 
 test('follow-ups and packages can be switched off, and stay off', async ({ page }) => {
   await openChat(page);
+  await openSettings(page);
   await page.getByLabel('Follow-ups').uncheck();
   await page.getByLabel('Packages').uncheck();
   await expect(page.locator('#privacy')).toContainText('nothing leaves your device');
@@ -80,6 +85,7 @@ test('the context starts at 2K, can be changed once loaded, and is remembered', 
   await page.locator('#input').press('Enter');
   await expect(page.locator('#model-text')).toContainText('Context 2048 tokens');
   await expect(page.locator('.msg.bot .meta')).toBeVisible();
+  await openSettings(page);
   await ctx.selectOption('4096');
   await expect(page.locator('#model-text')).toContainText('Context 4096 tokens');
   await page.reload();
@@ -93,25 +99,79 @@ test('New chat clears the conversation', async ({ page }) => {
   await expect(page.locator('.msg.bot .meta')).toBeVisible();
   await page.getByRole('button', { name: 'New chat' }).click();
   await expect(page.locator('.msg')).toHaveCount(0);
+  await expect(page.locator('.try button')).toHaveCount(3);
+  await expect(page.locator('header .lede')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.msg')).toHaveCount(0);
 });
 
-test('a question goes to the top of the window and the page stays still while the reply is written', async ({ page }) => {
+test('the conversation is still there after a reload, and goes on from where it was', async ({ page }) => {
   await openChat(page);
+  await page.locator('#input').fill('How do I stop my sourdough being so dense?');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .meta')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.msg.user')).toHaveText('How do I stop my sourdough being so dense?');
+  await expect(page.locator('.route')).toHaveText('cooking package');
+  await expect(page.locator('.msg.bot strong')).toHaveText('underproofed');
+  await expect(page.locator('.empty')).toHaveCount(0);
+  await expect(page.locator('header .lede')).toBeHidden();
+  await page.locator('#input').fill('Do you remember?');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.user')).toHaveCount(2);
+  await expect(page.locator('.msg.bot').last().locator('.meta')).toBeVisible();
+});
+
+test('the first question shows the model downloading in its reply', async ({ page }) => {
+  await openChat(page);
+  await page.locator('#input').fill('Hello');
+  await page.locator('#input').press('Enter');
+  const reply = page.locator('.msg.bot');
+  await expect(reply).toContainText('Downloading the model: 113 MB of 226 MB');
+  await expect(reply.locator('.meter')).toBeVisible();
+  await expect(reply.locator('.meta')).toBeVisible();
+  await expect(reply.locator('.meter')).toHaveCount(0);
+});
+
+test('on a phone the switches fold away behind Settings', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'a phone layout');
+  await openChat(page);
+  await expect(page.getByLabel('Follow-ups')).toBeHidden();
+  await expect(page.locator('#new')).toBeVisible();
+  await page.locator('#settings').click();
+  await expect(page.locator('#settings')).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByLabel('Follow-ups')).toBeVisible();
+});
+
+test('a question goes to the top of the window and nothing on screen moves while the reply is written', async ({ page }) => {
+  await openChat(page);
+  // Where the question and the question box are on every frame, from asking to the end of the reply (the model
+  // downloading, the router's answer and the status rows changing all happen in that time).
+  await page.evaluate(() => {
+    window.frames_ = [];
+    const f = () => {
+      const q = document.querySelector('.msg.user');
+      if (q) window.frames_.push([q.getBoundingClientRect().top, document.getElementById('form').getBoundingClientRect().top]);
+      requestAnimationFrame(f);
+    };
+    requestAnimationFrame(f);
+  });
   await page.locator('#input').fill('Give me a long answer about sourdough.');
   await page.locator('#input').press('Enter');
-  const question = page.locator('.msg.user');
   const reply = page.locator('.msg.bot');
-  await expect(reply).toContainText('Paragraph 5');
-  await expect.poll(() => question.evaluate((q) => Math.round(q.getBoundingClientRect().top))).toBe(12);
-  const top = () => page.evaluate(() => document.scrollingElement.scrollTop);
-  const before = await top();
-  await expect(reply).toContainText('Paragraph 30');
-  expect(await top()).toBe(before);
-  expect(await question.evaluate((q) => Math.round(q.getBoundingClientRect().top))).toBe(12);
-  // The reply runs on below the question box: its button goes down to the end.
+  await expect(reply.locator('.meta')).toContainText('31 tokens');
+  const frames = await page.evaluate(() => window.frames_);
+  const at = frames.findIndex(([q]) => Math.abs(q - 12) < 1);
+  expect(at).toBeGreaterThanOrEqual(0);
+  const still = frames.slice(at);
+  expect(still.length).toBeGreaterThan(20);
+  for (const [q, form] of still) {
+    expect(Math.abs(q - still[0][0])).toBeLessThan(0.5);
+    expect(Math.abs(form - still[0][1])).toBeLessThan(0.5);
+  }
+  // The reply ran on below the question box: its button goes down to the end.
   const jump = page.locator('#jump');
   await expect(jump).toBeVisible();
-  await expect(reply.locator('.meta')).toContainText('31 tokens');
   await jump.click();
   await expect(jump).toBeHidden();
   await expect.poll(() => reply.locator('.meta').evaluate((m) => m.getBoundingClientRect().bottom < document.getElementById('form').getBoundingClientRect().top)).toBe(true);
@@ -119,6 +179,7 @@ test('a question goes to the top of the window and the page stays still while th
 
 test('a compacted conversation shows its summary above the question, and sends it with the next one', async ({ page }) => {
   await openChat(page);
+  await openSettings(page);
   await page.getByLabel('Follow-ups').uncheck();
   await page.locator('#input').fill('How do I stop my sourdough being so dense?');
   await page.locator('#input').press('Enter');
