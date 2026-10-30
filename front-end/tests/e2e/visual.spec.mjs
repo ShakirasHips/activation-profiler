@@ -34,6 +34,10 @@ for (const scheme of ['dark', 'light']) {
       await page.getByRole('button', { name: 'How do I stop my sourdough being so dense?' }).click();
       await expect(page.locator('.followups button')).toHaveCount(3);
       await settle(page);
+      // The question box is pinned to the window's bottom, so where it lands in a full-page screenshot depends on
+      // how far the page is scrolled, and whether the follow-ups have been scrolled into view yet is a matter of
+      // timing: always from the top.
+      await page.evaluate(() => scrollTo(0, 0));
       await expect(page).toHaveScreenshot(`chat-reply-${scheme}.png`, { fullPage: true });
     });
   });
