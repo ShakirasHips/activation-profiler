@@ -17,8 +17,8 @@ served from the site's root, and keeps only its own layout in its `<style>`.
 | `site.css` | The colours (dark, and light from the device's setting or the theme button), the font, the top bar, boxes (`.box` with `data-label`), buttons, chips, checkboxes, switches, sliders, meters, tables. |
 | `site.js` | The top bar's theme button (auto → light → dark, kept in the browser); each page's `<head>` applies a kept choice before it draws. |
 | `fonts/` | Geist Mono, latin, 400 and 600 (SIL Open Font License, `OFL.txt`). |
-| `favicon.svg`, `og.png` | The tab icon (the duck) and the link preview. `og/og.html` is the preview's source: screenshot it at 1200 × 630 (the command is in the file). |
-| `favicon.ico`, `apple-touch-icon.png` | The duck for browsers and phones that ask for these names whatever the page says, from `og/icon.svg`: `rsvg-convert -w 180 -h 180 og/icon.svg -o apple-touch-icon.png`, and 16, 32 and 48 px joined with `magick a.png b.png c.png favicon.ico`. |
+| `favicon.svg`, `og.png` | The tab icon (the duck in pixel art, so it stays sharp at 16 px and in search results) and the link preview. `og/icon.mjs` draws the icon from its pixel map into `favicon.svg` and `og/icon.svg` (`node front-end/og/icon.mjs`). `og/og.html` is the preview's source: screenshot it at 1200 × 630 (the command is in the file). |
+| `favicon.ico`, `apple-touch-icon.png` | The duck for browsers and phones that ask for these names whatever the page says: `rsvg-convert -w 180 -h 180 og/icon.svg -o apple-touch-icon.png` (square: iOS rounds it), and `favicon.svg` at 16, 32 and 48 px (`rsvg-convert -w 16 -h 16 favicon.svg -o 16.png`, …) joined with `magick 16.png 32.png 48.png favicon.ico`. |
 | `robots.txt`, `sitemap.xml` | For crawlers: everything may be read, and the four pages. |
 | `guesser/head-duck.js` | The header duck on every page (with its own styles). |
 | `about/index.html` | The About page (`/about/`): what the site is, how a question travels, privacy, results. |
