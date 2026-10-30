@@ -1,5 +1,5 @@
 #!/bin/sh
-# Publishes the site's large files for the release workflow (.github/workflows/release.yml): runs pack-publish
+# Publishes the site's large files for the back-end release (.github/workflows/release-backend.yml): runs pack-publish
 # into runs/site (the router, each domain's package at 4 bits, packages.json; the chat model is there already,
 # from chat-export), packs that folder into site.tar and attaches it to a new GitHub Release named
 # site-<date>-<time>. Nothing goes live: the workflow deploys the newest bundle when it is run, or the one named.
@@ -20,4 +20,4 @@ gh release create "$TAG" "$TMP/site.tar" --title "$TAG" --notes "$NOTES
 Base model: $(node -e 'console.log(require("./runs/site/models/base.json").model)')
 Packages: $(cd runs/site/packs && ls | tr '\n' ' ')"
 rm -rf "$TMP"
-echo "Bundle $TAG attached; run the release workflow (Actions > Release > Run workflow) to deploy it."
+echo "Bundle $TAG attached; run Actions > Release back-end > Run workflow to deploy it."

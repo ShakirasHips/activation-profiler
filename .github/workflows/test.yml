@@ -2,7 +2,8 @@
 # screenshots of every page in both themes at desktop and phone width (and on an iPhone, in WebKit, Safari's
 # engine), compared with the saved ones in
 # front-end/tests/__screenshots__/ci/. The browser tests run on the sources and again on the built site (Vite,
-# front-end/dist/), which is what gets deployed. Runs on every push and pull request, and first in every release.
+# front-end/dist/), which is what gets deployed. Runs on every push and pull request, and first in every front-end
+# release (release-frontend.yml).
 #
 # To accept new screenshots (after a deliberate change to how a page looks): run this workflow by hand with
 # "Update screenshots" ticked, download its `screenshots` artifact into front-end/tests/__screenshots__/ci/ and

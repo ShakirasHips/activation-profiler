@@ -5,7 +5,7 @@ Description: >-
   page (/packages/) and the About page (/about/),
   a Lambda function that answers POST /route with which packages a conversation needs, from vectors the device
   works out (back-end/router-lambda, Rust on the provided.al2023 runtime), and one CloudFront distribution in front of
-  it all. Deployed by deploy/deploy-packs.sh, which also uploads the function's zip and the files.
+  it all. Deployed by deploy/deploy-backend.sh, which also uploads the function's zip and the data (deploy-frontend.sh uploads the pages).
 
 Parameters:
   MaxConcurrency:

@@ -1,6 +1,6 @@
 // Builds the site into dist/ (npm run build): every page, with the scripts, workers, styles and fonts bundled into
 // assets/ under names from their contents, so browsers keep them for good and only the pages are checked on each
-// load. deploy/deploy-packs.sh uploads it. The sources stay plain modules, so
+// load. deploy/deploy-frontend.sh uploads it. The sources stay plain modules, so
 // front-end/ also runs unbuilt (activation-profiler serve, or any static server) and the self-tests import them.
 //
 // Files a script names with new URL('./file', import.meta.url) are followed and renamed too. The files bots and

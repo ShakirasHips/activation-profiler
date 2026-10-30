@@ -32,7 +32,7 @@ flowchart LR
     worker <--> cache
   end
 
-  subgraph packs["Stack packs-router (deploy/packs.yaml, deploy-packs.sh)"]
+  subgraph packs["Stack packs-router (deploy/packs.yaml, deploy-backend.sh)"]
     dns["Route 53<br/>tiny-ai.duckii.dev"]
     cf1["CloudFront<br/>+ folder-index function"]
     fn["Lambda router, Rust<br/>router-server's axum app via lambda_http<br/>provided.al2023 arm64, max 10 at once<br/>router files inside its zip"]
@@ -114,26 +114,36 @@ flowchart LR
   pub --> site
   site --> serve["activation-profiler serve<br/>local"]
   site --> lam["back-end/router-lambda/build.sh<br/>bootstrap + router, zipped"]
-  site --> deploy["Release workflow → deploy/deploy-packs.sh<br/>files to S3, then the zip + stack"]
+  site --> deploy["Release back-end → deploy/deploy-backend.sh<br/>files to S3, then the zip + stack"]
   lam --> deploy
 ```
 
-Releases run in GitHub Actions: `deploy/bundle-site.sh` attaches `runs/site/` to a GitHub Release
-(`site-<date>-<time>`), and the Release workflow, started by hand on main, first runs the front-end tests
-(`test.yml`: unit, browser and screenshot tests of the pages, see `front-end/README.md`), then unpacks the newest bundle, builds the
-Lambda zip and the pages (Vite) from that commit, signs in through GitHub's OIDC as the `github-release` role
-(`deploy/github-oidc.yaml`, limited to the site's stack and its resources) and runs `deploy-packs.sh` with
-`PUBLISH=0`.
+Releases run in GitHub Actions, in two workflows started by hand on main, one release at a time:
+
+- **Release back-end** (`release-backend.yml`): `deploy/bundle-site.sh` attaches `runs/site/` to a GitHub Release
+  (`site-<date>-<time>`); the workflow runs the router's tests (`router-core`, `router-server`), unpacks the
+  newest bundle, builds the Lambda zip from that commit and runs `deploy-backend.sh` with `PUBLISH=0`: the stack,
+  the function and the published data (packages, the model, the router's files, packages.json).
+- **Release front-end** (`release-frontend.yml`): first the front-end tests (`test.yml`: unit, browser and
+  screenshot tests of the pages, see `front-end/README.md`), then `deploy-frontend.sh` builds the pages with Vite
+  from that commit and uploads them. It needs no bundle.
+
+Both sign in through GitHub's OIDC as the `github-release` role (`deploy/github-oidc.yaml`, limited to the site's
+stack and its resources). A change that needs both releases the back end first. `deploy-packs.sh` runs both, back
+end first, to set the site up from here (or `--delete` to take it down); the settings they share are in
+`deploy/site-env.sh`.
 
 ```mermaid
 flowchart LR
   local["This machine<br/>pack-publish → runs/site"] -- "deploy/bundle-site.sh" --> rel[("GitHub Release<br/>site-DATE-TIME / site.tar")]
-  main["main branch"] --> tests["Test workflow<br/>front-end tests"] --> wf["Release workflow<br/>(Run workflow, by hand)"]
-  rel --> wf
-  wf -- "OIDC → role github-release" --> aws["deploy-packs.sh<br/>S3, Lambda zip, stack"]
+  main["main branch"] --> rtests["Router tests"] --> wfb["Release back-end<br/>(Run workflow, by hand)"]
+  rel --> wfb
+  main --> tests["Test workflow<br/>front-end tests"] --> wff["Release front-end<br/>(Run workflow, by hand)"]
+  wfb -- "OIDC → role github-release" --> awsb["deploy-backend.sh<br/>stack, Lambda zip, data in S3"]
+  wff -- "OIDC → role github-release" --> awsf["deploy-frontend.sh<br/>pages in S3, CloudFront cleared"]
 ```
 
-`deploy-packs.sh` uploads only what is new (package folders and models by name), then the router's files, then
+`deploy-backend.sh` uploads only what is new (package folders and models by name), then the router's files, then
 the function's zip under a name from its contents, and updates the stack to it (`CodeKey`), so the function never
 names a package that isn't uploaded yet. router.json goes last, since it names the rest. The first deploy
 creates the stack with a placeholder function, because the bucket must exist before the zip can go in it.

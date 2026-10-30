@@ -2,7 +2,7 @@
 //! CloudFront): `back-end/router-server`'s app, the same one `activation-profiler serve` runs, through `lambda_http`.
 //! `POST /route` with a conversation's vectors (worked out on the user's device) answers which packages to
 //! download. The router (router.json and router.safetensors) ships inside the function's zip, so the function reads
-//! nothing else; `deploy-packs.sh` uploads a new zip on every deploy, after the packages it names. Built as pure
+//! nothing else; `deploy-backend.sh` uploads a new zip on every deploy, after the packages it names. Built as pure
 //! Rust for aarch64-unknown-linux-musl (`build.sh`).
 
 use std::sync::Arc;

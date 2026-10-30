@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  Lets the GitHub Actions release workflow (.github/workflows/release.yml) deploy the site: GitHub's OIDC sign-in,
+  Lets the GitHub Actions release workflows (.github/workflows/release-backend.yml and release-frontend.yml) deploy the site: GitHub's OIDC sign-in,
   and a role that only this repository's main branch can take, allowed to update the packs-router stack and its
   files and nothing else. No AWS keys are stored in GitHub. Created once, by hand (it is the access itself, so the
   pipeline can't make it):

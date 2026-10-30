@@ -4,8 +4,10 @@ The full reference for this project: every command, how each method works, and r
 short public description.
 
 `docs/architecture.md` diagrams the deployed system (AWS stacks, the router, how a question and a package travel).
-Every release goes through GitHub: `sh deploy/bundle-site.sh` attaches the site's large files to a GitHub Release, and
-the **Release** workflow (run by hand from the Actions tab, on main) deploys that commit with the newest bundle.
+Every release goes through GitHub, in two workflows run by hand from the Actions tab, on main: **Release back-end**
+deploys the stack, the router and the published data from that commit with the newest site bundle (`sh
+deploy/bundle-site.sh` attaches the site's large files to a GitHub Release), and **Release front-end** deploys the
+pages. A change that needs both releases the back end first.
 Update it in the same change as anything that adds, removes or rewires a service, bucket, endpoint or deploy step.
 
 ## Layout
@@ -25,7 +27,7 @@ Everything runs from this folder; every path in commands and defaults is relativ
 | `data/` | Training and evaluation text, domain conversations, the teacher's answers and its scripts. |
 | `scripts/` | Downloads that rebuild `data/`. |
 | `docs/` | `architecture.md`. |
-| `deploy/` | The AWS templates and deploy scripts, which the release workflow (`.github/workflows/release.yml`) runs. |
+| `deploy/` | The AWS templates and deploy scripts, which the release workflows (`.github/workflows/release-backend.yml`, `release-frontend.yml`) run. |
 | `runs/` | Everything the tools write, not in git: `profiles/`, `tiny/` (students), `models/`, `packs/` (the packages publishing uses), `packs-cache/`, `site/` (what gets served), `answers/`, `logs/`. |
 
 The root `Cargo.toml` is the workspace (`back-end/profiler`, `router-core`, `router-server`); `cargo build --release`
@@ -496,7 +498,7 @@ FineWeb/Wikipedia text it partly memorised (11 / 14).
 logits, suggestions, greedy writing). `front-end/README.md` describes the pages; `sh front-end/guesser/build-wasm.sh` rebuilds the
 WebAssembly model from `front-end/guesser/guesser-wasm/` (Rust; needs `rustup target add wasm32-unknown-unknown`). The guesser's page
 (tiny-ai.duckii.dev/guesser/) was taken down on 2026-10-28, and CloudFront redirects its address to the chat; the
-page is in git history before then. The release workflow puts the site online (`deploy/deploy-packs.sh`, below).
+page is in git history before then. The Release front-end workflow puts the pages online (`deploy/deploy-frontend.sh`, below).
 The deploy builds every page with Vite (`front-end/vite.config.mjs`, `cd front-end && npm ci && npm run build` →
 `front-end/dist/`): the scripts, workers, stylesheet and fonts go into `assets/` named by their contents, so they
 are cached for a year and only new ones are uploaded, and the pages are checked on every load. The deploy then removes the site files that neither this deploy nor the
@@ -1735,17 +1737,21 @@ conversations the page's way gives the same picks through `serve` as Rust routin
 0.1 ms. The local server logs only what it picked. A package download still tells the server the topic, the first time; after that
 it comes from the cache. A vector isn't the text, but potion's is a weighted average of word vectors, so roughly
 which words were used can be recovered from it. **Releasing.** `deploy/bundle-site.sh` runs `pack-publish`, packs `runs/site/` (about 230 MB, nearly all the chat model)
-into `site.tar` and attaches it to a new GitHub Release, `site-<date>-<time>`; nothing goes live. The **Release**
-workflow (`.github/workflows/release.yml`) is started by hand from the Actions tab, on main only: it builds the
-router's Lambda function and the guesser from that commit, unpacks the newest bundle (or the one named) into
-`runs/site/`, signs in to AWS through GitHub's OIDC as the `github-release` role, deploys with
-`PUBLISH=0 sh deploy/deploy-packs.sh`, and checks the pages answer. The role (`deploy/github-oidc.yaml`, stack
+into `site.tar` and attaches it to a new GitHub Release, `site-<date>-<time>`; nothing goes live. Two workflows,
+each started by hand from the Actions tab, on main only, one release at a time, put it online. **Release back-end**
+(`.github/workflows/release-backend.yml`) runs the router's tests, builds its Lambda function from that commit,
+unpacks the newest bundle (or the one named) into `runs/site/`, deploys with `PUBLISH=0 sh deploy/deploy-backend.sh`
+(the stack, the function and the published data) and checks the data and `/route` answer. **Release front-end**
+(`release-frontend.yml`) runs the front-end tests, then `deploy/deploy-frontend.sh` (the pages, built by Vite; no
+bundle) and checks the pages answer. A change that needs both releases the back end first. Both sign in to AWS
+through GitHub's OIDC as the `github-release` role. The role (`deploy/github-oidc.yaml`, stack
 `github-release`, made once by hand) can only be taken by this repository's main branch and only update the site's
 stack, bucket, function, distribution and DNS records; a template change that adds another kind of resource needs
 its permissions added there. No AWS keys are stored in GitHub; the role's ARN is the repository variable
 `AWS_ROLE_ARN`. Releases don't take the site down: new files go up under new names before anything names them.
 
-`deploy/deploy-packs.sh` deploys the whole site, `deploy/packs.yaml`: an S3 bucket, the Lambda function (provided.al2023, arm64,
+`deploy/deploy-packs.sh` deploys the whole site, back end then pages (`--delete` takes it down; the settings
+the scripts share are in `deploy/site-env.sh`), `deploy/packs.yaml`: an S3 bucket, the Lambda function (provided.al2023, arm64,
 128 MB, behind a public function URL) and one CloudFront distribution for both (`/route` to the function,
 uncached; everything else from the bucket, cached), at `DOMAIN` (default tiny-ai.duckii.dev, with its Route 53
 records and the certificate from `deploy/cert.yaml`'s stack in us-east-1; `DOMAIN=` leaves it at CloudFront's own
@@ -1790,7 +1796,7 @@ asks (once; the browser keeps it), then each question is embedded on the device,
 (`POST /route`), and the packages it picks
 are downloaded (0.72 MB each) and added to the model. Served by the package server, so local and deployed are the
 same: `activation-profiler serve` serves it at http://localhost:8787/ next to the router and the site's files, and
-`deploy/deploy-packs.sh` uploads it to the site's root.
+`deploy/deploy-frontend.sh` uploads it to the site's root.
 
 ```sh
 $B chat-export --packs runs/site/packs/law-r2-<hash> --eval data/domains/law/eval.jsonl   # -> runs/site/models/

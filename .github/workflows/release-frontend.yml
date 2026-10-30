@@ -1,0 +1,70 @@
+# Releases the site's pages (tiny-ai.duckii.dev): the chat, the packages page, the About and 404 pages and the
+# icons, built from front-end/ at this commit. Run by hand from the Actions tab (Release front-end > Run workflow),
+# on main only. The router and the published data (packages, the model) are release-backend.yml's; a change that
+# needs both releases the back end first. Signs in to AWS through GitHub's OIDC as the role
+# deploy/github-oidc.yaml defines; no keys are stored here.
+name: Release front-end
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+# One release at a time, front or back; a second waits for the first.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  # The front-end tests (test.yml) pass first, screenshots included, or nothing is deployed.
+  test:
+    uses: ./.github/workflows/test.yml
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Main only
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Releases run from main, not ${GITHUB_REF}"
+          exit 1
+
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: sudo apt-get install -y --no-install-recommends brotli
+
+      # The pages are built with Vite (front-end/package.json) by the deploy.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: front-end/package-lock.json
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ap-southeast-2
+
+      - name: Deploy
+        run: sh deploy/deploy-frontend.sh
+
+      - name: Check
+        run: |
+          echo "### Pages at ${GITHUB_SHA::7}" >> "$GITHUB_STEP_SUMMARY"
+          for p in / /packages/ /about/ /robots.txt /og.png /favicon.svg /favicon.ico /apple-touch-icon.png; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "https://tiny-ai.duckii.dev$p")
+            echo "$p $code"
+            [ "$code" = 200 ] || { echo "::error::$p answered $code"; exit 1; }
+          done
+          # The old guesser page moved to the chat.
+          code=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "https://tiny-ai.duckii.dev/guesser/")
+          echo "/guesser/ $code"
+          [ "$code" = "301 https://tiny-ai.duckii.dev/" ] || { echo "::error::/guesser/ answered $code"; exit 1; }
+          # A missing address gets the 404 page, with a 404.
+          code=$(curl -s -o /tmp/missing.html -w '%{http_code}' "https://tiny-ai.duckii.dev/no-such-page")
+          echo "/no-such-page $code"
+          [ "$code" = 404 ] && grep -q 'swam off' /tmp/missing.html || { echo "::error::missing page answered $code"; exit 1; }
