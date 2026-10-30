@@ -25,7 +25,7 @@ self.onmessage = async ({ data: m }) => {
   else if (m.type === 'load') load(m.context);
   else if (m.type === 'context') {
     context = m.context;
-    post({ type: 'context', context, maxContext: 4096, limit: context - Math.min(1000, context >> 1) - 168 });
+    post({ type: 'context', context, maxContext: 4096 });
   }
   else if (m.type === 'ask') {
     await load();
@@ -45,8 +45,8 @@ self.onmessage = async ({ data: m }) => {
       post({ type: 'text', id: m.id, text: reply.slice(0, n) });
       if (long) await new Promise((r) => setTimeout(r, 30));
     }
-    // About four characters a token; a 2K context summarises past 880 (of which a long answer can take most).
-    post({ type: 'done', id: m.id, text: reply, tokens: 31, ms: 1550, used: Math.ceil([...m.chat, reply].join('').length / 4), limit: 880, context });
+    // About four characters a token.
+    post({ type: 'done', id: m.id, text: reply, tokens: 31, ms: 1550, used: Math.ceil([...m.chat, reply].join('').length / 4), context });
     if (m.followUps) {
       await new Promise((r) => setTimeout(r, 50));
       post({ type: 'followups', id: m.id, questions: FOLLOW_UPS.filter((q) => q !== m.chat.at(-1)) });

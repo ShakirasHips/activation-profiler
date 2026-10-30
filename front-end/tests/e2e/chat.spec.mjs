@@ -176,33 +176,18 @@ test('the chats list fits a phone: long titles wrap instead of scrolling sideway
   expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width);
 });
 
-test('the question box shows how full the context is', async ({ page }) => {
+test('each reply says how full the context is', async ({ page }) => {
   await openChat(page);
-  await expect(page.locator('#ctx')).toBeHidden();
   await page.locator('#input').fill('How do I stop my sourdough being so dense?');
   await page.locator('#input').press('Enter');
   await expect(page.locator('.msg.bot .meta')).toContainText(/context \d+% full/);
-  await expect(page.locator('#ctx')).toBeVisible();
-  await expect(page.locator('#ctx')).toHaveAttribute('title', /takes \d+ of the model's 2048 tokens\. Past 880 \(the tick\)/);
-  await expect(page.locator('#ctx')).not.toHaveClass(/full/);
-  // A long answer passes where the next question summarises: the bar says so, and is measured against the whole
-  // context, so it isn't simply full.
   await page.locator('#input').fill('Give me a long answer about sourdough.');
   await page.locator('#input').press('Enter');
   await expect(page.locator('.msg.bot .meta')).toHaveCount(2);
-  await expect(page.locator('#ctx')).toHaveClass(/full/);
-  await expect(page.locator('#ctx')).toHaveAttribute('title', /The next question has earlier messages summarised first/);
-  const shown = Number((await page.locator('.msg.bot .meta').last().textContent()).match(/context (\d+)% full/)[1]);
-  expect(shown).toBeGreaterThan(43);
-  expect(shown).toBeLessThan(100);
-  // A bigger context: the same conversation, measured against it at once.
-  await openSettings(page);
-  await page.locator('#context').selectOption('4096');
-  await expect(page.locator('#ctx')).toHaveAttribute('title', /of the model's 4096 tokens\. Past 2928 \(the tick\)/);
-  await expect(page.locator('#ctx')).not.toHaveClass(/full/);
-  await page.locator('#new').click();
-  await expect(page.locator('#ctx')).toBeHidden();
-  await expect(page.locator('#ctx')).not.toHaveAttribute('title', /./);
+  const shown = (t) => Number(t.match(/context (\d+)% full/)[1]);
+  const [first, second] = (await page.locator('.msg.bot .meta').allTextContents()).map(shown);
+  expect(second).toBeGreaterThan(first);
+  expect(second).toBeLessThanOrEqual(100);
 });
 
 test('the first question shows the model downloading in its reply', async ({ page }) => {

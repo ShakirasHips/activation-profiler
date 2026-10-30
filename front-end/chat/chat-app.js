@@ -309,7 +309,7 @@ const chatList = () => {
 function save() {
   if (!chat.length) return;
   chatId ??= `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  store.set(`chat-${chatId}`, { chat, memo, routes, usage });
+  store.set(`chat-${chatId}`, { chat, memo, routes });
   const list = chatList().filter((c) => c.id !== chatId);
   list.unshift({ id: chatId, title: chat[0].replace(/\s+/g, ' ').slice(0, 100), at: Date.now() });
   for (const c of list.splice(KEEP)) store.drop(`chat-${c.id}`);
@@ -326,8 +326,6 @@ function clearChat() {
   pin = null;
   routes.length = 0;
   chatId = null;
-  usage = null;
-  showUsage();
   store.drop('chat-open');
   document.body.classList.remove('chatting');
   $('log').replaceChildren(empty);
@@ -346,8 +344,6 @@ function openChat(id) {
   chat.push(...saved.chat);
   memo = saved.memo ?? null;
   routes.push(...(saved.routes ?? []));
-  usage = saved.usage ?? null;
-  showUsage();
   document.body.classList.add('chatting');
   $('empty').remove();
   for (let i = 0; i < chat.length; i += 2) {
@@ -394,38 +390,6 @@ function showChats() {
     item.append(open, del);
     return item;
   }) : [Object.assign(document.createElement('span'), { className: 'none', textContent: 'No saved chats yet: each one is kept here once it has a reply.' })]));
-}
-
-// How much of the context the conversation takes (from the last reply): `used` tokens of the model's `context`.
-// Past `limit`, the next question has earlier messages summarised first: a tick on the bar marks it, and past it
-// the bar turns red. (The reply's room is kept free, so a long reply alone can pass it, at a small context.)
-let usage = null;
-// Saved before the size was kept with it: the size the page has now.
-const ctxSize = () => usage.context ?? (context || Number($('context').value));
-const usageText = () => `context ${Math.min(100, Math.round((100 * usage.used) / ctxSize()))}% full`;
-// The context's size changed (the setting, or a device that holds less): the conversation is the same length,
-// measured against the new size.
-function resizeUsage(m) {
-  if (!usage || m.limit == null) return;
-  Object.assign(usage, { context: m.context, limit: m.limit });
-  showUsage();
-  save();
-}
-
-function showUsage() {
-  const bar = $('ctx');
-  bar.hidden = !usage;
-  if (!usage) {
-    bar.removeAttribute('title');
-    return;
-  }
-  const size = ctxSize();
-  bar.firstChild.style.width = `${Math.min(100, (100 * usage.used) / size).toFixed(1)}%`;
-  bar.lastChild.style.left = `${Math.min(100, (100 * usage.limit) / size).toFixed(1)}%`;
-  bar.classList.toggle('full', usage.used > usage.limit);
-  bar.title = `The conversation takes ${usage.used} of the model's ${size} tokens. ${usage.used > usage.limit
-    ? 'The next question has earlier messages summarised first, to make room.'
-    : `Past ${usage.limit} (the tick), earlier messages are summarised to make room.`}`;
 }
 
 // A reply's raw text (its Markdown) to the clipboard; where the page may not use the clipboard API (an address
@@ -585,7 +549,6 @@ worker.onmessage = ({ data: m }) => {
     $('gpu').disabled = busy;
   } else if (m.type === 'device') {
     showContext(m);
-    resizeUsage(m);
     setModel(`${base.model.split('/').pop()}, ready ${(device = where(m))} (moved in ${(m.ms / 1000).toFixed(1)} s). Context ${context} tokens.`);
     $('gpu').checked = m.gpu;
     $('gpu').disabled = busy;
@@ -595,7 +558,6 @@ worker.onmessage = ({ data: m }) => {
     if (current?.reply.classList.contains('waiting')) waiting(current.reply, '');
   } else if (m.type === 'context') {
     showContext(m);
-    resizeUsage(m);
     $('context').disabled = busy;
     setModel(`${base.model.split('/').pop()}, ready ${device}. Context ${context} tokens.`);
   } else if (m.type === 'route' && current?.id === m.id && m.off) {
@@ -641,8 +603,7 @@ worker.onmessage = ({ data: m }) => {
     const meta = document.createElement('div');
     meta.className = 'meta';
     const stats = document.createElement('span');
-    if (m.used) usage = { used: m.used, limit: m.limit, context: m.context };
-    stats.textContent = `${m.tokens} tokens in ${(m.ms / 1000).toFixed(1)} s (${((1000 * m.tokens) / m.ms).toFixed(1)}/s)${m.used ? ` · ${usageText()}` : ''}`;
+    stats.textContent = `${m.tokens} tokens in ${(m.ms / 1000).toFixed(1)} s (${((1000 * m.tokens) / m.ms).toFixed(1)}/s)${m.used ? ` · context ${Math.min(100, Math.round((100 * m.used) / m.context))}% full` : ''}`;
     meta.append(stats);
     if (m.text) meta.append(copyButton(m.text));
     const stopDuck = current.stopDuck;
@@ -659,7 +620,6 @@ worker.onmessage = ({ data: m }) => {
     chat.push(m.text);
     routes.push(current.route.querySelector('summary')?.textContent ?? current.route.textContent);
     save();
-    showUsage();
     current = null;
     setBusy(false);
     // Back to the text box for the next question, but not on a touch screen, where that opens the keyboard

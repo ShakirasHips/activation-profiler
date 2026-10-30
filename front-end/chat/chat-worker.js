@@ -36,8 +36,6 @@ let maxReply = 1000;
 // Room kept for a reply: a whole one, or half the context if that is less (a long reply then stops at the
 // context's end).
 const replyRoom = () => Math.min(maxReply, model.context >> 1);
-// How many tokens a conversation can take before the next question has its earlier messages summarised.
-const summariseAt = () => model.context - replyRoom() - NEXT_QUESTION - 8;
 
 const post = (m) => self.postMessage(m);
 const url = (path) => `${server}/${path}`;
@@ -113,7 +111,7 @@ async function setDevice(gpu) {
     else model.dropGpu();
     session = new ChatSession(model);
   }
-  post({ type: 'device', gpu: !!model.gpu, gpuError, ms: performance.now() - t, context: model.context, maxContext: model.limit, limit: summariseAt() });
+  post({ type: 'device', gpu: !!model.gpu, gpuError, ms: performance.now() - t, context: model.context, maxContext: model.limit });
 }
 
 // A new context size: every sequence is made again at it, so the next reply reads the conversation again (the
@@ -125,7 +123,7 @@ async function setContext(n) {
     model.setContext(n);
     session = new ChatSession(model);
   }
-  post({ type: 'context', context: model.context, maxContext: model.limit, limit: summariseAt() });
+  post({ type: 'context', context: model.context, maxContext: model.limit });
 }
 
 // The router's settings and embedder, fetched again when `fresh` (the server has a new embedder).
@@ -292,9 +290,8 @@ async function ask({ id, chat, memo = null, temperature, maxTokens, packages = t
       post({ type: 'text', id, text: s });
     },
   });
-  // How much of the context the conversation now takes, and how much it can before the next question has its
-  // earlier messages summarised (the context less the room kept for a reply and a next question).
-  post({ type: 'done', id, text, tokens: n, ms: performance.now() - start, used: model.prompt([...turns, text]).length, limit: summariseAt(), context: model.context });
+  // How much of the context the conversation now takes.
+  post({ type: 'done', id, text, tokens: n, ms: performance.now() - start, used: model.prompt([...turns, text]).length, context: model.context });
   if (followUps && !stop && text) {
     suggesting = suggest(id, [...turns, text], unique)
       .catch(() => {})

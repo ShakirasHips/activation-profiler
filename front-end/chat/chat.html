@@ -122,12 +122,6 @@
   #jump { position: absolute; left: 50%; top: -14px; transform: translate(-50%, -100%); padding: 2px 12px;
     background: var(--raise); border-color: var(--line); color: var(--muted); font-size: 0.7rem; }
   #jump:hover { color: var(--text); }
-  /* How full the context is: a hairline along the foot of the question box, with a tick where earlier messages
-     start being summarised; red past it. */
-  .ctx { position: absolute; left: 12px; right: 12px; bottom: -1px; height: 2px; background: var(--line-soft); }
-  .ctx div { height: 100%; width: 0; background: var(--accent); transition: width 0.3s; }
-  .ctx i { position: absolute; top: -3px; width: 1px; height: 8px; background: var(--muted); }
-  .ctx.full div { background: var(--error); }
   /* The chats kept in this browser, newest first, in a dialog over the page. */
   .chats { width: min(560px, calc(100vw - 24px)); max-width: none; max-height: min(70dvh, 640px); padding: 0; color: var(--text);
     background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
@@ -207,7 +201,6 @@
     <button id="send" class="primary" type="submit">Send</button>
     <button id="stop" type="button" hidden>Stop</button>
     <button id="jump" type="button" hidden title="Go to the end of the conversation">&darr; Latest</button>
-    <div id="ctx" class="ctx" hidden><div></div><i></i></div>
   </form>
   <div class="foot">
     <span id="privacy">Your questions go to the router to pick packages; the model itself runs on your device.</span>

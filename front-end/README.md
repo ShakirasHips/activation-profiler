@@ -58,7 +58,7 @@ http://localhost:8787/), which serves it with its model, packages and router; se
 
 | File | What it is |
 |---|---|
-| `chat.html`, `chat-app.js` | The page. Its `<base href="/chat/">` lets it be served at / as well (CloudFront's default root object). A sent question goes to the top of the window and the reply is written into space kept under it, so nothing on screen moves while it is written (`tests/e2e/chat.spec.mjs` checks every frame). Conversations are kept in the browser's `localStorage` (**Chats** lists them, newest first, at most 50), and the question box shows how full the context is. |
+| `chat.html`, `chat-app.js` | The page. Its `<base href="/chat/">` lets it be served at / as well (CloudFront's default root object). A sent question goes to the top of the window and the reply is written into space kept under it, so nothing on screen moves while it is written (`tests/e2e/chat.spec.mjs` checks every frame). Conversations are kept in the browser's `localStorage` (**Chats** lists them, newest first, at most 50), and each reply's line says how full the context is. |
 | `chat-worker.js` | Runs the model off the page's thread; downloads the model and packages and keeps them in the Cache API. |
 | `chat-model.js` | The model (`ChatModel`) and a conversation over a mix of packages (`ChatSession`). |
 | `chat-gpu.js` | The model on the GPU (the guesser's WebGPU kernels plus a package's LoRA update), used when the GPU switch is on; it falls back to the CPU where WebGPU fails. |
