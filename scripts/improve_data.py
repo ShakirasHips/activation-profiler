@@ -4,6 +4,9 @@
 - best of several: the teacher answers each question several times, the judge rates them, and only the best is
   trained on (repeat, to-answers, best);
 - preference pairs: the package answers training questions twice, the judge rates both (pairs, for pack-dpo);
+- instruction pairs: the package answers questions with format instructions twice, and where one reply follows every
+  instruction (IFEval's checker, strict) and the other doesn't, the one that does is chosen (if-pairs; needs lm_eval,
+  so run it with runs/venv/bin/python);
 - corrections: the teacher rewrites the package's own answers (correct-prompts, corrections).
 
     python3 -I scripts/improve_data.py qgen-prompts travel 200 data/improve/travel/qgen.jsonl
@@ -12,6 +15,7 @@
     python3 -I scripts/improve_data.py to-answers travel data/improve/travel/best3/train.jsonl data/improve/travel/best3.jsonl
     python3 -I scripts/improve_data.py best data/improve/travel/best3.jsonl data/improve/travel/best.jsonl
     python3 -I scripts/improve_data.py pairs runs/answers/own2-travel.jsonl data/improve/travel/pairs.jsonl 1.0
+    runs/venv/bin/python -I scripts/improve_data.py if-pairs runs/answers/if2-tech.jsonl data/domains-if/tech/instructions.jsonl data/improve/tech/if-pairs.jsonl
     python3 -I scripts/improve_data.py correct-prompts runs/answers/own1-travel.jsonl data/improve/travel/correct-in.jsonl
     python3 -I scripts/improve_data.py corrections data/improve/travel/correct/train.jsonl data/improve/travel/corrected.jsonl
     python3 -I scripts/improve_data.py system qgen|correct travel
@@ -122,6 +126,27 @@ def pairs(src, out, gap):
     print(f"{len(rows)} pairs of {len(by)} questions (gap at least {gap}; mean gap {sum(gaps) / max(len(gaps), 1):.2f})", file=sys.stderr)
 
 
+def if_pairs(src, specs, out):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from score_ifeval import checker
+
+    utils = checker()
+    spec = {s["prompt"]: s for s in map(json.loads, open(specs))}
+    by = collections.defaultdict(list)
+    for x in map(json.loads, open(src)):
+        s = spec.get(x["question"])
+        if s and x["answer"].strip():
+            ex = utils.InputExample(key=0, instruction_id_list=s["instruction_id_list"], prompt=x["question"], kwargs=s["kwargs"])
+            by[x["question"]].append((utils.test_instruction_following_strict(ex, x["answer"]).follow_all_instructions, x))
+    rows, follows = [], [ok for xs in by.values() for ok, _ in xs]
+    for q, xs in by.items():
+        good, bad = [x for ok, x in xs if ok], [x for ok, x in xs if not ok]
+        if good and bad and len(q) <= 1500:
+            rows.append({"domain": good[0]["domain"], "question": q, "chosen": good[0]["answer"], "rejected": bad[0]["answer"]})
+    write(out, rows)
+    print(f"{len(rows)} pairs of {len(by)} questions; {100 * sum(follows) / max(len(follows), 1):.0f}% of replies follow every instruction", file=sys.stderr)
+
+
 def correct_prompts(src, out):
     rows = [user(f"Question:\n{x['question']}\n\nDraft answer:\n{x['answer']}") for x in map(json.loads, open(src))
             if x["answer"].strip() and len(x["question"]) <= 1500]
@@ -154,6 +179,8 @@ if __name__ == "__main__":
         best(a[0], a[1])
     elif cmd == "pairs":
         pairs(a[0], a[1], float(a[2]))
+    elif cmd == "if-pairs":
+        if_pairs(a[0], a[1], a[2])
     elif cmd == "correct-prompts":
         correct_prompts(a[0], a[1])
     elif cmd == "corrections":

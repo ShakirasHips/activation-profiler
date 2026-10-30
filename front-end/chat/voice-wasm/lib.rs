@@ -1,0 +1,595 @@
+//! The chat's student voice (voice/student.py, distilled from Kokoro-82M) in WebAssembly SIMD: phoneme ids in,
+//! 24 kHz audio out, in one call. Build: sh ../build-voice-wasm.sh, which writes ../voice-wasm.js.
+//!
+//! JavaScript copies voice.bin (voice/export.py) into memory from `alloc` and calls `init`; then for each sentence
+//! writes its phoneme ids into the `input` buffer and calls `speak`, which answers how many samples it made, at
+//! `audio()`. The stages are student.py's: the encoder (transformer blocks with convolutional feed-forwards), the
+//! durations, each phoneme's features held for its frames (two hops a frame), pitch and loudness (ConvNeXt
+//! blocks), then the decoder (ConvNeXt blocks) giving each hop's spectrum, and an inverse FFT with overlap-add.
+//!
+//! Activations are time-major, a row per phoneme or hop, with the row's length padded to a multiple of 4 (the
+//! padding stays zero). Matrices are stored at load as f32 [out, kernel × row]: a convolution with kernel k over
+//! rows that have k / 2 zero rows before and after reads, for output row t, the contiguous rows t .. t + k, so
+//! linear layers and convolutions are the same matrix product (`gemm`).
+
+use core::arch::wasm32::*;
+use std::alloc::{Layout, alloc as heap_alloc};
+
+const RATE_HOP: usize = 300;
+
+fn up4(n: usize) -> usize {
+    n.div_ceil(4) * 4
+}
+
+// ------------------------------------------------------------------------------------------- reading voice.bin
+
+struct Reader<'a> {
+    b: &'a [u8],
+    at: usize,
+}
+
+impl Reader<'_> {
+    fn u32(&mut self) -> u32 {
+        let v = u32::from_le_bytes(self.b[self.at..self.at + 4].try_into().unwrap());
+        self.at += 4;
+        v
+    }
+
+    fn f32s(&mut self, n: usize) -> Vec<f32> {
+        let v = (0..n).map(|i| f32::from_le_bytes(self.b[self.at + 4 * i..self.at + 4 * i + 4].try_into().unwrap())).collect();
+        self.at += 4 * n;
+        v
+    }
+
+    /// A vector of `n` padded with zeros to `pad`.
+    fn vec(&mut self, n: usize, pad: usize) -> Vec<f32> {
+        let mut v = self.f32s(n);
+        v.resize(pad, 0.0);
+        v
+    }
+
+    /// A matrix [rows, taps, cols] as voice.bin stores it (int8 with a scale per row at 8 bits), laid out as
+    /// [up4(rows), taps × up4(cols)] f32.
+    fn mat(&mut self, bits: u32, rows: usize, taps: usize, cols: usize) -> Mat {
+        let (cs, n) = (up4(cols), rows * taps * cols);
+        let vals: Vec<f32> = if bits == 8 {
+            let q: Vec<i8> = self.b[self.at..self.at + n].iter().map(|&x| x as i8).collect();
+            self.at += n;
+            self.at += (4 - self.at % 4) % 4;
+            let s = self.f32s(rows);
+            q.iter().enumerate().map(|(i, &x)| x as f32 * s[i / (taps * cols)]).collect()
+        } else {
+            self.f32s(n)
+        };
+        let mut w = vec![0.0; up4(rows) * taps * cs];
+        for r in 0..rows {
+            for j in 0..taps {
+                for c in 0..cols {
+                    w[(r * taps + j) * cs + c] = vals[(r * taps + j) * cols + c];
+                }
+            }
+        }
+        Mat { w, rows, k: taps * cs, taps }
+    }
+}
+
+struct Mat {
+    w: Vec<f32>,
+    rows: usize,
+    /// Inputs a row reads: taps × the padded input row.
+    k: usize,
+    taps: usize,
+}
+
+struct Lin {
+    m: Mat,
+    b: Vec<f32>,
+}
+
+impl Lin {
+    fn read(r: &mut Reader, bits: u32, rows: usize, taps: usize, cols: usize) -> Lin {
+        let m = r.mat(bits, rows, taps, cols);
+        Lin { b: r.vec(rows, up4(rows)), m }
+    }
+}
+
+struct Norm {
+    w: Vec<f32>,
+    b: Vec<f32>,
+}
+
+impl Norm {
+    fn read(r: &mut Reader, n: usize) -> Norm {
+        Norm { w: r.vec(n, up4(n)), b: r.vec(n, up4(n)) }
+    }
+}
+
+struct Block {
+    n1: Norm,
+    qkv: Lin,
+    o: Lin,
+    n2: Norm,
+    ff1: Lin,
+    ff2: Lin,
+}
+
+struct ConvNext {
+    dw: Vec<f32>, // [dim, 7]
+    dw_b: Vec<f32>,
+    norm: Norm,
+    up: Lin,
+    down: Lin,
+    gamma: Vec<f32>,
+}
+
+impl ConvNext {
+    fn read(r: &mut Reader, bits: u32, dim: usize, mult: usize) -> ConvNext {
+        ConvNext {
+            dw: r.f32s(dim * 7),
+            dw_b: r.vec(dim, up4(dim)),
+            norm: Norm::read(r, dim),
+            up: Lin::read(r, bits, dim * mult, 1, dim),
+            down: Lin::read(r, bits, dim, 1, dim * mult),
+            gamma: r.vec(dim, up4(dim)),
+        }
+    }
+}
+
+struct Model {
+    dim: usize,
+    heads: usize,
+    hidden: usize,
+    dec_dim: usize,
+    mult: usize,
+    n_fft: usize,
+    positions: usize,
+    embed: Vec<f32>,
+    pos: Vec<f32>,
+    blocks: Vec<Block>,
+    norm: Norm,
+    dur: [Lin; 3],
+    hop_in: Lin,
+    prosody: Vec<ConvNext>,
+    prosody_out: Lin,
+    dec_in: Lin,
+    dec_norm: Norm,
+    dec: Vec<ConvNext>,
+    dec_out_norm: Norm,
+    head: Lin,
+    window: Vec<f32>,
+    /// e^{2πi k / n_fft}, for the inverse FFT.
+    twiddle: Vec<(f32, f32)>,
+    factors: Vec<usize>,
+}
+
+impl Model {
+    fn new(b: &[u8]) -> Result<Model, u32> {
+        if b.len() < 52 || &b[..4] != b"VOX1" {
+            return Err(1);
+        }
+        let mut r = Reader { b, at: 4 };
+        let h: Vec<usize> = (0..12).map(|_| r.u32() as usize).collect();
+        let [vocab, dim, layers, heads, hidden, prosody_layers, dec_dim, dec_layers, mult, n_fft, hop, positions] = h[..] else {
+            return Err(2);
+        };
+        if hop != RATE_HOP || dim % 4 != 0 || dec_dim % 4 != 0 || dim % heads != 0 {
+            return Err(3);
+        }
+        let bits = 8; // voice/export.py stores every matrix as int8
+        let embed = r.f32s(vocab * dim);
+        let pos = r.f32s(positions * dim);
+        let blocks = (0..layers)
+            .map(|_| Block {
+                n1: Norm::read(&mut r, dim),
+                qkv: Lin::read(&mut r, bits, 3 * dim, 1, dim),
+                o: Lin::read(&mut r, bits, dim, 1, dim),
+                n2: Norm::read(&mut r, dim),
+                ff1: Lin::read(&mut r, bits, hidden, 3, dim),
+                ff2: Lin::read(&mut r, bits, dim, 3, hidden),
+            })
+            .collect();
+        let norm = Norm::read(&mut r, dim);
+        let dur = [Lin::read(&mut r, bits, dim, 3, dim), Lin::read(&mut r, bits, dim, 3, dim), Lin::read(&mut r, bits, 1, 1, dim)];
+        let hop_in = Lin::read(&mut r, bits, dim, 1, dim + 1);
+        let prosody = (0..prosody_layers).map(|_| ConvNext::read(&mut r, bits, dim, mult)).collect();
+        let prosody_out = Lin::read(&mut r, bits, 2, 1, dim);
+        let dec_in = Lin::read(&mut r, bits, dec_dim, 7, dim + 2);
+        let dec_norm = Norm::read(&mut r, dec_dim);
+        let dec = (0..dec_layers).map(|_| ConvNext::read(&mut r, bits, dec_dim, mult)).collect();
+        let dec_out_norm = Norm::read(&mut r, dec_dim);
+        let head = Lin::read(&mut r, bits, 2 * (n_fft / 2 + 1), 1, dec_dim);
+        if r.at != b.len() {
+            return Err(4);
+        }
+        let tau = 2.0 * std::f64::consts::PI;
+        let window = (0..n_fft).map(|i| (0.5 - 0.5 * (tau * i as f64 / n_fft as f64).cos()) as f32).collect();
+        let twiddle = (0..n_fft).map(|i| {
+            let a = tau * i as f64 / n_fft as f64;
+            (a.cos() as f32, a.sin() as f32)
+        });
+        let mut factors = vec![];
+        let mut n = n_fft;
+        for p in [4, 2, 3, 5] {
+            while n % p == 0 {
+                factors.push(p);
+                n /= p;
+            }
+        }
+        if n != 1 {
+            return Err(5);
+        }
+        Ok(Model {
+            dim, heads, hidden, dec_dim, mult, n_fft, positions, embed, pos, blocks, norm, dur, hop_in, prosody, prosody_out,
+            dec_in, dec_norm, dec, dec_out_norm, head, window, twiddle: twiddle.collect(), factors,
+        })
+    }
+}
+
+// ------------------------------------------------------------------------------------------- kernels
+
+#[inline(always)]
+fn hsum(a: v128) -> f32 {
+    f32x4_extract_lane::<0>(a) + f32x4_extract_lane::<1>(a) + f32x4_extract_lane::<2>(a) + f32x4_extract_lane::<3>(a)
+}
+
+/// `out[t, o] = b[o] + Σ_j W[o, j] · x[t · xs + j]` for `t` rows (`out` rows `os` apart). `x` must hold
+/// (t − 1) · xs + l.m.k values; W's rows are padded to a multiple of 4, as `out`'s rows must be.
+fn gemm(l: &Lin, x: &[f32], xs: usize, t: usize, out: &mut [f32], os: usize) {
+    let (k, rows) = (l.m.k, up4(l.m.rows));
+    assert!(t == 0 || (x.len() >= (t - 1) * xs + k && out.len() >= (t - 1) * os + rows && k % 4 == 0));
+    let w = l.m.w.as_ptr();
+    let xp = x.as_ptr();
+    unsafe {
+        let mut t0 = 0;
+        while t0 < t {
+            // Four rows of x at a time (the last block repeats its last row and stores only the real ones).
+            let tr = [t0, (t0 + 1).min(t - 1), (t0 + 2).min(t - 1), (t0 + 3).min(t - 1)];
+            let xr = tr.map(|r| xp.add(r * xs));
+            for o0 in (0..rows).step_by(4) {
+                let wr = [0, 1, 2, 3].map(|i| w.add((o0 + i) * k));
+                let mut acc = [[f32x4_splat(0.0); 4]; 4];
+                let mut j = 0;
+                while j < k {
+                    let xv = xr.map(|p| v128_load(p.add(j) as *const v128));
+                    for (i, wp) in wr.iter().enumerate() {
+                        let wv = v128_load(wp.add(j) as *const v128);
+                        for r in 0..4 {
+                            acc[r][i] = f32x4_add(acc[r][i], f32x4_mul(xv[r], wv));
+                        }
+                    }
+                    j += 4;
+                }
+                for r in 0..4 {
+                    if t0 + r < t {
+                        for i in 0..4 {
+                            out[(t0 + r) * os + o0 + i] = hsum(acc[r][i]) + l.b[o0 + i];
+                        }
+                    }
+                }
+            }
+            t0 += 4;
+        }
+    }
+}
+
+/// A convolution (or linear layer, taps 1) over `t` rows of `x` [t, cs]: the rows copied between taps / 2 zero
+/// rows each side, then `gemm`. Answers [t, up4(rows)].
+fn conv(l: &Lin, x: &[f32], cs: usize, t: usize) -> Vec<f32> {
+    let os = up4(l.m.rows);
+    let mut out = vec![0.0; t * os];
+    if l.m.taps == 1 {
+        gemm(l, x, cs, t, &mut out, os);
+    } else {
+        let pad = l.m.taps / 2;
+        let mut p = vec![0.0; (t + 2 * pad) * cs];
+        p[pad * cs..(pad + t) * cs].copy_from_slice(&x[..t * cs]);
+        gemm(l, &p, cs, t, &mut out, os);
+    }
+    out
+}
+
+/// LayerNorm (ε 1e-5) over the first `n` of each `cs`-long row, in place.
+fn layer_norm(x: &mut [f32], cs: usize, n: usize, nm: &Norm) {
+    for row in x.chunks_exact_mut(cs) {
+        let mean = row[..n].iter().sum::<f32>() / n as f32;
+        let var = row[..n].iter().map(|v| (v - mean) * (v - mean)).sum::<f32>() / n as f32;
+        let inv = 1.0 / (var + 1e-5).sqrt();
+        for i in 0..n {
+            row[i] = (row[i] - mean) * inv * nm.w[i] + nm.b[i];
+        }
+    }
+}
+
+/// erf, with an error under 1.2e-7 (Numerical Recipes' erfc by Chebyshev fitting).
+fn erf(x: f32) -> f32 {
+    let z = x.abs() as f64;
+    let t = 1.0 / (1.0 + 0.5 * z);
+    let r = t * (-z * z - 1.26551223
+        + t * (1.00002368 + t * (0.37409196 + t * (0.09678418 + t * (-0.18628806
+        + t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277)))))))))
+        .exp();
+    let e = 1.0 - r;
+    (if x < 0.0 { -e } else { e }) as f32
+}
+
+/// GELU as PyTorch's default (exact, with erf), in place.
+fn gelu(x: &mut [f32]) {
+    for v in x {
+        *v = 0.5 * *v * (1.0 + erf(*v * std::f32::consts::FRAC_1_SQRT_2));
+    }
+}
+
+// ------------------------------------------------------------------------------------------- the stages
+
+impl Model {
+    /// The phonemes' features [t, dim] and log(1 + frames) for each.
+    fn encode(&self, ids: &[u32]) -> (Vec<f32>, Vec<f32>) {
+        let (d, t) = (self.dim, ids.len());
+        let mut x = vec![0.0; t * d];
+        for (i, &id) in ids.iter().enumerate() {
+            for c in 0..d {
+                x[i * d + c] = self.embed[id as usize * d + c] + self.pos[i * d + c];
+            }
+        }
+        let (hd, scale) = (d / self.heads, 1.0 / ((d / self.heads) as f32).sqrt());
+        for b in &self.blocks {
+            let mut h = x.clone();
+            layer_norm(&mut h, d, d, &b.n1);
+            let qkv = conv(&b.qkv, &h, d, t); // [t, 3d]: q, then k, then v, each heads × hd
+            let mut a = vec![0.0; t * d];
+            let mut s = vec![0.0; t];
+            for hh in 0..self.heads {
+                for i in 0..t {
+                    let q = &qkv[i * 3 * d + hh * hd..][..hd];
+                    let mut max = f32::NEG_INFINITY;
+                    for j in 0..t {
+                        let k = &qkv[j * 3 * d + d + hh * hd..][..hd];
+                        s[j] = q.iter().zip(k).map(|(a, b)| a * b).sum::<f32>() * scale;
+                        max = max.max(s[j]);
+                    }
+                    let mut sum = 0.0;
+                    for v in s.iter_mut() {
+                        *v = (*v - max).exp();
+                        sum += *v;
+                    }
+                    let out = &mut a[i * d + hh * hd..][..hd];
+                    for j in 0..t {
+                        let v = &qkv[j * 3 * d + 2 * d + hh * hd..][..hd];
+                        let p = s[j] / sum;
+                        for c in 0..hd {
+                            out[c] += p * v[c];
+                        }
+                    }
+                }
+            }
+            let o = conv(&b.o, &a, d, t);
+            for (xv, ov) in x.iter_mut().zip(&o) {
+                *xv += ov;
+            }
+            let mut y = x.clone();
+            layer_norm(&mut y, d, d, &b.n2);
+            let mut f = conv(&b.ff1, &y, d, t);
+            gelu(&mut f);
+            let f = conv(&b.ff2, &f, up4(self.hidden), t);
+            for (xv, fv) in x.iter_mut().zip(&f) {
+                *xv += fv;
+            }
+        }
+        layer_norm(&mut x, d, d, &self.norm);
+        let mut h = conv(&self.dur[0], &x, d, t);
+        gelu(&mut h);
+        let mut h = conv(&self.dur[1], &h, d, t);
+        gelu(&mut h);
+        let o = conv(&self.dur[2], &h, d, t);
+        (x, (0..t).map(|i| o[i * 4]).collect())
+    }
+
+    /// A ConvNeXt block over [t, cs] rows of `dim`, in place.
+    fn convnext(&self, b: &ConvNext, x: &mut [f32], dim: usize, t: usize) {
+        let cs = up4(dim);
+        let mut y = vec![0.0; t * cs];
+        for i in 0..t {
+            for c in 0..dim {
+                let mut v = b.dw_b[c];
+                for j in 0..7 {
+                    let s = i as isize + j as isize - 3;
+                    if s >= 0 && (s as usize) < t {
+                        v += b.dw[c * 7 + j] * x[s as usize * cs + c];
+                    }
+                }
+                y[i * cs + c] = v;
+            }
+        }
+        layer_norm(&mut y, cs, dim, &b.norm);
+        let mut u = conv(&b.up, &y, cs, t);
+        gelu(&mut u);
+        let z = conv(&b.down, &u, up4(dim * self.mult), t);
+        for i in 0..t {
+            for c in 0..dim {
+                x[i * cs + c] += b.gamma[c] * z[i * cs + c];
+            }
+        }
+    }
+
+    /// Audio for phoneme ids, everything predicted; `logdur` gets the durations' outputs.
+    fn speak(&self, ids: &[u32], speed: f32, logdur_out: &mut Vec<f32>) -> Vec<f32> {
+        let d = self.dim;
+        let (x, logdur) = self.encode(ids);
+        let dur: Vec<usize> = logdur.iter().map(|&l| ((l.exp_m1() / speed).round_ties_even().max(1.0)) as usize).collect();
+        *logdur_out = logdur;
+        // Each phoneme's features held for its frames, with how far into the phoneme each frame is, two hops a frame.
+        let hops = 2 * dur.iter().sum::<usize>();
+        let cs = up4(d + 1);
+        let mut hx = vec![0.0; hops * cs];
+        let mut at = 0;
+        for (i, &n) in dur.iter().enumerate() {
+            for f in 0..n {
+                let within = (f as f32 + 0.5) / n as f32;
+                for _ in 0..2 {
+                    hx[at * cs..at * cs + d].copy_from_slice(&x[i * d..(i + 1) * d]);
+                    hx[at * cs + d] = within;
+                    at += 1;
+                }
+            }
+        }
+        let mut h = conv(&self.hop_in, &hx, cs, hops);
+        for b in &self.prosody {
+            self.convnext(b, &mut h, d, hops);
+        }
+        let f0n = conv(&self.prosody_out, &h, d, hops); // [hops, 4]: pitch / 100, loudness
+        // The decoder reads the hop features with pitch and loudness.
+        let cs = up4(d + 2);
+        let mut dx = vec![0.0; hops * cs];
+        for i in 0..hops {
+            dx[i * cs..i * cs + d].copy_from_slice(&h[i * d..(i + 1) * d]);
+            dx[i * cs + d] = f0n[i * 4];
+            dx[i * cs + d + 1] = f0n[i * 4 + 1];
+        }
+        drop(h);
+        let dd = self.dec_dim;
+        let mut y = conv(&self.dec_in, &dx, cs, hops);
+        drop(dx);
+        layer_norm(&mut y, dd, dd, &self.dec_norm);
+        for b in &self.dec {
+            self.convnext(b, &mut y, dd, hops);
+        }
+        layer_norm(&mut y, dd, dd, &self.dec_out_norm);
+        let spec = conv(&self.head, &y, dd, hops);
+        drop(y);
+        self.istft(&spec, up4(self.head.m.rows), hops)
+    }
+
+    /// The inverse STFT of each hop's spectrum (log magnitudes, then phases, `n_fft / 2 + 1` each, rows `ss`
+    /// apart): each hop's frame windowed and overlap-added, normalised by the summed squared window, "same"
+    /// padded, so exactly hops × hop samples.
+    fn istft(&self, spec: &[f32], ss: usize, hops: usize) -> Vec<f32> {
+        let (n, bins) = (self.n_fft, self.n_fft / 2 + 1);
+        let len = (hops - 1) * RATE_HOP + n;
+        let (mut y, mut env) = (vec![0.0f32; len], vec![0.0f32; len]);
+        let mut full = vec![(0.0f32, 0.0f32); n];
+        let mut frame = vec![(0.0f32, 0.0f32); n];
+        let mut scratch = vec![(0.0f32, 0.0f32); n];
+        for h in 0..hops {
+            let row = &spec[h * ss..];
+            for k in 0..bins {
+                let m = row[k].min(7.0).exp();
+                let p = row[bins + k];
+                // irfft ignores the imaginary part at 0 and n / 2.
+                full[k] = if k == 0 || k == n / 2 { (m * p.cos(), 0.0) } else { (m * p.cos(), m * p.sin()) };
+            }
+            for k in 1..n / 2 {
+                full[n - k] = (full[k].0, -full[k].1);
+            }
+            fft(&full, 1, n, &mut frame, &mut scratch, &self.factors, &self.twiddle, 1);
+            for i in 0..n {
+                let w = self.window[i];
+                y[h * RATE_HOP + i] += frame[i].0 / n as f32 * w;
+                env[h * RATE_HOP + i] += w * w;
+            }
+        }
+        let pad = (n - RATE_HOP) / 2;
+        (0..hops * RATE_HOP).map(|i| y[pad + i] / env[pad + i].max(1e-8)).collect()
+    }
+}
+
+/// The inverse DFT (e^{+2πi jk / n}, unscaled) of `x[0], x[xs], ...` (n values) into `out`, by mixed-radix
+/// decimation in time over `factors`; `tw[i]` is e^{2πi · i / N} for the full size N, and `ts` is N / n.
+#[allow(clippy::too_many_arguments)]
+fn fft(x: &[(f32, f32)], xs: usize, n: usize, out: &mut [(f32, f32)], scratch: &mut [(f32, f32)], factors: &[usize], tw: &[(f32, f32)], ts: usize) {
+    if n == 1 {
+        out[0] = x[0];
+        return;
+    }
+    let p = factors[0];
+    let m = n / p;
+    // Each of the p interleaved subsequences into its own block of `scratch`, using `out` as their scratch.
+    for r in 0..p {
+        fft(&x[r * xs..], xs * p, m, &mut scratch[r * m..(r + 1) * m], &mut out[r * m..(r + 1) * m], &factors[1..], tw, ts * p);
+    }
+    let big = tw.len();
+    for k in 0..m {
+        for q in 0..p {
+            let idx = k + q * m;
+            let (mut re, mut im) = (0.0f32, 0.0f32);
+            for r in 0..p {
+                let (a, b) = scratch[r * m + k];
+                let (c, s) = tw[(r * idx * ts) % big];
+                re += a * c - b * s;
+                im += a * s + b * c;
+            }
+            out[idx] = (re, im);
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------- exports
+
+struct State {
+    model: Option<Model>,
+    input: Vec<u32>,
+    audio: Vec<f32>,
+    logdur: Vec<f32>,
+}
+
+static mut STATE: State = State { model: None, input: Vec::new(), audio: Vec::new(), logdur: Vec::new() };
+
+fn state() -> &'static mut State {
+    // One thread, and JavaScript calls one export at a time.
+    unsafe { &mut *(&raw mut STATE) }
+}
+
+/// `bytes` of memory (16-byte aligned) for JavaScript, e.g. for voice.bin.
+#[unsafe(no_mangle)]
+pub extern "C" fn alloc(bytes: usize) -> *mut u8 {
+    unsafe { heap_alloc(Layout::from_size_align_unchecked(bytes.max(1), 16)) }
+}
+
+/// Sets the model up from voice.bin at `ptr` (from `alloc`; it isn't needed afterwards). Answers 0, or what was
+/// wrong with the file.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn init(ptr: *const u8, len: usize) -> u32 {
+    let b = unsafe { std::slice::from_raw_parts(ptr, len) };
+    match Model::new(b) {
+        Ok(m) => {
+            state().model = Some(m);
+            0
+        }
+        Err(e) => e,
+    }
+}
+
+/// The most phonemes `speak` takes at once (with the opening and closing 0).
+#[unsafe(no_mangle)]
+pub extern "C" fn positions() -> usize {
+    state().model.as_ref().map_or(0, |m| m.positions)
+}
+
+/// A buffer of `words` 32-bit values for the phoneme ids. It moves when it grows.
+#[unsafe(no_mangle)]
+pub extern "C" fn input(words: usize) -> *mut u32 {
+    let b = &mut state().input;
+    b.resize(words, 0);
+    b.as_mut_ptr()
+}
+
+/// Speaks the `n` phoneme ids in `input` (opening and closing with 0, as Kokoro's), faster for `speed` over 1.
+/// Answers how many samples (24 kHz) are at `audio()`.
+#[unsafe(no_mangle)]
+pub extern "C" fn speak(n: usize, speed: f32) -> usize {
+    let st = state();
+    let m = st.model.as_ref().expect("init first");
+    let ids = &st.input[..n.min(m.positions)];
+    st.audio = m.speak(ids, speed, &mut st.logdur);
+    st.audio.len()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn audio() -> *const f32 {
+    state().audio.as_ptr()
+}
+
+/// The last `speak`'s duration outputs, log(1 + frames) a phoneme.
+#[unsafe(no_mangle)]
+pub extern "C" fn logdur() -> *const f32 {
+    state().logdur.as_ptr()
+}

@@ -327,6 +327,19 @@ test.describe('voice mode', () => {
     await expect(page.locator('.msg.bot').first()).not.toContainText('Paragraph 3');
   });
 
+  test('with a student voice on the server, replies are said by it', async ({ page }) => {
+    await fakeVoice(page, { student: true, speakMs: 100 });
+    await openChat(page);
+    const state = page.locator('#voice-state');
+    await page.locator('#talk').click();
+    await expect(state).toHaveText('Listening');
+    await willHear(page, 'How do I stop my sourdough being so dense?');
+    await speak(page);
+    await expect(page.locator('.msg.bot .meta')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.__spoken)).toEqual(['Dense sourdough is usually underproofed.', 'Let it rise longer, somewhere warm.', 'Feed your starter the day before.']);
+    await expect(state).toHaveText('Listening');
+  });
+
   test('without the microphone, voice mode says why', async ({ page }) => {
     await fakeVoice(page, { mic: false });
     await openChat(page);

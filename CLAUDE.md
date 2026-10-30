@@ -1018,6 +1018,86 @@ They are ahead of the old ones on the judge in all ten domains, and six of ten a
 `runs/profiles/*-q4-packs.json` files, which are the `*-q4-ifq4.json` results with the folder renamed). The WW2 fact
 book is held back for now (published without `--allow-worse`, so the base answers the ww2 domain).
 
+**How a package is trained, start to finish** (as of 2026-10-30; `B=runs/logs/ap-improve-bin` has `pack-dpo`):
+1. **Questions.** Forum domains come from `scripts/fetch_domains.py` (`data/domains/<domain>`). Domains without a
+   forum (writing, tech) get theirs from the teacher: `scripts/new_domains.py seeds`, then `prompts` (it writes the
+   requests people would type, from seed situations; 400 held out). Smalltalk takes two passes (above).
+2. **Teacher answers.** `pack-distill` with Llama-3.1-8B-Instruct under `data/domains/teacher-system.txt` (writing and
+   tech: `new_domains.py system answer <domain>`) into `data/teacher/<domain>` (up to 4,000 training questions, 400
+   held out).
+3. **Format instructions.** `if_data.py prompts` adds IFEval-style instructions to 1,000 questions, the teacher answers
+   them, and `if_data.py filter` keeps those that pass the checker, merged into `data/teacher-if/<domain>`. Without
+   this a package loses 6–17 points of IFEval and fails the gate: writing, tech and smalltalk did until they were
+   retrained this way (`runs/logs/if-new.sh`, 2026-10-30).
+4. **Training.** `pack-train --gpu --model HuggingFaceTB/SmolLM2-360M-Instruct --data data/teacher-if/<domain> --rank 2
+   --steps 5000 --batch 1 --seq-len 512 --base-bits 4 --out runs/packs/<domain>-r2`, about 10 minutes.
+   `pack.json`'s `domain` is the data folder's name, and `pack-answer`, the gate and the router find a domain's package
+   by it: the pilot below trained from `data/improve/<domain>/v1`, its packages said `"domain": "v1"`, and
+   `pack-answer` silently answered with the base alone until it was fixed in `pack.json`.
+5. **DPO on its own answers** (`pack-dpo`, `back-end/profiler/src/dpo.rs`): the package answers 1,500 training
+   questions twice (`pack-answer --train-split --per-domain 1500 --samples 2`), `judge` rates both, `improve_data.py
+   pairs <answers> <pairs> 1.0` keeps those at least a point apart, and `pack-dpo --pack runs/packs/<domain>-r2
+   --pairs <pairs> --steps 2000` (beta 0.1, lr 5e-5) trains from the package, which is also the reference. About 25
+   minutes a domain; no teacher text. `pack-dpo` copies the package's perplexities into `pack.json`, so the gate's
+   perplexity test passes it on the old numbers: the judge, IFEval, TruthfulQA and MMLU are what decide.
+6. **The gate and release.** Judged answers (40 a domain), `pack-ifeval` and `score_ifeval.py`, `pack-truthfulqa`,
+   `pack-mmlu`, then `pack-publish` (`runs/logs/publish-v2.sh` runs them all); then `sh deploy/bundle-site.sh` and
+   the Release back-end workflow.
+
+**Better judged answers: the pilot** (`runs/logs/improve-pilot.sh`, `scripts/improve_data.py`, 2026-10-30). Three ways,
+each against the shipped package on travel and law, the two weakest, judged on 100 test questions a domain by
+Llama-3.1-8B (mean change, 95% bootstrap interval; the shipped packages 6.20 and 6.73):
+
+| | travel | law | both | Test perplexity (shipped 3.879 / 3.797) |
+|---|---|---|---|---|
+| v1: 1,500 new questions the 8B writes plus 1,500 old ones, best of three 8B answers, added to the training data | +0.02 | +0.13 | +0.08 [−0.09, +0.24] | 3.847 / **3.701** |
+| v2: the 8B's corrections of the package's answers to 1,500 training questions, added the same way | −0.06 | +0.10 | +0.02 [−0.15, +0.20] | 3.870 / 3.738 |
+| **v3: DPO on pairs of the package's own answers** (step 5 above) | **+0.61** | **+0.68** | **+0.64 [+0.49, +0.80]** | |
+
+Only DPO moved the judge, and by more than the teacher packages gained over the base (+0.33). Its answers are 12%
+longer (164 words at the median against 146), too little to explain it. The pairs aren't won by length (the chosen
+reply is the longer in 46% of travel's, 54% of law's): the rejected ones are often the package looping or making up
+words ("loose-fitting, loose-fitting", a sweater called a "niqab"), which is what DPO teaches it out of, though
+chosen replies can be wrong too. It fit its pairs fully (95–100%), and on held-out pairs preferred the chosen reply
+71% (travel, 59 pairs) and 76% (law, 46) of the time. v1 and v2 add more of the 8B's answers to a package already
+trained on them, so they move perplexity a little and the judge not at all. Best of three barely selects: the best
+averages 8.13 against 7.92 for all three, and on 44% of questions the three are within 0.3. The corrections are
+rewrites, not edits (the median keeps 27% of the draft's words), although `CORRECT_SYSTEM` asks to keep what is right.
+The new questions are realistic but more uniform than the forums' (27% of travel's open "I'm planning a/to"), and
+shorter (travel 61 words against 86, law 68 against 137).
+
+DPO for every package (`runs/logs/dpo-rollout.sh`, `runs/packs-dpo/`, 2026-10-31; about 11 minutes a domain), against
+the shipped packages on 100 test questions a domain, judged, and the gate's checks against the base (IFEval prompt
+strict, base 29.9%; TruthfulQA MC1, base 21.8%):
+
+| | Pairs | Held-out pairs preferred | Judged change [95% interval] | Words | IFEval (shipped) | Gate |
+|---|---|---|---|---|---|---|
+| smalltalk | 502 | 84% | **+0.85** [+0.66, +1.05] | 31 → 49 | 25.7% (31.4%) | held back: IFEval |
+| tech | 468 | 83% | +0.74 [+0.49, +1.00] | 173 → 199 | 24.6% (25.9%) | held back: IFEval |
+| cooking | 417 | 71% | +0.63 [+0.43, +0.83] | 155 → 184 | 28.8% (28.7%) | passes |
+| diy | 389 | 67% | +0.63 [+0.45, +0.80] | 165 → 189 | 30.5% (31.2%) | passes |
+| travel | 586 | 71% | +0.60 [+0.38, +0.81] | 146 → 173 | **32.9%** (28.3%) | passes |
+| law | 451 | 76% | +0.58 [+0.36, +0.83] | 146 → 160 | 26.6% (27.0%) | passes |
+| cars | 337 | 68% | +0.55 [+0.38, +0.71] | 152 → 190 | 31.4% (31.6%) | passes |
+| fitness | 268 | 59% | +0.50 [+0.34, +0.68] | 166 → 206 | 29.6% (32.0%) | passes |
+| writing | 328 | 70% | +0.48 [+0.30, +0.66] | 98 → 147 | 25.7% (28.3%) | held back: IFEval |
+| pets | 279 | 68% | +0.45 [+0.30, +0.61] | 182 → 200 | 33.3% (32.2%) | passes |
+| parenting | 240 | 58% | +0.41 [+0.28, +0.56] | 188 → 219 | 29.2% (27.2%) | passes |
+| finance | 416 | 76% | +0.40 [+0.18, +0.63] | 156 → 183 | 29.8% (29.6%) | passes |
+| gardening | 320 | 63% | +0.39 [+0.25, +0.54] | 159 → 172 | 31.2% (31.6%) | passes |
+| **all 13** | | | **+0.56 [+0.50, +0.61]** (6.87 → 7.43) | 154 → 181 | | 10 pass |
+
+Every domain gains, and not by length: where the DPO reply came out 10 or more words shorter (232 questions) it still
+gained +0.50, about as much as where the length was the same (+0.51); fitted on the change in words, +0.51 of the
++0.56 is left at equal length. The weaker the shipped package, the more pairs a point apart and the more DPO learned
+(the held-out column), though the strong ones (fitness, parenting) gained on the judge anyway. DPO also cut runaway
+replies on IFEval's long prompts by about half (writing's cut off at 1,280 tokens 173 → 47, the routed mix 236 → 163),
+since rejected replies were often loops. TruthfulQA stayed within about a point of the base (smalltalk +3.3), MMLU
+within noise. Smalltalk lost instruction following (−5.7 points against its shipped package, −3.2 paired standard
+errors), the package that moved furthest (mean margin +13.4 nats); tech and writing were already close to the gate's
+line and crossed it. Their pairs came only from plain questions, so nothing kept format instructions; pairs from the
+format-instruction questions (`data/teacher-if`) too are the fix to try.
+
 **Testing a package on any domain** (`pack-test`, `pack-judge`, `back-end/profiler/src/packtest.rs`). One test for
 every domain (emails, essays, sports, cars, maths, ...): a test file of items, each scored the most reliable way its
 kind allows, every setup compared with the first item by item.
@@ -1891,19 +1971,55 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   Measured in headless Chromium on a Ryzen desktop: Moonshine hears 7 s of speech in 0.26–0.39 s (word-perfect but
   for "underproofed" → "undeproved"); Silero gives speech 0.999 and silence under 0.012. Kokoro-82M at 8 bits makes
   speech at 0.68× real time on one thread (1.08× at 4, 1.16× at 8, which need the page cross-origin isolated, and
-  0.64× at full precision), too slow for conversation, so the voice is the device's own (`speechSynthesis`,
-  on-device voices only) until a distilled student replaces it; `?voice=kokoro` uses Kokoro (its eSpeak NG
-  phonemizer is GPL-3.0, loaded only then). A full conversation with the real models and a recorded "user" as the
+  0.64× at full precision), too slow for conversation, so the voice is a student distilled from it (below) where
+  `voice.json` names one, else the device's own (`speechSynthesis`, on-device voices only; `?voice=device`);
+  `?voice=kokoro` uses Kokoro (its eSpeak NG phonemizer is GPL-3.0, loaded only then). A full conversation with the real models and a recorded "user" as the
   microphone (Chromium's `--use-file-for-fake-audio-capture`): the question heard 0.3 s after it ended, an
   interruption caught 0.9 s after it began. `tests/e2e/fake-voice.mjs` stands in for the models, the microphone
   and the voice in the browser tests.
-- **The student voice** (issue #19, under way): `scripts/tts_data.py` (in `runs/tts-venv312`, Python 3.12 from uv,
-  with kokoro, misaki and spaCy's en_core_web_sm) has Kokoro (af_heart) read the teacher answers as speech, smalltalk
-  weighted three times, and saves each clip's phonemes (misaki's, as Kokoro was trained on), durations (frames of
-  600 samples, 25 ms), pitch and loudness curves (two a frame) and audio: 10 hours (4,066 clips, 1.7 GB) in
-  `runs/tts-data/train` in about 15 minutes on the RTX 4090, and 300 held-out clips. Kokoro's parameters: decoder
-  53.3M of 81.8M, so the student's saving is mostly there; it is to be a non-autoregressive model with a Vocos-style
-  (inverse FFT) decoder, trained in PyTorch and run by a Rust/WebAssembly runner of our own.
+- **The student voice** (issue #19): Kokoro-82M distilled into a 13.5M-parameter model that runs many times faster
+  than real time on one CPU thread.
+  - *Data*: `scripts/tts_data.py` (in `runs/tts-venv312`, Python 3.12 from uv, with kokoro, misaki and spaCy's
+    en_core_web_sm) has Kokoro (af_heart) read the teacher answers as speech, smalltalk weighted three times, and
+    saves each clip's phonemes (misaki's, as Kokoro was trained on), durations (frames of 600 samples, 25 ms),
+    pitch and loudness curves (two a frame) and audio: 10 hours (4,066 clips, 1.7 GB) in `runs/tts-data/train` in
+    about 15 minutes on the RTX 4090, and 300 held-out clips. Kokoro's decoder is 53.3M of its 81.8M parameters, so
+    the saving is mostly there.
+  - *Model* (`voice/student.py`): non-autoregressive. An encoder over the phonemes (4 transformer blocks, width 192,
+    convolutions for feed-forward), durations, each phoneme held for its frames, pitch and loudness (4 ConvNeXt
+    blocks), and a Vocos-style decoder (8 ConvNeXt blocks at width 384, then each 12.5 ms hop's log magnitude and
+    phase and an inverse FFT, n_fft 1200, hop 300).
+  - *Training* (`voice/train.py`; `runs/logs/voice-v1.sh` into `runs/voice/v1`, 100,000 steps of batch 16, about 9
+    hours on the RTX 4090): every stage learns from Kokoro's own, with Kokoro's durations, pitch and loudness
+    standing in for the predicted ones so the audio lines up sample for sample. Mel and multi-resolution STFT
+    losses throughout, and from step 20,000 HiFi-GAN's multi-period and UnivNet's multi-resolution discriminators
+    (least squares, feature matching); without them the phase is guessed and the voice sounds metallic. A step
+    took 19 ms before them and 402 ms after. Held out at step 100,000 (its best): mel L1 0.2435, STFT 0.752,
+    durations off by 0.24 frames, pitch by 18.6 Hz.
+  - *Export* (`voice/export.py runs/voice/v1/student.pt runs/voice/web --compare`): `voice.bin`, every matrix at int8
+    with a scale per row (14.2 MB), and `selftest.json`. int8 costs nothing measurable (mel 0.2380 → 0.2387, pitch
+    18.1 → 18.2 Hz on 40 held-out clips), though the waveform moves (SNR 1 dB against f32): the predicted phase is
+    sensitive, and the ear hears the spectrum.
+  - *Runner* (`front-end/chat/voice-wasm/`, Rust, WebAssembly SIMD; `sh front-end/chat/build-voice-wasm.sh` writes
+    `voice-wasm.js`, 66 KB; `voice-tts.js` wraps it): the weights widened to f32 at load (54 MB), activations a row
+    per phoneme or hop, every linear layer and convolution one blocked matrix product (4 rows by 4 outputs), and a
+    mixed-radix inverse FFT. `node front-end/chat/voice-selftest.mjs` checks it against PyTorch: durations within
+    6e-6, audio at 79–85 dB SNR, 16–18× real time in Node on one Ryzen thread (12 s of speech in 0.74 s); in
+    headless Chromium 4.9 s of speech in 0.30 s, loading in 0.6 s.
+  - *Text to phonemes* (`front-end/chat/g2p.js`): misaki's English G2P ported to JavaScript, with misaki's
+    dictionaries and, for the words they lack, what misaki's eSpeak fallback said when the training data was made
+    (`voice/lexicon.py`: 25,432 of the commonest unknown words in the teacher answers and real text, from 183,562 in
+    the dictionaries; `lexicon.json.gz`, 1.7 MB, with Kokoro's phoneme ids). spaCy's tokenizer and tagger are
+    rules: the tag matters for 790 words, mostly noun against verb ("use", "record"), guessed from the word before
+    ("to" or a modal: verb; a determiner: noun; else misaki's default; defaulting to the noun did worse). Words
+    in no dictionary are split into two known ones, else spelled out. `node front-end/chat/g2p-check.mjs` compares it
+    with misaki on the training data's own clips: phoneme accuracy 99.61% (held out) and 99.21% (training), with 92.0%
+    and 86.7% of clips exactly the same; most differences are stress on "that", "in" and noun/verb pairs, and
+    brackets.
+  - *In the page*: `student-voice-worker.js` loads `voice.bin` and the lexicon from `models/voice.json`'s `student`
+    folder (`scripts/fetch_voice.py` copies `runs/voice/web` there, named by its contents), says each sentence and
+    `voice.js` plays it through the page's audio, the next made while one plays; if it fails to load, the device's
+    voice speaks instead.
 
 ## Tests
 

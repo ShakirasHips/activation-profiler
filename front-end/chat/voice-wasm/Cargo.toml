@@ -1,0 +1,19 @@
+[package]
+name = "voice-wasm"
+version = "0.1.0"
+edition = "2024"
+description = "The chat's student voice in WebAssembly SIMD (built into ../voice-wasm.js by ../build-voice-wasm.sh)"
+
+[lib]
+crate-type = ["cdylib"]
+path = "lib.rs"
+
+# Its own workspace, apart from the profiler's.
+[workspace]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

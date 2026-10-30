@@ -1,9 +1,10 @@
 // Voice mode for the chat (chat-app.js): talk, hear the reply, talk over it to interrupt. All on the device: the
 // microphone's sound goes to a voice detector (vad-worker.js, Silero) whose chances drive the turn-taking
 // (voice-turns.js); a finished turn goes to speech to text (voice-worker.js, Moonshine) and its words to the chat.
-// The reply is said a sentence at a time as it is written (speech-text.js), by a speaker: the device's own voices
-// (speechSynthesis, on-device ones only) for now, or Kokoro (voice-worker.js) with ?voice=kokoro, which is too
-// slow on most CPUs. While the reply is being written or said, the detector listens for an interruption, which
+// The reply is said a sentence at a time as it is written (speech-text.js), by a speaker: the student voice
+// (student-voice-worker.js: distilled from Kokoro, 14 MB, many times faster than real time) where the server has it,
+// else the device's own voices (speechSynthesis, on-device ones only; ?voice=device), or Kokoro itself
+// (voice-worker.js, ?voice=kokoro), which is too slow on most CPUs. While the reply is being written or said, the detector listens for an interruption, which
 // stops both at once; `said` is then what was actually spoken, for the conversation to keep.
 import { Sentences } from './speech-text.js';
 import { Turns } from './voice-turns.js';
@@ -43,18 +44,18 @@ class DeviceSpeaker {
   }
 }
 
-/** Kokoro-82M in voice-worker.js, played through the page's audio: natural, but about real time on a fast desktop
- *  CPU, so only for trying it (?voice=kokoro). Sentences are made in order while earlier ones play. */
-class KokoroSpeaker {
-  constructor(worker, ctx, voice) {
-    Object.assign(this, { worker, ctx, voice, seq: 0, end: 0, playing: new Set(), waiting: new Map() });
+/** A voice in a worker (the student voice, or Kokoro-82M in voice-worker.js), played through the page's audio.
+ *  Sentences are made in order while earlier ones play. */
+class WorkerSpeaker {
+  constructor(worker, ctx, voice, name) {
+    Object.assign(this, { worker, ctx, voice, name, seq: 0, end: 0, playing: new Set(), waiting: new Map() });
     worker.addEventListener('message', ({ data: m }) => {
       if (m.type === 'said') this.waiting.get(m.seq)?.(m.audio);
     });
   }
 
   async load() {
-    return `Kokoro (${this.voice})`;
+    return this.name;
   }
 
   say(text, started) {
@@ -190,13 +191,29 @@ export class Voice {
   }
 
   async makeSpeaker() {
-    if (new URLSearchParams(location.search).get('voice') !== 'kokoro') return new DeviceSpeaker();
-    const tts = startWorker(new Worker(new URL('./voice-worker.js', import.meta.url), { type: 'module' }), { type: 'init', role: 'tts', config: this.config, server: this.server });
-    tts.w.addEventListener('message', ({ data: m }) => {
+    const asked = new URLSearchParams(location.search).get('voice');
+    const progress = (w) => w.addEventListener('message', ({ data: m }) => {
       if (m.type === 'progress') this.setState('loading', `Downloading the voice: ${(m.got / 1e6).toFixed(0)} of ${(m.total / 1e6).toFixed(0)} MB`);
     });
-    await tts.ready;
-    return new KokoroSpeaker(tts.w, this.ctx, this.config.voice);
+    if (asked === 'kokoro') {
+      const tts = startWorker(new Worker(new URL('./voice-worker.js', import.meta.url), { type: 'module' }), { type: 'init', role: 'tts', config: this.config, server: this.server });
+      progress(tts.w);
+      await tts.ready;
+      return new WorkerSpeaker(tts.w, this.ctx, this.config.voice, `Kokoro (${this.config.voice})`);
+    }
+    if (asked !== 'device' && this.config.student) {
+      const tts = startWorker(new Worker(new URL('./student-voice-worker.js', import.meta.url), { type: 'module' }), { type: 'init', url: `${this.server}/${this.config.student}` });
+      progress(tts.w);
+      try {
+        await tts.ready;
+        return new WorkerSpeaker(tts.w, this.ctx, null, 'the student voice');
+      } catch (e) {
+        // The device's voice instead, rather than none.
+        tts.w.terminate();
+        this.hooks.error(`${e.message}; using this device's voice`);
+      }
+    }
+    return new DeviceSpeaker();
   }
 
   stop() {

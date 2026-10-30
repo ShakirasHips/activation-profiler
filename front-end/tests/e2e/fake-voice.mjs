@@ -1,5 +1,6 @@
 // Voice mode in the tests (chat.spec.mjs), with no models and no microphone: stand-ins for vad-worker.js and
-// voice-worker.js, the microphone (a quiet tone) and the device's voice (speechSynthesis, recording what it says).
+// voice-worker.js, the microphone (a quiet tone) and the device's voice (speechSynthesis, recording what it says),
+// or with `student`, for student-voice-worker.js (quiet audio as long as `speakMs`; what it says recorded the same way).
 // The fake detector's chances come from a script the test sends over the BroadcastChannel 'fake-voice'
 // ({ chances: [...] }, one a frame, then quiet); the fake speech recogniser answers each turn with the next of
 // the questions sent the same way ({ heard: [...] }).
@@ -20,13 +21,27 @@ self.onmessage = ({ data: m }) => {
   else if (m.type === 'hear') setTimeout(() => self.postMessage({ type: 'heard', id: m.id, text: heard.shift() ?? '', ms: 50 }), 50);
 };`;
 
+const STUDENT = (speakMs) => `
+const said = new BroadcastChannel('fake-voice-said');
+self.onmessage = ({ data: m }) => {
+  if (m.type === 'init') self.postMessage({ type: 'ready' });
+  else if (m.type === 'say') {
+    said.postMessage(m.text);
+    const audio = new Float32Array(Math.round(24 * ${speakMs}));
+    self.postMessage({ type: 'said', id: m.id, seq: m.seq, audio, ms: 5 }, [audio.buffer]);
+  }
+};`;
+
 /** The chat page's voice mode with the stand-ins; each sentence takes `speakMs` to say. */
-export async function fakeVoice(page, { speakMs = 400, mic = true } = {}) {
+export async function fakeVoice(page, { speakMs = 400, mic = true, student = false } = {}) {
   await page.route(/\/vad-worker[-.\w]*\.js$/, (r) => r.fulfill({ contentType: 'text/javascript', body: VAD }));
   await page.route(/\/voice-worker[-.\w]*\.js$/, (r) => r.fulfill({ contentType: 'text/javascript', body: STT }));
-  await page.route(/\/models\/voice\.json$/, (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ tts: 'models/tts', stt: 'models/stt', vad: 'models/vad.onnx', voice: 'af_heart' }) }));
+  await page.route(/\/student-voice-worker[-.\w]*\.js$/, (r) => r.fulfill({ contentType: 'text/javascript', body: STUDENT(speakMs) }));
+  const config = { tts: 'models/tts', stt: 'models/stt', vad: 'models/vad.onnx', voice: 'af_heart', ...(student ? { student: 'models/student' } : {}) };
+  await page.route(/\/models\/voice\.json$/, (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify(config) }));
   await page.addInitScript(({ speakMs, mic }) => {
     window.__spoken = [];
+    new BroadcastChannel('fake-voice-said').onmessage = ({ data }) => window.__spoken.push(data);
     navigator.mediaDevices.getUserMedia = async () => {
       if (!mic) throw Object.assign(new Error('denied'), { name: 'NotAllowedError' });
       const ctx = new AudioContext();

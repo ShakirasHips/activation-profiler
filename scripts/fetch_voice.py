@@ -1,6 +1,7 @@
 """The chat's voice models, from Hugging Face at pinned revisions, into the site (runs/site/models/) for the page's
 voice mode: Kokoro-82M at 8 bits (speech, Apache-2.0), Moonshine tiny at 8 bits (speech to text, MIT) and Silero
-VAD (when someone is speaking, MIT). Each goes in a folder named by a hash of its files, so browsers and CloudFront
+VAD (when someone is speaking, MIT); and the student voice distilled from Kokoro, which the page speaks with, from
+runs/voice/web (voice/export.py's voice.bin and voice/lexicon.py's lexicon.json.gz) if it is there. Each goes in a folder named by a hash of its files, so browsers and CloudFront
 keep it for good, and models/voice.json names them (checked on every load, as base.json is).
 
     python3 -I scripts/fetch_voice.py [runs/site]
@@ -51,10 +52,29 @@ def main():
         names[name] = f"models/{folder}"
         size = sum(os.path.getsize(os.path.join(src, p)) for p in files)
         print(f"{name}: {names[name]} ({size / 1e6:.1f} MB)")
+    student = os.path.join("runs", "voice", "web")
+    files = ["voice.bin", "lexicon.json.gz"]
+    if all(os.path.exists(os.path.join(student, f)) for f in files):
+        h = hashlib.sha256()
+        for path in files:
+            h.update(path.encode())
+            with open(os.path.join(student, path), "rb") as f:
+                for block in iter(lambda: f.read(1 << 20), b""):
+                    h.update(block)
+        folder = f"student-voice-{h.hexdigest()[:16]}"
+        out = os.path.join(site, "models", folder)
+        if not os.path.isdir(out):
+            os.makedirs(out)
+            for path in files:
+                shutil.copy(os.path.join(student, path), out)
+        names["student"] = f"models/{folder}"
+        print(f"student voice: {names['student']} ({sum(os.path.getsize(os.path.join(student, p)) for p in files) / 1e6:.1f} MB)")
     voice = {
         "tts": names["kokoro-82m"], "voices": {"af_heart": "Heart (US, female)", "am_michael": "Michael (US, male)"},
         "voice": "af_heart", "stt": names["moonshine-tiny"], "vad": f"{names['silero-vad']}/onnx/model.onnx",
     }
+    if "student" in names:
+        voice["student"] = names["student"]
     with open(os.path.join(site, "models", "voice.json"), "w") as f:
         json.dump(voice, f, indent=1)
         f.write("\n")

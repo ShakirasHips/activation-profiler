@@ -13,6 +13,7 @@
 /data/temp_*.txt
 
 /front-end/guesser/guesser-wasm/target
+/front-end/chat/voice-wasm/target
 /front-end/dist
 /front-end/node_modules
 
