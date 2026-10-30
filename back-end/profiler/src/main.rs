@@ -240,6 +240,9 @@ struct PackDistillArgs {
     #[arg(long, default_value = "You are a friendly, warm AI assistant having a casual chat. You are an AI: you have no body, personal life, plans, family, pets or feelings of your own, and you never pretend to. When asked about yourself, say so lightly in a few words, then turn the conversation back to the person. When they tell you something, respond to it with interest or sympathy. Keep replies short: one to three sentences, conversational, no lists.")]
     system: String,
     #[arg(long)]
+    /// Replies per prompt, each sampled on its own (for picking the best of several).
+    #[arg(long, default_value_t = 1)]
+    samples: usize,
     out: PathBuf,
     #[arg(long, default_value_t = 32)]
     batch: usize,
@@ -1887,7 +1890,7 @@ fn main() -> Result<()> {
             };
             let mut sources = parse(&a.train, true)?;
             sources.extend(parse(&a.eval, false)?);
-            distill_chat::run(&distill_chat::Settings { common: a.common, sources, system: a.system, out: a.out, batch: a.batch, max_tokens: a.max_tokens, temperature: a.temperature, max_prompt: a.max_prompt })
+            distill_chat::run(&distill_chat::Settings { common: a.common, sources, system: a.system, out: a.out, batch: a.batch, max_tokens: a.max_tokens, temperature: a.temperature, max_prompt: a.max_prompt, samples: a.samples })
         }
         Cmd::ChatExport(a) => chat_web::export(&chat_web::ExportSettings { model: a.model, out: a.out, context: a.context, packs: a.packs, eval: a.eval, gpu: a.gpu, selftest: a.selftest }),
         Cmd::PackPublish(a) => {

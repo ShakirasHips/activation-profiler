@@ -34,6 +34,8 @@ pub struct Settings {
     pub temperature: f32,
     /// The longest prompt (system prompt and template included) a reply is written for, in teacher tokens.
     pub max_prompt: usize,
+    /// Replies per prompt, each sampled on its own (prompts are otherwise answered once, repeats dropped).
+    pub samples: usize,
 }
 
 /// The first user turn of each conversation in a JSONL file, at most `n`.
@@ -68,6 +70,7 @@ pub fn run(s: &Settings) -> Result<()> {
             let _ = train;
             prompts.extend(first_turns(f, *n)?);
         }
+        let prompts: Vec<String> = prompts.into_iter().flat_map(|p| std::iter::repeat_n(p, s.samples.max(1))).collect();
         if prompts.is_empty() {
             continue;
         }
