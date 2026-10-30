@@ -30,6 +30,7 @@ mod packtest;
 mod deltamem;
 mod maker;
 mod retrieve;
+mod dpo;
 
 use std::path::{Path, PathBuf};
 
@@ -175,6 +176,30 @@ enum Cmd {
     RetrieveBuild(RetrieveBuildArgs),
     /// How often a store's best passages hold a fact's answer, for its question and its paraphrase (no model).
     RetrieveEval(RetrieveEvalArgs),
+    /// Train a package further on which of two of its own replies the judge preferred (DPO), from pairs that
+    /// scripts/improve_data.py makes.
+    PackDpo(PackDpoArgs),
+}
+
+#[derive(Args)]
+struct PackDpoArgs {
+    #[command(flatten)]
+    common: Common,
+    /// The package to start from; it is also the reference.
+    #[arg(long)]
+    pack: PathBuf,
+    /// {"domain", "question", "chosen", "rejected"} a line.
+    #[arg(long)]
+    pairs: PathBuf,
+    #[arg(long)]
+    out: PathBuf,
+    #[arg(long, default_value_t = 2000)]
+    steps: usize,
+    /// How far the package may move from the reference (DPO's beta).
+    #[arg(long, default_value_t = 0.1)]
+    beta: f64,
+    #[arg(long, default_value_t = 5e-5)]
+    lr: f64,
 }
 
 #[derive(Args)]
@@ -533,6 +558,12 @@ struct PackAnswerArgs {
     /// The router whose embedder checks the notes' meaning.
     #[arg(long, default_value = "runs/packs")]
     notes_router: PathBuf,
+    /// Answer the training questions (train.jsonl's first --per-domain) instead of the test half.
+    #[arg(long)]
+    train_split: bool,
+    /// Replies per question, each sampled on its own.
+    #[arg(long, default_value_t = 1)]
+    samples: usize,
     #[arg(long)]
     out: PathBuf,
 }
@@ -1632,6 +1663,8 @@ fn main() -> Result<()> {
             notes_min: a.notes_min,
             notes_cos: a.notes_cos,
             notes_router: a.notes_router,
+            train_split: a.train_split,
+            samples: a.samples,
             out: a.out,
         }),
         Cmd::Judge(a) => judge::judge(&a.common, &a.files, a.batch),
@@ -1862,6 +1895,7 @@ fn main() -> Result<()> {
             router::publish(&a.packs, &a.out, &evals, a.allow_worse, &mut |m| eprintln!("{m}"))
         }
         Cmd::Serve(a) => serve::run(&a.site, a.port),
+        Cmd::PackDpo(a) => dpo::train(&dpo::DpoSettings { common: a.common, pack: a.pack, pairs: a.pairs, out: a.out, steps: a.steps, beta: a.beta, lr: a.lr }),
         Cmd::RetrieveBuild(a) => retrieve::build(&retrieve::BuildSettings { router: a.router, qa: a.qa, docs: a.docs, key: a.key, chars: a.chars, notes_only: a.notes_only, out: a.out }),
         Cmd::RetrieveEval(a) => {
             let r = retrieve::eval(&retrieve::Store::load(&a.store, a.search)?, &a.tests, a.k, a.min)?;

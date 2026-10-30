@@ -40,6 +40,18 @@ fn test_questions(dir: &Path, held_out: usize, n: usize) -> Result<Vec<String>> 
     Ok(qs[qs.len() / 2..].iter().take(n).cloned().collect())
 }
 
+/// The first `n` first user turns of `dir/train.jsonl`.
+fn train_questions(dir: &Path, n: usize) -> Result<Vec<String>> {
+    let text = std::fs::read_to_string(dir.join("train.jsonl")).with_context(|| format!("reading {}/train.jsonl", dir.display()))?;
+    Ok(text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter_map(|v| v["messages"][0]["content"].as_str().map(String::from))
+        .take(n)
+        .collect())
+}
+
 /// The package for `domain` in `packs`: its smallest rank.
 fn package_for(packs: &Path, domain: &str) -> Option<PathBuf> {
     pack::list(packs).into_iter().filter(|(_, i)| i.domain == domain).min_by_key(|(_, i)| i.rank).map(|(p, _)| p)
@@ -61,6 +73,11 @@ pub struct AnswerSettings {
     /// Also leave out notes whose meaning (the router's embedder, from `notes_router`) is under this cosine.
     pub notes_cos: f32,
     pub notes_router: PathBuf,
+    /// Answer the training questions (the first user turns of `train.jsonl`, the first `per_domain`) instead of
+    /// the test half: for preference pairs and corrections, which mustn't touch the questions it is judged on.
+    pub train_split: bool,
+    /// Replies per question (each sampled on its own).
+    pub samples: usize,
     pub out: PathBuf,
 }
 
@@ -91,7 +108,9 @@ pub fn answer(s: &AnswerSettings) -> Result<()> {
     let mut file = std::io::BufWriter::new(std::fs::File::create(&s.out)?);
     for d in &s.data {
         let domain = d.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
-        let qs = test_questions(d, s.held_out, s.per_domain)?;
+        let qs = if s.train_split { train_questions(d, s.per_domain)? } else { test_questions(d, s.held_out, s.per_domain)? };
+        // Each question `samples` times in a row, each row sampled on its own.
+        let qs: Vec<String> = qs.into_iter().flat_map(|q| std::iter::repeat_n(q, s.samples.max(1))).collect();
         let package = s.packs.as_deref().and_then(|p| package_for(p, &domain));
         let masks = match &package {
             Some(p) => pack::load_masks(&model, p)?,
