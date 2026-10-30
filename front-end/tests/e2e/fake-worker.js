@@ -42,8 +42,8 @@ self.onmessage = async ({ data: m }) => {
       post({ type: 'text', id: m.id, text: reply.slice(0, n) });
       if (long) await new Promise((r) => setTimeout(r, 30));
     }
-    // About four characters a token, of the 832 a 2K context holds before summarising.
-    post({ type: 'done', id: m.id, text: reply, tokens: 31, ms: 1550, used: Math.ceil([...m.chat, reply].join('').length / 4), limit: 832 });
+    // About four characters a token; a 2K context summarises past 880 (of which a long answer can take most).
+    post({ type: 'done', id: m.id, text: reply, tokens: 31, ms: 1550, used: Math.ceil([...m.chat, reply].join('').length / 4), limit: 880, context });
     if (m.followUps) {
       await new Promise((r) => setTimeout(r, 50));
       post({ type: 'followups', id: m.id, questions: FOLLOW_UPS.filter((q) => q !== m.chat.at(-1)) });

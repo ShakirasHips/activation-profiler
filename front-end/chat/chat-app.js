@@ -394,18 +394,27 @@ function showChats() {
   }) : [Object.assign(document.createElement('span'), { className: 'none', textContent: 'No saved chats yet: each one is kept here once it has a reply.' })]));
 }
 
-// How much of the context the conversation takes (from the last reply): `used` of the `limit` tokens it can before
-// earlier messages are summarised.
+// How much of the context the conversation takes (from the last reply): `used` tokens of the model's `context`.
+// Past `limit`, the next question has earlier messages summarised first: a tick on the bar marks it, and past it
+// the bar turns red. (The reply's room is kept free, so a long reply alone can pass it, at a small context.)
 let usage = null;
-const usageText = () => `context ${Math.min(100, Math.round((100 * usage.used) / usage.limit))}% full`;
+// Saved before the size was kept with it: the size the page has now.
+const ctxSize = () => usage.context ?? (context || Number($('context').value));
+const usageText = () => `context ${Math.min(100, Math.round((100 * usage.used) / ctxSize()))}% full`;
 function showUsage() {
   const bar = $('ctx');
   bar.hidden = !usage;
-  if (!usage) return;
-  const f = Math.min(1, usage.used / usage.limit);
-  bar.firstChild.style.width = `${(100 * f).toFixed(1)}%`;
-  bar.classList.toggle('full', f > 0.85);
-  bar.title = `The conversation takes ${usage.used} tokens of the ${usage.limit} it can before earlier messages are summarised`;
+  if (!usage) {
+    bar.removeAttribute('title');
+    return;
+  }
+  const size = ctxSize();
+  bar.firstChild.style.width = `${Math.min(100, (100 * usage.used) / size).toFixed(1)}%`;
+  bar.lastChild.style.left = `${Math.min(100, (100 * usage.limit) / size).toFixed(1)}%`;
+  bar.classList.toggle('full', usage.used > usage.limit);
+  bar.title = `The conversation takes ${usage.used} of the model's ${size} tokens. ${usage.used > usage.limit
+    ? 'The next question has earlier messages summarised first, to make room.'
+    : `Past ${usage.limit} (the tick), earlier messages are summarised to make room.`}`;
 }
 
 // A reply's raw text (its Markdown) to the clipboard; where the page may not use the clipboard API (an address
@@ -619,7 +628,7 @@ worker.onmessage = ({ data: m }) => {
     const meta = document.createElement('div');
     meta.className = 'meta';
     const stats = document.createElement('span');
-    if (m.used) usage = { used: m.used, limit: m.limit };
+    if (m.used) usage = { used: m.used, limit: m.limit, context: m.context };
     stats.textContent = `${m.tokens} tokens in ${(m.ms / 1000).toFixed(1)} s (${((1000 * m.tokens) / m.ms).toFixed(1)}/s)${m.used ? ` · ${usageText()}` : ''}`;
     meta.append(stats);
     if (m.text) meta.append(copyButton(m.text));

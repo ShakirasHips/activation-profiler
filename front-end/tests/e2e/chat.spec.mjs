@@ -170,9 +170,21 @@ test('the question box shows how full the context is', async ({ page }) => {
   await page.locator('#input').press('Enter');
   await expect(page.locator('.msg.bot .meta')).toContainText(/context \d+% full/);
   await expect(page.locator('#ctx')).toBeVisible();
-  await expect(page.locator('#ctx')).toHaveAttribute('title', /takes \d+ tokens of the 832/);
+  await expect(page.locator('#ctx')).toHaveAttribute('title', /takes \d+ of the model's 2048 tokens\. Past 880 \(the tick\)/);
+  await expect(page.locator('#ctx')).not.toHaveClass(/full/);
+  // A long answer passes where the next question summarises: the bar says so, and is measured against the whole
+  // context, so it isn't simply full.
+  await page.locator('#input').fill('Give me a long answer about sourdough.');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .meta')).toHaveCount(2);
+  await expect(page.locator('#ctx')).toHaveClass(/full/);
+  await expect(page.locator('#ctx')).toHaveAttribute('title', /The next question has earlier messages summarised first/);
+  const shown = Number((await page.locator('.msg.bot .meta').last().textContent()).match(/context (\d+)% full/)[1]);
+  expect(shown).toBeGreaterThan(43);
+  expect(shown).toBeLessThan(100);
   await page.locator('#new').click();
   await expect(page.locator('#ctx')).toBeHidden();
+  await expect(page.locator('#ctx')).not.toHaveAttribute('title', /./);
 });
 
 test('the first question shows the model downloading in its reply', async ({ page }) => {
