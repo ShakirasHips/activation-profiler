@@ -1095,8 +1095,14 @@ replies on IFEval's long prompts by about half (writing's cut off at 1,280 token
 since rejected replies were often loops. TruthfulQA stayed within about a point of the base (smalltalk +3.3), MMLU
 within noise. Smalltalk lost instruction following (−5.7 points against its shipped package, −3.2 paired standard
 errors), the package that moved furthest (mean margin +13.4 nats); tech and writing were already close to the gate's
-line and crossed it. Their pairs came only from plain questions, so nothing kept format instructions; pairs from the
-format-instruction questions (`data/teacher-if`) too are the fix to try.
+line and crossed it. Their pairs came only from plain questions, so nothing kept format instructions. Retrained with pairs from the
+format-instruction questions as well (`runs/logs/dpo-if.sh`, `runs/packs-dpo-if/`): each package answers 1,000 of
+`data/domains-if/<domain>`'s questions twice, and where one reply follows every instruction (IFEval's checker) and the
+other doesn't, it is chosen (`improve_data.py if-pairs`; 228 / 273 / 222 pairs, the packages following every
+instruction in 44–48% of replies), next to the judged pairs. IFEval prompt strict went from 25.7 / 24.6 / 25.7% to
+**32.2 / 29.4 / 33.1%** (smalltalk / tech / writing; base 29.9%, shipped 31.4 / 25.9 / 28.3%), and the judge still
+gains +0.62 / +0.57 / +0.29 against the shipped packages (+0.50 [+0.37, +0.63]), three quarters of the plain DPO's
+gain (−0.19 against it). All 13 passed the gate and were published on 2026-10-31.
 
 **Testing a package on any domain** (`pack-test`, `pack-judge`, `back-end/profiler/src/packtest.rs`). One test for
 every domain (emails, essays, sports, cars, maths, ...): a test file of items, each scored the most reliable way its
