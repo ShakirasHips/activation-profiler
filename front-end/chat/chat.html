@@ -129,21 +129,25 @@
   .ctx i { position: absolute; top: -3px; width: 1px; height: 8px; background: var(--muted); }
   .ctx.full div { background: var(--error); }
   /* The chats kept in this browser, newest first, in a dialog over the page. */
-  .chats { width: min(560px, calc(100vw - 32px)); max-height: min(70dvh, 640px); padding: 0; color: var(--text);
+  .chats { width: min(560px, calc(100vw - 24px)); max-width: none; max-height: min(70dvh, 640px); padding: 0; color: var(--text);
     background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
   .chats .in { padding: 14px 16px 16px; }
   .chats::backdrop { background: rgb(0 0 0 / 0.55); }
   .chats .head { display: flex; justify-content: space-between; align-items: center; }
   .chats h2 { margin: 0; }
   .chats .note { color: var(--faint); font-size: 0.72rem; margin: 4px 0 12px; }
-  #chats-list { display: grid; gap: 2px; font-size: 0.72rem; }
-  .chats .item { display: flex; align-items: center; gap: 10px; }
-  .chats .item .open { flex: 1; min-width: 0; text-align: left; text-transform: none; letter-spacing: 0; font-size: 0.8rem;
-    border-color: transparent; padding: 3px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+  /* minmax(0, …): a long title wraps instead of widening the list past the screen. */
+  #chats-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; font-size: 0.72rem; }
+  /* A chat: its first question (two lines at most) with the date under it, all one tap; delete beside it. */
+  .chats .item { display: flex; align-items: stretch; gap: 4px; }
+  .chats .item .open { flex: 1; min-width: 0; display: grid; gap: 2px; text-align: left; text-transform: none; letter-spacing: 0;
+    border-color: transparent; padding: 6px 8px; color: var(--text); }
+  .chats .item .open .t { font-size: 0.82rem; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box;
+    -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  .chats .item .open .when { color: var(--faint); font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.06em; }
   .chats .item.current .open { border-color: var(--line); }
   .chats .item .open:disabled { opacity: 1; }
-  .chats .when { flex: none; color: var(--faint); }
-  .chats .del { flex: none; padding: 0 8px; border-color: transparent; color: var(--muted); }
+  .chats .del { flex: none; width: 40px; padding: 0; border-color: transparent; color: var(--muted); font-size: 1rem; }
   .chats .none { color: var(--muted); }
   textarea { flex: 1; resize: none; border: 0; background: transparent; padding: 6px 4px; max-height: 160px; }
   textarea:focus, textarea:focus-visible { outline: none; }

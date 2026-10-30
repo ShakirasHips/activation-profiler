@@ -378,7 +378,9 @@ function showChats() {
   $('chats-list').replaceChildren(...(list.length ? list.map((c) => {
     const item = document.createElement('div');
     item.className = c.id === chatId ? 'item current' : 'item';
-    const open = Object.assign(document.createElement('button'), { type: 'button', className: 'open', textContent: c.title, title: c.title });
+    const open = Object.assign(document.createElement('button'), { type: 'button', className: 'open', title: c.title });
+    open.append(Object.assign(document.createElement('span'), { className: 't', textContent: c.title }),
+      Object.assign(document.createElement('span'), { className: 'when', textContent: when(c.at) }));
     open.onclick = () => {
       $('chats').close();
       openChat(c.id);
@@ -389,7 +391,7 @@ function showChats() {
     del.setAttribute('aria-label', `Delete the chat "${c.title}"`);
     del.disabled = busy && c.id === chatId;
     del.onclick = () => deleteChat(c.id);
-    item.append(open, Object.assign(document.createElement('span'), { className: 'when', textContent: when(c.at) }), del);
+    item.append(open, del);
     return item;
   }) : [Object.assign(document.createElement('span'), { className: 'none', textContent: 'No saved chats yet: each one is kept here once it has a reply.' })]));
 }
@@ -401,6 +403,15 @@ let usage = null;
 // Saved before the size was kept with it: the size the page has now.
 const ctxSize = () => usage.context ?? (context || Number($('context').value));
 const usageText = () => `context ${Math.min(100, Math.round((100 * usage.used) / ctxSize()))}% full`;
+// The context's size changed (the setting, or a device that holds less): the conversation is the same length,
+// measured against the new size.
+function resizeUsage(m) {
+  if (!usage || m.limit == null) return;
+  Object.assign(usage, { context: m.context, limit: m.limit });
+  showUsage();
+  save();
+}
+
 function showUsage() {
   const bar = $('ctx');
   bar.hidden = !usage;
@@ -574,6 +585,7 @@ worker.onmessage = ({ data: m }) => {
     $('gpu').disabled = busy;
   } else if (m.type === 'device') {
     showContext(m);
+    resizeUsage(m);
     setModel(`${base.model.split('/').pop()}, ready ${(device = where(m))} (moved in ${(m.ms / 1000).toFixed(1)} s). Context ${context} tokens.`);
     $('gpu').checked = m.gpu;
     $('gpu').disabled = busy;
@@ -583,6 +595,7 @@ worker.onmessage = ({ data: m }) => {
     if (current?.reply.classList.contains('waiting')) waiting(current.reply, '');
   } else if (m.type === 'context') {
     showContext(m);
+    resizeUsage(m);
     $('context').disabled = busy;
     setModel(`${base.model.split('/').pop()}, ready ${device}. Context ${context} tokens.`);
   } else if (m.type === 'route' && current?.id === m.id && m.off) {

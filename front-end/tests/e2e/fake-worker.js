@@ -23,7 +23,10 @@ function load(n) {
 self.onmessage = async ({ data: m }) => {
   if (m.type === 'init') post({ type: 'base', bytes: 225561224, model: 'HuggingFaceTB/SmolLM2-360M-Instruct', path: 'models/test-model.bin', cached: false });
   else if (m.type === 'load') load(m.context);
-  else if (m.type === 'context') post({ type: 'context', context: (context = m.context), maxContext: 4096 });
+  else if (m.type === 'context') {
+    context = m.context;
+    post({ type: 'context', context, maxContext: 4096, limit: context - Math.min(1000, context >> 1) - 168 });
+  }
   else if (m.type === 'ask') {
     await load();
     if (m.packages) {

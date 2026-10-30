@@ -145,7 +145,7 @@ test('chats are kept: New chat starts another, and Chats opens or deletes them',
   await page.locator('#chats-b').click();
   await expect(page.locator('#chats')).toBeVisible();
   const items = page.locator('#chats .item');
-  await expect(items.locator('.open')).toHaveText(['Hello', 'How do I stop my sourdough being so dense?']);
+  await expect(items.locator('.open .t')).toHaveText(['Hello', 'How do I stop my sourdough being so dense?']);
   await expect(items.first()).toHaveClass(/current/);
   await items.nth(1).locator('.open').click();
   await expect(page.locator('.msg.user')).toHaveText('How do I stop my sourdough being so dense?');
@@ -156,11 +156,24 @@ test('chats are kept: New chat starts another, and Chats opens or deletes them',
   await page.reload();
   await expect(page.locator('.msg.user')).toHaveCount(2);
   await page.locator('#chats-b').click();
-  await expect(items.locator('.open')).toHaveText(['How do I stop my sourdough being so dense?', 'Hello']);
+  await expect(items.locator('.open .t')).toHaveText(['How do I stop my sourdough being so dense?', 'Hello']);
   await items.first().getByRole('button', { name: /Delete/ }).click();
   await expect(page.locator('.msg')).toHaveCount(0);
   await expect(page.locator('.try button')).toHaveCount(3);
-  await expect(items.locator('.open')).toHaveText(['Hello']);
+  await expect(items.locator('.open .t')).toHaveText(['Hello']);
+});
+
+test('the chats list fits a phone: long titles wrap instead of scrolling sideways', async ({ page }) => {
+  await openChat(page);
+  await page.locator('#input').fill('Write a short thank-you note to my neighbour for watering my plants while I was away for the whole summer.');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .meta')).toHaveCount(1);
+  await page.locator('#chats-b').click();
+  const wide = await page.evaluate(() => [...document.querySelectorAll('#chats, #chats *')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className || e.tagName));
+  expect(wide).toEqual([]);
+  const box = await page.locator('#chats').boundingBox();
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width);
 });
 
 test('the question box shows how full the context is', async ({ page }) => {
@@ -182,6 +195,11 @@ test('the question box shows how full the context is', async ({ page }) => {
   const shown = Number((await page.locator('.msg.bot .meta').last().textContent()).match(/context (\d+)% full/)[1]);
   expect(shown).toBeGreaterThan(43);
   expect(shown).toBeLessThan(100);
+  // A bigger context: the same conversation, measured against it at once.
+  await openSettings(page);
+  await page.locator('#context').selectOption('4096');
+  await expect(page.locator('#ctx')).toHaveAttribute('title', /of the model's 4096 tokens\. Past 2928 \(the tick\)/);
+  await expect(page.locator('#ctx')).not.toHaveClass(/full/);
   await page.locator('#new').click();
   await expect(page.locator('#ctx')).toBeHidden();
   await expect(page.locator('#ctx')).not.toHaveAttribute('title', /./);
