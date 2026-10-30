@@ -1,0 +1,125 @@
+// The talk screen (chat-app.js opens it with voice mode): the site's duck, big, over the chat. It breathes while it
+// listens, its rings swell with the microphone while you talk, its eyes widen as it hears you, it squints while it
+// thinks, and its beak moves with the loudness of its own voice while it speaks (voice.levels()). Under it, what
+// it is doing, the last thing it heard and the sentence it is saying; tapping the duck while it speaks stops it,
+// and End (or Escape) ends voice mode. The conversation goes on in the chat underneath.
+const STYLE = `
+  .talk { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 22px; padding: 24px 16px calc(24px + env(safe-area-inset-bottom)); background: var(--bg);
+    overscroll-behavior: contain; touch-action: manipulation; }
+  .talk[hidden] { display: none; }
+  .talk-stage { position: relative; width: min(72vw, 300px); aspect-ratio: 1; display: grid; place-items: center;
+    cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none; }
+  .talk-ring { position: absolute; inset: 0; border-radius: 50%; border: 1px solid var(--accent); opacity: 0.18;
+    transform: scale(var(--s, 1)); will-change: transform; }
+  .talk-ring:nth-child(2) { inset: 12%; opacity: 0.32; }
+  .talk-ring:nth-child(3) { inset: 24%; opacity: 0.5; background: var(--accent-dim); }
+  .talk[data-state="thinking"] .talk-ring:nth-child(1) { border-style: dashed; animation: talk-spin 6s linear infinite; }
+  .talk[data-state="loading"] .talk-ring { border-style: dotted; }
+  .talk[data-state="error"] .talk-ring { border-color: var(--error); }
+  @keyframes talk-spin { to { transform: rotate(360deg) scale(var(--s, 1)); } }
+  .talk-duck { position: relative; margin: 0; font: 600 clamp(1.6rem, 7vw, 2.6rem)/1.1 var(--mono); color: var(--strong); }
+  .talk-state { margin: 0; min-height: 1.4em; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--accent); text-align: center; }
+  .talk[data-state="loading"] .talk-state, .talk[data-state="thinking"] .talk-state { color: var(--muted); }
+  .talk[data-state="error"] .talk-state { color: var(--error); text-transform: none; letter-spacing: 0; }
+  .talk-captions { width: min(560px, 100%); min-height: 5.5em; display: flex; flex-direction: column; gap: 8px; text-align: center; }
+  .talk-captions p { margin: 0; font-size: 0.85rem; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3; line-clamp: 3; }
+  .talk-captions .you { color: var(--muted); }
+  .talk-captions .you:not(:empty)::before { content: "you: "; color: var(--faint); }
+  .talk-captions .bot { color: var(--text); }
+  .talk-end { min-width: 9rem; }
+  @media (prefers-reduced-motion: reduce) { .talk-ring { transform: none !important; animation: none !important; } }
+`;
+
+// The duck's head, as in head-duck.js: the beak is line 1's first character, the eye its third.
+const HEAD = ['  __', '<(o )___', ' ( ._> /', "  `---'"];
+const EYES = { listening: 'o', hearing: 'O', thinking: '-', speaking: 'o', loading: '.', error: 'x' };
+const LABELS = { listening: 'Listening', hearing: 'Hearing you', thinking: 'Thinking', speaking: 'Speaking · tap the duck to stop' };
+
+export class TalkScreen {
+  /** `voice`: voice.js's Voice; `end()` when the user ends voice mode; `stop()` when they tap the duck while it speaks. */
+  constructor(voice, { end, stop }) {
+    Object.assign(this, { voice, s: 'off', smooth: 0, blink: 0, raf: 0 });
+    if (!document.getElementById('talk-style')) document.head.append(Object.assign(document.createElement('style'), { id: 'talk-style', textContent: STYLE }));
+    const el = (this.el = document.createElement('div'));
+    el.className = 'talk';
+    el.id = 'talk-screen';
+    el.hidden = true;
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    el.setAttribute('aria-label', 'Voice conversation');
+    el.innerHTML = `<div class="talk-stage" title="Tap to stop it speaking"><div class="talk-ring"></div><div class="talk-ring"></div>
+      <div class="talk-ring"></div><pre class="talk-duck" aria-hidden="true"></pre></div>
+      <p class="talk-state" id="talk-state" aria-live="polite"></p>
+      <div class="talk-captions"><p class="you"></p><p class="bot"></p></div>
+      <button id="talk-end" class="talk-end" type="button">End</button>`;
+    document.body.append(el);
+    this.duck = el.querySelector('.talk-duck');
+    this.rings = [...el.querySelectorAll('.talk-ring')];
+    el.querySelector('#talk-end').onclick = end;
+    el.querySelector('.talk-stage').onclick = () => this.s === 'speaking' && stop();
+    document.addEventListener('keydown', (e) => this.open && e.key === 'Escape' && end());
+    this.still = matchMedia('(prefers-reduced-motion: reduce)');
+    this.draw();
+  }
+
+  get open() {
+    return !this.el.hidden;
+  }
+
+  show() {
+    if (this.open) return;
+    this.el.hidden = false;
+    this.caption('you', '');
+    this.caption('bot', '');
+    document.documentElement.style.overflow = 'hidden';
+    this.el.querySelector('#talk-end').focus();
+    const tick = () => {
+      this.draw();
+      this.raf = requestAnimationFrame(tick);
+    };
+    this.raf = requestAnimationFrame(tick);
+  }
+
+  hide() {
+    if (!this.open) return;
+    this.el.hidden = true;
+    document.documentElement.style.overflow = '';
+    cancelAnimationFrame(this.raf);
+  }
+
+  state(s, text) {
+    this.s = s;
+    this.el.dataset.state = s;
+    this.el.querySelector('#talk-state').textContent = text || LABELS[s] || '';
+  }
+
+  /** The last words heard (`who` 'you') or being said ('bot'). */
+  caption(who, text) {
+    this.el.querySelector(`.talk-captions .${who}`).textContent = text;
+  }
+
+  draw() {
+    const { input, output } = this.voice.levels();
+    const now = performance.now() / 1000;
+    // The level the rings follow: the voice while it speaks, else the microphone, else a slow breath.
+    let target = this.s === 'speaking' ? output : this.s === 'listening' || this.s === 'hearing' ? input : 0;
+    if (this.s === 'listening' || this.s === 'loading') target = Math.max(target, 0.06 + 0.05 * Math.sin(now * 1.6));
+    if (this.s === 'thinking') target = 0.1 + 0.08 * Math.sin(now * 3);
+    // Quick to rise, slower to fall, so it reads as speech rather than flicker.
+    this.smooth += (target - this.smooth) * (target > this.smooth ? 0.5 : 0.15);
+    const still = this.still.matches;
+    this.rings.forEach((r, i) => r.style.setProperty('--s', still ? 1 : (1 + this.smooth * (0.12 + 0.12 * (2 - i))).toFixed(3)));
+    // The beak: shut, half open or open with the voice's loudness; the eye: what it is doing, with a blink now and then.
+    const beak = this.s === 'speaking' ? (output > 0.32 ? '<' : output > 0.12 ? '=' : '-') : '<';
+    if (now > this.blink + 4 + (this.blink % 3)) this.blink = now;
+    const blinking = now - this.blink < 0.15 && (this.s === 'listening' || this.s === 'speaking');
+    const eye = blinking ? '-' : EYES[this.s] ?? 'o';
+    const lines = HEAD.slice();
+    lines[1] = beak + lines[1][1] + eye + lines[1].slice(3);
+    const text = lines.join('\n');
+    if (this.duck.textContent !== text) this.duck.textContent = text;
+  }
+}

@@ -2007,15 +2007,19 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     18.1 → 18.2 Hz on 40 held-out clips), though the waveform moves (SNR 1 dB against f32): the predicted phase is
     sensitive, and the ear hears the spectrum.
   - *Runner* (`front-end/chat/voice-wasm/`, Rust, WebAssembly SIMD; `sh front-end/chat/build-voice-wasm.sh` writes
-    `voice-wasm.js`, 66 KB; `voice-tts.js` wraps it): the weights widened to f32 at load (54 MB), activations a row
-    per phoneme or hop, every linear layer and convolution one blocked matrix product (4 rows by 4 outputs), and a
+    `voice-wasm.js`, 67 KB; `voice-tts.js` wraps it): activations a row per phoneme or hop, every linear layer and
+    convolution one blocked matrix product (4 rows by 4 outputs, each 16 int8 weights widened once), and a
     mixed-radix inverse FFT. `node front-end/chat/voice-selftest.mjs` checks it against PyTorch: durations within
-    6e-6, audio at 79–85 dB SNR, 16–18× real time in Node on one Ryzen thread (12 s of speech in 0.74 s); in
-    headless Chromium 4.9 s of speech in 0.30 s, loading in 0.6 s.
+    6e-6, audio at 79–85 dB SNR, 14× real time in Node on one Ryzen thread (12 s of speech in 0.86 s). The first
+    version widened the weights to f32 at load (16–18×) and kept the dictionary as JavaScript objects, 137 MB in
+    all, and voice mode crashed phones; the weights now stay int8 (the WebAssembly memory 75 → 30 MB, 90 → 46 MB
+    after a 300-phoneme sentence) and the dictionary is searched as text (47 MB of heap → the text, ~12 MB;
+    loading 433 → 22 ms).
   - *Text to phonemes* (`front-end/chat/g2p.js`): misaki's English G2P ported to JavaScript, with misaki's
     dictionaries and, for the words they lack, what misaki's eSpeak fallback said when the training data was made
     (`voice/lexicon.py`: 25,432 of the commonest unknown words in the teacher answers and real text, from 183,562 in
-    the dictionaries; `lexicon.json.gz`, 1.7 MB, with Kokoro's phoneme ids). spaCy's tokenizer and tagger are
+    the dictionaries; `lexicon.txt.gz`, 1.6 MB, with Kokoro's phoneme ids, sorted "word<TAB>phonemes" lines that
+    `g2p.js` binary-searches in place). spaCy's tokenizer and tagger are
     rules: the tag matters for 790 words, mostly noun against verb ("use", "record"), guessed from the word before
     ("to" or a modal: verb; a determiner: noun; else misaki's default; defaulting to the noun did worse). Words
     in no dictionary are split into two known ones, else spelled out. `node front-end/chat/g2p-check.mjs` compares it
@@ -2026,6 +2030,11 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     folder (`scripts/fetch_voice.py` copies `runs/voice/web` there, named by its contents), says each sentence and
     `voice.js` plays it through the page's audio, the next made while one plays; if it fails to load, the device's
     voice speaks instead.
+  - *The talk screen* (`front-end/chat/talk-screen.js`): Talk opens it over the chat. The site's duck, big, in rings
+    that swell with the microphone while you talk and with the voice's loudness (an AnalyserNode on what it plays)
+    while it speaks, its beak opening with it; wide eyes while hearing, a squint while thinking. Under it the state,
+    the last thing heard and the sentence being said, and End (or Escape). Tapping the duck while it speaks stops the
+    reply as talking over it would (`Voice.interrupt`).
 
 ## Tests
 

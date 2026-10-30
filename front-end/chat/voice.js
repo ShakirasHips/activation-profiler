@@ -14,6 +14,14 @@ import { Turns } from './voice-turns.js';
 class DeviceSpeaker {
   constructor() {
     this.voice = null;
+    this.speaking = false;
+  }
+
+  /** How loud it is now, 0 to 1. Its sound can't be read, so a made-up wobble while it speaks. */
+  level() {
+    if (!this.speaking) return 0;
+    const t = performance.now() / 1000;
+    return 0.35 + 0.25 * Math.sin(t * 17) * Math.sin(t * 5.3);
   }
 
   async load() {
@@ -33,13 +41,20 @@ class DeviceSpeaker {
       const u = new SpeechSynthesisUtterance(text);
       u.voice = this.voice;
       u.lang = this.voice.lang;
-      u.onstart = started;
-      u.onend = u.onerror = () => resolve();
+      u.onstart = () => {
+        this.speaking = true;
+        started();
+      };
+      u.onend = u.onerror = () => {
+        this.speaking = false;
+        resolve();
+      };
       speechSynthesis.speak(u);
     });
   }
 
   cancel() {
+    this.speaking = false;
     speechSynthesis.cancel();
   }
 }
@@ -49,6 +64,10 @@ class DeviceSpeaker {
 class WorkerSpeaker {
   constructor(worker, ctx, voice, name) {
     Object.assign(this, { worker, ctx, voice, name, seq: 0, end: 0, playing: new Set(), waiting: new Map() });
+    // Everything it plays goes through this, so the talk screen can follow how loud it is.
+    this.analyser = Object.assign(ctx.createAnalyser(), { fftSize: 1024 });
+    this.analyser.connect(ctx.destination);
+    this.samples = new Float32Array(this.analyser.fftSize);
     worker.addEventListener('message', ({ data: m }) => {
       if (m.type === 'said') this.waiting.get(m.seq)?.(m.audio);
     });
@@ -73,7 +92,7 @@ class WorkerSpeaker {
       buf.copyToChannel(audio, 0);
       const src = this.ctx.createBufferSource();
       src.buffer = buf;
-      src.connect(this.ctx.destination);
+      src.connect(this.analyser);
       this.playing.add(src);
       started();
       src.start();
@@ -81,6 +100,15 @@ class WorkerSpeaker {
       this.playing.delete(src);
     })();
     return this.last;
+  }
+
+  /** How loud it is now, 0 to 1. */
+  level() {
+    if (!this.playing.size) return 0;
+    this.analyser.getFloatTimeDomainData(this.samples);
+    let sum = 0;
+    for (const v of this.samples) sum += v * v;
+    return Math.min(1, Math.sqrt(sum / this.samples.length) * 6);
   }
 
   cancel() {
@@ -112,8 +140,9 @@ function startWorker(w, init) {
 
 /**
  * Voice mode. `hooks`: state(name, detail) as it changes ('loading', 'listening', 'hearing', 'thinking',
- * 'speaking'), heard(text) for each turn's words, interrupt(said) when the user talks over a reply (with what had been
- * said of it), error(message).
+ * 'speaking'), heard(text) for each turn's words, saying(sentence) as each sentence of a reply starts being said,
+ * interrupt(said) when the user talks over a reply (with what had been said of it), error(message). levels() is
+ * how loud the microphone and the voice are now, for the talk screen.
  * The chat calls begin() when a reply starts, text(t) as it is written and end(t) when it is done.
  */
 export class Voice {
@@ -122,6 +151,12 @@ export class Voice {
     this.hooks = hooks;
     this.on = false;
     this.workers = null;
+    this.micLevel = 0;
+  }
+
+  /** How loud the microphone (`input`) and the voice (`output`) are now, each 0 to 1. */
+  levels() {
+    return { input: this.on ? this.micLevel : 0, output: this.speaker?.level() ?? 0 };
   }
 
   setState(s, detail = '') {
@@ -154,7 +189,12 @@ export class Voice {
       this.setState('listening', name);
       this.source = this.ctx.createMediaStreamSource(this.mic);
       this.node = new AudioWorkletNode(this.ctx, 'mic');
-      this.node.port.onmessage = ({ data: frame }) => this.workers.vad.w.postMessage({ type: 'frame', frame }, [frame.buffer]);
+      this.node.port.onmessage = ({ data: frame }) => {
+        let sum = 0;
+        for (const v of frame) sum += v * v;
+        this.micLevel = Math.min(1, Math.sqrt(sum / frame.length) * 8);
+        this.workers.vad.w.postMessage({ type: 'frame', frame }, [frame.buffer]);
+      };
       // The worklet needs to be pulled by the output to run; it writes nothing.
       this.source.connect(this.node).connect(this.ctx.destination);
     } catch (e) {
@@ -297,6 +337,7 @@ export class Voice {
         .say(s, () => {
           if (this.reply !== r) return;
           r.said.push(s);
+          this.hooks.saying?.(s);
           if (this.on && this.state !== 'hearing') this.setState('speaking', 'Talk to interrupt');
         })
         .then(() => {
@@ -316,6 +357,15 @@ export class Voice {
   /** What has been said of the reply (the sentences that started), or null if nothing is being said. */
   get said() {
     return this.reply ? this.reply.said.join(' ') : null;
+  }
+
+  /** Stops the reply being said, as talking over it would, and listens again. */
+  interrupt() {
+    if (!this.reply && this.state !== 'speaking') return;
+    const said = this.said;
+    this.cancel();
+    this.hooks.interrupt(said);
+    if (this.on) this.setState('listening');
   }
 
   /** Stops speaking now. */

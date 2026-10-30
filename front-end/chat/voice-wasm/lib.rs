@@ -8,9 +8,11 @@
 //! blocks), then the decoder (ConvNeXt blocks) giving each hop's spectrum, and an inverse FFT with overlap-add.
 //!
 //! Activations are time-major, a row per phoneme or hop, with the row's length padded to a multiple of 4 (the
-//! padding stays zero). Matrices are stored at load as f32 [out, kernel × row]: a convolution with kernel k over
-//! rows that have k / 2 zero rows before and after reads, for output row t, the contiguous rows t .. t + k, so
-//! linear layers and convolutions are the same matrix product (`gemm`).
+//! padding stays zero), and to 16 where a matrix reads it. Matrices stay int8 as voice.bin has them (13.5 MB; a
+//! phone's tab has little memory to spare), with a scale per output row, as [out, kernel × row]: a convolution
+//! with kernel k over rows that have k / 2 zero rows before and after reads, for output row t, the contiguous rows
+//! t .. t + k, so linear layers and convolutions are the same matrix product (`gemm`), which widens 16 weights at a
+//! time.
 
 use core::arch::wasm32::*;
 use std::alloc::{Layout, alloc as heap_alloc};
@@ -19,6 +21,10 @@ const RATE_HOP: usize = 300;
 
 fn up4(n: usize) -> usize {
     n.div_ceil(4) * 4
+}
+
+fn up16(n: usize) -> usize {
+    n.div_ceil(16) * 16
 }
 
 // ------------------------------------------------------------------------------------------- reading voice.bin
@@ -48,33 +54,29 @@ impl Reader<'_> {
         v
     }
 
-    /// A matrix [rows, taps, cols] as voice.bin stores it (int8 with a scale per row at 8 bits), laid out as
-    /// [up4(rows), taps × up4(cols)] f32.
-    fn mat(&mut self, bits: u32, rows: usize, taps: usize, cols: usize) -> Mat {
-        let (cs, n) = (up4(cols), rows * taps * cols);
-        let vals: Vec<f32> = if bits == 8 {
-            let q: Vec<i8> = self.b[self.at..self.at + n].iter().map(|&x| x as i8).collect();
-            self.at += n;
-            self.at += (4 - self.at % 4) % 4;
-            let s = self.f32s(rows);
-            q.iter().enumerate().map(|(i, &x)| x as f32 * s[i / (taps * cols)]).collect()
-        } else {
-            self.f32s(n)
-        };
-        let mut w = vec![0.0; up4(rows) * taps * cs];
+    /// A matrix [rows, taps, cols] as voice.bin stores it (int8, then an f32 scale per row), laid out as
+    /// [up4(rows), taps × up16(cols)] int8.
+    fn mat(&mut self, rows: usize, taps: usize, cols: usize) -> Mat {
+        let (cs, n) = (up16(cols), rows * taps * cols);
+        let src = &self.b[self.at..self.at + n];
+        let mut q = vec![0i8; up4(rows) * taps * cs];
         for r in 0..rows {
             for j in 0..taps {
                 for c in 0..cols {
-                    w[(r * taps + j) * cs + c] = vals[(r * taps + j) * cols + c];
+                    q[(r * taps + j) * cs + c] = src[(r * taps + j) * cols + c] as i8;
                 }
             }
         }
-        Mat { w, rows, k: taps * cs, taps }
+        self.at += n;
+        self.at += (4 - self.at % 4) % 4;
+        let scale = self.vec(rows, up4(rows));
+        Mat { q, scale, rows, k: taps * cs, taps }
     }
 }
 
 struct Mat {
-    w: Vec<f32>,
+    q: Vec<i8>,
+    scale: Vec<f32>,
     rows: usize,
     /// Inputs a row reads: taps × the padded input row.
     k: usize,
@@ -87,8 +89,8 @@ struct Lin {
 }
 
 impl Lin {
-    fn read(r: &mut Reader, bits: u32, rows: usize, taps: usize, cols: usize) -> Lin {
-        let m = r.mat(bits, rows, taps, cols);
+    fn read(r: &mut Reader, rows: usize, taps: usize, cols: usize) -> Lin {
+        let m = r.mat(rows, taps, cols);
         Lin { b: r.vec(rows, up4(rows)), m }
     }
 }
@@ -123,13 +125,13 @@ struct ConvNext {
 }
 
 impl ConvNext {
-    fn read(r: &mut Reader, bits: u32, dim: usize, mult: usize) -> ConvNext {
+    fn read(r: &mut Reader, dim: usize, mult: usize) -> ConvNext {
         ConvNext {
             dw: r.f32s(dim * 7),
             dw_b: r.vec(dim, up4(dim)),
             norm: Norm::read(r, dim),
-            up: Lin::read(r, bits, dim * mult, 1, dim),
-            down: Lin::read(r, bits, dim, 1, dim * mult),
+            up: Lin::read(r, dim * mult, 1, dim),
+            down: Lin::read(r, dim, 1, dim * mult),
             gamma: r.vec(dim, up4(dim)),
         }
     }
@@ -172,32 +174,31 @@ impl Model {
         let [vocab, dim, layers, heads, hidden, prosody_layers, dec_dim, dec_layers, mult, n_fft, hop, positions] = h[..] else {
             return Err(2);
         };
-        if hop != RATE_HOP || dim % 4 != 0 || dec_dim % 4 != 0 || dim % heads != 0 {
+        if hop != RATE_HOP || dim % 16 != 0 || dec_dim % 16 != 0 || hidden % 16 != 0 || dim % heads != 0 {
             return Err(3);
         }
-        let bits = 8; // voice/export.py stores every matrix as int8
         let embed = r.f32s(vocab * dim);
         let pos = r.f32s(positions * dim);
         let blocks = (0..layers)
             .map(|_| Block {
                 n1: Norm::read(&mut r, dim),
-                qkv: Lin::read(&mut r, bits, 3 * dim, 1, dim),
-                o: Lin::read(&mut r, bits, dim, 1, dim),
+                qkv: Lin::read(&mut r, 3 * dim, 1, dim),
+                o: Lin::read(&mut r, dim, 1, dim),
                 n2: Norm::read(&mut r, dim),
-                ff1: Lin::read(&mut r, bits, hidden, 3, dim),
-                ff2: Lin::read(&mut r, bits, dim, 3, hidden),
+                ff1: Lin::read(&mut r, hidden, 3, dim),
+                ff2: Lin::read(&mut r, dim, 3, hidden),
             })
             .collect();
         let norm = Norm::read(&mut r, dim);
-        let dur = [Lin::read(&mut r, bits, dim, 3, dim), Lin::read(&mut r, bits, dim, 3, dim), Lin::read(&mut r, bits, 1, 1, dim)];
-        let hop_in = Lin::read(&mut r, bits, dim, 1, dim + 1);
-        let prosody = (0..prosody_layers).map(|_| ConvNext::read(&mut r, bits, dim, mult)).collect();
-        let prosody_out = Lin::read(&mut r, bits, 2, 1, dim);
-        let dec_in = Lin::read(&mut r, bits, dec_dim, 7, dim + 2);
+        let dur = [Lin::read(&mut r, dim, 3, dim), Lin::read(&mut r, dim, 3, dim), Lin::read(&mut r, 1, 1, dim)];
+        let hop_in = Lin::read(&mut r, dim, 1, dim + 1);
+        let prosody = (0..prosody_layers).map(|_| ConvNext::read(&mut r, dim, mult)).collect();
+        let prosody_out = Lin::read(&mut r, 2, 1, dim);
+        let dec_in = Lin::read(&mut r, dec_dim, 7, dim + 2);
         let dec_norm = Norm::read(&mut r, dec_dim);
-        let dec = (0..dec_layers).map(|_| ConvNext::read(&mut r, bits, dec_dim, mult)).collect();
+        let dec = (0..dec_layers).map(|_| ConvNext::read(&mut r, dec_dim, mult)).collect();
         let dec_out_norm = Norm::read(&mut r, dec_dim);
-        let head = Lin::read(&mut r, bits, 2 * (n_fft / 2 + 1), 1, dec_dim);
+        let head = Lin::read(&mut r, 2 * (n_fft / 2 + 1), 1, dec_dim);
         if r.at != b.len() {
             return Err(4);
         }
@@ -232,12 +233,24 @@ fn hsum(a: v128) -> f32 {
     f32x4_extract_lane::<0>(a) + f32x4_extract_lane::<1>(a) + f32x4_extract_lane::<2>(a) + f32x4_extract_lane::<3>(a)
 }
 
-/// `out[t, o] = b[o] + Σ_j W[o, j] · x[t · xs + j]` for `t` rows (`out` rows `os` apart). `x` must hold
+/// Sixteen int8 values as four lanes of f32 each.
+#[inline(always)]
+fn widen(b: v128) -> [v128; 4] {
+    let (lo, hi) = (i16x8_extend_low_i8x16(b), i16x8_extend_high_i8x16(b));
+    [
+        f32x4_convert_i32x4(i32x4_extend_low_i16x8(lo)),
+        f32x4_convert_i32x4(i32x4_extend_high_i16x8(lo)),
+        f32x4_convert_i32x4(i32x4_extend_low_i16x8(hi)),
+        f32x4_convert_i32x4(i32x4_extend_high_i16x8(hi)),
+    ]
+}
+
+/// `out[t, o] = b[o] + s[o] Σ_j W[o, j] · x[t · xs + j]` for `t` rows (`out` rows `os` apart). `x` must hold
 /// (t − 1) · xs + l.m.k values; W's rows are padded to a multiple of 4, as `out`'s rows must be.
 fn gemm(l: &Lin, x: &[f32], xs: usize, t: usize, out: &mut [f32], os: usize) {
     let (k, rows) = (l.m.k, up4(l.m.rows));
-    assert!(t == 0 || (x.len() >= (t - 1) * xs + k && out.len() >= (t - 1) * os + rows && k % 4 == 0));
-    let w = l.m.w.as_ptr();
+    assert!(t == 0 || (x.len() >= (t - 1) * xs + k && out.len() >= (t - 1) * os + rows && k % 16 == 0));
+    let w = l.m.q.as_ptr();
     let xp = x.as_ptr();
     unsafe {
         let mut t0 = 0;
@@ -250,19 +263,23 @@ fn gemm(l: &Lin, x: &[f32], xs: usize, t: usize, out: &mut [f32], os: usize) {
                 let mut acc = [[f32x4_splat(0.0); 4]; 4];
                 let mut j = 0;
                 while j < k {
-                    let xv = xr.map(|p| v128_load(p.add(j) as *const v128));
+                    // Each row's 16 weights widened once, against the same 16 inputs of four rows (reloaded,
+                    // which costs less than widening again).
                     for (i, wp) in wr.iter().enumerate() {
-                        let wv = v128_load(wp.add(j) as *const v128);
-                        for r in 0..4 {
-                            acc[r][i] = f32x4_add(acc[r][i], f32x4_mul(xv[r], wv));
+                        let wv = widen(v128_load(wp.add(j) as *const v128));
+                        for (r, p) in xr.iter().enumerate() {
+                            let xp = p.add(j) as *const v128;
+                            let a = f32x4_add(f32x4_mul(v128_load(xp), wv[0]), f32x4_mul(v128_load(xp.add(1)), wv[1]));
+                            let b = f32x4_add(f32x4_mul(v128_load(xp.add(2)), wv[2]), f32x4_mul(v128_load(xp.add(3)), wv[3]));
+                            acc[r][i] = f32x4_add(acc[r][i], f32x4_add(a, b));
                         }
                     }
-                    j += 4;
+                    j += 16;
                 }
                 for r in 0..4 {
                     if t0 + r < t {
                         for i in 0..4 {
-                            out[(t0 + r) * os + o0 + i] = hsum(acc[r][i]) + l.b[o0 + i];
+                            out[(t0 + r) * os + o0 + i] = hsum(acc[r][i]) * l.m.scale[o0 + i] + l.b[o0 + i];
                         }
                     }
                 }
@@ -419,7 +436,7 @@ impl Model {
         *logdur_out = logdur;
         // Each phoneme's features held for its frames, with how far into the phoneme each frame is, two hops a frame.
         let hops = 2 * dur.iter().sum::<usize>();
-        let cs = up4(d + 1);
+        let cs = up16(d + 1);
         let mut hx = vec![0.0; hops * cs];
         let mut at = 0;
         for (i, &n) in dur.iter().enumerate() {
@@ -438,7 +455,7 @@ impl Model {
         }
         let f0n = conv(&self.prosody_out, &h, d, hops); // [hops, 4]: pitch / 100, loudness
         // The decoder reads the hop features with pitch and loudness.
-        let cs = up4(d + 2);
+        let cs = up16(d + 2);
         let mut dx = vec![0.0; hops * cs];
         for i in 0..hops {
             dx[i * cs..i * cs + d].copy_from_slice(&h[i * d..(i + 1) * d]);
@@ -544,8 +561,14 @@ pub extern "C" fn alloc(bytes: usize) -> *mut u8 {
     unsafe { heap_alloc(Layout::from_size_align_unchecked(bytes.max(1), 16)) }
 }
 
-/// Sets the model up from voice.bin at `ptr` (from `alloc`; it isn't needed afterwards). Answers 0, or what was
-/// wrong with the file.
+/// Frees memory from `alloc`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn free(ptr: *mut u8, bytes: usize) {
+    unsafe { std::alloc::dealloc(ptr, Layout::from_size_align_unchecked(bytes.max(1), 16)) }
+}
+
+/// Sets the model up from voice.bin at `ptr` (from `alloc`; free it afterwards). Answers 0, or what was wrong with
+/// the file.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn init(ptr: *const u8, len: usize) -> u32 {
     let b = unsafe { std::slice::from_raw_parts(ptr, len) };

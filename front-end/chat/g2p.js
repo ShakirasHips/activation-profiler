@@ -141,22 +141,76 @@ function mergeTokens(tokens, unk) {
     });
 }
 
-class Lexicon {
-  constructor({ gold, silver, extra }) {
-    this.golds = Lexicon.grow(gold);
-    this.silvers = Lexicon.grow(silver);
-    this.extra = extra ?? {};
+/** A dictionary as voice/lexicon.py writes it, searched in place: "word\tphonemes" lines sorted by UTF-16 code
+ *  units, from `from` to `to` in `text`. */
+class Words {
+  constructor(text, from, to) {
+    const starts = [];
+    for (let at = from; at < to; at = text.indexOf('\n', at) + 1 || to) starts.push(at);
+    Object.assign(this, { text, starts: Uint32Array.from(starts), to, parsed: new Map() });
   }
 
-  static grow(d) {
-    const e = {};
-    for (const [k, v] of Object.entries(d)) {
-      if (k.length < 2) continue;
-      if (k === k.toLowerCase()) {
-        if (k !== capitalize(k)) e[capitalize(k)] = v;
-      } else if (k === capitalize(k.toLowerCase())) e[k.toLowerCase()] = v;
+  static fromObject(d) {
+    const keys = Object.keys(d).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const text = keys.map((k) => `${k}\t${typeof d[k] === 'string' ? d[k] : JSON.stringify(d[k])}\n`).join('');
+    return new Words(text, 0, text.length);
+  }
+
+  /** The entry for exactly `key`, or undefined. */
+  exact(key) {
+    let lo = 0, hi = this.starts.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1, at = this.starts[mid];
+      const tab = this.text.indexOf('\t', at);
+      const k = this.text.slice(at, tab);
+      if (k === key) {
+        const end = this.text.indexOf('\n', tab);
+        const v = this.text.slice(tab + 1, end < 0 || end > this.to ? this.to : end);
+        if (v[0] !== '{') return v;
+        if (!this.parsed.has(key)) this.parsed.set(key, JSON.parse(v));
+        return this.parsed.get(key);
+      }
+      if (k < key) lo = mid + 1;
+      else hi = mid - 1;
     }
-    return new Map(Object.entries({ ...e, ...d }));
+    return undefined;
+  }
+
+  /** As misaki's grown dictionary: a word of two letters or more is also found capitalised if it is stored in lower
+   *  case, and in lower case if it is stored capitalised. */
+  get(w) {
+    const v = this.exact(w);
+    if (v !== undefined || w.length < 2) return v;
+    const lower = w.toLowerCase();
+    if (w !== lower && w === capitalize(w) && lower !== capitalize(lower)) return this.exact(lower);
+    if (w === lower) return this.exact(capitalize(w));
+    return undefined;
+  }
+
+  has(w) {
+    return this.get(w) !== undefined;
+  }
+}
+
+/** The dictionaries in lexicon.txt (voice/lexicon.py), each a "#name" line and its words. */
+export function parseLexicon(text) {
+  const nl = text.indexOf('\n');
+  const out = JSON.parse(text.slice(0, nl));
+  const marks = [...text.matchAll(/^#(\w+)\n/gm)];
+  marks.forEach((m, i) => {
+    const from = m.index + m[0].length, to = i + 1 < marks.length ? marks[i + 1].index : text.length;
+    out[m[1]] = new Words(text, from, to);
+  });
+  return out;
+}
+
+class Lexicon {
+  /** `gold`, `silver` and `extra`: Words (parseLexicon's), or plain objects of word to phonemes. */
+  constructor({ gold, silver, extra }) {
+    const words = (d) => (d instanceof Words ? d : Words.fromObject(d ?? {}));
+    this.golds = words(gold);
+    this.silvers = words(silver);
+    this.extra = words(extra);
   }
 
   getNNP(word) {
@@ -409,7 +463,7 @@ class Lexicon {
   fallback(t) {
     const w = t.text.replaceAll('’', "'");
     if (w in SPOKEN) return this.lookup(SPOKEN[w], null, null, null);
-    const known = this.extra[w] ?? this.extra[w.toLowerCase()] ?? this.extra[capitalize(w)];
+    const known = this.extra.exact(w) ?? this.extra.exact(w.toLowerCase()) ?? this.extra.exact(capitalize(w));
     if (known) return [known, 1];
     if (/^\p{L}+$/u.test(w) && w.length >= 6) {
       const ctx = { futureVowel: null, futureTo: false };
@@ -570,7 +624,7 @@ function resolveTokens(tokens) {
 }
 
 export class G2P {
-  /** `lexicon`: voice/lexicon.py's {gold, silver, extra}. */
+  /** `lexicon`: parseLexicon's result for voice/lexicon.py's file, or {gold, silver, extra} as objects. */
   constructor(lexicon) {
     this.lexicon = new Lexicon(lexicon);
   }

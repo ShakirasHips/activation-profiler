@@ -4,10 +4,12 @@ converter (misaki with eSpeak NG as its fallback) said otherwise, worked out her
 is GPL-3.0). Those words are the commonest unknown ones in the chat's kind of text: every domain's teacher answers
 and the first --real-mb of data/real_train.txt.
 
-    runs/tts-venv312/bin/python -I voice/lexicon.py runs/voice/web/lexicon.json.gz [--extra 40000]
+    runs/tts-venv312/bin/python -I voice/lexicon.py runs/voice/web/lexicon.txt.gz [--extra 40000]
 
-Writes {"gold": {...}, "silver": {...}, "extra": {...}, "vocab": {phoneme: Kokoro's id}} gzipped; g2p.js reads the
-first three as misaki's Lexicon does.
+Writes, gzipped, a line of JSON ({"vocab": {phoneme: Kokoro's id}}), then the dictionaries "gold", "silver" and
+"extra", each a line "#<name>" and then its words as "word<TAB>phonemes" lines, sorted by UTF-16 code units, so the
+page searches the text as it is (a phone's tab can't spare the 50 MB the words take as JavaScript objects). A word
+whose pronunciation depends on its part of speech has a JSON object for phonemes.
 """
 import argparse, collections, glob, gzip, importlib.resources, json, re
 
@@ -51,9 +53,15 @@ def main():
         ps, _ = fallback(tk)
         if ps:
             extra[w] = ps
-    with gzip.open(args.out, "wt", encoding="utf-8") as f:
-        vocab = json.load(open(hf_hub_download("hexgrad/Kokoro-82M", "config.json")))["vocab"]
-        json.dump({"gold": gold, "silver": silver, "extra": extra, "vocab": vocab}, f, ensure_ascii=False, separators=(",", ":"))
+    vocab = json.load(open(hf_hub_download("hexgrad/Kokoro-82M", "config.json")))["vocab"]
+    with gzip.open(args.out, "wt", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps({"vocab": vocab}, ensure_ascii=False) + "\n")
+        for name, d in (("gold", gold), ("silver", silver), ("extra", extra)):
+            f.write(f"#{name}\n")
+            for k in sorted(d, key=lambda k: k.encode("utf-16-be")):
+                assert "\t" not in k and "\n" not in k
+                v = d[k]
+                f.write(f"{k}\t{v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)}\n")
     print(f"{len(gold)} gold and {len(silver)} silver words, {len(extra)} more from eSpeak (of {seen} common words)")
 
 

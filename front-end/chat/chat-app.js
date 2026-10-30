@@ -4,17 +4,19 @@
 import { headDuck } from '../guesser/head-duck.js';
 import { pickScene } from './duck.js';
 import { render } from './md.js';
+import { TalkScreen } from './talk-screen.js';
 import { Voice } from './voice.js';
 
 const $ = (id) => document.getElementById(id);
 const server = new URLSearchParams(location.search).get('server') ?? location.origin;
 const worker = new Worker(new URL('./chat-worker.js', import.meta.url), { type: 'module' });
 
-// Voice mode (voice.js): what it is doing, shown on the question box; what was heard is asked as if typed, and
-// talking over a reply stops it.
+// Voice mode (voice.js): what it is doing, shown on the question box and on the talk screen (talk-screen.js) that
+// opens with it; what was heard is asked as if typed, and talking over a reply stops it.
 const VOICE_STATES = { loading: '', listening: 'Listening', hearing: 'Hearing you', thinking: 'Thinking', speaking: 'Speaking · talk to interrupt' };
 // Words heard while a reply was still being stopped, asked once it has.
 let heardWhileBusy = null;
+let lastMeta = null;
 const voice = new Voice(server, {
   state(s, detail) {
     const el = document.getElementById('voice-state');
@@ -22,8 +24,15 @@ const voice = new Voice(server, {
     el.dataset.state = s;
     el.textContent = s === 'loading' || (s === 'thinking' && detail) ? detail : VOICE_STATES[s] ?? '';
     document.getElementById('talk').setAttribute('aria-pressed', String(s !== 'off'));
+    if (s === 'off') talk?.hide();
+    else talk?.state(s, s === 'loading' || (s === 'thinking' && detail) ? detail : '');
+  },
+  saying(sentence) {
+    talk?.caption('bot', sentence);
   },
   heard(text) {
+    talk?.caption('you', text);
+    talk?.caption('bot', '');
     if (busy) heardWhileBusy = text;
     else ask(text);
   },
@@ -36,7 +45,8 @@ const voice = new Voice(server, {
       // says it was cut short.
       chat[chat.length - 1] = said;
       save();
-      const meta = [...document.querySelectorAll('.msg.bot .meta')].at(-1);
+      // The last reply's stats line, which may not be on the page yet while the reply is still being typed out.
+      const meta = lastMeta ?? [...document.querySelectorAll('.msg.bot .meta')].at(-1);
       meta?.prepend(Object.assign(document.createElement('span'), { className: 'cut', textContent: 'interrupted' }));
     }
   },
@@ -46,8 +56,10 @@ const voice = new Voice(server, {
     el.dataset.state = 'error';
     el.textContent = `Voice: ${message}`;
     document.getElementById('talk').setAttribute('aria-pressed', String(voice.on));
+    talk?.state('error', `Voice: ${message}`);
   },
 });
+const talk = new TalkScreen(voice, { end: () => voice.stop(), stop: () => voice.interrupt() });
 
 const chat = []; // user and assistant turns, alternating
 // The latest auto compaction (compact.js): a summary of chat's turns before `upTo` and what the user wrote in them
@@ -659,7 +671,7 @@ worker.onmessage = ({ data: m }) => {
       if (current.enough) m.text = m.text.slice(0, voice.stopAt ?? m.text.length).trimEnd();
       voice.end(m.text);
     }
-    const meta = document.createElement('div');
+    const meta = (lastMeta = document.createElement('div'));
     meta.className = 'meta';
     const stats = document.createElement('span');
     stats.textContent = `${m.tokens} tokens in ${(m.ms / 1000).toFixed(1)} s (${((1000 * m.tokens) / m.ms).toFixed(1)}/s)${m.used ? ` · context ${Math.min(100, Math.round((100 * m.used) / m.context))}% full` : ''}`;
@@ -730,8 +742,9 @@ $('input').addEventListener('input', () => {
 $('stop').onclick = () => send({ type: 'stop' });
 $('jump').onclick = toEnd;
 $('talk').onclick = () => {
-  if (voice.on) voice.stop();
-  else voice.start().catch((e) => voice.hooks.error(e.message));
+  if (voice.on) return voice.stop();
+  talk.show();
+  voice.start().catch((e) => voice.hooks.error(e.message));
 };
 $('settings').onclick = () => {
   const open = $('settings').closest('.foot').classList.toggle('open');

@@ -3,12 +3,12 @@
 //   node front-end/chat/g2p-check.mjs [runs/voice/web] [shown differences]
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { G2P } from './g2p.js';
+import { G2P, parseLexicon } from './g2p.js';
 
 const dir = process.argv[2] ?? 'runs/voice/web';
 const show = +(process.argv[3] ?? 15);
 const t0 = performance.now();
-const g2p = new G2P(JSON.parse(gunzipSync(readFileSync(`${dir}/lexicon.json.gz`)).toString()));
+const g2p = new G2P(parseLexicon(gunzipSync(readFileSync(`${dir}/lexicon.txt.gz`)).toString()));
 console.log(`lexicon loaded in ${(performance.now() - t0).toFixed(0)} ms`);
 const cases = JSON.parse(readFileSync(`${dir}/g2p-cases.json`, 'utf8'));
 

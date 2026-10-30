@@ -1,9 +1,9 @@
 // The student voice for voice mode (voice.js): text to phonemes (g2p.js), phonemes to 24 kHz audio (voice-tts.js,
-// WebAssembly). models/voice.json's `student` folder holds voice.bin and lexicon.json.gz (voice/export.py and
+// WebAssembly). models/voice.json's `student` folder holds voice.bin and lexicon.txt.gz (voice/export.py and
 // voice/lexicon.py).
 // { type: 'init', url } → 'ready'; { type: 'say', id, seq, text } → { type: 'said', id, seq, audio, ms };
 // { type: 'cancel' } drops the sentences waiting, after an interruption.
-import { G2P } from './g2p.js';
+import { G2P, parseLexicon } from './g2p.js';
 import { VoiceModel } from './voice-tts.js';
 
 const post = (m, transfer = []) => self.postMessage(m, transfer);
@@ -38,9 +38,9 @@ async function load(url) {
     seen.got += n;
     post({ type: 'progress', got: seen.got, total: Math.max(seen.total, seen.got) });
   };
-  const [bin, lex] = await Promise.all([fetchBytes(`${url}/voice.bin`, progress('bin')), fetchBytes(`${url}/lexicon.json.gz`, progress('lex'))]);
+  const [bin, lex] = await Promise.all([fetchBytes(`${url}/voice.bin`, progress('bin')), fetchBytes(`${url}/lexicon.txt.gz`, progress('lex'))]);
   const text = await new Response(new Blob([lex]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
-  const lexicon = JSON.parse(text);
+  const lexicon = parseLexicon(text);
   vocab = new Map(Object.entries(lexicon.vocab));
   g2p = new G2P(lexicon);
   model = await VoiceModel.load(bin);

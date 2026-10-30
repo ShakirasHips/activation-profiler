@@ -286,7 +286,14 @@ test.describe('voice mode', () => {
     // Said without its Markdown, and no follow-up questions in voice mode.
     expect(await page.evaluate(() => window.__spoken)).toEqual(['Dense sourdough is usually underproofed.', 'Let it rise longer, somewhere warm.', 'Feed your starter the day before.']);
     await expect(page.locator('.followups')).toHaveCount(0);
-    await page.locator('#talk').click();
+    // The talk screen showed it all over the chat, and End closes it.
+    const screen = page.locator('#talk-screen');
+    await expect(screen).toBeVisible();
+    await expect(screen.locator('.talk-captions .you')).toHaveText('How do I stop my sourdough being so dense?');
+    await expect(screen.locator('.talk-captions .bot')).toHaveText('Feed your starter the day before.');
+    await expect(screen.locator('#talk-state')).toHaveText('Listening');
+    await page.locator('#talk-end').click();
+    await expect(screen).toBeHidden();
     await expect(state).toBeHidden();
     await expect(page.locator('#talk')).toHaveAttribute('aria-pressed', 'false');
   });
@@ -321,7 +328,7 @@ test.describe('voice mode', () => {
     expect(await page.evaluate(() => window.__spoken[0])).toBe('Paragraph 1: keep the dough warm and give it time to rise.');
     await expect(page.locator('.msg.bot').last().locator('.meta')).toBeVisible();
     // The conversation kept what was heard of the first reply, not all that was written.
-    await page.locator('#talk').click();
+    await page.locator('#talk-end').click();
     await page.reload();
     await expect(page.locator('.msg.bot').first()).toContainText('Paragraph 1: keep the dough warm and give it time to rise.');
     await expect(page.locator('.msg.bot').first()).not.toContainText('Paragraph 3');
@@ -338,6 +345,23 @@ test.describe('voice mode', () => {
     await expect(page.locator('.msg.bot .meta')).toBeVisible();
     await expect.poll(() => page.evaluate(() => window.__spoken)).toEqual(['Dense sourdough is usually underproofed.', 'Let it rise longer, somewhere warm.', 'Feed your starter the day before.']);
     await expect(state).toHaveText('Listening');
+  });
+
+  test('tapping the duck on the talk screen stops the reply', async ({ page }) => {
+    await fakeVoice(page, { student: true, speakMs: 1500 });
+    await openChat(page);
+    await page.locator('#talk').click();
+    const screen = page.locator('#talk-screen');
+    await expect(screen.locator('#talk-state')).toHaveText('Listening');
+    await willHear(page, 'Give me a long answer about sourdough.');
+    await speak(page);
+    await expect(screen.locator('#talk-state')).toHaveText('Speaking · tap the duck to stop');
+    await expect(screen.locator('.talk-duck')).toContainText('(o )___');
+    await screen.locator('.talk-stage').click();
+    await expect(screen.locator('#talk-state')).toHaveText('Listening');
+    await expect(page.locator('.msg.bot').first().locator('.meta')).toContainText('interrupted');
+    await page.keyboard.press('Escape');
+    await expect(screen).toBeHidden();
   });
 
   test('without the microphone, voice mode says why', async ({ page }) => {

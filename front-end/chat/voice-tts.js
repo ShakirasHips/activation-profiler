@@ -16,6 +16,7 @@ export class VoiceModel {
     const at = m.x.alloc(b.length);
     new Uint8Array(m.x.memory.buffer, at, b.length).set(b);
     const err = m.x.init(at, b.length);
+    m.x.free(at, b.length);
     if (err) throw new Error(`voice.bin isn't a student voice (${err})`);
     m.positions = m.x.positions();
     return m;
