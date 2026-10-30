@@ -58,13 +58,23 @@ pub struct AnswerSettings {
     /// at least `notes_min` of it.
     pub notes: bool,
     pub notes_min: f32,
+    /// Also leave out notes whose meaning (the router's embedder, from `notes_router`) is under this cosine.
+    pub notes_cos: f32,
+    pub notes_router: PathBuf,
     pub out: PathBuf,
 }
 
-/// The package's notes, if `notes` and it has any.
-fn notes_of(package: Option<&Path>, notes: bool) -> Result<Option<crate::retrieve::Store>> {
+/// The package's notes, if `notes` and it has any; with `meaning` (an embedder and the least cosine), the notes'
+/// meaning is checked too.
+fn notes_of(package: Option<&Path>, notes: bool, meaning: Option<(crate::router::Embedder, f32)>) -> Result<Option<crate::retrieve::Store>> {
     match package {
-        Some(p) if notes && p.join("notes.jsonl").is_file() => Ok(Some(crate::retrieve::Store::load(p, crate::retrieve::Search::Words)?)),
+        Some(p) if notes && p.join("notes.jsonl").is_file() => {
+            let store = crate::retrieve::Store::load(p, crate::retrieve::Search::Words)?;
+            Ok(Some(match meaning {
+                Some((e, c)) => store.check_meaning(e, c),
+                None => store,
+            }))
+        }
         _ => Ok(None),
     }
 }
@@ -87,10 +97,15 @@ pub fn answer(s: &AnswerSettings) -> Result<()> {
             Some(p) => pack::load_masks(&model, p)?,
             None => Masks::none(model.cfg.num_hidden_layers),
         };
-        let store = notes_of(package.as_deref(), s.notes)?;
-        let ids: Vec<Vec<u32>> = qs
+        let meaning = if s.notes_cos > 0.0 { Some((crate::router::Router::load(&s.notes_router)?.embedder, s.notes_cos)) } else { None };
+        let store = notes_of(package.as_deref(), s.notes, meaning)?;
+        let asked: Vec<String> = qs.iter().map(|q| with_notes(store.as_ref(), q, s.notes_min)).collect();
+        if store.is_some() {
+            eprintln!("{domain}: notes given with {} of {} questions", asked.iter().zip(&qs).filter(|(a, q)| a != q).count(), qs.len());
+        }
+        let ids: Vec<Vec<u32>> = asked
             .iter()
-            .map(|q| Ok(tok.encode(pack::chat_prompt(&tok, &[with_notes(store.as_ref(), q, s.notes_min)]).as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec()))
+            .map(|q| Ok(tok.encode(pack::chat_prompt(&tok, std::slice::from_ref(q)).as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec()))
             .collect::<Result<_>>()?;
         let mut kept = 0;
         for (qs, ids) in qs.chunks(25).zip(ids.chunks(25)) {
@@ -494,7 +509,7 @@ pub fn ifeval(s: &IfEvalSettings) -> Result<()> {
                 None => Masks::none(model.cfg.num_hidden_layers),
             };
             // With notes, the prompts as this package's notes make them.
-            let store = notes_of(g.as_deref(), s.notes)?;
+            let store = notes_of(g.as_deref(), s.notes, None)?;
             let ids: Vec<Vec<u32>> = match &store {
                 Some(st) => prompts.iter().map(|p| Ok(tok.encode(pack::chat_prompt(&tok, &[with_notes(Some(st), p, s.notes_min)]).as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec())).collect::<Result<_>>()?,
                 None => ids.clone(),

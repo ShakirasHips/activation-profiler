@@ -527,6 +527,12 @@ struct PackAnswerArgs {
     /// The least share of the question a note must cover (its rare words, weighted), 0 for any.
     #[arg(long, default_value_t = 0.0)]
     notes_min: f32,
+    /// Also the least cosine between the question and a note, by the router's embedder (0: not checked).
+    #[arg(long, default_value_t = 0.0)]
+    notes_cos: f32,
+    /// The router whose embedder checks the notes' meaning.
+    #[arg(long, default_value = "runs/packs")]
+    notes_router: PathBuf,
     #[arg(long)]
     out: PathBuf,
 }
@@ -1624,6 +1630,8 @@ fn main() -> Result<()> {
             temperature: a.temperature,
             notes: a.notes,
             notes_min: a.notes_min,
+            notes_cos: a.notes_cos,
+            notes_router: a.notes_router,
             out: a.out,
         }),
         Cmd::Judge(a) => judge::judge(&a.common, &a.files, a.batch),

@@ -56,6 +56,8 @@ pub struct Store {
     pub embedder: Option<Embedder>,
     search: Search,
     words: Bm25,
+    /// Searching by words, also leave out passages whose meaning (the embedder's cosine to the query) is under this.
+    min_cos: f32,
 }
 
 /// How a store finds passages: by the embedder's cosine, by shared words (BM25), or both (reciprocal rank fusion).
@@ -295,13 +297,23 @@ impl Store {
             bail!("{} doesn't match its embedder {}", dir.display(), f.embedder.display());
         }
         let words = Bm25::new(passages.iter().map(|p| key_text(p, &f.key)).collect::<Vec<_>>().iter().map(String::as_str));
-        Ok(Self { passages, vecs, dims: f.dims, embedder: Some(embedder), search, words })
+        Ok(Self { passages, vecs, dims: f.dims, embedder: Some(embedder), search, words, min_cos: 0.0 })
     }
 
     /// Passages searched by their words (each keyed by its question or title, then itself).
     pub fn words_only(passages: Vec<Passage>) -> Self {
         let words = Bm25::new(passages.iter().map(|p| key_text(p, "context")).collect::<Vec<_>>().iter().map(String::as_str));
-        Self { passages, vecs: Vec::new(), dims: 0, embedder: None, search: Search::Words, words }
+        Self { passages, vecs: Vec::new(), dims: 0, embedder: None, search: Search::Words, words, min_cos: 0.0 }
+    }
+
+    /// Words find the passages, then the embedder checks their meaning: a passage whose cosine to the query is under
+    /// `min_cos` is left out. On word-search notes for the Wikipedia pets questions and for long advice posts, the
+    /// cosine alone told a note holding the answer from one that doesn't with an AUC of 0.79 (covering the
+    /// question's rare words: 0.89).
+    pub fn check_meaning(mut self, embedder: Embedder, min_cos: f32) -> Self {
+        self.embedder = Some(embedder);
+        self.min_cos = min_cos;
+        self
     }
 
     /// The `k` best passages for `query`, best first, with their scores: by embedding, cosines, leaving out any
@@ -318,10 +330,19 @@ impl Store {
             let q = self.embedder.as_ref().expect("searching by embedding needs an embedder").embed(query);
             self.vecs.chunks(self.dims).map(|v| v.iter().zip(&q).map(|(a, b)| a * b).sum()).collect::<Vec<f32>>()
         };
-        let search = if self.embedder.is_some() { self.search } else { Search::Words };
+        let search = if self.embedder.is_some() && self.vecs.len() > 0 { self.search } else { Search::Words };
         let mut out = match search {
             Search::Embed => ranked(cosines()).into_iter().filter(|&(_, s)| s >= min).collect(),
-            Search::Words => ranked(self.words.scores(query)).into_iter().filter(|&(i, s)| s > 0.0 && (min <= 0.0 || self.words.cover(query, i) >= min)).collect(),
+            Search::Words => {
+                let found = ranked(self.words.scores(query)).into_iter().filter(|&(i, s)| s > 0.0 && (min <= 0.0 || self.words.cover(query, i) >= min));
+                match self.embedder.as_ref().filter(|_| self.min_cos > 0.0) {
+                    Some(e) => {
+                        let q = e.embed(query);
+                        found.filter(|&(i, _)| cosine(&q, &e.embed(&self.passages[i].text)) >= self.min_cos).take(k).collect()
+                    }
+                    None => found.collect(),
+                }
+            }
             Search::Both => {
                 let (cos, bm) = (cosines(), self.words.scores(query));
                 let mut fused = vec![0f32; cos.len()];
@@ -342,6 +363,12 @@ impl Store {
         let found: Vec<&str> = self.search(question, k, min).iter().map(|&(i, _)| self.passages[i].text.as_str()).collect();
         with_notes(&found, question)
     }
+}
+
+fn cosine(a: &[f32], b: &[f32]) -> f32 {
+    let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+    let n = (a.iter().map(|x| x * x).sum::<f32>() * b.iter().map(|x| x * x).sum::<f32>()).sqrt();
+    if n > 0.0 { dot / n } else { 0.0 }
 }
 
 /// The question, then the notes to answer it from. With the passage holding the answer always given (621 Wikipedia
