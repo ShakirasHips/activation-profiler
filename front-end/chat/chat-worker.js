@@ -31,6 +31,8 @@ let early = null, dropEarly = false;
 let asked = 0;
 // The tokens kept free for the next question when compacting ahead of it.
 const NEXT_QUESTION = 160;
+// Added to a question asked in voice mode (only in what the model reads; the conversation keeps the question).
+const SPOKEN = '\n\n(Answer briefly, in one to three short sentences, as in a conversation. No lists or headings.)';
 // The longest reply the page asks for (it sends it with every question).
 let maxReply = 1000;
 // Room kept for a reply: a whole one, or half the context if that is less (a long reply then stops at the
@@ -224,7 +226,7 @@ async function earlyMemo(chat, memo) {
   return job.memo && job.from === from && job.prior === (memo?.summary ?? null) && same && chat.length > job.memo.upTo ? job.memo : null;
 }
 
-async function ask({ id, chat, memo = null, temperature, maxTokens, packages = true, followUps = false }) {
+async function ask({ id, chat, memo = null, temperature, maxTokens, packages = true, followUps = false, spoken = false }) {
   const m0 = memo;
   // Still summarising ahead of this question: say so while it finishes.
   if (early && !early.memo) post({ type: 'compacting', id });
@@ -279,6 +281,8 @@ async function ask({ id, chat, memo = null, temperature, maxTokens, packages = t
   const mix = picks.length ? picks.map((p) => ({ key: p.name ?? 'base', lora: p.lora, weight: 1 })) : [{ key: 'base', lora: null, weight: 1 }];
   // Two domains answered by the base are one part.
   const seen = new Set(), unique = mix.filter((x) => !seen.has(x.key) && seen.add(x.key));
+  // Voice mode: the reply will be heard, not read.
+  if (spoken) turns = [...turns.slice(0, -1), `${turns.at(-1)}${SPOKEN}`];
   const start = performance.now();
   let n = 0;
   const text = await session.reply(turns, unique, {

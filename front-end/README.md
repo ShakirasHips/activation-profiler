@@ -1,6 +1,8 @@
 # The browser pages
 
-Plain JavaScript with no libraries or framework; the sources run as they are. For the site, Vite bundles them
+Plain JavaScript with no framework; the sources run as they are. The one library is voice mode's
+(transformers.js with its ONNX runtime, and phonemizer for the Kokoro test voice), imported from `node_modules/` by
+relative path and loaded only when voice is turned on. For the site, Vite bundles them
 (`vite.config.mjs`: `npm ci && npm run build` here → `dist/`), with everything the pages load in `dist/assets/`
 under names from its contents, so browsers keep those for good and check only the pages. The models run in WebAssembly SIMD
 (compiled from Rust in `guesser/guesser-wasm/`, falling back to plain JavaScript) or with WebGPU. Paths below are
@@ -64,6 +66,8 @@ http://localhost:8787/), which serves it with its model, packages and router; se
 | `chat-gpu.js` | The model on the GPU (the guesser's WebGPU kernels plus a package's LoRA update), used when the GPU switch is on; it falls back to the CPU where WebGPU fails. |
 | `followups.js` | The follow-up questions under a reply: the request the worker adds to the conversation after answering (with the same packages), and the reading of the model's answer into at most three questions. The **Follow-ups** switch turns them off. |
 | `duck.js`, `md.js` | The duck scenes under a reply as it is written, and the Markdown renderer for replies. |
+| `voice.js`, `voice-turns.js`, `speech-text.js` | Voice mode (the **Talk** button): the microphone, turn-taking from the voice detector's chances (starting, finishing, talking over a reply), and the reply said a sentence at a time as it is written, Markdown dropped. Spoken replies stop after three sentences. The speaker is the device's own voices (on-device ones only) until a small distilled voice replaces it; `?voice=kokoro` tries Kokoro, about real time on a fast desktop CPU. |
+| `vad-worker.js`, `voice-worker.js`, `mic-worklet.js` | Silero VAD, and Moonshine tiny (speech to text) or Kokoro-82M (speech), on the ONNX runtime in workers; the microphone brought down to 16 kHz. The models are the site's own (`models/voice.json`, from `scripts/fetch_voice.py`). |
 | `chat-route.js` | Embeds the user turns on the device with `../embedder/` and builds the request for the server's `POST /route`: only vectors, never the text. |
 | `chat-selftest.mjs` | Checks the chat's model against Rust's (`activation-profiler chat-export` writes the cases); `--gpu <node_modules>` runs it on the GPU with Dawn's Node package (`npm install --prefix <dir> webgpu`). |
 

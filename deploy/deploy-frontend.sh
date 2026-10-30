@@ -21,7 +21,8 @@ fi
 URL=$(output Url)
 
 # The pages, built by Vite (front-end/vite.config.mjs). Everything they load is in assets/, named by its contents,
-# so kept for a year and uploaded once; binary files brotli-compressed (CloudFront doesn't compress binary types).
+# so kept for a year and uploaded once; binary files and WebAssembly brotli-compressed (CloudFront compresses neither
+# binary types nor files over 10 MB, such as the voice runtime's 21.6 MB, 2.9 MB compressed).
 # Assets go first, so no page names one that isn't there yet. The pages (404.html is what CloudFront answers for
 # any address that has nothing) and the files bots and browsers ask for by name are checked on every load.
 (cd front-end && npm ci --no-audit --no-fund > /dev/null && npm run build > /dev/null)
@@ -29,7 +30,8 @@ DIST=front-end/dist
 type_of() {
   case "$1" in
     *.html) echo "text/html; charset=utf-8" ;;
-    *.js) echo "text/javascript; charset=utf-8" ;;
+    *.js|*.mjs) echo "text/javascript; charset=utf-8" ;;
+    *.wasm) echo application/wasm ;;
     *.css) echo "text/css; charset=utf-8" ;;
     *.json) echo application/json ;;
     *.svg) echo image/svg+xml ;;
@@ -46,8 +48,8 @@ PREV=$(mktemp)
 for f in $(node -e 'console.log(require("./front-end/dist/assets.json").join("\n"))'); do
   if aws s3api head-object --bucket "$BUCKET" --key "$f" --region "$REGION" > /dev/null 2>&1; then continue; fi
   case "$f" in
-    *.bin) brotli -q 11 -c "$DIST/$f" > "$TMP"
-           aws s3 cp "$TMP" "s3://$BUCKET/$f" --region "$REGION" --content-type application/octet-stream \
+    *.bin|*.wasm) brotli -q 11 -c "$DIST/$f" > "$TMP"
+           aws s3 cp "$TMP" "s3://$BUCKET/$f" --region "$REGION" --content-type "$(type_of "$f")" \
              --content-encoding br --cache-control "$KEEP" --only-show-errors ;;
     *) aws s3 cp "$DIST/$f" "s3://$BUCKET/$f" --region "$REGION" --content-type "$(type_of "$f")" --cache-control "$KEEP" --only-show-errors ;;
   esac

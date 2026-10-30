@@ -4,10 +4,50 @@
 import { headDuck } from '../guesser/head-duck.js';
 import { pickScene } from './duck.js';
 import { render } from './md.js';
+import { Voice } from './voice.js';
 
 const $ = (id) => document.getElementById(id);
 const server = new URLSearchParams(location.search).get('server') ?? location.origin;
 const worker = new Worker(new URL('./chat-worker.js', import.meta.url), { type: 'module' });
+
+// Voice mode (voice.js): what it is doing, shown on the question box; what was heard is asked as if typed, and
+// talking over a reply stops it.
+const VOICE_STATES = { loading: '', listening: 'Listening', hearing: 'Hearing you', thinking: 'Thinking', speaking: 'Speaking · talk to interrupt' };
+// Words heard while a reply was still being stopped, asked once it has.
+let heardWhileBusy = null;
+const voice = new Voice(server, {
+  state(s, detail) {
+    const el = document.getElementById('voice-state');
+    el.hidden = s === 'off';
+    el.dataset.state = s;
+    el.textContent = s === 'loading' || (s === 'thinking' && detail) ? detail : VOICE_STATES[s] ?? '';
+    document.getElementById('talk').setAttribute('aria-pressed', String(s !== 'off'));
+  },
+  heard(text) {
+    if (busy) heardWhileBusy = text;
+    else ask(text);
+  },
+  interrupt(said) {
+    if (busy && current) {
+      current.cut = said ?? '';
+      send({ type: 'stop' });
+    } else if (said !== null && chat.length % 2 === 0) {
+      // The reply was written in full but not all said: the conversation keeps what was heard, and the reply
+      // says it was cut short.
+      chat[chat.length - 1] = said;
+      save();
+      const meta = [...document.querySelectorAll('.msg.bot .meta')].at(-1);
+      meta?.prepend(Object.assign(document.createElement('span'), { className: 'cut', textContent: 'interrupted' }));
+    }
+  },
+  error(message) {
+    const el = document.getElementById('voice-state');
+    el.hidden = false;
+    el.dataset.state = 'error';
+    el.textContent = `Voice: ${message}`;
+    document.getElementById('talk').setAttribute('aria-pressed', String(voice.on));
+  },
+});
 
 const chat = []; // user and assistant turns, alternating
 // The latest auto compaction (compact.js): a summary of chat's turns before `upTo` and what the user wrote in them
@@ -320,6 +360,8 @@ function save() {
 
 // Back to no conversation: the starter questions and the full heading.
 function clearChat() {
+  voice.cancel();
+  heardWhileBusy = null;
   suggestions = null;
   chat.length = 0;
   memo = null;
@@ -508,7 +550,10 @@ function ask(text) {
   const reply = bubble('bot waiting', '');
   waiting(reply, ready ? '' : `${base?.cached ? 'Loading' : 'Downloading'} the model first`);
   const id = nextId++;
-  current = { id, reply, route, stopDuck: startDuck(reply) };
+  // In voice mode the reply is said as it is written: short, spoken, and without follow-up questions.
+  const spoken = voice.on;
+  current = { id, reply, route, stopDuck: startDuck(reply), spoken, cut: null };
+  if (spoken) voice.begin();
   // The heading shrinks to the duck and the title in the same frame, before the question is scrolled to.
   document.body.classList.add('chatting');
   $('log').append(spacer);
@@ -518,7 +563,8 @@ function ask(text) {
   setBusy(true);
   head.asked();
   if (!ready) startLoad();
-  send({ type: 'ask', id, chat: [...chat], memo, temperature: Number($('temp').value), maxTokens: 1000, packages: $('packages').checked, followUps: $('followups').checked });
+  send({ type: 'ask', id, chat: [...chat], memo, temperature: Number($('temp').value), maxTokens: spoken ? 300 : 1000, packages: $('packages').checked,
+    followUps: $('followups').checked && !spoken, spoken });
 }
 
 function startLoad() {
@@ -598,8 +644,21 @@ worker.onmessage = ({ data: m }) => {
     scrollBy(0, q.getBoundingClientRect().top - y);
   } else if (m.type === 'text' && current?.id === m.id) {
     typeTo(current.reply, m.text);
+    // Spoken replies end after three sentences: more is a lecture, not an answer, and the voice takes time.
+    if (current.spoken && voice.text(m.text) >= 3 && !current.enough) {
+      current.enough = true;
+      send({ type: 'stop' });
+    }
   } else if (m.type === 'done' && current?.id === m.id) {
     const reply = current.reply;
+    // Talked over: the conversation keeps what was said of the reply, and the page shows where it stopped.
+    const cut = current.cut;
+    if (cut !== null) m.text = cut;
+    else if (current.spoken) {
+      // Stopped after three sentences: the start of a fourth goes.
+      if (current.enough) m.text = m.text.slice(0, voice.stopAt ?? m.text.length).trimEnd();
+      voice.end(m.text);
+    }
     const meta = document.createElement('div');
     meta.className = 'meta';
     const stats = document.createElement('span');
@@ -607,8 +666,8 @@ worker.onmessage = ({ data: m }) => {
     meta.append(stats);
     if (m.text) meta.append(copyButton(m.text));
     const stopDuck = current.stopDuck;
-    if (m.text) startFollowUps(m.id, reply);
-    typeTo(reply, m.text || '(no reply)', () => {
+    if (m.text && !current.spoken) startFollowUps(m.id, reply);
+    typeTo(reply, cut !== null ? `${cut} —` : m.text || '(no reply)', () => {
       stopDuck();
       if (!busy) head.done();
       reply.append(meta);
@@ -622,13 +681,20 @@ worker.onmessage = ({ data: m }) => {
     save();
     current = null;
     setBusy(false);
+    // What was said over the reply, now that it has stopped.
+    if (heardWhileBusy) {
+      const q = heardWhileBusy;
+      heardWhileBusy = null;
+      ask(q);
+    }
     // Back to the text box for the next question, but not on a touch screen, where that opens the keyboard
-    // over the reply.
-    if (matchMedia('(pointer: fine)').matches) $('input').focus();
+    // over the reply, nor in voice mode.
+    else if (matchMedia('(pointer: fine)').matches && !voice.on) $('input').focus();
   } else if (m.type === 'followups' && suggestions?.id === m.id) {
     suggestions.questions = m.questions;
     showFollowUps();
   } else if (m.type === 'error') {
+    voice.cancel();
     const where = current?.reply ?? bubble('bot', '');
     if (typing.el === where) finishTyping(true);
     current?.stopDuck();
@@ -663,6 +729,10 @@ $('input').addEventListener('input', () => {
 });
 $('stop').onclick = () => send({ type: 'stop' });
 $('jump').onclick = toEnd;
+$('talk').onclick = () => {
+  if (voice.on) voice.stop();
+  else voice.start().catch((e) => voice.hooks.error(e.message));
+};
 $('settings').onclick = () => {
   const open = $('settings').closest('.foot').classList.toggle('open');
   $('settings').setAttribute('aria-expanded', String(open));

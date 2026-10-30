@@ -118,6 +118,20 @@
     background: var(--raise); border-radius: 6px; transition: border-color 0.15s; box-shadow: 0 12px 0 var(--bg); }
   #form:focus-within { border-color: var(--accent-line); }
   #form .prompt { color: var(--accent); align-self: flex-start; padding-top: 6px; }
+  /* Voice mode: the Talk button lit while it is on, and what it is doing on the question box's top left. */
+  .meta .cut { color: var(--error); }
+  #talk[aria-pressed="true"] { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
+  .voice-state { position: absolute; left: 12px; top: -10px; transform: translateY(-100%); font-size: 0.7rem;
+    text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent); background: var(--bg); padding: 0 6px;
+    max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .voice-state::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; vertical-align: 1px;
+    background: currentColor; border-radius: 50%; }
+  .voice-state[data-state="listening"]::before { animation: listen 1.6s ease-in-out infinite; }
+  .voice-state[data-state="hearing"]::before { background: var(--error); }
+  .voice-state[data-state="loading"], .voice-state[data-state="thinking"] { color: var(--muted); }
+  .voice-state[data-state="error"] { color: var(--error); }
+  @keyframes listen { 50% { opacity: 0.25; } }
+  @media (prefers-reduced-motion: reduce) { .voice-state[data-state="listening"]::before { animation: none; } }
   /* Shown on the question box while the conversation runs on below it. */
   #jump { position: absolute; left: 50%; top: -14px; transform: translate(-50%, -100%); padding: 2px 12px;
     background: var(--raise); border-color: var(--line); color: var(--muted); font-size: 0.7rem; }
@@ -198,8 +212,10 @@
   <form class="box" id="form">
     <span class="prompt" aria-hidden="true">&gt;</span>
     <textarea id="input" rows="1" placeholder="Ask a question" aria-label="Your message"></textarea>
+    <button id="talk" type="button" aria-pressed="false" title="Voice mode: talk instead of typing; replies are said aloud, and talking over one stops it. Everything stays on your device">Talk</button>
     <button id="send" class="primary" type="submit">Send</button>
     <button id="stop" type="button" hidden>Stop</button>
+    <div id="voice-state" class="voice-state" hidden aria-live="polite"></div>
     <button id="jump" type="button" hidden title="Go to the end of the conversation">&darr; Latest</button>
   </form>
   <div class="foot">

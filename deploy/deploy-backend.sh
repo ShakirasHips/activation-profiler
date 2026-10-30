@@ -60,7 +60,7 @@ fi
 BUCKET=$(output BucketName)
 URL=$(output Url)
 
-for f in $(cd "$SITE" && find packs models -type f ! -name base.json | sort); do
+for f in $(cd "$SITE" && find packs models -type f ! -name base.json ! -name voice.json | sort); do
   if aws s3api head-object --bucket "$BUCKET" --key "$f" --region "$REGION" > /dev/null 2>&1; then continue; fi
   aws s3 cp "$SITE/$f" "s3://$BUCKET/$f" --region "$REGION" --content-type application/octet-stream --cache-control "$KEEP" --only-show-errors
   echo "Uploaded $f"
@@ -91,10 +91,14 @@ echo "Uploaded the router"
 
 # Which model the chat loads, and the packages page's list: checked on every load.
 aws s3 cp "$SITE/models/base.json" "s3://$BUCKET/models/base.json" --region "$REGION" --content-type application/json --cache-control "$CHECK" --only-show-errors
+# Which voice models voice mode loads (scripts/fetch_voice.py), if there are any.
+if [ -f "$SITE/models/voice.json" ]; then
+  aws s3 cp "$SITE/models/voice.json" "s3://$BUCKET/models/voice.json" --region "$REGION" --content-type application/json --cache-control "$CHECK" --only-show-errors
+fi
 aws s3 cp "$SITE/packages.json" "s3://$BUCKET/packages.json" --region "$REGION" --content-type application/json --cache-control "$CHECK" --only-show-errors
 
 # CloudFront keeps the files under their own names a day: the ones this deploy changed go.
 aws cloudfront create-invalidation --distribution-id "$(output DistributionId)" \
-  --paths "/packages.json" "/models/base.json" "/router/router.json" --query Invalidation.Id --output text > /dev/null
+  --paths "/packages.json" "/models/base.json" "/models/voice.json" "/router/router.json" --query Invalidation.Id --output text > /dev/null
 if [ -d runs ]; then echo "$URL" > runs/server.txt; fi
 echo "Back end at $URL (bucket $BUCKET in $REGION)"

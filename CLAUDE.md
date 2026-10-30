@@ -25,10 +25,10 @@ Everything runs from this folder; every path in commands and defaults is relativ
 | `front-end/embedder/` | The router's embedding model (`model.bin`) and its reader, run on the device. |
 | `front-end/viewer/` | The profile report's HTML template (`report` builds it in). |
 | `data/` | Training and evaluation text, domain conversations, the teacher's answers and its scripts. |
-| `scripts/` | Downloads that rebuild `data/`. |
+| `scripts/` | Downloads that rebuild `data/`, the voice models (`fetch_voice.py`) and the student voice's training data (`tts_data.py`). |
 | `docs/` | `architecture.md`. |
 | `deploy/` | The AWS templates and deploy scripts, which the release workflows (`.github/workflows/release-backend.yml`, `release-frontend.yml`) run. |
-| `runs/` | Everything the tools write, not in git: `profiles/`, `tiny/` (students), `models/`, `packs/` (the packages publishing uses), `packs-cache/`, `site/` (what gets served), `answers/`, `logs/`. |
+| `runs/` | Everything the tools write, not in git: `profiles/`, `tiny/` (students), `models/`, `packs/` (the packages publishing uses), `packs-cache/`, `site/` (what gets served), `answers/`, `logs/`, `tts-venv312/` and `tts-data/` (the student voice). |
 
 The root `Cargo.toml` is the workspace (`back-end/profiler`, `router-core`, `router-server`); `cargo build --release`
 here leaves the binary at `./target/release/activation-profiler`.
@@ -1876,6 +1876,34 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   what the router picked and whether the package was downloaded or already there. `chat-worker.js` runs the model
   off the page's thread and keeps the model and packages in the Cache API (every file is named by its contents but
   `base.json`). `?server=` points it at another package server.
+- **Voice mode** (the **Talk** button, issue #19; `voice.js`): talk instead of typing, hear the reply, talk over it to
+  stop it, all on the device. The microphone (`mic-worklet.js`, brought down to 16 kHz) feeds Silero VAD
+  (`vad-worker.js`, 2.2 MB) frame by frame; `voice-turns.js` starts a turn after ~0.1 s of speech, ends it after 0.7 s
+  of quiet, keeps 0.3 s from before the start and drops turns under 0.25 s of speech. A finished turn goes to
+  Moonshine tiny at 8 bits (`voice-worker.js`, 32 MB) and its words are asked as if typed. The reply is said a
+  sentence at a time as it is written (`speech-text.js`: Markdown dropped, a code block said to be on screen, long
+  sentences split at commas), and the model is asked for one to three short sentences; it is stopped after three.
+  While the reply is written or said, held, clear speech (0.8 for 0.25 s, against the echo of its own voice)
+  interrupts it: the voice stops, writing stops, and the conversation keeps only the sentences that had started
+  being said (marked "interrupted"). The models are the site's own (`python3 -I scripts/fetch_voice.py` → `models/`,
+  named by their contents, and `models/voice.json`, checked on every load), on transformers.js 3.8.1 and its ONNX
+  runtime (21.6 MB of WebAssembly, served brotli-compressed at 2.9 MB), loaded only when voice is turned on.
+  Measured in headless Chromium on a Ryzen desktop: Moonshine hears 7 s of speech in 0.26–0.39 s (word-perfect but
+  for "underproofed" → "undeproved"); Silero gives speech 0.999 and silence under 0.012. Kokoro-82M at 8 bits makes
+  speech at 0.68× real time on one thread (1.08× at 4, 1.16× at 8, which need the page cross-origin isolated, and
+  0.64× at full precision), too slow for conversation, so the voice is the device's own (`speechSynthesis`,
+  on-device voices only) until a distilled student replaces it; `?voice=kokoro` uses Kokoro (its eSpeak NG
+  phonemizer is GPL-3.0, loaded only then). A full conversation with the real models and a recorded "user" as the
+  microphone (Chromium's `--use-file-for-fake-audio-capture`): the question heard 0.3 s after it ended, an
+  interruption caught 0.9 s after it began. `tests/e2e/fake-voice.mjs` stands in for the models, the microphone
+  and the voice in the browser tests.
+- **The student voice** (issue #19, under way): `scripts/tts_data.py` (in `runs/tts-venv312`, Python 3.12 from uv,
+  with kokoro, misaki and spaCy's en_core_web_sm) has Kokoro (af_heart) read the teacher answers as speech, smalltalk
+  weighted three times, and saves each clip's phonemes (misaki's, as Kokoro was trained on), durations (frames of
+  600 samples, 25 ms), pitch and loudness curves (two a frame) and audio: 10 hours (4,066 clips, 1.7 GB) in
+  `runs/tts-data/train` in about 15 minutes on the RTX 4090, and 300 held-out clips. Kokoro's parameters: decoder
+  53.3M of 81.8M, so the student's saving is mostly there; it is to be a non-autoregressive model with a Vocos-style
+  (inverse FFT) decoder, trained in PyTorch and run by a Rust/WebAssembly runner of our own.
 
 ## Tests
 

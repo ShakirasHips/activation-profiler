@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { openChat, openSettings } from './helpers.mjs';
+import { fakeVoice, speak, willHear } from './fake-voice.mjs';
 
 test('offers the model download and starter questions', async ({ page }) => {
   await openChat(page);
@@ -267,4 +268,70 @@ test('a compacted conversation shows its summary above the question, and sends i
   await page.locator('#input').fill('Do you remember?');
   await page.locator('#input').press('Enter');
   await expect(page.locator('.msg.bot').last()).toContainText('Remembered (undefined): undefined');
+});
+
+test.describe('voice mode', () => {
+  test('a spoken question is asked, and its reply said a sentence at a time', async ({ page }) => {
+    await fakeVoice(page);
+    await openChat(page);
+    const state = page.locator('#voice-state');
+    await page.locator('#talk').click();
+    await expect(state).toHaveText('Listening');
+    await expect(page.locator('#talk')).toHaveAttribute('aria-pressed', 'true');
+    await willHear(page, 'How do I stop my sourdough being so dense?');
+    await speak(page);
+    await expect(page.locator('.msg.user')).toHaveText('How do I stop my sourdough being so dense?');
+    await expect(page.locator('.msg.bot .meta')).toBeVisible();
+    await expect(state).toHaveText('Listening');
+    // Said without its Markdown, and no follow-up questions in voice mode.
+    expect(await page.evaluate(() => window.__spoken)).toEqual(['Dense sourdough is usually underproofed.', 'Let it rise longer, somewhere warm.', 'Feed your starter the day before.']);
+    await expect(page.locator('.followups')).toHaveCount(0);
+    await page.locator('#talk').click();
+    await expect(state).toBeHidden();
+    await expect(page.locator('#talk')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  test('a spoken reply ends after three sentences', async ({ page }) => {
+    await fakeVoice(page, { speakMs: 100 });
+    await openChat(page);
+    await page.locator('#talk').click();
+    await expect(page.locator('#voice-state')).toHaveText('Listening');
+    await willHear(page, 'Give me a long answer about sourdough.');
+    await speak(page);
+    const reply = page.locator('.msg.bot');
+    await expect(reply.locator('.meta')).toBeVisible();
+    await expect(reply.locator('.md')).toHaveText(/^Paragraph 1: .*Paragraph 3: keep the dough warm and give it time to rise\.$/s);
+    await expect.poll(() => page.evaluate(() => window.__spoken.length)).toBe(3);
+  });
+
+  test('talking over a reply stops it, keeps only what was said, and asks the new question', async ({ page }) => {
+    await fakeVoice(page, { speakMs: 1500 });
+    await openChat(page);
+    const state = page.locator('#voice-state');
+    await page.locator('#talk').click();
+    await expect(state).toHaveText('Listening');
+    await willHear(page, 'Give me a long answer about sourdough.', 'What about rye bread?');
+    await speak(page);
+    await expect(state).toHaveText('Speaking · talk to interrupt');
+    await speak(page);
+    await expect(page.locator('.msg.user')).toHaveCount(2);
+    await expect(page.locator('.msg.user').last()).toHaveText('What about rye bread?');
+    const first = page.locator('.msg.bot').first();
+    await expect(first.locator('.meta')).toContainText('interrupted');
+    expect(await page.evaluate(() => window.__spoken[0])).toBe('Paragraph 1: keep the dough warm and give it time to rise.');
+    await expect(page.locator('.msg.bot').last().locator('.meta')).toBeVisible();
+    // The conversation kept what was heard of the first reply, not all that was written.
+    await page.locator('#talk').click();
+    await page.reload();
+    await expect(page.locator('.msg.bot').first()).toContainText('Paragraph 1: keep the dough warm and give it time to rise.');
+    await expect(page.locator('.msg.bot').first()).not.toContainText('Paragraph 3');
+  });
+
+  test('without the microphone, voice mode says why', async ({ page }) => {
+    await fakeVoice(page, { mic: false });
+    await openChat(page);
+    await page.locator('#talk').click();
+    await expect(page.locator('#voice-state')).toHaveText('Voice: the microphone was not allowed');
+    await expect(page.locator('#talk')).toHaveAttribute('aria-pressed', 'false');
+  });
 });

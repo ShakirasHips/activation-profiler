@@ -1,0 +1,309 @@
+// Voice mode for the chat (chat-app.js): talk, hear the reply, talk over it to interrupt. All on the device: the
+// microphone's sound goes to a voice detector (vad-worker.js, Silero) whose chances drive the turn-taking
+// (voice-turns.js); a finished turn goes to speech to text (voice-worker.js, Moonshine) and its words to the chat.
+// The reply is said a sentence at a time as it is written (speech-text.js), by a speaker: the device's own voices
+// (speechSynthesis, on-device ones only) for now, or Kokoro (voice-worker.js) with ?voice=kokoro, which is too
+// slow on most CPUs. While the reply is being written or said, the detector listens for an interruption, which
+// stops both at once; `said` is then what was actually spoken, for the conversation to keep.
+import { Sentences } from './speech-text.js';
+import { Turns } from './voice-turns.js';
+
+/** The device's own voices: instant and nothing to download, but robotic on some systems. Only voices that run on
+ *  the device are used (Chrome's "Google" voices send the text away). */
+class DeviceSpeaker {
+  constructor() {
+    this.voice = null;
+  }
+
+  async load() {
+    if (!('speechSynthesis' in self)) throw new Error('this browser has no speech synthesis');
+    let all = speechSynthesis.getVoices();
+    if (!all.length) await new Promise((r) => { speechSynthesis.onvoiceschanged = r; setTimeout(r, 1000); });
+    all = speechSynthesis.getVoices().filter((v) => v.localService && /^en(-|_|$)/i.test(v.lang));
+    // A natural-sounding one if there is one, else the language's default.
+    this.voice = all.find((v) => /natural|neural|premium|enhanced|siri/i.test(v.name)) ?? all.find((v) => v.default) ?? all[0] ?? null;
+    if (!this.voice) throw new Error('no English voice on this device');
+    return this.voice.name;
+  }
+
+  /** Says `text` after anything queued; `started()` when it starts, and resolves when it ends (or is cancelled). */
+  say(text, started) {
+    return new Promise((resolve) => {
+      const u = new SpeechSynthesisUtterance(text);
+      u.voice = this.voice;
+      u.lang = this.voice.lang;
+      u.onstart = started;
+      u.onend = u.onerror = () => resolve();
+      speechSynthesis.speak(u);
+    });
+  }
+
+  cancel() {
+    speechSynthesis.cancel();
+  }
+}
+
+/** Kokoro-82M in voice-worker.js, played through the page's audio: natural, but about real time on a fast desktop
+ *  CPU, so only for trying it (?voice=kokoro). Sentences are made in order while earlier ones play. */
+class KokoroSpeaker {
+  constructor(worker, ctx, voice) {
+    Object.assign(this, { worker, ctx, voice, seq: 0, end: 0, playing: new Set(), waiting: new Map() });
+    worker.addEventListener('message', ({ data: m }) => {
+      if (m.type === 'said') this.waiting.get(m.seq)?.(m.audio);
+    });
+  }
+
+  async load() {
+    return `Kokoro (${this.voice})`;
+  }
+
+  say(text, started) {
+    const seq = this.seq++;
+    const made = new Promise((r) => this.waiting.set(seq, r));
+    this.worker.postMessage({ type: 'say', id: seq, seq, text, voice: this.voice });
+    // Played in order: each starts when the one before has ended.
+    const prev = this.last ?? Promise.resolve();
+    this.last = (async () => {
+      const audio = await made;
+      this.waiting.delete(seq);
+      await prev;
+      if (!audio) return;
+      const buf = this.ctx.createBuffer(1, audio.length, 24000);
+      buf.copyToChannel(audio, 0);
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(this.ctx.destination);
+      this.playing.add(src);
+      started();
+      src.start();
+      await new Promise((r) => (src.onended = r));
+      this.playing.delete(src);
+    })();
+    return this.last;
+  }
+
+  cancel() {
+    this.worker.postMessage({ type: 'cancel' });
+    for (const r of this.waiting.values()) r(null);
+    this.waiting.clear();
+    for (const s of this.playing) s.stop();
+    this.playing.clear();
+    this.last = null;
+  }
+}
+
+// A worker that answers 'ready' or 'error' to its init message. (Each is made where it is named, as
+// new Worker(new URL(...)), so the build bundles it.)
+function startWorker(w, init) {
+  const ready = new Promise((resolve, reject) => {
+    const on = ({ data: m }) => {
+      if (m.type === 'ready') resolve();
+      else if (m.type === 'error' && m.id === undefined) reject(new Error(m.message));
+      else return;
+      w.removeEventListener('message', on);
+    };
+    w.addEventListener('message', on);
+    w.onerror = (e) => reject(new Error(e.message || 'a voice worker failed to start'));
+  });
+  w.postMessage(init);
+  return { w, ready };
+}
+
+/**
+ * Voice mode. `hooks`: state(name, detail) as it changes ('loading', 'listening', 'hearing', 'thinking',
+ * 'speaking'), heard(text) for each turn's words, interrupt(said) when the user talks over a reply (with what had been
+ * said of it), error(message).
+ * The chat calls begin() when a reply starts, text(t) as it is written and end(t) when it is done.
+ */
+export class Voice {
+  constructor(server, hooks) {
+    this.server = server.replace(/\/$/, '');
+    this.hooks = hooks;
+    this.on = false;
+    this.workers = null;
+  }
+
+  setState(s, detail = '') {
+    this.state = s;
+    this.hooks.state(s, detail);
+  }
+
+  async start() {
+    if (this.on) return;
+    this.on = true;
+    this.setState('loading', 'Asking for the microphone…');
+    try {
+      this.mic = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      });
+    } catch (e) {
+      this.on = false;
+      this.setState('off');
+      throw new Error(e.name === 'NotAllowedError' ? 'the microphone was not allowed' : `no microphone (${e.message})`);
+    }
+    try {
+      await this.loadModels();
+      this.ctx ??= new AudioContext();
+      await this.ctx.resume();
+      this.speaker ??= await this.makeSpeaker();
+      const name = await this.speaker.load();
+      // The microphone last, once everything it feeds is ready.
+      await this.ctx.audioWorklet.addModule(new URL('./mic-worklet.js', import.meta.url));
+      this.turns = new Turns();
+      this.setState('listening', name);
+      this.source = this.ctx.createMediaStreamSource(this.mic);
+      this.node = new AudioWorkletNode(this.ctx, 'mic');
+      this.node.port.onmessage = ({ data: frame }) => this.workers.vad.w.postMessage({ type: 'frame', frame }, [frame.buffer]);
+      // The worklet needs to be pulled by the output to run; it writes nothing.
+      this.source.connect(this.node).connect(this.ctx.destination);
+    } catch (e) {
+      this.stop();
+      throw e;
+    }
+  }
+
+  async loadModels() {
+    if (this.workers) return this.workers.ready;
+    const res = await fetch(`${this.server}/models/voice.json`, { cache: 'no-cache' });
+    if (!res.ok) throw new Error(`no voice models on the server (${res.status})`);
+    this.config = await res.json();
+    this.setState('loading', 'Loading speech recognition…');
+    const vad = startWorker(new Worker(new URL('./vad-worker.js', import.meta.url), { type: 'module' }), { type: 'init', url: `${this.server}/${this.config.vad}` });
+    const stt = startWorker(new Worker(new URL('./voice-worker.js', import.meta.url), { type: 'module' }), { type: 'init', role: 'stt', config: this.config, server: this.server });
+    stt.w.addEventListener('message', ({ data: m }) => {
+      if (m.type === 'progress') this.setState('loading', `Downloading speech recognition: ${(m.got / 1e6).toFixed(0)} of ${(m.total / 1e6).toFixed(0)} MB`);
+      else if (m.type === 'heard') this.heard(m.text);
+      else if (m.type === 'error' && m.id !== undefined) this.hooks.error(m.message);
+    });
+    vad.w.addEventListener('message', ({ data: m }) => {
+      if (m.type === 'chance') this.frame(m.chance, m.frame);
+    });
+    this.workers = { vad, stt, ready: Promise.all([vad.ready, stt.ready]) };
+    try {
+      await this.workers.ready;
+    } catch (e) {
+      vad.w.terminate();
+      stt.w.terminate();
+      this.workers = null;
+      throw e;
+    }
+  }
+
+  async makeSpeaker() {
+    if (new URLSearchParams(location.search).get('voice') !== 'kokoro') return new DeviceSpeaker();
+    const tts = startWorker(new Worker(new URL('./voice-worker.js', import.meta.url), { type: 'module' }), { type: 'init', role: 'tts', config: this.config, server: this.server });
+    tts.w.addEventListener('message', ({ data: m }) => {
+      if (m.type === 'progress') this.setState('loading', `Downloading the voice: ${(m.got / 1e6).toFixed(0)} of ${(m.total / 1e6).toFixed(0)} MB`);
+    });
+    await tts.ready;
+    return new KokoroSpeaker(tts.w, this.ctx, this.config.voice);
+  }
+
+  stop() {
+    this.on = false;
+    this.cancel();
+    this.mic?.getTracks().forEach((t) => t.stop());
+    this.source?.disconnect();
+    this.node?.disconnect();
+    this.mic = this.source = this.node = null;
+    this.workers?.vad.w.postMessage({ type: 'reset' });
+    this.setState('off');
+  }
+
+  // One frame's chance of speech, from the detector.
+  frame(chance, audio) {
+    if (!this.on || !this.turns) return;
+    const busy = this.state === 'thinking' || this.state === 'speaking';
+    const e = this.turns.push(chance, audio, busy);
+    if (!e) return;
+    if (e.type === 'interrupt') {
+      const said = this.said;
+      this.cancel();
+      this.hooks.interrupt(said);
+      this.setState('hearing');
+    } else if (e.type === 'start') this.setState('hearing');
+    else if (e.type === 'drop') this.setState(this.reply ? 'speaking' : 'listening');
+    else if (e.type === 'end') {
+      this.setState('thinking', 'Working out what you said…');
+      this.workers.stt.w.postMessage({ type: 'hear', id: 0, audio: e.audio }, [e.audio.buffer]);
+    }
+  }
+
+  heard(text) {
+    if (!this.on) return;
+    // Silence or a noise transcribed as nothing, or as a lone "you" or "." (as small speech models do).
+    if (!/\p{L}{2,}/u.test(text)) {
+      this.setState('listening');
+      return;
+    }
+    this.hooks.heard(text);
+  }
+
+  /** A reply starts being written. */
+  begin() {
+    this.cancel();
+    this.reply = { sentences: new Sentences(), said: [], pending: 0, done: false };
+    if (this.on) this.setState('thinking');
+  }
+
+  /** The reply so far; answers how many sentences of it are complete. */
+  text(t) {
+    const r = this.reply;
+    if (!r || r.done) return 0;
+    const s = r.sentences.take(t);
+    r.count = (r.count ?? 0) + s.length;
+    // Where in the reply the third sentence ended, for a reply stopped there.
+    if (r.count >= 3 && r.stopAt === undefined) r.stopAt = r.sentences.at;
+    this.queue(s);
+    return r.count;
+  }
+
+  /** Where the reply's third sentence ended, if it has. */
+  get stopAt() {
+    return this.reply?.stopAt;
+  }
+
+  /** The whole reply. */
+  end(t) {
+    const r = this.reply;
+    if (!r || r.done) return;
+    this.queue(r.sentences.take(t, true));
+    r.done = true;
+    this.finish(r);
+  }
+
+  queue(sentences) {
+    const r = this.reply;
+    for (const s of sentences) {
+      r.pending++;
+      this.speaker
+        .say(s, () => {
+          if (this.reply !== r) return;
+          r.said.push(s);
+          if (this.on && this.state !== 'hearing') this.setState('speaking', 'Talk to interrupt');
+        })
+        .then(() => {
+          r.pending--;
+          this.finish(r);
+        });
+    }
+  }
+
+  // Back to listening once the reply is written and every sentence has been said.
+  finish(r) {
+    if (r !== this.reply || !r.done || r.pending) return;
+    this.reply = null;
+    if (this.on && this.state !== 'hearing') this.setState('listening');
+  }
+
+  /** What has been said of the reply (the sentences that started), or null if nothing is being said. */
+  get said() {
+    return this.reply ? this.reply.said.join(' ') : null;
+  }
+
+  /** Stops speaking now. */
+  cancel() {
+    this.speaker?.cancel();
+    this.reply = null;
+  }
+}
