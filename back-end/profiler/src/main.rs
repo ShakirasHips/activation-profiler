@@ -240,10 +240,10 @@ struct PackDistillArgs {
     #[arg(long, default_value = "You are a friendly, warm AI assistant having a casual chat. You are an AI: you have no body, personal life, plans, family, pets or feelings of your own, and you never pretend to. When asked about yourself, say so lightly in a few words, then turn the conversation back to the person. When they tell you something, respond to it with interest or sympathy. Keep replies short: one to three sentences, conversational, no lists.")]
     system: String,
     #[arg(long)]
+    out: PathBuf,
     /// Replies per prompt, each sampled on its own (for picking the best of several).
     #[arg(long, default_value_t = 1)]
     samples: usize,
-    out: PathBuf,
     #[arg(long, default_value_t = 32)]
     batch: usize,
     #[arg(long, default_value_t = 96)]
