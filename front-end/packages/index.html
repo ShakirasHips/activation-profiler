@@ -46,9 +46,6 @@
 
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 22px 14px; }
   .pack { padding: 16px 14px 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-  /* Open examples get the full width, so the row beside them keeps its height. */
-  .pack:has(details[open]) { grid-column: 1 / -1; }
-  .ex .both { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
   .pack h3 { margin: 0; font-size: 1rem; text-transform: uppercase; letter-spacing: 0.04em; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
   .pack h3 .chip { font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--muted); font-size: 0.72rem; }
   .metric { display: grid; gap: 3px; }
@@ -62,15 +59,8 @@
   .pair div { position: absolute; top: 0; bottom: 0; left: 0; }
   .pair .b { background: repeating-linear-gradient(90deg, var(--base) 0 4px, transparent 4px 6px); }
   .pair .w { background: var(--accent); height: 2px; top: 2px; }
-  .facts { font-size: 0.72rem; color: var(--faint); display: flex; flex-wrap: wrap; gap: 4px 12px; text-transform: uppercase; letter-spacing: 0.04em; }
-  details { font-size: 0.82rem; }
-  .ex { border-top: 1px dashed var(--line); padding-top: 8px; margin-top: 8px; }
-  .ex .q { font-weight: 600; color: var(--strong); white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 6px; }
-  .ex .q::before { content: "> "; color: var(--accent); }
-  .ex .a { white-space: pre-wrap; overflow-wrap: anywhere; padding: 6px 9px; border: 1px solid var(--line-soft); border-radius: 2px; margin-top: 4px; }
-  .ex .a.with { border-color: var(--accent-line); }
-  .ex .lbl { font-size: 0.68rem; color: var(--muted); display: flex; justify-content: space-between; text-transform: uppercase; letter-spacing: 0.06em; }
-  .baseonly { padding: 12px 14px; font-size: 0.86rem; }
+  /* At the foot of the card, so cards side by side line up there. */
+  .facts { margin-top: auto; font-size: 0.72rem; color: var(--faint); display: flex; flex-wrap: wrap; gap: 4px 12px; text-transform: uppercase; letter-spacing: 0.04em; }
   .legend { display: flex; gap: 14px; font-size: 0.72rem; color: var(--muted); margin-bottom: 18px; flex-wrap: wrap; text-transform: uppercase; letter-spacing: 0.06em; }
   .legend i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; }
 </style>
@@ -107,9 +97,6 @@
   <h2>Packages</h2>
   <div class="legend"><span><i style="background:var(--base)"></i>base model alone</span><span><i style="background:var(--accent)"></i>with the package</span></div>
   <section class="grid" id="grid"></section>
-
-  <h2>Answered by the base model</h2>
-  <section class="box baseonly" id="baseonly"></section>
 </main>
 <footer class="sitefoot"><span>tiny-ai.duckii.dev</span><span>The model runs on your device</span><a href="/about/index.html">About</a></footer>
 <script type="module" src="packages.js"></script>

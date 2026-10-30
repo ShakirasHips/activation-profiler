@@ -285,7 +285,9 @@ async function ask({ id, chat, memo = null, temperature, maxTokens, packages = t
       post({ type: 'text', id, text: s });
     },
   });
-  post({ type: 'done', id, text, tokens: n, ms: performance.now() - start });
+  // How much of the context the conversation now takes, and the most it can before the next question has its
+  // earlier messages summarised (the context less the room kept for a reply and a next question).
+  post({ type: 'done', id, text, tokens: n, ms: performance.now() - start, used: model.prompt([...turns, text]).length, limit: model.context - room - NEXT_QUESTION - 8 });
   if (followUps && !stop && text) {
     suggesting = suggest(id, [...turns, text], unique)
       .catch(() => {})

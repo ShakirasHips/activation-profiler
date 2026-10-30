@@ -49,6 +49,8 @@
   .chips .none { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   #log { flex: 1 0 auto; display: flex; flex-direction: column; gap: 16px; margin-bottom: 18px; }
   .empty { color: var(--muted); text-align: center; padding: 20px 8px; font-size: 0.88rem; }
+  /* Hidden until the script has put the examples in their order for this visit, so they don't flash. */
+  .empty .try:not(.ready) { visibility: hidden; }
   .empty .try { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 14px; }
   /* Your messages sit on a faint green panel at the right; replies are open text with who wrote it above. */
   .msg { max-width: 88%; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -120,6 +122,28 @@
   #jump { position: absolute; left: 50%; top: -14px; transform: translate(-50%, -100%); padding: 2px 12px;
     background: var(--raise); border-color: var(--line); color: var(--muted); font-size: 0.7rem; }
   #jump:hover { color: var(--text); }
+  /* How full the context is: a hairline along the foot of the question box, warning near where earlier
+     messages get summarised. */
+  .ctx { position: absolute; left: 12px; right: 12px; bottom: -1px; height: 2px; background: var(--line-soft); }
+  .ctx div { height: 100%; width: 0; background: var(--accent); transition: width 0.3s; }
+  .ctx.full div { background: var(--error); }
+  /* The chats kept in this browser, newest first, in a dialog over the page. */
+  .chats { width: min(560px, calc(100vw - 32px)); max-height: min(70dvh, 640px); padding: 0; color: var(--text);
+    background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+  .chats .in { padding: 14px 16px 16px; }
+  .chats::backdrop { background: rgb(0 0 0 / 0.55); }
+  .chats .head { display: flex; justify-content: space-between; align-items: center; }
+  .chats h2 { margin: 0; }
+  .chats .note { color: var(--faint); font-size: 0.72rem; margin: 4px 0 12px; }
+  #chats-list { display: grid; gap: 2px; font-size: 0.72rem; }
+  .chats .item { display: flex; align-items: center; gap: 10px; }
+  .chats .item .open { flex: 1; min-width: 0; text-align: left; text-transform: none; letter-spacing: 0; font-size: 0.8rem;
+    border-color: transparent; padding: 3px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+  .chats .item.current .open { border-color: var(--line); }
+  .chats .item .open:disabled { opacity: 1; }
+  .chats .when { flex: none; color: var(--faint); }
+  .chats .del { flex: none; padding: 0 8px; border-color: transparent; color: var(--muted); }
+  .chats .none { color: var(--muted); }
   textarea { flex: 1; resize: none; border: 0; background: transparent; padding: 6px 4px; max-height: 160px; }
   textarea:focus, textarea:focus-visible { outline: none; }
   textarea::placeholder { color: var(--faint); }
@@ -178,6 +202,7 @@
     <button id="send" class="primary" type="submit">Send</button>
     <button id="stop" type="button" hidden>Stop</button>
     <button id="jump" type="button" hidden title="Go to the end of the conversation">&darr; Latest</button>
+    <div id="ctx" class="ctx" hidden><div></div></div>
   </form>
   <div class="foot">
     <span id="privacy">Your questions go to the router to pick packages; the model itself runs on your device.</span>
@@ -189,11 +214,18 @@
       <label>Temp <input id="temp" type="range" min="0" max="1.2" step="0.1" value="0.7"> <span id="temp-v">0.7</span></label>
     </span>
     <span class="actions">
+      <button id="chats-b" type="button" aria-haspopup="dialog">Chats</button>
       <button id="settings" type="button" aria-expanded="false" aria-controls="controls">Settings</button>
-      <button id="new" type="button" title="Start again (the conversation is kept in this browser until you do)">New chat</button>
+      <button id="new" type="button" title="Start a new chat (this one stays under Chats)">New chat</button>
     </span>
+
   </div>
 </main>
+<dialog id="chats" class="chats" aria-labelledby="chats-h"><div class="in">
+  <div class="head"><h2 id="chats-h">Chats</h2><button id="chats-x" type="button">Close</button></div>
+  <p class="note">Kept in this browser only; they never leave your device.</p>
+  <div id="chats-list"></div>
+</div></dialog>
 <script type="module" src="chat-app.js"></script>
 <script type="module" src="/site.js"></script>
 </body>

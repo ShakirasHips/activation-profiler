@@ -277,33 +277,135 @@ function compactedNote(memo) {
   return note;
 }
 
-// The conversation is kept in this browser (it never leaves the device), so a reload, or a phone dropping the
-// tab in the background, doesn't lose it. New chat forgets it.
-const SAVED = 'chat-conversation';
+// Conversations are kept in this browser (they never leave the device), so a reload, or a phone dropping the tab
+// in the background, doesn't lose one. The one open is saved after every reply; Chats lists the rest, newest
+// first, to open again or delete. Past KEEP the oldest go. `chat-list` holds their titles, `chat-<id>` each one.
+const KEEP = 50;
+let chatId = null;
+const store = {
+  get(k) {
+    try {
+      return JSON.parse(localStorage.getItem(k));
+    } catch {
+      return null;
+    }
+  },
+  set(k, v) {
+    try {
+      localStorage.setItem(k, JSON.stringify(v));
+    } catch {}
+  },
+  drop(k) {
+    try {
+      localStorage.removeItem(k);
+    } catch {}
+  },
+};
+const chatList = () => {
+  const l = store.get('chat-list');
+  return Array.isArray(l) ? l : [];
+};
+
 function save() {
-  try {
-    if (chat.length) localStorage.setItem(SAVED, JSON.stringify({ chat, memo, routes }));
-    else localStorage.removeItem(SAVED);
-  } catch {}
+  if (!chat.length) return;
+  chatId ??= `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  store.set(`chat-${chatId}`, { chat, memo, routes, usage });
+  const list = chatList().filter((c) => c.id !== chatId);
+  list.unshift({ id: chatId, title: chat[0].replace(/\s+/g, ' ').slice(0, 100), at: Date.now() });
+  for (const c of list.splice(KEEP)) store.drop(`chat-${c.id}`);
+  store.set('chat-list', list);
+  store.set('chat-open', chatId);
+  showChats();
 }
 
-function restore() {
-  let saved = null;
-  try {
-    saved = JSON.parse(localStorage.getItem(SAVED));
-  } catch {}
+// Back to no conversation: the starter questions and the full heading.
+function clearChat() {
+  suggestions = null;
+  chat.length = 0;
+  memo = null;
+  pin = null;
+  routes.length = 0;
+  chatId = null;
+  usage = null;
+  showUsage();
+  store.drop('chat-open');
+  document.body.classList.remove('chatting');
+  $('log').replaceChildren(empty);
+  send({ type: 'reset' });
+  showChats();
+}
+
+// A saved conversation, shown as it was left (the model reads it again with the next question).
+function openChat(id) {
+  if (busy) return;
+  const saved = store.get(`chat-${id}`);
+  clearChat();
   if (!Array.isArray(saved?.chat) || !saved.chat.length || saved.chat.length % 2) return;
+  chatId = id;
+  store.set('chat-open', id);
   chat.push(...saved.chat);
   memo = saved.memo ?? null;
   routes.push(...(saved.routes ?? []));
+  usage = saved.usage ?? null;
+  showUsage();
   document.body.classList.add('chatting');
+  $('empty').remove();
   for (let i = 0; i < chat.length; i += 2) {
     if (memo?.upTo === i) put(compactedNote(memo));
     bubble('user', chat[i]);
     if (routes[i / 2]) put(Object.assign(document.createElement('div'), { className: 'route', textContent: routes[i / 2] }));
     showReply(bubble('bot', ''), chat[i + 1]);
   }
+  showChats();
   scrollTo(0, document.scrollingElement.scrollHeight);
+}
+
+function deleteChat(id) {
+  store.drop(`chat-${id}`);
+  store.set('chat-list', chatList().filter((c) => c.id !== id));
+  if (id === chatId) clearChat();
+  else showChats();
+}
+
+function when(at) {
+  const d = new Date(at), today = new Date().toDateString() === d.toDateString();
+  return today ? d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+}
+
+function showChats() {
+  const list = chatList();
+  $('chats-b').textContent = list.length ? `Chats (${list.length})` : 'Chats';
+  $('chats-list').replaceChildren(...(list.length ? list.map((c) => {
+    const item = document.createElement('div');
+    item.className = c.id === chatId ? 'item current' : 'item';
+    const open = Object.assign(document.createElement('button'), { type: 'button', className: 'open', textContent: c.title, title: c.title });
+    open.onclick = () => {
+      $('chats').close();
+      openChat(c.id);
+    };
+    open.disabled = busy;
+    if (c.id === chatId) open.setAttribute('aria-current', 'true');
+    const del = Object.assign(document.createElement('button'), { type: 'button', className: 'del', textContent: '×', title: 'Delete this chat' });
+    del.setAttribute('aria-label', `Delete the chat "${c.title}"`);
+    del.disabled = busy && c.id === chatId;
+    del.onclick = () => deleteChat(c.id);
+    item.append(open, Object.assign(document.createElement('span'), { className: 'when', textContent: when(c.at) }), del);
+    return item;
+  }) : [Object.assign(document.createElement('span'), { className: 'none', textContent: 'No saved chats yet: each one is kept here once it has a reply.' })]));
+}
+
+// How much of the context the conversation takes (from the last reply): `used` of the `limit` tokens it can before
+// earlier messages are summarised.
+let usage = null;
+const usageText = () => `context ${Math.min(100, Math.round((100 * usage.used) / usage.limit))}% full`;
+function showUsage() {
+  const bar = $('ctx');
+  bar.hidden = !usage;
+  if (!usage) return;
+  const f = Math.min(1, usage.used / usage.limit);
+  bar.firstChild.style.width = `${(100 * f).toFixed(1)}%`;
+  bar.classList.toggle('full', f > 0.85);
+  bar.title = `The conversation takes ${usage.used} tokens of the ${usage.limit} it can before earlier messages are summarised`;
 }
 
 // A reply's raw text (its Markdown) to the clipboard; where the page may not use the clipboard API (an address
@@ -357,6 +459,7 @@ function setBusy(b) {
   // The model can move between the GPU and the CPU once loaded, but not while it writes.
   $('gpu').disabled = b || !ready;
   $('context').disabled = b;
+  showChats();
 }
 
 // The context the worker set, and the sizes the model and device allow.
@@ -516,7 +619,8 @@ worker.onmessage = ({ data: m }) => {
     const meta = document.createElement('div');
     meta.className = 'meta';
     const stats = document.createElement('span');
-    stats.textContent = `${m.tokens} tokens in ${(m.ms / 1000).toFixed(1)} s (${((1000 * m.tokens) / m.ms).toFixed(1)}/s)`;
+    if (m.used) usage = { used: m.used, limit: m.limit };
+    stats.textContent = `${m.tokens} tokens in ${(m.ms / 1000).toFixed(1)} s (${((1000 * m.tokens) / m.ms).toFixed(1)}/s)${m.used ? ` · ${usageText()}` : ''}`;
     meta.append(stats);
     if (m.text) meta.append(copyButton(m.text));
     const stopDuck = current.stopDuck;
@@ -533,6 +637,7 @@ worker.onmessage = ({ data: m }) => {
     chat.push(m.text);
     routes.push(current.route.querySelector('summary')?.textContent ?? current.route.textContent);
     save();
+    showUsage();
     current = null;
     setBusy(false);
     // Back to the text box for the next question, but not on a touch screen, where that opens the keyboard
@@ -580,6 +685,12 @@ $('settings').onclick = () => {
   const open = $('settings').closest('.foot').classList.toggle('open');
   $('settings').setAttribute('aria-expanded', String(open));
 };
+$('chats-b').onclick = () => $('chats').showModal();
+$('chats-x').onclick = () => $('chats').close();
+// A click on the dimmed page around it closes it too.
+$('chats').addEventListener('click', (e) => {
+  if (e.target === $('chats')) $('chats').close();
+});
 // iPhones don't resize the page for the keyboard (interactive-widget is Chrome's), so the question box is lifted
 // by what the keyboard covers, to stay above it. Elsewhere nothing is covered and it stays at 0.
 if (window.visualViewport) {
@@ -592,16 +703,7 @@ if (window.visualViewport) {
   vv.addEventListener('scroll', lift);
 }
 $('new').onclick = () => {
-  if (busy) return;
-  suggestions = null;
-  chat.length = 0;
-  memo = null;
-  pin = null;
-  routes.length = 0;
-  save();
-  document.body.classList.remove('chatting');
-  $('log').replaceChildren(empty);
-  send({ type: 'reset' });
+  if (!busy) clearChat();
 };
 $('temp').oninput = () => ($('temp-v').textContent = $('temp').value);
 // The GPU switch shows where WebGPU exists, on unless turned off before (remembered in this browser).
@@ -668,9 +770,12 @@ $('followups').onchange = () => {
     suggestions = null;
   }
 };
-// Starting questions, three at a time: the page shows the first three, and More examples the next.
+// Starting questions, three at a time, in a different order each visit; More examples shows the next three. The
+// sourdough one is always among the first.
+const FAVOURITE = 'How do I stop my sourdough being so dense?';
 const STARTERS = [
-  ...[...document.querySelectorAll('.try button')].map((b) => b.textContent),
+  'Hey, how are you?',
+  'My landlord kept my deposit. Can he do that?',
   'Should I pay off my car loan early?',
   'What should I pack for a week in Japan?',
   'Write a short thank-you note to my neighbour for watering my plants.',
@@ -693,6 +798,11 @@ const STARTERS = [
   'How do I check my tyre pressure?',
   'Help me write a polite email asking for a day off.',
 ];
+for (let i = STARTERS.length - 1; i > 0; i--) {
+  const j = Math.floor(Math.random() * (i + 1));
+  [STARTERS[i], STARTERS[j]] = [STARTERS[j], STARTERS[i]];
+}
+STARTERS.splice(2, 0, FAVOURITE);
 let starterAt = 0;
 function showStarters() {
   const row = document.querySelector('.try');
@@ -704,9 +814,22 @@ function showStarters() {
     b.onclick = () => ask(q);
     return b;
   }));
+  row.classList.add('ready');
 }
 showStarters();
-restore();
+// The conversation open when the page was left (or, saved before Chats, the one conversation kept then).
+const old = store.get('chat-conversation');
+if (Array.isArray(old?.chat) && old.chat.length) {
+  chat.push(...old.chat);
+  memo = old.memo ?? null;
+  routes.push(...(old.routes ?? []));
+  save();
+  chat.length = routes.length = 0;
+  memo = null;
+}
+store.drop('chat-conversation');
+showChats();
+if (store.get('chat-open')) openChat(store.get('chat-open'));
 $('more').onclick = () => {
   starterAt = (starterAt + 3) % STARTERS.length;
   showStarters();

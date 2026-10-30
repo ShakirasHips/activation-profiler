@@ -1770,7 +1770,8 @@ publishes from `runs/packs/`.
 shows what is published. `pack-publish` also writes `runs/site/packages.json`: every routed domain with its
 package (size, rank, training tokens and steps, router centroids), its test perplexity from `pack.json`, the
 judge's mean rating with and without it (`--answers-base runs/answers/360m.jsonl`, `--answers-packs
-runs/answers/360m-newpacks.jsonl`, with the first three judged questions as examples, not chosen ones) and its
+runs/answers/360m-newpacks.jsonl`, with the first three judged questions as examples, not chosen ones; the page
+doesn't show them) and its
 MMLU subjects (`--mmlu runs/profiles/mmlu-360m.json`). A result older than a package's `pack.json` rated an
 earlier one, so it is left out for that package; base-only domains get no "with" ratings. The page also routes a
 typed question as the chat does (embedded in the page, vectors only) and draws every domain's score against the

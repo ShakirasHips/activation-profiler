@@ -6,6 +6,11 @@ const fake = readFileSync(new URL('fake-worker.js', import.meta.url), 'utf8');
 export async function openChat(page, path = '/') {
   // chat/chat-worker.js, or assets/chat-worker-<hash>.js in the built site.
   await page.route(/\/chat-worker[-.\w]*\.js$/, (r) => r.fulfill({ contentType: 'text/javascript', body: fake }));
+  // The same "random" order every run (the starter questions are shuffled), so screenshots compare.
+  await page.addInitScript(() => {
+    let seed = 1;
+    Math.random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  });
   await page.goto(path);
 }
 

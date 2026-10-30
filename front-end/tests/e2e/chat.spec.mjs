@@ -8,18 +8,26 @@ test('offers the model download and starter questions', async ({ page }) => {
   await expect(page.locator('.try button')).toHaveCount(3);
 });
 
-test('More examples shows other starter questions, and comes back round', async ({ page }) => {
+test('the starter questions are shuffled, the sourdough one always among the first, and More examples comes back round', async ({ page }) => {
   await openChat(page);
-  const first = page.locator('.try button').first();
-  await expect(first).toHaveText('Hey, how are you?');
+  const shown = () => page.locator('.try button').allTextContents();
+  const first = await shown();
+  expect(first).toHaveLength(3);
+  expect(first).toContain('How do I stop my sourdough being so dense?');
+  const seen = new Set(first);
+  for (let i = 0; i < 7; i++) {
+    await page.getByRole('button', { name: 'More examples' }).click();
+    const now = await shown();
+    expect(now).toHaveLength(3);
+    for (const q of now) seen.add(q);
+  }
+  expect(seen.size).toBe(24);
   await page.getByRole('button', { name: 'More examples' }).click();
-  await expect(page.locator('.try button')).toHaveCount(3);
-  await expect(first).toHaveText('Should I pay off my car loan early?');
-  for (let i = 0; i < 7; i++) await page.getByRole('button', { name: 'More examples' }).click();
-  await expect(first).toHaveText('Hey, how are you?');
+  expect(await shown()).toEqual(first);
 });
 
-test('a reply can be copied', async ({ page, context }) => {
+test('a reply can be copied', async ({ page, context, browserName }) => {
+  test.skip(browserName === 'webkit', "WebKit can't be granted clipboard access");
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await openChat(page);
   await page.getByRole('button', { name: 'How do I stop my sourdough being so dense?' }).click();
@@ -120,6 +128,51 @@ test('the conversation is still there after a reload, and goes on from where it 
   await page.locator('#input').press('Enter');
   await expect(page.locator('.msg.user')).toHaveCount(2);
   await expect(page.locator('.msg.bot').last().locator('.meta')).toBeVisible();
+});
+
+test('chats are kept: New chat starts another, and Chats opens or deletes them', async ({ page }) => {
+  await openChat(page);
+  const ask = async (q) => {
+    const n = await page.locator('.msg.user').count();
+    await page.locator('#input').fill(q);
+    await page.locator('#input').press('Enter');
+    await expect(page.locator('.msg.bot .meta')).toHaveCount(n + 1);
+  };
+  await ask('How do I stop my sourdough being so dense?');
+  await page.locator('#new').click();
+  await ask('Hello');
+  await expect(page.locator('#chats-b')).toHaveText('Chats (2)');
+  await page.locator('#chats-b').click();
+  await expect(page.locator('#chats')).toBeVisible();
+  const items = page.locator('#chats .item');
+  await expect(items.locator('.open')).toHaveText(['Hello', 'How do I stop my sourdough being so dense?']);
+  await expect(items.first()).toHaveClass(/current/);
+  await items.nth(1).locator('.open').click();
+  await expect(page.locator('.msg.user')).toHaveText('How do I stop my sourdough being so dense?');
+  await expect(page.locator('.route')).toHaveText('cooking package');
+  // It goes on from there, and stays the one open after a reload.
+  await ask('Do you remember?');
+  await expect(page.locator('.msg.user')).toHaveCount(2);
+  await page.reload();
+  await expect(page.locator('.msg.user')).toHaveCount(2);
+  await page.locator('#chats-b').click();
+  await expect(items.locator('.open')).toHaveText(['How do I stop my sourdough being so dense?', 'Hello']);
+  await items.first().getByRole('button', { name: /Delete/ }).click();
+  await expect(page.locator('.msg')).toHaveCount(0);
+  await expect(page.locator('.try button')).toHaveCount(3);
+  await expect(items.locator('.open')).toHaveText(['Hello']);
+});
+
+test('the question box shows how full the context is', async ({ page }) => {
+  await openChat(page);
+  await expect(page.locator('#ctx')).toBeHidden();
+  await page.locator('#input').fill('How do I stop my sourdough being so dense?');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .meta')).toContainText(/context \d+% full/);
+  await expect(page.locator('#ctx')).toBeVisible();
+  await expect(page.locator('#ctx')).toHaveAttribute('title', /takes \d+ tokens of the 832/);
+  await page.locator('#new').click();
+  await expect(page.locator('#ctx')).toBeHidden();
 });
 
 test('the first question shows the model downloading in its reply', async ({ page }) => {

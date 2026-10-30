@@ -58,7 +58,7 @@ http://localhost:8787/), which serves it with its model, packages and router; se
 
 | File | What it is |
 |---|---|
-| `chat.html`, `chat-app.js` | The page. Its `<base href="/chat/">` lets it be served at / as well (CloudFront's default root object). |
+| `chat.html`, `chat-app.js` | The page. Its `<base href="/chat/">` lets it be served at / as well (CloudFront's default root object). A sent question goes to the top of the window and the reply is written into space kept under it, so nothing on screen moves while it is written (`tests/e2e/chat.spec.mjs` checks every frame). Conversations are kept in the browser's `localStorage` (**Chats** lists them, newest first, at most 50), and the question box shows how full the context is. |
 | `chat-worker.js` | Runs the model off the page's thread; downloads the model and packages and keeps them in the Cache API. |
 | `chat-model.js` | The model (`ChatModel`) and a conversation over a mix of packages (`ChatSession`). |
 | `chat-gpu.js` | The model on the GPU (the guesser's WebGPU kernels plus a package's LoRA update), used when the GPU switch is on; it falls back to the CPU where WebGPU fails. |
@@ -76,7 +76,7 @@ node front-end/chat/chat-selftest.mjs
 `index.html` and `packages.js`, at `/packages/`, linked from every page's top bar. It
 lists every published package from the server's `packages.json` (written by `activation-profiler pack-publish`):
 its size and training, and how it scores against the base model alone, on the judge's ratings, perplexity on
-held-out answers and, where a subject fits, MMLU, with three judged example answers each. A box routes a question
+held-out answers and, where a subject fits, MMLU. A box routes a question
 as the chat does: embedded in the page with `../embedder/`, only its vectors sent to `POST /route`, and every
 domain's score drawn against the cut-off.
 
