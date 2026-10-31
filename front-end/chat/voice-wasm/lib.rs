@@ -1,5 +1,6 @@
 //! The chat's student voice (voice/student.py, distilled from Kokoro-82M) in WebAssembly SIMD: phoneme ids in,
-//! 24 kHz audio out, in one call. Also voice mode's speech detector, Silero VAD v5 (`Vad`, below). Build: sh
+//! 24 kHz audio out, in one call. Also voice mode's speech detector, Silero VAD v5 (`Vad`, below), and its speech
+//! recogniser, Moonshine tiny (stt.rs). Build: sh
 //! ../build-voice-wasm.sh, which writes ../voice-wasm.js.
 //!
 //! JavaScript copies voice.bin (voice/export.py) into memory from `alloc` and calls `init`; then for each sentence
@@ -17,6 +18,9 @@
 
 use core::arch::wasm32::*;
 use std::alloc::{Layout, alloc as heap_alloc};
+
+// Voice mode's speech recogniser (Moonshine tiny).
+mod stt;
 
 const RATE_HOP: usize = 300;
 
@@ -254,6 +258,26 @@ fn gemm(l: &Lin, x: &[f32], xs: usize, t: usize, out: &mut [f32], os: usize) {
     let w = l.m.q.as_ptr();
     let xp = x.as_ptr();
     unsafe {
+        // One row (the recogniser's decoder, a token at a time): four outputs at a time against it, not the same row
+        // four times over.
+        if t == 1 {
+            for o0 in (0..rows).step_by(4) {
+                let mut acc = [f32x4_splat(0.0); 4];
+                let mut j = 0;
+                while j < k {
+                    let xv = [0, 1, 2, 3].map(|g| v128_load(xp.add(j + 4 * g) as *const v128));
+                    for (i, a) in acc.iter_mut().enumerate() {
+                        let wv = widen(v128_load(w.add((o0 + i) * k + j) as *const v128));
+                        *a = f32x4_add(*a, f32x4_add(f32x4_add(f32x4_mul(xv[0], wv[0]), f32x4_mul(xv[1], wv[1])), f32x4_add(f32x4_mul(xv[2], wv[2]), f32x4_mul(xv[3], wv[3]))));
+                    }
+                    j += 16;
+                }
+                for i in 0..4 {
+                    out[o0 + i] = hsum(acc[i]) * l.m.scale[o0 + i] + l.b[o0 + i];
+                }
+            }
+            return;
+        }
         let mut t0 = 0;
         while t0 < t {
             // Four rows of x at a time (the last block repeats its last row and stores only the real ones).

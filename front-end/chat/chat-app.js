@@ -790,7 +790,10 @@ if (navigator.gpu) {
   };
 }
 // How many tokens of the conversation the model reads (remembered in this browser). Longer holds more of a long
-// conversation but takes more memory (about 84 MB per 1,024 tokens for each package in use) and gets slower.
+// conversation but takes more memory (about 84 MB per 1,024 tokens for each package in use) and gets slower, so a
+// phone starts at 1K: its tab has far less memory to spare, and voice mode needs some of it.
+const PHONE = navigator.userAgentData?.mobile ?? /Android|iPhone|iPod|Mobi/i.test(navigator.userAgent);
+if (PHONE) $('context').value = '1024';
 try {
   const c = localStorage.getItem('chat-context');
   if (c && [...$('context').options].some((o) => o.value === c)) $('context').value = c;

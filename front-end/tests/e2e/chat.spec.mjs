@@ -270,6 +270,11 @@ test('a compacted conversation shows its summary above the question, and sends i
   await expect(page.locator('.msg.bot').last()).toContainText('Remembered (undefined): undefined');
 });
 
+test('phones start at a 1K context, desktops at 2K', async ({ page }, info) => {
+  await openChat(page);
+  await expect(page.locator('#context')).toHaveValue(info.project.name === 'desktop' ? '2048' : '1024');
+});
+
 test.describe('voice mode', () => {
   test('a spoken question is asked, and its reply said a sentence at a time', async ({ page }) => {
     await fakeVoice(page);

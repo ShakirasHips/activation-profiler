@@ -1941,7 +1941,8 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   `ChatSession` keeps one sequence per part of the mix (the base, or a package), runs only what is new since the
   last turn, and mixes the parts' next-token distributions by weight, sampling as `pack::reply` does. Each sequence
   holds the page's context (84 MB of keys and values per 1,024 positions); those not in the current mix are freed.
-- **Context** (the page's menu, remembered in the browser): 1K, 2K (the default) or 4K tokens. Changing it makes
+- **Context** (the page's menu, remembered in the browser): 1K, 2K (the default; 1K on phones, whose tabs have far less
+  memory, from 2026-10-31) or 4K tokens. Changing it makes
   the sequences again at the new size (the next reply reads the conversation again; packages stay loaded). A reply
   can be up to 1,000 tokens, and the conversation keeps room for one (or for half the context, if less). The rotary tables and the GPU's kernels are built for the most the file
   allows: `chat-export --context` (default 4096; the model reads 8,192) records it as `max_position_embeddings`,
@@ -2081,6 +2082,16 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     `node front-end/chat/vad-selftest.mjs` checks it against onnxruntime on recorded speech (within 7e-5, the same
     call on all 249 frames). `models/voice.json`'s `vad_wasm` names it; `vad` (the ONNX file) stays for pages loaded
     before.
+  - *The speech recogniser in our WebAssembly too* (`front-end/chat/voice-wasm/stt.rs`, `stt-worker.js`): Moonshine
+    tiny from Hugging Face's PyTorch weights (`voice/stt_export.py`, `stt.bin`, 27.8 MB, every matrix int8 with a scale
+    per row; the int8 transcripts are the f32 ones on every test clip). Raw 16 kHz audio through three strided
+    convolutions (the same int8 matrix product, reading runs of rows), 6 encoder layers with rotary positions on 32 of
+    each head's 36 dimensions in interleaved pairs, then greedy decoding with cross-attention and a key/value cache,
+    and SentencePiece pieces to text. `node front-end/chat/stt-selftest.mjs`: every clip's tokens exactly PyTorch's.
+    The file streams straight into the module's memory. Chromium, the same 2.7 s question: +116 MB, loaded in 0.14 s,
+    heard in 129 ms, against +360 MB, 1.05 s and 130 ms on the ONNX runtime. `voice.json`'s `stt_wasm` names it.
+    So voice mode no longer loads the ONNX runtime at all (only `?voice=kokoro` does); with it loaded, a talk session's
+    page held 410 MB where it held 684 MB that morning.
   - *Its own echo*: the device's voice plays through the system, whose echo cancellation removes it from the
     microphone, but most browsers don't cancel what a page plays itself, so the student voice kept interrupting itself.
     `EchoGate` (`voice-turns.js`) learns, while the voice is clearly playing, what share of it comes back in the

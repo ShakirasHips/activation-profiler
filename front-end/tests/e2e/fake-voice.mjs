@@ -35,9 +35,9 @@ self.onmessage = ({ data: m }) => {
 /** The chat page's voice mode with the stand-ins; each sentence takes `speakMs` to say. */
 export async function fakeVoice(page, { speakMs = 400, mic = true, student = false } = {}) {
   await page.route(/\/vad-worker[-.\w]*\.js$/, (r) => r.fulfill({ contentType: 'text/javascript', body: VAD }));
-  await page.route(/\/voice-worker[-.\w]*\.js$/, (r) => r.fulfill({ contentType: 'text/javascript', body: STT }));
+  await page.route(/\/(voice|stt)-worker[-.\w]*\.js$/, (r) => r.fulfill({ contentType: 'text/javascript', body: STT }));
   await page.route(/\/student-voice-worker[-.\w]*\.js$/, (r) => r.fulfill({ contentType: 'text/javascript', body: STUDENT(speakMs) }));
-  const config = { tts: 'models/tts', stt: 'models/stt', vad_wasm: 'models/vad.bin', voice: 'af_heart', ...(student ? { student: 'models/student' } : {}) };
+  const config = { tts: 'models/tts', stt_wasm: 'models/stt.bin', vad_wasm: 'models/vad.bin', voice: 'af_heart', ...(student ? { student: 'models/student' } : {}) };
   await page.route(/\/models\/voice\.json$/, (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify(config) }));
   await page.addInitScript(({ speakMs, mic }) => {
     window.__spoken = [];

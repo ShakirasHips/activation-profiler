@@ -31,7 +31,7 @@ flowchart LR
     worker --> llm
     worker <--> cache
     voice["Voice mode (Talk)<br/>voice.js: mic, turn-taking"]
-    vworkers["voice-worker.js (Moonshine; Kokoro to try)<br/>ONNX runtime, WebAssembly<br/>vad-worker.js (Silero), student-voice-worker.js (the voice)<br/>Rust WebAssembly"]
+    vworkers["vad-worker.js (Silero), stt-worker.js (Moonshine),<br/>student-voice-worker.js (the voice): Rust WebAssembly<br/>voice-worker.js (Kokoro, to try): ONNX runtime"]
     page <--> voice
     voice <--> vworkers
   end

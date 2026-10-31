@@ -2,7 +2,7 @@
 voice mode: Kokoro-82M at 8 bits (speech, Apache-2.0), Moonshine tiny at 8 bits (speech to text, MIT) and Silero
 VAD (when someone is speaking, MIT); and the student voice distilled from Kokoro, which the page speaks with, from
 runs/voice/web (voice/export.py's voice.bin, voice/lexicon.py's lexicon.txt.gz and voice/vad_export.py's vad.bin,
-Silero VAD for the page's own runner) if it is there. Each goes in a folder named by a hash of its files, so browsers and CloudFront
+Silero VAD, and voice/stt_export.py's stt.bin, Moonshine tiny, for the page's own runner) if it is there. Each goes in a folder named by a hash of its files, so browsers and CloudFront
 keep it for good, and models/voice.json names them (checked on every load, as base.json is).
 
     python3 -I scripts/fetch_voice.py [runs/site]
@@ -54,7 +54,7 @@ def main():
         size = sum(os.path.getsize(os.path.join(src, p)) for p in files)
         print(f"{name}: {names[name]} ({size / 1e6:.1f} MB)")
     student = os.path.join("runs", "voice", "web")
-    files = ["voice.bin", "lexicon.txt.gz", "vad.bin"]
+    files = ["voice.bin", "lexicon.txt.gz", "vad.bin", "stt.bin"]
     if all(os.path.exists(os.path.join(student, f)) for f in files):
         h = hashlib.sha256()
         for path in files:
@@ -76,8 +76,10 @@ def main():
     }
     if "student" in names:
         voice["student"] = names["student"]
-        # The page's own runner reads vad_wasm; `vad` (the ONNX file) stays for pages loaded before it.
+        # The page's own runner reads vad_wasm and stt_wasm; `vad` and `stt` (for the ONNX runtime) stay for pages
+        # loaded before it.
         voice["vad_wasm"] = f"{names['student']}/vad.bin"
+        voice["stt_wasm"] = f"{names['student']}/stt.bin"
     with open(os.path.join(site, "models", "voice.json"), "w") as f:
         json.dump(voice, f, indent=1)
         f.write("\n")

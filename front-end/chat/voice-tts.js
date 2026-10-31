@@ -1,6 +1,7 @@
 // The student voice (voice/student.py, distilled from Kokoro-82M) on the device: text to phonemes (g2p.js), then
 // voice-wasm/ (Rust, WebAssembly SIMD) from phonemes to 24 kHz audio. voice.bin is voice/export.py's. The same module
-// runs voice mode's speech detector (Vad, Silero VAD v5 from voice/vad_export.py's vad.bin).
+// runs voice mode's speech detector (Vad, Silero VAD v5 from voice/vad_export.py's vad.bin) and speech recogniser (Stt,
+// Moonshine tiny from voice/stt_export.py's stt.bin).
 import { VOICE_WASM } from './voice-wasm.js';
 
 const b64 = (s) => (typeof atob === 'function' ? Uint8Array.from(atob(s), (c) => c.charCodeAt(0)) : Buffer.from(s, 'base64'));
@@ -65,5 +66,58 @@ export class Vad {
   reset() {
     this.context = new Float32Array(64);
     this.x.vad_reset();
+  }
+}
+
+/** Moonshine tiny (stt.bin): 16 kHz audio to text, greedy, as transformers.js decodes it. */
+export class Stt {
+  static async load(bytes) {
+    const { instance } = await WebAssembly.instantiate(b64(VOICE_WASM), {});
+    const s = new Stt();
+    s.x = instance.exports;
+    const b = new Uint8Array(bytes);
+    const at = s.x.alloc(b.length);
+    new Uint8Array(s.x.memory.buffer, at, b.length).set(b);
+    const err = s.x.stt_init(at, b.length);
+    s.x.free(at, b.length);
+    if (err) throw new Error(`stt.bin isn't a speech recogniser (${err})`);
+    return s;
+  }
+
+  /** From a fetch Response, streamed straight into the module's memory (a phone's tab can't spare a copy of
+   *  the file on the side), calling `onProgress(got, total)`. */
+  static async fromResponse(res, onProgress = () => {}) {
+    const total = +res.headers.get('content-length') || 0;
+    if (!total || res.headers.get('content-encoding')) return Stt.load(await res.arrayBuffer());
+    const { instance } = await WebAssembly.instantiate(b64(VOICE_WASM), {});
+    const s = new Stt();
+    s.x = instance.exports;
+    const at = s.x.alloc(total);
+    const reader = res.body.getReader();
+    let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (got + value.length > total) throw new Error('stt.bin is longer than the server said');
+      new Uint8Array(s.x.memory.buffer, at + got, value.length).set(value);
+      got += value.length;
+      onProgress(got, total);
+    }
+    const err = got === total ? s.x.stt_init(at, total) : 1;
+    s.x.free(at, total);
+    if (err) throw new Error(`stt.bin isn't a speech recogniser (${err})`);
+    return s;
+  }
+
+  /** The text of `audio` (16 kHz); at most `maxTokens` tokens, about six a second of speech by default. */
+  hear(audio, maxTokens = Math.ceil((audio.length / 16000) * 6.5) + 4) {
+    new Float32Array(this.x.memory.buffer, this.x.stt_input(audio.length), audio.length).set(audio);
+    const n = this.x.stt_run(maxTokens);
+    return new TextDecoder().decode(new Uint8Array(this.x.memory.buffer, this.x.stt_text(), n)).trim();
+  }
+
+  /** The last hear()'s token ids. */
+  ids() {
+    return Array.from(new Uint32Array(this.x.memory.buffer, this.x.stt_ids(), this.x.stt_count()));
   }
 }
