@@ -402,6 +402,10 @@ struct RouteBuildArgs {
     /// Centroids kept per domain.
     #[arg(long, default_value_t = 16)]
     centroids: usize,
+    /// A domain scores the mean of its this many centroids nearest the conversation (128 centroids and 3 scored
+    /// better on average, but each such router routed one must-route question wrong that the live one gets right).
+    #[arg(long, default_value_t = 1)]
+    near: usize,
     /// User turns embedded per domain at most.
     #[arg(long, default_value_t = 12000)]
     max_turns: usize,
@@ -1863,7 +1867,7 @@ fn main() -> Result<()> {
                 None => router::Router::base_only_of(&a.out),
             };
             let must = a.must.is_file().then_some(a.must);
-            let s = router::BuildSettings { base_only, embedder: a.embedder, data: a.data, offtopic, must, allow_misses: a.allow_misses, centroids: a.centroids, max_turns: a.max_turns, decay: a.decay, margin: a.margin, word_floor: a.word_floor, out: a.out };
+            let s = router::BuildSettings { base_only, embedder: a.embedder, data: a.data, offtopic, must, allow_misses: a.allow_misses, centroids: a.centroids, near: a.near, max_turns: a.max_turns, decay: a.decay, margin: a.margin, word_floor: a.word_floor, out: a.out };
             router::build(&s, &mut |m| eprintln!("{m}"))?;
             Ok(())
         }

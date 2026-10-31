@@ -366,6 +366,8 @@ pub struct BuildSettings {
     pub must: Option<PathBuf>,
     pub allow_misses: bool,
     pub centroids: usize,
+    /// A domain's score is the mean of its this many nearest centroids.
+    pub near: usize,
     /// User turns embedded per domain at most.
     pub max_turns: usize,
     pub decay: f32,
@@ -509,7 +511,7 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
         (c, o)
     };
     let mut methods: Vec<(String, Box<dyn Fn(&[f32]) -> Vec<(usize, f32)> + Sync>)> = Vec::new();
-    for k in [1usize, 4].into_iter().filter(|&k| k < s.centroids) {
+    for k in [1usize, 4, 16].into_iter().filter(|&k| k < s.centroids) {
         let (c, o) = if k == 1 {
             // One centroid: the domain's mean direction.
             let mut c = vec![0f32; nd * dims];
@@ -521,14 +523,14 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
         } else {
             fewer(k)
         };
-        methods.push((format!("{k} centroid{} a domain", if k == 1 { "" } else { "s" }), Box::new(move |v: &[f32]| scores(&c, &o, nd, v))));
+        methods.push((format!("{k} centroid{} a domain", if k == 1 { "" } else { "s" }), Box::new(move |v: &[f32]| scores(&c, &o, nd, v, 1))));
     }
     {
         let (c, o) = (centroids.clone(), owner.clone());
-        methods.push((format!("{} centroids a domain (saved)", s.centroids), Box::new(move |v: &[f32]| scores(&c, &o, nd, v))));
+        let near = s.near;
+        methods.push((format!("{} centroids a domain, nearest {near} (saved)", s.centroids), Box::new(move |v: &[f32]| scores(&c, &o, nd, v, near))));
     }
     methods.push(("every stored turn (5 nearest)".into(), Box::new(knn)));
-
     on(String::new());
     let n_first = queries.iter().filter(|q| q.domain.is_some() && q.first && !q.chat).count();
     let n_later = queries.iter().filter(|q| q.domain.is_some() && !q.first).count();
@@ -668,6 +670,19 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
             };
             on(format!("Chat-style questions (second half) getting their own package: {:.1}% with the cut-off alone, {:.1}% with clear winners.", chat_right(0.0, 0.0), chat_right(lead, lead_floor)));
         }
+        // The two kinds of no-package question apart, on the second half.
+        let apart = |base: bool| {
+            let qs: Vec<usize> = (0..queries.len()).filter(|&i| half[i] && queries[i].domain.map_or(!base, |d| base && base_only(d))).collect();
+            let ok = qs.iter().filter(|&&i| {
+                let (top, best) = sc[i][0];
+                let next = sc[i].get(1).map_or(f32::MIN, |x| x.1);
+                let picked = best >= threshold || (lead > 0.0 && best >= lead_floor && best - next >= lead);
+                !picked || base_only(top)
+            });
+            (100.0 * ok.count() as f64 / qs.len().max(1) as f64, qs.len())
+        };
+        let ((o, on_), (b, bn)) = (apart(false), apart(true));
+        on(format!("Getting no package, second half: off-topic questions {o:.1}% (of {on_}), questions of the domains the base answers {b:.1}% (of {bn})."));
         on("Off-topic questions that scored highest:".into());
         for (x, t) in off.iter().take(5) {
             let i = queries.iter().position(|q| q.domain.is_none() && q.turns[0] == *t).unwrap();
@@ -675,7 +690,7 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
         }
     }
 
-    let settings = Settings { embedder: "embedder.bin".into(), tokenizer: EMBEDDER.into(), decay: s.decay, threshold, margin: s.margin, lead, lead_floor, base_only: s.base_only.clone() };
+    let settings = Settings { embedder: "embedder.bin".into(), tokenizer: EMBEDDER.into(), decay: s.decay, threshold, margin: s.margin, near: s.near, lead, lead_floor, base_only: s.base_only.clone() };
     let router = Router { settings, domains: names, owner, centroids, embedder };
     // Later turns as `Router::route` scores them (which earlier turns count, and how), next to the columns above.
     let later: Vec<&Query> = queries.iter().filter(|q| q.domain.is_some() && !q.first).collect();
@@ -708,9 +723,12 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
         on(format!("  {:42} → {:16} ({})", t, if p.is_empty() { "(base alone)".to_string() } else { p.join(" + ") }, parts.join(", ")));
     }
     // The conversations that must route to a given domain, for this router and the one it replaces: a router that
-    // gets one wrong that the old one gets right isn't saved (one both miss is reported, as known).
+    // gets one wrong that the old one gets right isn't saved (one both miss is reported, as known). Judged by what the
+    // user gets: a domain with no package in `s.out` (a base-only one, or one whose package isn't there, as the WW2
+    // fact book while it is held back) is the base model.
     if let Some(f) = s.must.as_ref().filter(|f| f.is_file()) {
         let old = Router::exists(&s.out).then(|| Router::load(&s.out)).transpose()?;
+        let no_package: HashSet<String> = packages_for(&s.out, &router.domains, &router.settings.base_only).into_iter().filter(|(_, p)| p.is_none()).map(|(d, _)| d).collect();
         let lines: Vec<String> = std::fs::read_to_string(f)?.lines().filter(|l| !l.trim().is_empty()).map(String::from).collect();
         let (mut right, mut old_right, mut worse, mut known) = (0, 0, vec![], vec![]);
         for l in &lines {
@@ -723,8 +741,8 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
             let t: Vec<&str> = turns.iter().map(String::as_str).collect();
             let check = |r: &Router| {
                 let (picked, sc) = r.route(&t);
-                let base = picked.first().is_none_or(|p| r.settings.base_only.contains(p));
-                let ok = (base && want.iter().any(|w| w == "base" || r.settings.base_only.contains(w))) || (!base && picked.iter().any(|p| want.contains(p)));
+                let base = picked.first().is_none_or(|p| no_package.contains(p));
+                let ok = (base && want.iter().any(|w| w == "base" || no_package.contains(w))) || (!base && picked.iter().any(|p| want.contains(p)));
                 let got = if picked.is_empty() { "nothing".to_string() } else { picked.join(" + ") };
                 (ok, format!("  {} → {got} (wanted {}; {} {:.3}, {} {:.3})", turns.join(" / "), want.join(" or "), sc[0].0, sc[0].1, sc[1].0, sc[1].1))
             };

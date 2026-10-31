@@ -19,6 +19,10 @@ pub struct Settings {
     pub threshold: f32,
     /// Domains within this of the best are picked too, and mixed with it.
     pub margin: f32,
+    /// A domain's score is the mean of its `near` centroids nearest the conversation (1: the nearest alone, as
+    /// routers made before this setting score).
+    #[serde(default = "one")]
+    pub near: usize,
     /// Under the cut-off, the best domain is still picked when it scores at least `lead_floor` and is ahead of the
     /// next by `lead` or more: a short question ("how do i stop my sourdough being so dense") scores lower than the
     /// long ones the cut-off is set on, but a clear winner is still its domain. 0: never.
@@ -62,13 +66,24 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-/// Every domain's score (its nearest centroid's cosine to `v`), best first.
-pub fn scores(centroids: &[f32], owner: &[usize], n_domains: usize, v: &[f32]) -> Vec<(usize, f32)> {
-    let mut best = vec![f32::MIN; n_domains];
+fn one() -> usize {
+    1
+}
+
+/// Every domain's score (the mean cosine to `v` of its `near` nearest centroids), best first.
+pub fn scores(centroids: &[f32], owner: &[usize], n_domains: usize, v: &[f32], near: usize) -> Vec<(usize, f32)> {
+    let near = near.max(1);
+    let mut best: Vec<Vec<f32>> = vec![Vec::with_capacity(near + 1); n_domains];
     for (c, &d) in centroids.chunks(v.len()).zip(owner) {
-        best[d] = best[d].max(dot(c, v));
+        let x = dot(c, v);
+        let b = &mut best[d];
+        if b.len() < near || x > *b.last().unwrap() {
+            let at = b.partition_point(|&y| y >= x);
+            b.insert(at, x);
+            b.truncate(near);
+        }
     }
-    let mut s: Vec<(usize, f32)> = best.into_iter().enumerate().collect();
+    let mut s: Vec<(usize, f32)> = best.iter().enumerate().map(|(d, b)| (d, if b.is_empty() { f32::MIN } else { b.iter().sum::<f32>() / b.len() as f32 })).collect();
     s.sort_by(|a, b| b.1.total_cmp(&a.1));
     s
 }
@@ -109,7 +124,7 @@ impl Index {
     pub fn route(&self, context: &[f32], last: Option<&[f32]>) -> (Vec<usize>, Vec<(usize, f32)>) {
         let f = &self.file;
         let base_only = |x: &(usize, f32)| f.settings.base_only.contains(&f.domains[x.0]);
-        let score = |v: &[f32]| scores(&self.centroids, &f.owner, f.domains.len(), v);
+        let score = |v: &[f32]| scores(&self.centroids, &f.owner, f.domains.len(), v, f.settings.near);
         let mut s = score(context);
         if let Some(last) = last.filter(|_| s.first().is_some_and(base_only)) {
             let alone = score(last);
@@ -268,6 +283,21 @@ mod tests {
         let c = [0.3f32, 0.954];
         assert_eq!(ix.route(&c, Some(&[0.95, 0.31])).0, vec![0]);
         assert_eq!(ix.route(&c, None).0, vec![1]);
+    }
+
+    #[test]
+    fn scores_by_the_mean_of_the_nearest_centroids() {
+        // Domain 0 has one centroid on v and two far off; domain 1 three a little off.
+        let v = [1.0f32, 0.0];
+        let c = [1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.9, 0.436, 0.9, 0.436, 0.9, 0.436];
+        let owner = [0, 0, 0, 1, 1, 1];
+        assert_eq!(scores(&c, &owner, 2, &v, 1)[0].0, 0);
+        let s = scores(&c, &owner, 2, &v, 3);
+        assert_eq!(s[0].0, 1);
+        assert!((s[0].1 - 0.9).abs() < 1e-6 && (s[1].1 - 1.0 / 3.0).abs() < 1e-6);
+        // A router.json from before `near` scores by the nearest alone.
+        let st: Settings = serde_json::from_value(serde_json::json!({ "embedder": "e", "tokenizer": "t", "decay": 0.5, "threshold": 0.4, "margin": 0.02 })).unwrap();
+        assert_eq!(st.near, 1);
     }
 
     #[test]

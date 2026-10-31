@@ -806,6 +806,26 @@ a will?" (writing 0.64, law 0.48: "write"), "what should i pack for a week in it
 its nearest of 16 centroids does better on every column (forum first turns 92.1%, later with context 83.7%,
 chat-style 90.9%), at the cost of keeping the questions themselves (up to 12,000 a domain) in the router.
 
+More centroids scored by the mean of the nearest few (`route-build --centroids N --near K`; `Settings::near`, 1 for a
+router.json from before) come close for 1 MB instead of 98 MB. Right domain first, same test questions:
+
+| | forum first turns | later, alone / with context | chat-style |
+|---|---|---|---|
+| 16 centroids, nearest 1 (live) | 88.7% | 74.0% / 76.7% | 85.3% |
+| a sample of 2,000 questions a domain, 5 nearest | 90.5% | 73.2% / 72.8% | 88.5% |
+| 64 centroids, mean of nearest 3 | 90.3% | 78.4% / 82.7% | 88.2% |
+| 128 centroids, mean of nearest 3 | 90.8% | 80.1% / 82.8% | 88.4% |
+| every stored question, 5 nearest | 92.1% | 83.4% / 83.7% | 90.9% |
+
+128 and 3 also took chat-style questions getting their own package from 85.9% to 89.7% and later turns as routed from
+71.9% to 79.4%, but its cut-off (0.445) let one more of the 24 off-topic questions through and it sent "What is the
+capital of France?" to WW2 (0.447), so the must-route check refused it; with 5 nearest the sourdough question fell
+under the cut-off, with 64 centroids "How do I fix a leaking tap?" went to writing. Each variant gains on average and
+loses one borderline question, so the live router stays until the cut-off rests on more than 48 off-topic questions:
+counting the base-only domains' held-out questions as off-topic instead pulled it down to 0.345 and let 37.5% of the
+real off-topic questions through. `route-build` reports the two apart now. The must-route check judges by what the
+user gets: a domain with no package in the packages' folder counts as the base model.
+
 **Packages from a teacher's answers.** The Reddit and StackExchange answers are short, chatty and often wrong,
 and packages trained on them made the 360M's answers worse (judge results below). So `pack-distill` has
 Llama-3.1-8B-Instruct answer each domain's questions (up to 4,000 training and 400 held-out first user turns)
