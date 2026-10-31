@@ -1,5 +1,6 @@
 //! The chat's student voice (voice/student.py, distilled from Kokoro-82M) in WebAssembly SIMD: phoneme ids in,
-//! 24 kHz audio out, in one call. Build: sh ../build-voice-wasm.sh, which writes ../voice-wasm.js.
+//! 24 kHz audio out, in one call. Also voice mode's speech detector, Silero VAD v5 (`Vad`, below). Build: sh
+//! ../build-voice-wasm.sh, which writes ../voice-wasm.js.
 //!
 //! JavaScript copies voice.bin (voice/export.py) into memory from `alloc` and calls `init`; then for each sentence
 //! writes its phoneme ids into the `input` buffer and calls `speak`, which answers how many samples it made, at
@@ -539,16 +540,113 @@ fn fft(x: &[(f32, f32)], xs: usize, n: usize, out: &mut [(f32, f32)], scratch: &
     }
 }
 
+// ------------------------------------------------------------------------------------------- the speech detector
+
+/// Silero VAD v5 at 16 kHz (voice/vad_export.py's vad.bin): for each 32 ms frame (512 samples, after the last 64 of
+/// the one before), the chance it is speech, an LSTM's state carried from frame to frame. A fixed STFT (256-sample
+/// windows, hop 128, as a convolution, the input reflected 64 samples on the right) gives 4 frames of 129
+/// magnitudes; four convolutions (kernel 3, the middle two at stride 2) bring them to one vector of 128; one LSTM
+/// step; then ReLU, a weighted sum and a sigmoid.
+struct Vad {
+    basis: Vec<f32>, // [258, 256]
+    enc: Vec<(Vec<f32>, Vec<f32>, usize, usize, usize)>, // weights [out, in, 3], biases, in, out, stride
+    w: Vec<f32>,     // [512, 128]
+    r: Vec<f32>,     // [512, 128]
+    b: Vec<f32>,     // [512]
+    out_w: Vec<f32>, // [128]
+    out_b: f32,
+    h: Vec<f32>,
+    c: Vec<f32>,
+}
+
+const VAD_IN: usize = 576;
+
+impl Vad {
+    fn new(b: &[u8]) -> Result<Vad, u32> {
+        if b.len() < 4 || &b[..4] != b"VAD1" {
+            return Err(1);
+        }
+        let mut r = Reader { b, at: 4 };
+        let basis = r.f32s(258 * 256);
+        let enc = [(129, 128, 1), (128, 64, 2), (64, 64, 2), (64, 128, 1)].map(|(i, o, s)| (r.f32s(o * i * 3), r.f32s(o), i, o, s)).to_vec();
+        let (w, rr, bb, out_w) = (r.f32s(512 * 128), r.f32s(512 * 128), r.f32s(512), r.f32s(128));
+        let out_b = r.f32s(1)[0];
+        if r.at != b.len() {
+            return Err(2);
+        }
+        Ok(Vad { basis, enc, w, r: rr, b: bb, out_w, out_b, h: vec![0.0; 128], c: vec![0.0; 128] })
+    }
+
+    fn reset(&mut self) {
+        self.h.iter_mut().for_each(|v| *v = 0.0);
+        self.c.iter_mut().for_each(|v| *v = 0.0);
+    }
+
+    /// The chance that `x` (576 samples) is speech.
+    fn frame(&mut self, x: &[f32]) -> f32 {
+        // Reflected 64 samples on the right: x[575 - 1 - k] for the k-th sample past the end.
+        let n = VAD_IN + 64;
+        let xp: Vec<f32> = (0..n).map(|i| if i < VAD_IN { x[i] } else { x[2 * (VAD_IN - 1) - i] }).collect();
+        let frames = (n - 256) / 128 + 1; // 4
+        // Magnitudes [129, frames], channels first as the convolutions read them.
+        let mut e = vec![0.0f32; 129 * frames];
+        for t in 0..frames {
+            let seg = &xp[t * 128..t * 128 + 256];
+            for k in 0..129 {
+                let re: f32 = self.basis[k * 256..(k + 1) * 256].iter().zip(seg).map(|(a, b)| a * b).sum();
+                let im: f32 = self.basis[(129 + k) * 256..(130 + k) * 256].iter().zip(seg).map(|(a, b)| a * b).sum();
+                e[k * frames + t] = (re * re + im * im).sqrt();
+            }
+        }
+        let mut t_in = frames;
+        for (wt, bias, cin, cout, stride) in &self.enc {
+            let t_out = (t_in + 2 - 3) / stride + 1;
+            let mut o = vec![0.0f32; cout * t_out];
+            for oc in 0..*cout {
+                for t in 0..t_out {
+                    let mut v = bias[oc];
+                    for ic in 0..*cin {
+                        for k in 0..3 {
+                            let s = (t * stride + k) as isize - 1;
+                            if s >= 0 && (s as usize) < t_in {
+                                v += wt[(oc * cin + ic) * 3 + k] * e[ic * t_in + s as usize];
+                            }
+                        }
+                    }
+                    o[oc * t_out + t] = v.max(0.0);
+                }
+            }
+            e = o;
+            t_in = t_out;
+        }
+        // One LSTM step on the single vector left (gates: input, output, forget, cell).
+        let sig = |v: f32| 1.0 / (1.0 + (-v).exp());
+        let mut g = self.b.clone();
+        for (j, gv) in g.iter_mut().enumerate() {
+            *gv += self.w[j * 128..(j + 1) * 128].iter().zip(&e).map(|(a, b)| a * b).sum::<f32>()
+                + self.r[j * 128..(j + 1) * 128].iter().zip(&self.h).map(|(a, b)| a * b).sum::<f32>();
+        }
+        for u in 0..128 {
+            let (i, o, f, cc) = (sig(g[u]), sig(g[128 + u]), sig(g[256 + u]), g[384 + u].tanh());
+            self.c[u] = f * self.c[u] + i * cc;
+            self.h[u] = o * self.c[u].tanh();
+        }
+        sig(self.out_b + self.out_w.iter().zip(&self.h).map(|(a, b)| a * b.max(0.0)).sum::<f32>())
+    }
+}
+
 // ------------------------------------------------------------------------------------------- exports
 
 struct State {
     model: Option<Model>,
+    vad: Option<Vad>,
     input: Vec<u32>,
     audio: Vec<f32>,
     logdur: Vec<f32>,
+    vad_in: Vec<f32>,
 }
 
-static mut STATE: State = State { model: None, input: Vec::new(), audio: Vec::new(), logdur: Vec::new() };
+static mut STATE: State = State { model: None, vad: None, input: Vec::new(), audio: Vec::new(), logdur: Vec::new(), vad_in: Vec::new() };
 
 fn state() -> &'static mut State {
     // One thread, and JavaScript calls one export at a time.
@@ -615,4 +713,42 @@ pub extern "C" fn audio() -> *const f32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn logdur() -> *const f32 {
     state().logdur.as_ptr()
+}
+
+/// Sets the speech detector up from vad.bin at `ptr` (from `alloc`; free it afterwards). Answers 0, or what was
+/// wrong with the file.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vad_init(ptr: *const u8, len: usize) -> u32 {
+    let b = unsafe { std::slice::from_raw_parts(ptr, len) };
+    match Vad::new(b) {
+        Ok(v) => {
+            state().vad = Some(v);
+            0
+        }
+        Err(e) => e,
+    }
+}
+
+/// Where to write a frame for `vad_frame`: the last 64 samples of the one before, then 512 new ones.
+#[unsafe(no_mangle)]
+pub extern "C" fn vad_input() -> *mut f32 {
+    let b = &mut state().vad_in;
+    b.resize(VAD_IN, 0.0);
+    b.as_mut_ptr()
+}
+
+/// The chance that the frame at `vad_input()` is speech; the detector's state carries on to the next.
+#[unsafe(no_mangle)]
+pub extern "C" fn vad_frame() -> f32 {
+    let st = state();
+    let x = st.vad_in.clone();
+    st.vad.as_mut().expect("vad_init first").frame(&x)
+}
+
+/// Forgets the detector's state (a new conversation, or the microphone restarted).
+#[unsafe(no_mangle)]
+pub extern "C" fn vad_reset() {
+    if let Some(v) = state().vad.as_mut() {
+        v.reset();
+    }
 }

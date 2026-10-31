@@ -773,6 +773,39 @@ questions to the same domain at the same score as Rust. Against the unweighted r
 Leaving out a fixed list of joining words did worse everywhere: potion's vectors already make them short, and
 without them a question of names is left to rare tokens it embeds weakly.
 
+**Chat-style questions, clear winners and a must-route list** (issue #35, 2026-10-31). "How do I stop my sourdough
+being so dense?" stopped getting the cooking package when writing, tech and smalltalk were added: cooking 0.397, the
+new cut-off 0.400. The cut-off was set on the domains' held-out conversations, long forum posts, while the chat gets
+short typed questions, which score lower. Three changes:
+- `scripts/route_questions.py`: the 8B writes messages as people type them to a chat (40 prompts of 10 for each of 15
+  domains, chitchat left out; about 390 a domain), 100 a domain held out (`chat-eval.jsonl`, scored by `route-build`
+  and used to set the cut-offs) and the rest added to the domain's routing questions (`route-chat.jsonl`, read with
+  `route.jsonl`).
+- A clear winner under the cut-off is picked anyway (`Settings::lead`, `lead_floor` in router.json; `router_core::pick`):
+  at least `lead_floor` and `lead` ahead of the next domain. With only 48 off-topic questions, choosing it by a
+  trade-off swung from run to run (once 12.5 points of off-topic questions for under one of in-domain ones), so
+  `route-build` takes the setting that gives the most in-domain questions their own package without letting a single
+  more off-topic question through, over both halves: 0.37 and 0.11.
+- `data/domains/route-must.jsonl`: 48 conversations as people type them, each with the domain it must go to ("base":
+  no package). `route-build` scores the new router and the one it replaces on them, and doesn't save a router that
+  gets one wrong that the old one gets right (`--allow-misses` saves it anyway).
+
+Same code and test questions (the held-out conversations of all 16 domains now, so not comparable with the table
+above), with and without the chat-style routing questions:
+
+| | forum first turns | later, alone / with context | chat-style, right domain | chat-style getting their package | must-route |
+|---|---|---|---|---|---|
+| live router (cut-off 0.400) | | | | | 42 of 48 |
+| without chat questions (cut-off 0.400) | 88.8% | 74.8% / 77.6% | 80.6% | 81.7% | 43 of 48 |
+| **with them** (cut-off 0.410, clear winners) | 88.7% | 74.0% / 76.7% | **85.3%** | **85.9%** | **45 of 48** |
+
+In-domain turns getting a package (98.2%) and off-topic ones turned away (91.7%) are the same in both. The chat-style
+questions in the index are most of the gain; clear winners add 0.3 points. Still wrong: "Do I need a lawyer to write
+a will?" (writing 0.64, law 0.48: "write"), "what should i pack for a week in italy" (travel 0.385, 0.10 ahead) and
+"what happened at dunkirk" (ww2 0.32). Scoring each domain by the mean of its 5 nearest stored questions instead of
+its nearest of 16 centroids does better on every column (forum first turns 92.1%, later with context 83.7%,
+chat-style 90.9%), at the cost of keeping the questions themselves (up to 12,000 a domain) in the router.
+
 **Packages from a teacher's answers.** The Reddit and StackExchange answers are short, chatty and often wrong,
 and packages trained on them made the 360M's answers worse (judge results below). So `pack-distill` has
 Llama-3.1-8B-Instruct answer each domain's questions (up to 4,000 training and 400 held-out first user turns)
@@ -2039,10 +2072,15 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     while it speaks, its beak opening with it; wide eyes while hearing, a squint while thinking. Under it the state,
     the last thing heard and the sentence being said, and End (or Escape). Tapping the duck while it speaks stops the
     reply as talking over it would (`Voice.interrupt`).
-  - *Memory* (Chromium, each worker on its own): the voice detector 148 MB (115 MB since it runs on ONNX Runtime's
-    CPU-only build, 11 MB of WebAssembly against 21.6 MB with WebGPU; each worker compiles its own copy), the speech
-    recogniser 344 MB, the student voice 104 MB. The runtime's memory options (no arena, no pattern planning) changed
-    nothing.
+  - *Memory* (Chromium, each worker on its own): the voice detector 148 MB on the ONNX runtime, the speech recogniser
+    344 MB, the student voice 104 MB. Most of it is the runtime: each worker compiles its own copy of its WebAssembly
+    (21.6 MB with WebGPU; the CPU-only build, 11 MB, saved 33 MB), and its memory options (no arena, no pattern
+    planning) changed nothing. So the detector now runs in the voice's own WebAssembly (`Vad` in
+    `front-end/chat/voice-wasm/`): Silero VAD v5's 16 kHz weights (`voice/vad_export.py`, `vad.bin`, 1.2 MB: a fixed
+    STFT as a convolution, four convolutions, one LSTM step, a sigmoid), 31 MB for the worker, 0.35 ms a 32 ms frame;
+    `node front-end/chat/vad-selftest.mjs` checks it against onnxruntime on recorded speech (within 7e-5, the same
+    call on all 249 frames). `models/voice.json`'s `vad_wasm` names it; `vad` (the ONNX file) stays for pages loaded
+    before.
   - *Its own echo*: the device's voice plays through the system, whose echo cancellation removes it from the
     microphone, but most browsers don't cancel what a page plays itself, so the student voice kept interrupting itself.
     `EchoGate` (`voice-turns.js`) learns, while the voice is clearly playing, what share of it comes back in the

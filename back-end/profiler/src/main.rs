@@ -392,6 +392,13 @@ struct RouteBuildArgs {
     /// Questions belonging to no domain, one a line, for choosing the cut-off below which no package is used.
     #[arg(long, default_value = "data/domains/offtopic.txt")]
     offtopic: PathBuf,
+    /// Conversations that must route to a given domain ({"turns": [...], "to": "cooking" | "base" | [...]} a line); a
+    /// router that gets one wrong that the router it replaces gets right isn't saved.
+    #[arg(long, default_value = "data/domains/route-must.jsonl")]
+    must: PathBuf,
+    /// Save the router even if it gets must-route conversations wrong that the old one got right.
+    #[arg(long)]
+    allow_misses: bool,
     /// Centroids kept per domain.
     #[arg(long, default_value_t = 16)]
     centroids: usize,
@@ -1855,7 +1862,8 @@ fn main() -> Result<()> {
                 Some(v) => v.into_iter().filter(|d| d != "none").collect(),
                 None => router::Router::base_only_of(&a.out),
             };
-            let s = router::BuildSettings { base_only, embedder: a.embedder, data: a.data, offtopic, centroids: a.centroids, max_turns: a.max_turns, decay: a.decay, margin: a.margin, word_floor: a.word_floor, out: a.out };
+            let must = a.must.is_file().then_some(a.must);
+            let s = router::BuildSettings { base_only, embedder: a.embedder, data: a.data, offtopic, must, allow_misses: a.allow_misses, centroids: a.centroids, max_turns: a.max_turns, decay: a.decay, margin: a.margin, word_floor: a.word_floor, out: a.out };
             router::build(&s, &mut |m| eprintln!("{m}"))?;
             Ok(())
         }

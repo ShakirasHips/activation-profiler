@@ -218,8 +218,9 @@ export class Voice {
     const res = await fetch(`${this.server}/models/voice.json`, { cache: 'no-cache' });
     if (!res.ok) throw new Error(`no voice models on the server (${res.status})`);
     this.config = await res.json();
+    if (!this.config.vad_wasm) throw new Error('the server has no speech detector for this page yet');
     this.setState('loading', 'Loading speech recognition…');
-    const vad = startWorker(new Worker(new URL('./vad-worker.js', import.meta.url), { type: 'module' }), { type: 'init', url: `${this.server}/${this.config.vad}` });
+    const vad = startWorker(new Worker(new URL('./vad-worker.js', import.meta.url), { type: 'module' }), { type: 'init', url: `${this.server}/${this.config.vad_wasm}` });
     const stt = startWorker(new Worker(new URL('./voice-worker.js', import.meta.url), { type: 'module' }), { type: 'init', role: 'stt', config: this.config, server: this.server });
     stt.w.addEventListener('message', ({ data: m }) => {
       if (m.type === 'progress') this.setState('loading', `Downloading speech recognition: ${(m.got / 1e6).toFixed(0)} of ${(m.total / 1e6).toFixed(0)} MB`);

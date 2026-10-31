@@ -360,6 +360,11 @@ pub struct BuildSettings {
     pub data: PathBuf,
     /// Questions that belong to no domain, one a line, for choosing and testing the threshold.
     pub offtopic: Option<PathBuf>,
+    /// Conversations that must route to a given domain (JSONL `{"turns": [...], "to": "cooking" | "base" | [...]}`;
+    /// "base": no package): a router that gets one wrong that the router it replaces gets right isn't saved, unless
+    /// `allow_misses`.
+    pub must: Option<PathBuf>,
+    pub allow_misses: bool,
     pub centroids: usize,
     /// User turns embedded per domain at most.
     pub max_turns: usize,
@@ -370,11 +375,12 @@ pub struct BuildSettings {
     pub out: PathBuf,
 }
 
-/// One test question: its domain (None: off-topic), whether it is a conversation's first user turn, and its
-/// user turns up to it.
+/// One test question: its domain (None: off-topic), whether it is a conversation's first user turn, whether it is
+/// one of the chat-style questions (`chat-eval.jsonl`) rather than a forum conversation's, and its user turns up to it.
 struct Query {
     domain: Option<usize>,
     first: bool,
+    chat: bool,
     turns: Vec<String>,
 }
 
@@ -412,10 +418,13 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
     let (mut centroids, mut owner) = (Vec::new(), Vec::new());
     for (d, (name, dir)) in domains.iter().enumerate() {
         let mut seen = HashSet::new();
-        // `route.jsonl`, where a domain has one, adds questions for routing only (a fact book's own questions).
+        // `route.jsonl` and `route-chat.jsonl`, where a domain has them, add questions for routing only (a fact
+        // book's own questions; chat-style ones, scripts/route_questions.py).
         let mut turns: Vec<String> = user_turns(&dir.join("train.jsonl"))?.into_iter().flatten().collect();
-        if dir.join("route.jsonl").is_file() {
-            turns.extend(user_turns(&dir.join("route.jsonl"))?.into_iter().flatten());
+        for extra in ["route.jsonl", "route-chat.jsonl"] {
+            if dir.join(extra).is_file() {
+                turns.extend(user_turns(&dir.join(extra))?.into_iter().flatten());
+            }
         }
         turns.retain(|t| seen.insert(t.clone()));
         let mut rng = Lcg(1 + d as u64);
@@ -439,21 +448,27 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
         for conv in user_turns(&dir.join("eval.jsonl"))? {
             for k in 0..conv.len() {
                 if seen.insert(conv[..=k].join("\n")) {
-                    queries.push(Query { domain: Some(d), first: k == 0, turns: conv[..=k].to_vec() });
+                    queries.push(Query { domain: Some(d), first: k == 0, chat: false, turns: conv[..=k].to_vec() });
                 }
+            }
+        }
+        if dir.join("chat-eval.jsonl").is_file() {
+            for conv in user_turns(&dir.join("chat-eval.jsonl"))? {
+                queries.push(Query { domain: Some(d), first: true, chat: true, turns: conv[..1].to_vec() });
             }
         }
     }
     if let Some(f) = &s.offtopic {
         for l in std::fs::read_to_string(f).with_context(|| format!("reading {}", f.display()))?.lines().filter(|l| !l.trim().is_empty()) {
-            queries.push(Query { domain: None, first: true, turns: vec![l.to_string()] });
+            queries.push(Query { domain: None, first: true, chat: false, turns: vec![l.to_string()] });
         }
     }
+    let n_chat = queries.iter().filter(|q| q.chat).count();
     // Alternate halves within each kind of question, so both halves hold every domain.
     let half: Vec<bool> = {
         let mut count = std::collections::HashMap::new();
         queries.iter().map(|q| {
-            let c = count.entry((q.domain, q.first)).or_insert(0usize);
+            let c = count.entry((q.domain, q.first, q.chat)).or_insert(0usize);
             *c += 1;
             *c % 2 == 0
         }).collect()
@@ -515,7 +530,7 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
     methods.push(("every stored turn (5 nearest)".into(), Box::new(knn)));
 
     on(String::new());
-    let n_first = queries.iter().filter(|q| q.domain.is_some() && q.first).count();
+    let n_first = queries.iter().filter(|q| q.domain.is_some() && q.first && !q.chat).count();
     let n_later = queries.iter().filter(|q| q.domain.is_some() && !q.first).count();
     let n_off = queries.iter().filter(|q| q.domain.is_none()).count();
     on(format!(
@@ -523,15 +538,17 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
          the earlier ones at decay {}):",
         s.decay
     ));
-    on(format!("{:34}{:>12}{:>14}{:>14}", "", "first turn", "later, alone", "later, ctx"));
+    on(format!("{:34}{:>12}{:>14}{:>14}{}", "", "first turn", "later, alone", "later, ctx", if n_chat > 0 { format!("{:>14}", "chat-style") } else { String::new() }));
     let mut saved_scores = None;
     for (name, f) in &methods {
         let (sa, sc) = (par_map(queries.len(), |i| f(&alone[i])), par_map(queries.len(), |i| f(&ctx[i])));
         let acc = |sc: &[Vec<(usize, f32)>], first: bool| {
-            let qs: Vec<usize> = (0..queries.len()).filter(|&i| queries[i].domain.is_some() && queries[i].first == first).collect();
+            let qs: Vec<usize> = (0..queries.len()).filter(|&i| queries[i].domain.is_some() && queries[i].first == first && !queries[i].chat).collect();
             100.0 * qs.iter().filter(|&&i| Some(sc[i][0].0) == queries[i].domain).count() as f64 / qs.len().max(1) as f64
         };
-        on(format!("{name:34}{:>11.1}%{:>13.1}%{:>13.1}%", acc(&sc, true), acc(&sa, false), acc(&sc, false)));
+        let chat: Vec<usize> = (0..queries.len()).filter(|&i| queries[i].chat).collect();
+        let chat_acc = 100.0 * chat.iter().filter(|&&i| Some(sc[i][0].0) == queries[i].domain).count() as f64 / chat.len().max(1) as f64;
+        on(format!("{name:34}{:>11.1}%{:>13.1}%{:>13.1}%{}", acc(&sc, true), acc(&sa, false), acc(&sc, false), if n_chat > 0 { format!("{chat_acc:>13.1}%") } else { String::new() }));
         if name.ends_with("(saved)") {
             saved_scores = Some(sc);
         }
@@ -542,7 +559,7 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
     on(String::new());
     on("Per domain (saved centroids, with context), all user turns:".into());
     for (d, n) in names.iter().enumerate() {
-        let qs: Vec<usize> = (0..queries.len()).filter(|&i| queries[i].domain == Some(d)).collect();
+        let qs: Vec<usize> = (0..queries.len()).filter(|&i| queries[i].domain == Some(d) && !queries[i].chat).collect();
         let mut to = vec![0usize; nd];
         qs.iter().for_each(|&i| to[sc[i][0].0] += 1);
         let parts: Vec<String> = names.iter().zip(&to).filter(|x| *x.1 > 0).map(|(m, c)| format!("{m} {:.1}%", 100.0 * *c as f64 / qs.len() as f64)).collect();
@@ -556,6 +573,7 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
     // routed to one of them is turned away all the same.
     let base_only = |d: usize| s.base_only.contains(&names[d]);
     let mut threshold = 0.0;
+    let (mut lead, mut lead_floor) = (0.0f32, 0.0f32);
     if n_off > 0 {
         let rates = |t: f32, h: bool| -> (f64, f64) {
             let (mut inn, mut inn_ok, mut off, mut off_ok) = (0, 0, 0, 0);
@@ -589,6 +607,67 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
         on(format!("Cut-off {threshold:.3} (chosen on the first half). On the second half: {a:.1}% of turns of domains with a package get one, {r:.1}% of off-topic questions don't."));
         let mut off: Vec<(f32, &str)> = queries.iter().enumerate().filter(|(_, q)| q.domain.is_none()).map(|(i, q)| (sc[i][0].1, q.turns[0].as_str())).collect();
         off.sort_by(|a, b| b.0.total_cmp(&a.0));
+
+        // Under the cut-off, a clear winner (Settings::lead): the gap to the next domain and the least score at which
+        // the best is picked anyway. With few off-topic questions a trade-off between them and in-domain ones swings
+        // from run to run (one choice cost 12.5 points of off-topic questions for under one of in-domain ones), so
+        // none is made: the setting may turn away no fewer off-topic questions, over both halves, than the cut-off
+        // alone, and among those, gives the most in-domain questions of the first half their own package (an
+        // in-domain question counts only if its own domain's package is picked: a wrong package is worse than none).
+        // The most cautious of the best (largest gap, then highest floor); off unless one does better.
+        let utility = |lead: f32, floor: f32, h: Option<bool>| -> (f64, f64) {
+            let (mut inn, mut inn_ok, mut off, mut off_ok) = (0, 0, 0, 0);
+            for (i, q) in queries.iter().enumerate().filter(|(i, _)| h.is_none_or(|h| half[*i] == h)) {
+                let (top, best) = sc[i][0];
+                let next = sc[i].get(1).map_or(f32::MIN, |x| x.1);
+                let picked = best >= threshold || (lead > 0.0 && best >= floor && best - next >= lead);
+                match q.domain {
+                    Some(d) if base_only(d) => {}
+                    Some(d) => {
+                        inn += 1;
+                        inn_ok += (picked && top == d) as usize;
+                    }
+                    None => {
+                        off += 1;
+                        off_ok += (!picked || base_only(top)) as usize;
+                    }
+                }
+            }
+            (100.0 * inn_ok as f64 / inn.max(1) as f64, 100.0 * off_ok as f64 / off.max(1) as f64)
+        };
+        let (base_in, base_off) = (utility(0.0, 0.0, Some(false)).0, utility(0.0, 0.0, None).1);
+        let mut best = (base_in, 0.0f32, 0.0f32);
+        for l in (2..=30).rev().map(|i| i as f32 * 0.01) {
+            for f in (0..).map(|i| 0.2 + i as f32 * 0.01).take_while(|&f| f < threshold).collect::<Vec<_>>().into_iter().rev() {
+                if utility(l, f, None).1 < base_off - 1e-9 {
+                    continue;
+                }
+                let a = utility(l, f, Some(false)).0;
+                if a > best.0 + 1e-9 {
+                    best = (a, l, f);
+                }
+            }
+        }
+        (lead, lead_floor) = (best.1, best.2);
+        let (a0, r0) = utility(0.0, 0.0, Some(true));
+        let (a1, r1) = utility(lead, lead_floor, Some(true));
+        on(if lead > 0.0 {
+            format!("Clear winners under the cut-off: picked when at least {lead_floor:.2} and {lead:.2} ahead of the next (chosen on the first half). On the second half, the right package for {a0:.1}% → {a1:.1}% of turns of domains with one, off-topic questions turned away {r0:.1}% → {r1:.1}%.")
+        } else {
+            "Clear winners under the cut-off: none did better on the first half without letting through an off-topic question, so none are picked.".into()
+        });
+        if n_chat > 0 {
+            let chat_right = |lead: f32, floor: f32| {
+                let qs: Vec<usize> = (0..queries.len()).filter(|&i| queries[i].chat && half[i] && !base_only(queries[i].domain.unwrap())).collect();
+                let ok = qs.iter().filter(|&&i| {
+                    let (top, best) = sc[i][0];
+                    let next = sc[i].get(1).map_or(f32::MIN, |x| x.1);
+                    Some(top) == queries[i].domain && (best >= threshold || (lead > 0.0 && best >= floor && best - next >= lead))
+                });
+                100.0 * ok.count() as f64 / qs.len().max(1) as f64
+            };
+            on(format!("Chat-style questions (second half) getting their own package: {:.1}% with the cut-off alone, {:.1}% with clear winners.", chat_right(0.0, 0.0), chat_right(lead, lead_floor)));
+        }
         on("Off-topic questions that scored highest:".into());
         for (x, t) in off.iter().take(5) {
             let i = queries.iter().position(|q| q.domain.is_none() && q.turns[0] == *t).unwrap();
@@ -596,7 +675,7 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
         }
     }
 
-    let settings = Settings { embedder: "embedder.bin".into(), tokenizer: EMBEDDER.into(), decay: s.decay, threshold, margin: s.margin, base_only: s.base_only.clone() };
+    let settings = Settings { embedder: "embedder.bin".into(), tokenizer: EMBEDDER.into(), decay: s.decay, threshold, margin: s.margin, lead, lead_floor, base_only: s.base_only.clone() };
     let router = Router { settings, domains: names, owner, centroids, embedder };
     // Later turns as `Router::route` scores them (which earlier turns count, and how), next to the columns above.
     let later: Vec<&Query> = queries.iter().filter(|q| q.domain.is_some() && !q.first).collect();
@@ -627,6 +706,48 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
         let (p, sc) = router.route(&[t]);
         let parts: Vec<String> = sc.iter().map(|(d, x)| format!("{d} {x:.2}")).collect();
         on(format!("  {:42} → {:16} ({})", t, if p.is_empty() { "(base alone)".to_string() } else { p.join(" + ") }, parts.join(", ")));
+    }
+    // The conversations that must route to a given domain, for this router and the one it replaces: a router that
+    // gets one wrong that the old one gets right isn't saved (one both miss is reported, as known).
+    if let Some(f) = s.must.as_ref().filter(|f| f.is_file()) {
+        let old = Router::exists(&s.out).then(|| Router::load(&s.out)).transpose()?;
+        let lines: Vec<String> = std::fs::read_to_string(f)?.lines().filter(|l| !l.trim().is_empty()).map(String::from).collect();
+        let (mut right, mut old_right, mut worse, mut known) = (0, 0, vec![], vec![]);
+        for l in &lines {
+            let v: serde_json::Value = serde_json::from_str(l).with_context(|| format!("{}: {l}", f.display()))?;
+            let turns: Vec<String> = v["turns"].as_array().context("no turns")?.iter().filter_map(|t| t.as_str().map(String::from)).collect();
+            let want: Vec<String> = match &v["to"] {
+                serde_json::Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
+                x => vec![x.as_str().context("no \"to\"")?.to_string()],
+            };
+            let t: Vec<&str> = turns.iter().map(String::as_str).collect();
+            let check = |r: &Router| {
+                let (picked, sc) = r.route(&t);
+                let base = picked.first().is_none_or(|p| r.settings.base_only.contains(p));
+                let ok = (base && want.iter().any(|w| w == "base" || r.settings.base_only.contains(w))) || (!base && picked.iter().any(|p| want.contains(p)));
+                let got = if picked.is_empty() { "nothing".to_string() } else { picked.join(" + ") };
+                (ok, format!("  {} → {got} (wanted {}; {} {:.3}, {} {:.3})", turns.join(" / "), want.join(" or "), sc[0].0, sc[0].1, sc[1].0, sc[1].1))
+            };
+            let (ok, line) = check(&router);
+            let was = old.as_ref().is_some_and(|o| check(o).0);
+            right += ok as usize;
+            old_right += was as usize;
+            if !ok {
+                if was { worse.push(line) } else { known.push(line) }
+            }
+        }
+        on(format!("\nMust-route conversations ({}): {right} of {} right{}.", f.display(), lines.len(), old.as_ref().map_or(String::new(), |_| format!(" (the router replaced: {old_right})"))));
+        if !known.is_empty() {
+            on(format!("Wrong{}:", if old.is_some() { " as before" } else { "" }));
+            known.iter().for_each(|m| on(m.clone()));
+        }
+        if !worse.is_empty() {
+            on("Wrong now, right before:".into());
+            worse.iter().for_each(|m| on(m.clone()));
+            if !s.allow_misses {
+                bail!("{} must-route conversations the router being replaced gets right went elsewhere, so the router wasn't saved (--allow-misses saves it anyway)", worse.len());
+            }
+        }
     }
     router.save(&s.out)?;
     std::fs::write(s.out.join("embedder.bin"), &packed)?;

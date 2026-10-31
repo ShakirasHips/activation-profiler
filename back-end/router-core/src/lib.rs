@@ -19,6 +19,13 @@ pub struct Settings {
     pub threshold: f32,
     /// Domains within this of the best are picked too, and mixed with it.
     pub margin: f32,
+    /// Under the cut-off, the best domain is still picked when it scores at least `lead_floor` and is ahead of the
+    /// next by `lead` or more: a short question ("how do i stop my sourdough being so dense") scores lower than the
+    /// long ones the cut-off is set on, but a clear winner is still its domain. 0: never.
+    #[serde(default)]
+    pub lead: f32,
+    #[serde(default)]
+    pub lead_floor: f32,
     /// Domains the base model answers by itself, though they are still told apart from the others: a package
     /// can make it worse where the base already does well (chit-chat's, trained on dialogues between two
     /// people, has the assistant play one and invent a life).
@@ -67,11 +74,12 @@ pub fn scores(centroids: &[f32], owner: &[usize], n_domains: usize, v: &[f32]) -
 }
 
 /// The domains picked from `scores` (best first): the best, and any within the margin of it, if they clear the
-/// cut-off.
+/// cut-off; or under it, the best alone if it is a clear winner (`Settings::lead`).
 pub fn pick(scores: &[(usize, f32)], s: &Settings) -> Vec<usize> {
-    let Some(&(_, best)) = scores.first() else { return vec![] };
+    let Some(&(top, best)) = scores.first() else { return vec![] };
     if best < s.threshold {
-        return vec![];
+        let next = scores.get(1).map_or(f32::MIN, |x| x.1);
+        return if s.lead > 0.0 && best >= s.lead_floor && best - next >= s.lead { vec![top] } else { vec![] };
     }
     // Those mixed in clear the cut-off too, so a question just over it doesn't bring in domains just under.
     scores.iter().take_while(|x| x.1 >= (best - s.margin).max(s.threshold)).map(|x| x.0).collect()
@@ -260,6 +268,22 @@ mod tests {
         let c = [0.3f32, 0.954];
         assert_eq!(ix.route(&c, Some(&[0.95, 0.31])).0, vec![0]);
         assert_eq!(ix.route(&c, None).0, vec![1]);
+    }
+
+    #[test]
+    fn clear_winners_under_the_cut_off() {
+        let mut s: Settings = serde_json::from_value(serde_json::json!({ "embedder": "e", "tokenizer": "t", "decay": 0.5, "threshold": 0.4, "margin": 0.02 })).unwrap();
+        let scores = [(2, 0.39), (5, 0.30), (1, 0.2)];
+        // Off unless set (a router.json from before has neither field).
+        assert!(pick(&scores, &s).is_empty());
+        s.lead = 0.05;
+        s.lead_floor = 0.3;
+        assert_eq!(pick(&scores, &s), vec![2]);
+        // Not clear: too close to the next, or too low.
+        assert!(pick(&[(2, 0.39), (5, 0.36)], &s).is_empty());
+        assert!(pick(&[(2, 0.29), (5, 0.1)], &s).is_empty());
+        // Over the cut-off nothing changes: the margin still mixes in close ones.
+        assert_eq!(pick(&[(2, 0.5), (5, 0.49)], &s), vec![2, 5]);
     }
 
     #[test]

@@ -1,0 +1,109 @@
+"""Chat-style questions for the router (issue #35): the 8B writes messages as people type them to a chat assistant,
+short and casual, for each domain. Most go into the domain's routing questions (route-build reads route-chat.jsonl
+next to route.jsonl) and the rest are held out (chat-eval.jsonl), so route-build can set its cut-offs on the kind of
+question the chat gets, not only on the long forum posts the domains come from.
+
+    python3 -I scripts/route_questions.py prompts runs/route-q/prompts.jsonl 40
+    activation-profiler pack-distill --gpu --model unsloth/Llama-3.1-8B-Instruct --train runs/route-q/prompts.jsonl:600 \\
+        --system "$(python3 -I scripts/route_questions.py system)" --temperature 0.9 --max-tokens 600 --out runs/route-q/gen
+    python3 -I scripts/route_questions.py split runs/route-q/gen/train.jsonl data/domains 100
+"""
+import json, os, random, re, sys
+
+TOPICS = {
+    "cars": "cars: repairs, maintenance, warning lights, noises, buying and running a car",
+    "cooking": "cooking and baking: recipes, techniques, substitutions, food storage",
+    "diy": "home improvement and repairs: plumbing, walls, painting, tools, fixing things around the house",
+    "finance": "personal finance: saving, budgeting, debt, investing, retirement accounts, taxes, mortgages",
+    "fitness": "exercise and fitness: running, strength training, workouts, recovery, getting in shape",
+    "gardening": "gardening: plants, vegetables, lawns, pests, soil, when and how to plant",
+    "general": "everyday questions and requests that are about none of cars, cooking, home repairs, money, fitness, "
+               "gardening, law, parenting, pets, computers and phones, travel, writing help or the Second World War: "
+               "general knowledge, science, maths, history, geography, language, ideas and recommendations",
+    "law": "legal questions: landlords and tenancy, work and employment, contracts, wills, fines, consumer rights",
+    "parenting": "parenting: babies, toddlers, children and teenagers, sleep, behaviour, school, development",
+    "pets": "pets: dogs, cats and other pets, their health, food, behaviour and training",
+    "smalltalk": "friendly small talk with the assistant: greetings, how their day is going, feelings, chatting about "
+                 "life, saying thanks or goodbye",
+    "tech": "computers, phones and software: slow or broken devices, wifi, apps, settings, accounts",
+    "travel": "travel: planning trips, visas, flights, airports, packing, places to visit",
+    "writing": "help with writing: emails, letters, cover letters, essays, stories, rewording or proofreading a text",
+    "ww2": "the Second World War: its events, battles, leaders, causes and consequences",
+}
+
+SYSTEM = (
+    "You write messages that people type to an AI chat assistant. Write 10 messages on the topic given, the way real "
+    "people type them on a phone or a keyboard: most short (4 to 20 words), some all lowercase without punctuation, "
+    "some with a sentence of their own situation before the question, a few just a request. Each about a different, "
+    "specific thing. Separate them with a line holding only ---. Write nothing else.")
+
+
+def first_questions(path):
+    out = []
+    for l in open(path):
+        m = json.loads(l).get("messages", [])
+        t = next((x["content"] for x in m if x["role"] == "user"), None)
+        if t and 20 <= len(t) <= 300:
+            out.append(t)
+    return out
+
+
+def prompts(out, per_domain):
+    rows = []
+    for d, topic in TOPICS.items():
+        rng = random.Random(f"route-{d}")
+        ideas = first_questions(f"data/domains/{d}/train.jsonl")
+        for _ in range(per_domain):
+            # A few real questions for ideas only, so the 10 don't all ask the same commonest things.
+            ex = "\n".join(f"- {q.splitlines()[0][:160]}" for q in rng.sample(ideas, min(3, len(ideas))))
+            rows.append({"domain": d, "messages": [{"role": "user", "content": f"Topic: {topic}.\n\nFor ideas only (don't copy them or their style):\n{ex}"}]})
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out, "w") as f:
+        for r in rows:
+            f.write(json.dumps({"messages": r["messages"]}) + "\n")
+    with open(out + ".domains", "w") as f:
+        f.write("\n".join(r["domain"] for r in rows) + "\n")
+    print(f"{len(rows)} prompts", file=sys.stderr)
+
+
+def split(gen, data, held):
+    """The generated messages by domain (the prompts' order, from prompts.jsonl.domains), deduplicated, into
+    <data>/<domain>/route-chat.jsonl and, `held` of them, chat-eval.jsonl."""
+    prompt_file = os.path.join(os.path.dirname(os.path.dirname(gen)), "prompts.jsonl")
+    order = [l.strip() for l in open(prompt_file + ".domains") if l.strip()]
+    prompts = [json.loads(l)["messages"][0]["content"] for l in open(prompt_file)]
+    domain_of = dict(zip(prompts, order))
+    by = {d: [] for d in TOPICS}
+    seen = set()
+    for l in open(gen):
+        m = json.loads(l)["messages"]
+        u = [x for x in m if x["role"] == "user"]
+        a = [x for x in m if x["role"] == "assistant"]
+        d = domain_of.get(u[0]["content"]) if u and a else None
+        if d is None:
+            continue
+        for q in a[0]["content"].split("---"):
+            q = re.sub(r"^\s*(\d+[.)]|[-*•])\s*", "", q.strip()).strip().strip('"')
+            if not 3 <= len(q) <= 400 or q.lower() in seen or q.lower().startswith(("here are", "topic:")):
+                continue
+            seen.add(q.lower())
+            by[d].append(q)
+    for d, qs in by.items():
+        random.Random(f"split-{d}").shuffle(qs)
+        for name, part in (("chat-eval.jsonl", qs[:held]), ("route-chat.jsonl", qs[held:])):
+            with open(os.path.join(data, d, name), "w") as f:
+                for q in part:
+                    f.write(json.dumps({"messages": [{"role": "user", "content": q}]}) + "\n")
+        print(f"{d}: {len(qs)} messages, {min(held, len(qs))} held out", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    cmd, a = sys.argv[1], sys.argv[2:]
+    if cmd == "prompts":
+        prompts(a[0], int(a[1]))
+    elif cmd == "split":
+        split(a[0], a[1], int(a[2]))
+    elif cmd == "system":
+        print(SYSTEM)
+    else:
+        sys.exit(__doc__)

@@ -1,0 +1,48 @@
+{"turns": ["How do I stop my sourdough being so dense?"], "to": "cooking"}
+{"turns": ["how long do i boil an egg for a runny yolk"], "to": "cooking"}
+{"turns": ["Can I freeze cooked rice?"], "to": "cooking"}
+{"turns": ["what can i use instead of buttermilk"], "to": "cooking"}
+{"turns": ["My landlord kept my deposit. Can he do that?"], "to": "law"}
+{"turns": ["can my boss fire me for being sick"], "to": "law"}
+{"turns": ["Do I need a lawyer to write a will?"], "to": "law"}
+{"turns": ["Should I pay off my mortgage early or invest?"], "to": "finance"}
+{"turns": ["is a roth ira worth it"], "to": "finance"}
+{"turns": ["How much should I have in an emergency fund?"], "to": "finance"}
+{"turns": ["my check engine light just came on"], "to": "cars"}
+{"turns": ["How often should I change my oil?"], "to": "cars"}
+{"turns": ["car makes a grinding noise when i brake"], "to": "cars"}
+{"turns": ["How do I fix a leaking tap?"], "to": "diy"}
+{"turns": ["what screws should i use for drywall"], "to": "diy"}
+{"turns": ["Can I paint over wallpaper?"], "to": "diy"}
+{"turns": ["How many rest days should I take a week?"], "to": "fitness"}
+{"turns": ["best way to start running when you're unfit"], "to": "fitness"}
+{"turns": ["How do I get better at pull ups?"], "to": "fitness"}
+{"turns": ["Why are my tomato leaves turning yellow?"], "to": "gardening"}
+{"turns": ["when should i plant garlic"], "to": "gardening"}
+{"turns": ["How do I get rid of weeds in my lawn?"], "to": "gardening"}
+{"turns": ["my toddler won't sleep through the night"], "to": "parenting"}
+{"turns": ["How do I handle tantrums in a 3 year old?"], "to": "parenting"}
+{"turns": ["when do babies start crawling"], "to": "parenting"}
+{"turns": ["My dog keeps chewing the furniture"], "to": "pets"}
+{"turns": ["how often should i feed my cat"], "to": "pets"}
+{"turns": ["Is chocolate really bad for dogs?"], "to": "pets"}
+{"turns": ["My laptop is really slow, what can I do?"], "to": "tech"}
+{"turns": ["how do i reset my wifi router"], "to": "tech"}
+{"turns": ["My phone won't charge"], "to": "tech"}
+{"turns": ["Do I need a visa to visit Japan?"], "to": "travel"}
+{"turns": ["what should i pack for a week in italy"], "to": "travel"}
+{"turns": ["How early should I get to the airport?"], "to": "travel"}
+{"turns": ["Can you help me write a cover letter?"], "to": "writing"}
+{"turns": ["write an email asking my boss for a day off"], "to": "writing"}
+{"turns": ["How do I make my essay introduction better?"], "to": "writing"}
+{"turns": ["Why did Germany invade Poland?"], "to": "ww2"}
+{"turns": ["what happened at dunkirk"], "to": "ww2"}
+{"turns": ["Hey, how are you?"], "to": ["smalltalk", "chitchat"]}
+{"turns": ["hi!"], "to": ["smalltalk", "chitchat"]}
+{"turns": ["I'm so tired today"], "to": ["smalltalk", "chitchat"]}
+{"turns": ["Hey, how are you?", "How do I deal with weeds?"], "to": "gardening"}
+{"turns": ["Should I put my bonus into my 401k?", "what about the tax if I take it out early"], "to": "finance"}
+{"turns": ["What is the capital of France?"], "to": "base"}
+{"turns": ["How do I reverse a list in Python?"], "to": ["base", "tech"]}
+{"turns": ["What's the weather like on Mars?"], "to": "base"}
+{"turns": ["Tell me a fun fact about octopuses"], "to": ["base", "pets"]}
