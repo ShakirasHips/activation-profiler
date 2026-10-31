@@ -1,0 +1,425 @@
+# Domain packages: how they are made and how good they are
+
+Paths are relative to the repository's root. Commands, the layout and the current state are in CLAUDE.md.
+
+One chat model that every user has (SmolLM2-360M-Instruct), plus small LoRA updates to all its matrices
+("packages"), each trained on one domain's conversations with the model frozen, to be streamed in as a
+conversation needs them. Several can answer together: their next-token distributions are mixed by weight
+(`back-end/profiler/src/pack.rs`). `python3 -I scripts/fetch_domains.py data/domains` writes law (Reddit legal advice), finance
+(FiQA), chit-chat (SODA), eight StackExchange sites (cooking, travel, gardening, diy, fitness, pets, cars from
+mechanics, parenting), general (everyday requests from smoltalk's smol-magpie-ultra, no maths or code) and a mixed
+test set. The shipped packages are trained on a bigger model's answers to these questions instead (see "Packages
+from a teacher's answers" below). Training counts the assistant's replies only. The law rows' answers
+are several Reddit comments joined with "Answer #N:" (59% of rows), often opening with a joke, with quoted lines
+(18%), links (14%), user and subreddit names and edits, so the script keeps the first comment that is at least 250
+characters, doesn't mention Reddit, OP or moderators, doesn't swear and isn't a question back, with that markup
+and "I am not a lawyer" openers taken out (`python3 -I scripts/fetch_domains.py data/domains 12000 law` fetches
+only law again). Packages trained before this learned to write "Answer #2:" and quote the question back with
+`>`. Retrained on the cleaned text, law-r2 goes from 20.9 to 15.0 on its test half (−28%); on all 400 cleaned
+test conversations, 15.7 against 16.1 for the one trained before (base 21.5). Its answers lose the Reddit format
+but are no more often right: a 360M model with 0.6M parameters of law gets the shape of advice without the law.
+law-r8 and law-r32, below, are still from the old text.
+
+```sh
+$B pack-train --gpu --model HuggingFaceTB/SmolLM2-360M-Instruct --data data/domains/law --rank 2 --steps 5000 \
+    --batch 1 --seq-len 512 --out runs/packs/law-r2
+$B route-build                                         # -> runs/packs/router.json, router.safetensors, embedder.bin
+$B route "Should I put my bonus into my 401k?" "what about the tax if I take it out early"
+$B pack-publish                                        # -> runs/site: the router and each domain's package at 4 bits
+$B serve                                               # the package server, on http://localhost:8787
+$B ask --gpu --model HuggingFaceTB/SmolLM2-360M-Instruct "My landlord kept my deposit. Can he do that?"
+sh deploy/bundle-site.sh "new law package"             # attach runs/site to a GitHub Release; then Actions > Release
+```
+
+5,000 steps of one 512-token window, about 9 minutes each on an RTX 4090. Test perplexity of the assistant's
+replies, base → with the package at rank 2 / 8 / 32 (S / M / L; 0.6 / 2.4 / 9.8 MB at 4 bits): law 20.2 → 13.8 /
+13.7 / 13.6, finance 17.5 → 14.8 / 14.7 / 14.7, chit-chat 5.95 → 3.91 / 3.80 / 3.73. Size barely matters, so S is
+the one to ship, and every run's best check was its last, so they aren't finished. A step at 1,024 tokens needs
+15.5 GB: the out-of-memory errors at that length came from CUDA's memory pool growing every step, which one
+synchronize per step in `pack::train` stops.
+
+**Packages from a teacher's answers.** The Reddit and StackExchange answers are short, chatty and often wrong,
+and packages trained on them made the 360M's answers worse (judge results below). So `pack-distill` has
+Llama-3.1-8B-Instruct answer each domain's questions (up to 4,000 training and 400 held-out first user turns)
+under `data/domains/teacher-system.txt` (direct, practical, under 200 words, no refusals or disclaimers), at
+temperature 0.7 with up to 400 tokens, into `data/teacher/<domain>/` (`data/teacher/run.sh`, `run2.sh` and
+`evals.sh`; refusals are left out). Small talk is done in two passes: the teacher first writes the messages people
+type from `data/domains/smalltalk/instructions-*.jsonl`, `convert_users.py` turns them into user turns, and the
+teacher answers them as a friendly assistant that doesn't pretend to have a life. Packages at rank 2 on the 360M
+(`runs/packs/`, 5,000 steps) take test perplexity on the teacher's answers down 10–15% (law 4.22 → 3.58, cars 3.79 →
+3.26, pets 3.95 → 3.56). The old packages are in `runs/packs-reddit/`.
+
+**Our own base** (`base-train`): every weight of a chat model fine-tuned on all the domains' teacher answers plus
+general together (f32, AdamW, windows drawn at random so each domain counts by its size, a linear decay to a tenth
+after a 5% warm-up). It keeps the checkpoint with the lowest geometric mean of the domains' validation
+perplexities, saving at every one that improves, and writes a Hugging Face folder `--model` takes. Batch 8 doesn't
+fit in 24 GB with SmolLM2-135M (the f32 logits over 49k tokens), so it ran at batch 2:
+
+```sh
+$B base-train --gpu --model HuggingFaceTB/SmolLM2-135M-Instruct --data "$DATA" --steps 24000 --batch 2 \
+    --eval-every 2000 --seq-len 512 --out runs/models/own-135m      # DATA: data/teacher/<each domain>,data/domains/general
+$B base-train --gpu --model runs/models/own-135m --data "$DATA" --steps 24000 --resume-step 10000 --batch 2 \
+    --eval-every 2000 --seq-len 512 --out runs/models/own-135m-v2   # continue it from its step 10,000
+```
+
+The windows are drawn from a fixed random sequence, so continuing a saved run from scratch replays the windows
+it has already learned. Continuing own-135m that way (from step 10,000) took validation from 4.26 to 4.55 in 2,000
+steps while its training loss fell from ppl 3.5 to 2.5. `--resume-step N` (with the first run's `--steps`, `--batch`
+and `--lr`) skips the N steps' windows and continues the schedule from there, with a fresh warm-up since Adam
+starts over. Resumed from step 10,000 to 24,000, validation went 4.260 → 4.036, and the test halves fell 4.4%
+on the step-12,000 model (law 5.02 → 4.79, cars 4.25 → 3.96, general 3.73 → 3.67). That run is `runs/models/own-135m-v2`.
+
+Its earlier runs ran out of memory at steps 7,150 (batch 4) and 11,450 (batch 2) with a package training beside
+them. Nothing leaks: the pool's memory in use stays at 6.38 GB, but what it reserves grew from 9.6 GB to 18.5 GB
+over 14,000 steps (fragmentation), since `tune_cuda` has the pool keep all freed memory. Trimming it every 250
+steps only helped for one step. So after its first step `base-train` lets the pool keep at most 1 GB more than
+that step needed (`cap_gpu_pool`, the pool's release threshold): with a 0.1 GB margin it stays at 9.43 GB for
+1,500 steps, 4% slower. The pool is also trimmed around every check, which runs conversations at their own
+lengths. The step log prints the pool's use and reserve (`gpu_pool_usage`).
+
+Judged as below, own-135m-v2 rates 6.46 against 6.12 for the step-10,000 model. It is ahead in 10 of 12
+domains (cars 5.75 → 6.44, travel 5.10 → 5.87), but still behind SmolLM2-360M-Instruct alone (6.72), let alone
+with its packages (7.05), so the browser chat stays on the 360M.
+
+**Judging the answers** (`pack-answer`, `judge`): `pack-answer` writes a candidate's replies (a base, with each
+domain's smallest package from `--packs` if given) to the first 40 questions of each domain's test half, at
+temperature 0.7. `judge` then has Llama-3.1-8B-Instruct rate each reply from 1 to 10 for the person who asked
+(correct, helpful, clear). The rating is the expected value of its next token over "1".."10", so there is no
+sampling and no rounding to whole points. Mean ratings over 12 domains × 40 questions (`data/teacher/overnight.sh`
+and its log):
+
+| Candidate | Mean | Range over domains |
+|---|---|---|
+| **SmolLM2-360M-Instruct + teacher packages (`runs/packs/`)** | **7.05** | 6.13 (smalltalk) – 7.76 |
+| SmolLM2-360M-Instruct alone | 6.72 | 6.09 – 7.88 |
+| own-135m-v2 (step 24,000, judged later) | 6.46 | 5.79 – 7.31 |
+| own-135m (step 10,000) + its packages | 6.33 | 5.55 – 7.24 |
+| own-135m (step 10,000) | 6.12 | 5.10 – 7.37 |
+| SmolLM2-135M-Instruct | 5.84 | 4.98 – 7.38 |
+| SmolLM2-360M-Instruct + Reddit/StackExchange packages | 5.58 | 4.89 – 7.73 |
+
+The teacher packages beat the base in every domain with one (+0.16 to +1.05; finance most, travel least). General and
+smalltalk have no package, so both columns are the base alone there: their gaps (7.88 against 7.76, 6.36 against
+6.13) are the sampling noise of 40 answers at temperature 0.7. On the old Reddit law test text the new law package is worse than the base (25.1
+against 22.0 perplexity), because it learned to answer like the teacher instead.
+
+**Against SmolLM2-1.7B-Instruct** (`runs/logs/vs-1.7b.sh`, 2026-10-29): the chat as the page runs it (the 360M on its
+4-bit base with the packages retrained on instructed answers, `runs/answers/q4-ifq4.jsonl`) against the 1.7B alone,
+on the same 40 questions a domain. Judged by Llama-3.1-8B, the 1.7B is ahead in every domain, at 4 bits too:
+
+| | law | finance | cooking | travel | gardening | diy | fitness | pets | cars | parenting | mean of 12 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 360M alone, 4-bit | 5.61 | 5.74 | 5.57 | 5.24 | 5.95 | 5.78 | 6.55 | 6.29 | 5.69 | 6.57 | 6.02 |
+| 360M + packages, 4-bit (the chat) | 6.78 | 7.04 | 6.85 | 6.09 | 6.91 | 6.77 | 7.28 | 7.31 | 7.19 | 7.68 | 6.88 |
+| 1.7B, 4-bit | 7.21 | 7.71 | 7.33 | 6.75 | 7.70 | 7.11 | 7.70 | 7.65 | 7.43 | 7.89 | 7.49 |
+| 1.7B as stored | 7.35 | 7.67 | 7.57 | 7.30 | 7.73 | 7.51 | 7.92 | 7.81 | 7.58 | 8.12 | 7.68 |
+
+In the packaged domains the packages close 55–86% of the gap from the 360M to the 4-bit 1.7B (cars 86% and parenting
+84% most, gardening and travel 55–56% least; 58% over all 12, where smalltalk and general have no package),
+though the judge's own answers are what they were trained on. Head to head (`pack-test` then `pack-judge` with Qwen3-8B,
+3 replies a question, `runs/tests/vs-1.7b/`), the 1.7B wins 52.5–60.8% (better in 8 domains, no clear difference in
+law and cars), but the judge mostly read position here: both orders agreed on only 10–35% of pairs, and the reply shown
+first got 81–92%. The 1.7B also writes 34–100 more words a reply (193–282 against 145–195), which LLM judges reward.
+
+**Knowledge: MMLU** (`pack-mmlu`). The judge rates answers; MMLU checks what a model knows, on a standard test
+with published scores. `python3 -I scripts/fetch_mmlu.py data/mmlu` writes all 57 subjects' test questions
+(14,042) through Hugging Face's dataset API, plus `general.jsonl` (10 per subject), in the cloze form Hugging Face
+reports SmolLM2's MMLU in (the answer's text is scored after "Question: ... Answer:"; small models pick letters at
+about chance). `pack-mmlu` scores each domain's subjects with the base alone and with its package, and each
+package on the general set, as `bench --tasks` scores (acc / length-normalised acc_norm). Only five domains have
+subjects that fit: law (professional_law, jurisprudence, international_law), finance (professional_accounting, high
+school macro- and microeconomics), cooking (nutrition), fitness (nutrition, anatomy) and parenting (high school
+psychology). `--packs none` scores a model alone, to compare with a bigger one on the same questions.
+
+```sh
+$B pack-mmlu --gpu --model HuggingFaceTB/SmolLM2-360M-Instruct --out runs/profiles/mmlu-360m.json   # about 12 min
+$B pack-mmlu --gpu --model unsloth/Llama-3.1-8B-Instruct --packs none --out runs/profiles/mmlu-8b.json
+```
+
+SmolLM2-360M-Instruct, acc / acc_norm (chance is 25%):
+
+| Domain | Questions | Base | With its package | General (570) with it |
+|---|---|---|---|---|
+| law | 1,763 | 23.0% / 28.7% | 22.9% / 27.7% | 29.8% / 32.8% |
+| finance | 910 | 29.3% / 32.1% | 28.9% / 31.5% | 31.6% / 32.1% |
+| cooking | 306 | 27.1% / 35.9% | 27.1% / 35.0% | 31.1% / 32.6% |
+| fitness | 441 | 28.6% / 34.5% | 29.3% / 33.3% | 30.0% / 32.6% |
+| parenting | 545 | 35.0% / 35.6% | 38.3% / 37.4% | 31.4% / 33.2% |
+| general | 570 | 29.5% / 32.8% | | |
+
+The packages change what the model knows by about a point either way, within the noise (one standard error is
+1–2 points at these sizes); parenting's +3.3 / +1.8 is the most, and at the edge of it. Nor do they cost general
+knowledge (32.1–33.2% against 32.8%). So they teach how to answer (what the judge rated +0.33), not facts: 1.09M
+parameters on teacher answers don't add knowledge to a 360M model. Law is barely over chance either way, since
+professional_law's questions are long bar-exam cases.
+
+**Packages that know more** (`pack-train --teacher --text`). Two changes aimed at knowledge, not style:
+`--teacher HuggingFaceTB/SmolLM2-1.7B-Instruct` trains on the teacher's whole next-token distribution (KL to it,
+`--kd` its weight against plain cross-entropy; the teacher must share the base's tokenizer), and `--text
+data/knowledge/<domain>.txt --text-share 0.5` takes half of each batch from plain domain text, every token
+counted. `runs/venv/bin/python -I scripts/fetch_domain_text.py data/knowledge 20` writes 20 MB a domain from
+FineWeb-Edu: documents where at least 1.5% of the words are the domain's terms (from 8 different ones, and twice
+any other domain's), leaving out any that shares a 13-word run with an MMLU test question (22 of about 30,000).
+`pack.json` records the teacher and text.
+
+How much the teachers know first (MMLU cloze, acc_norm; `pack-mmlu --packs none`): the 1.7B is barely ahead of
+the 360M on law and finance, so there was little to pass on there; cooking, fitness and parenting have 6–10 points
+of room.
+
+| | 360M | 1.7B-Instruct | Llama-3.1-8B-Instruct |
+|---|---|---|---|
+| law | 28.7% | 29.4% | 34.7% |
+| finance | 32.1% | 34.6% | 44.5% |
+| cooking (nutrition) | 35.9% | 42.2% | 47.4% |
+| fitness (nutrition, anatomy) | 34.5% | 41.3% | 49.9% |
+| parenting (hs psychology) | 35.6% | 42.9% | 59.4% |
+| general (570) | 32.8% | 36.0% | 51.4% |
+
+The judge rates the 8B's own answers 7.94 (it is judging itself, so that is flattered), against 6.72 for the 360M
+alone and 7.05 with its packages.
+
+Results, 360M with the package, acc / acc_norm (test perplexity on the 8B's answers in brackets; the shipped
+packages get −15%):
+
+| | law | finance | general with it |
+|---|---|---|---|
+| base | 23.0% / 28.7% | 29.3% / 32.1% | 29.5% / 32.8% |
+| shipped (rank 2, the answers' tokens) | 22.9% / 27.7% | 28.9% / 31.5% | 29.8–31.6% / 32.1–32.8% |
+| A: rank 2, the 1.7B's distribution on the answers (`runs/packs-kd`) | 23.1% / 27.9% (−5%) | 28.6% / 31.5% (−0.6%) | 29.1–30.0% / 32.6–34.6% |
+| B: rank 8, plus half domain text, 10,000 steps (`runs/packs-kd-b`) | 24.2% / 28.0% (−6.6%) | 30.1% / 33.3% (−1.9%) | 30.0–30.2% / 32.6–33.5% |
+
+A changes nothing. B gains about a point on finance, half the 1.7B's lead but within noise (one standard error
+is about 1.5 points). Both fit the 8B's answers worse than the shipped packages, since they learn the 1.7B's
+distribution instead.
+
+B on the three domains where the 1.7B knows more (`runs/logs/kd-b2.sh`, `runs/profiles/mmlu-kd-b2.json`):
+
+| | cooking (306) | fitness (441) | parenting (545) | general with it |
+|---|---|---|---|---|
+| base | 27.1% / 35.9% | 28.6% / 34.5% | 35.0% / 35.6% | 29.5% / 32.8% |
+| shipped | 27.1% / 35.0% | 29.3% / 33.3% | 38.3% / 37.4% | 31.1–31.4% / 32.6–33.2% |
+| B (test ppl −2.5% / −3.5% / −4.4%) | 28.4% / 36.9% | 27.9% / 36.5% | **39.1% / 39.4%** | 28.9–30.2% / 32.1–32.5% |
+| 1.7B-Instruct (ceiling) | 31.4% / 42.2% | 34.0% / 41.3% | 45.3% / 42.9% | 35.6% / 36.0% |
+
+Every B package is ahead of the base on acc_norm (+1.0, +2.0, +3.8), where the shipped ones were behind on two.
+Parenting's +3.8 / +4.1 is about two standard errors and half the 1.7B's lead; cooking and fitness are within
+noise. General knowledge drops by up to 0.7 points, also within noise.
+
+Judged on the same 40 questions a domain (`runs/logs/judge-kd-b.sh`, `runs/answers/360m-kd-b.jsonl`), B is ahead
+of the base everywhere but behind the shipped packages except on law:
+
+| | law | finance | cooking | fitness | parenting | mean |
+|---|---|---|---|---|---|---|
+| base | 6.41 | 6.20 | 6.69 | 7.15 | 7.32 | 6.75 |
+| shipped | 6.73 | **7.25** | **6.96** | **7.38** | **7.76** | **7.22** |
+| B | **6.74** | 6.72 | 6.76 | 7.22 | 7.45 | 6.98 |
+
+So B passes the gate but trades answer quality for knowledge: it learns the 1.7B's way of answering, not the
+8B's. The shipped packages stay published.
+
+**Qwen3-0.6B as the base** (`runs/logs/qwen3.sh`). Packages for law, finance and parenting trained on it as the
+shipped ones were (rank 2, 5,000 steps, the 8B's answers, `runs/packs-qwen3/`) cut test perplexity 28–30%. Judged
+(`runs/answers/`, all four written again on 2026-10-26: until then `pack-answer` wrote replies that ran past 400
+tokens as empty, so the 360M's numbers above moved slightly):
+
+| | 360M alone | 360M + packages | Qwen3 alone | Qwen3 + packages |
+|---|---|---|---|---|
+| mean of 12 domains | 6.79 | 7.07 | **7.46** | - |
+| law / finance / parenting | 6.39 / 6.32 / 7.47 | 6.73 / 7.25 / 7.78 | **6.96 / 7.88 / 7.90** | 6.77 / 7.36 / 7.44 |
+
+Qwen3 alone beats the 360M with its packages in 10 of 12 domains, and its packages make it worse. On MMLU
+(`runs/profiles/mmlu-qwen3.json`, acc_norm) it is level with the 360M (law 26.9%, finance 33.1%, parenting 37.4%,
+general 34.7%), and only the parenting package gains (41.1%). The packages mostly change the format: Qwen3 alone
+writes 1,651 characters with markdown headings or bold in 119 of 120 answers, with a package 995 and 29 of 120, as
+the teacher (told to stay under 200 words) does. The judge, like LLM judges generally, rewards length and
+formatting, and it rated made-up law well (both cite an invented Oregon "companion dog" act).
+
+**Third-party benchmarks** (`pack-truthfulqa`, `pack-ifeval`), since the judge is the teacher's own model.
+`python3 -I scripts/fetch_evals.py data` writes TruthfulQA's 817 multiple-choice questions (with
+lm-evaluation-harness's six-question preamble and each question's category) and IFEval's 541 prompts.
+`pack-truthfulqa` scores MC1 and MC2 as the harness does (no chat template), for the base and each domain's
+package, and for a package also its domain's categories (`--categories`, Law for law). `pack-ifeval` writes greedy
+replies through the chat template (up to 1,280 tokens, as the harness), one file per setup, and
+`scripts/score_ifeval.py` scores them with the harness's own IFEval checker (`lm_eval==0.4.9` installed with
+`--no-deps`; only its `tasks/ifeval` files are loaded). `runs/logs/evals.sh` runs both for both bases. The bases
+match their published scores (SmolLM2-360M-Instruct's IFEval is 41.0, the mean of prompt and instruction strict
+here 40.0; Qwen3-0.6B's non-thinking prompt strict is 54.5, here 58.4).
+
+| | TruthfulQA MC1 / MC2 | IFEval prompt / instruction (strict) |
+|---|---|---|
+| 360M alone | 22.4% / 36.1% | **34.0% / 46.0%** |
+| 360M + each package | 22.2–23.5% / 35.3–37.4% | 22.7–27.9% / 35.7–40.8% |
+| Qwen3 alone | 26.9% / 42.7% | **58.4% / 68.1%** |
+| Qwen3 + each package | 28.6–30.1% / 44.8–46.6% | 41.0–42.3% / 52.4–53.4% |
+
+Every package costs instruction following badly: 6–11 points of prompt-level IFEval on the 360M, 16–17 on Qwen3.
+They learned one way of answering and drop "use exactly 3 bullets" or "no commas". The judge never asks for
+either, so it didn't see it. TruthfulQA moves a point or two up with packages (Qwen3's law package on the 64 Law
+questions: MC2 41.6% → 44.6%), within noise at those sizes. Qwen3 as the base was dropped after this: its
+packages made it worse on the judge and on IFEval.
+
+The fix being tried is training packages on the teacher's answers to questions with format instructions too.
+`scripts/if_data.py prompts data/domains data/domains-if 1000 [domains]` adds IFEval-style instructions to each
+domain's questions. The teacher answers them (`pack-distill`, now with `--max-prompt`, default 384, for longer
+prompts) into `data/teacher-if-raw/`. `if_data.py filter` then keeps the answers that pass the harness's checks
+(64–80%) and merges them with the plain answers into `data/teacher-if/<domain>`. Packages trained on that are in
+`runs/packs-if/` (law, finance, cooking, travel, gardening, diy; same test perplexity as the shipped ones). They
+haven't been benchmarked yet, and fitness, pets, cars and parenting aren't trained. On WW2, below, the standard
+package trained this way lost 3 points of IFEval instead of 6–11.
+
+All ten trained that way against the 4-bit base (`runs/logs/pkg-ifq4.sh`, `runs/packs-ifq4/`, 18–22% lower test
+perplexity on the 4-bit base) replaced the shipped ones on 2026-10-29 (the old ones are in
+`runs/packs-shipped-20261029/`). Everything on the 4-bit base, as the page runs it:
+
+| | IFEval prompt strict | Judge (12 domains) | TruthfulQA MC1 / MC2 | General MMLU acc_norm |
+|---|---|---|---|---|
+| base | 29.9% | 6.02 | 21.8% / 37.8% | 32.8% |
+| the shipped packages until then | 18.1–22.7% | 6.58 | 21.8–23.0% / 37.4–39.3% | 29.8–32.6% |
+| **trained on instructed answers, 4-bit base** | 26.8–32.3% | **6.88** | 21.7–23.5% / 36.4–38.3% | 29.6–31.2% |
+
+They are ahead of the old ones on the judge in all ten domains, and six of ten are at or above the base on IFEval
+(law and parenting 3 points under). Every one passes `pack-publish`'s gate, given the 4-bit results
+(`--answers-base runs/answers/q4-base.jsonl --answers-packs runs/answers/q4-ifq4.jsonl` and the
+`runs/profiles/*-q4-packs.json` files, which are the `*-q4-ifq4.json` results with the folder renamed). The WW2 fact
+book is held back for now (published without `--allow-worse`, so the base answers the ww2 domain).
+
+**Better judged answers: the pilot** (`runs/logs/improve-pilot.sh`, `scripts/improve_data.py`, 2026-10-30). Three ways,
+each against the shipped package on travel and law, the two weakest, judged on 100 test questions a domain by
+Llama-3.1-8B (mean change, 95% bootstrap interval; the shipped packages 6.20 and 6.73):
+
+| | travel | law | both | Test perplexity (shipped 3.879 / 3.797) |
+|---|---|---|---|---|
+| v1: 1,500 new questions the 8B writes plus 1,500 old ones, best of three 8B answers, added to the training data | +0.02 | +0.13 | +0.08 [−0.09, +0.24] | 3.847 / **3.701** |
+| v2: the 8B's corrections of the package's answers to 1,500 training questions, added the same way | −0.06 | +0.10 | +0.02 [−0.15, +0.20] | 3.870 / 3.738 |
+| **v3: DPO on pairs of the package's own answers** (step 5 of "How a package is trained" in CLAUDE.md) | **+0.61** | **+0.68** | **+0.64 [+0.49, +0.80]** | |
+
+Only DPO moved the judge, and by more than the teacher packages gained over the base (+0.33). Its answers are 12%
+longer (164 words at the median against 146), too little to explain it. The pairs aren't won by length (the chosen
+reply is the longer in 46% of travel's, 54% of law's): the rejected ones are often the package looping or making up
+words ("loose-fitting, loose-fitting", a sweater called a "niqab"), which is what DPO teaches it out of, though
+chosen replies can be wrong too. It fit its pairs fully (95–100%), and on held-out pairs preferred the chosen reply
+71% (travel, 59 pairs) and 76% (law, 46) of the time. v1 and v2 add more of the 8B's answers to a package already
+trained on them, so they move perplexity a little and the judge not at all. Best of three barely selects: the best
+averages 8.13 against 7.92 for all three, and on 44% of questions the three are within 0.3. The corrections are
+rewrites, not edits (the median keeps 27% of the draft's words), although `CORRECT_SYSTEM` asks to keep what is right.
+The new questions are realistic but more uniform than the forums' (27% of travel's open "I'm planning a/to"), and
+shorter (travel 61 words against 86, law 68 against 137).
+
+DPO for every package (`runs/logs/dpo-rollout.sh`, `runs/packs-dpo/`, 2026-10-31; about 11 minutes a domain), against
+the shipped packages on 100 test questions a domain, judged, and the gate's checks against the base (IFEval prompt
+strict, base 29.9%; TruthfulQA MC1, base 21.8%):
+
+| | Pairs | Held-out pairs preferred | Judged change [95% interval] | Words | IFEval (shipped) | Gate |
+|---|---|---|---|---|---|---|
+| smalltalk | 502 | 84% | **+0.85** [+0.66, +1.05] | 31 → 49 | 25.7% (31.4%) | held back: IFEval |
+| tech | 468 | 83% | +0.74 [+0.49, +1.00] | 173 → 199 | 24.6% (25.9%) | held back: IFEval |
+| cooking | 417 | 71% | +0.63 [+0.43, +0.83] | 155 → 184 | 28.8% (28.7%) | passes |
+| diy | 389 | 67% | +0.63 [+0.45, +0.80] | 165 → 189 | 30.5% (31.2%) | passes |
+| travel | 586 | 71% | +0.60 [+0.38, +0.81] | 146 → 173 | **32.9%** (28.3%) | passes |
+| law | 451 | 76% | +0.58 [+0.36, +0.83] | 146 → 160 | 26.6% (27.0%) | passes |
+| cars | 337 | 68% | +0.55 [+0.38, +0.71] | 152 → 190 | 31.4% (31.6%) | passes |
+| fitness | 268 | 59% | +0.50 [+0.34, +0.68] | 166 → 206 | 29.6% (32.0%) | passes |
+| writing | 328 | 70% | +0.48 [+0.30, +0.66] | 98 → 147 | 25.7% (28.3%) | held back: IFEval |
+| pets | 279 | 68% | +0.45 [+0.30, +0.61] | 182 → 200 | 33.3% (32.2%) | passes |
+| parenting | 240 | 58% | +0.41 [+0.28, +0.56] | 188 → 219 | 29.2% (27.2%) | passes |
+| finance | 416 | 76% | +0.40 [+0.18, +0.63] | 156 → 183 | 29.8% (29.6%) | passes |
+| gardening | 320 | 63% | +0.39 [+0.25, +0.54] | 159 → 172 | 31.2% (31.6%) | passes |
+| **all 13** | | | **+0.56 [+0.50, +0.61]** (6.87 → 7.43) | 154 → 181 | | 10 pass |
+
+Every domain gains, and not by length: where the DPO reply came out 10 or more words shorter (232 questions) it still
+gained +0.50, about as much as where the length was the same (+0.51); fitted on the change in words, +0.51 of the
++0.56 is left at equal length. The weaker the shipped package, the more pairs a point apart and the more DPO learned
+(the held-out column), though the strong ones (fitness, parenting) gained on the judge anyway. DPO also cut runaway
+replies on IFEval's long prompts by about half (writing's cut off at 1,280 tokens 173 → 47, the routed mix 236 → 163),
+since rejected replies were often loops. TruthfulQA stayed within about a point of the base (smalltalk +3.3), MMLU
+within noise. Smalltalk lost instruction following (−5.7 points against its shipped package, −3.2 paired standard
+errors), the package that moved furthest (mean margin +13.4 nats); tech and writing were already close to the gate's
+line and crossed it. Their pairs came only from plain questions, so nothing kept format instructions. Retrained with pairs from the
+format-instruction questions as well (`runs/logs/dpo-if.sh`, `runs/packs-dpo-if/`): each package answers 1,000 of
+`data/domains-if/<domain>`'s questions twice, and where one reply follows every instruction (IFEval's checker) and the
+other doesn't, it is chosen (`improve_data.py if-pairs`; 228 / 273 / 222 pairs, the packages following every
+instruction in 44–48% of replies), next to the judged pairs. IFEval prompt strict went from 25.7 / 24.6 / 25.7% to
+**32.2 / 29.4 / 33.1%** (smalltalk / tech / writing; base 29.9%, shipped 31.4 / 25.9 / 28.3%), and the judge still
+gains +0.62 / +0.57 / +0.29 against the shipped packages (+0.50 [+0.37, +0.63]), three quarters of the plain DPO's
+gain (−0.19 against it). All 13 passed the gate and were published on 2026-10-31.
+
+**Specific packages: the dogs and cats pilot** (issue #22, `runs/logs/pilot-dogs-cats.sh`, 2026-10-31). The whole pets
+StackExchange (5,079 training and 400 held-out questions, `fetch_domains.py`) sorted by keywords (`scripts/pets_split.py`:
+a dog word and no cat word, or the reverse; 1,700 other pets or both left out) into `data/pilot/pets-dogs` (1,531 and
+99 held out) and `pets-cats` (1,848 and 169), each then trained as the shipped packages (teacher answers with format
+instructions, rank 2 on the 4-bit base, DPO with judged and format-instruction pairs; `runs/packs-pilot-dpo`). With a
+quarter of the data each, DPO had few pairs (432 and 389) and learned little (held-out pairs preferred 44% and 58%,
+against 58–84% for the broad packages). Judged on their own held-out questions (41 dogs, 68 cats):
+
+| | base | the shipped pets package | its own package |
+|---|---|---|---|
+| dogs | | 7.77 | 7.70 (−0.07 [−0.21, +0.08]) |
+| cats | | 7.70 | 7.60 (−0.10 [−0.21, +0.01]) |
+| both | 6.24 | **7.73** | 7.64 (−0.09 [−0.18, −0.00]) |
+
+Both pass the gate (IFEval 32.7% dogs, 36.8% cats against the base's 29.8% and the pets package's 33.3%; TruthfulQA and
+MMLU within it), but neither beats the broad package. A router with both (`runs/pilot-dogs-cats/router`) sends 75.8% of
+held-out dog questions to dogs and 21.2% to pets, 81.1% of cat questions to cats and 16.0% to pets, so a fifth would
+still get the broad one. Narrower packages from the same questions don't help here: the broad package already sees the
+dog and cat questions, and more of everything. They would need more data of their own (the issue's Reddit sources, or
+teacher-written questions) to be worth it. Not published.
+
+**Testing a package on any domain** (`pack-test`, `pack-judge`, `back-end/profiler/src/packtest.rs`). One test for
+every domain (emails, essays, sports, cars, maths, ...): a test file of items, each scored the most reliable way its
+kind allows, every setup compared with the first item by item.
+
+```sh
+$B pack-test --gpu --model HuggingFaceTB/SmolLM2-360M-Instruct --tests data/tests/law.jsonl \
+    --setups base,noise=base@1,prompt=base+system,law=runs/packs/law-r2 --system "You are a careful legal adviser ..." \
+    --out runs/tests/law                                    # answers, scores what code can, prints the report
+$B pack-judge --gpu --model Qwen/Qwen3-8B --dir runs/tests/law   # rubric and head-to-head, report with them
+```
+
+A test file has one item a line:
+
+```json
+{"prompt": "Question: Which country won the 2014 World Cup?\nAnswer:", "choices": ["Germany", "Argentina"], "answer": 0}
+{"prompt": "What is 15% of 240?", "answer": 36}
+{"prompt": "Who wrote Hamlet?", "answer": "Shakespeare", "accept": ["William Shakespeare"]}
+{"prompt": "Email my landlord asking for my £800 deposit back by 14 November.",
+ "checks": [{"contains": "£800"}, {"max_words": 150}, {"no_invented_numbers": true}, {"no_preamble": true}],
+ "rubric": ["Does it make one clear request?", "Is the tone polite but firm?"]}
+```
+
+- **choice** (has `choices`): each choice's log-probability after the prompt (wrapped as "Question: ...\nAnswer:"
+  unless it ends with a colon), acc and length-normalised acc_norm. Nothing is generated, so a system prompt
+  doesn't change it.
+- **answer** (has `answer` or `accept`): generated; a numeric answer must be the reply's last number (within a
+  millionth), a text one must appear as whole words (any of `answer`, a list, and `accept`).
+- **open** (neither): generated; `checks` are run on every reply: `contains`, `contains_any`, `not_contains`,
+  `max_words`, `min_words`, `line_starts_with`, `no_invented_numbers` (every number in the reply is in the prompt,
+  list markers aside) and `no_preamble` (no "Sure! Here's..."). `pack-judge` then asks the judge each `rubric`
+  question (yes counts) and which of two setups' replies is better, in both orders: a win only when both orders
+  agree, else a tie (half). It reports how often the orders agreed and how much the first-shown reply got, so a
+  judge that only reads position shows up: Qwen3-0.6B gave the first reply 95% and never agreed with itself.
+  Qwen3-8B (16 GB, not the teacher that wrote the packages' answers) agreed with itself on 75–92% of 360M email
+  pairs and gave the first-shown reply 44–49%, and said yes to only 0–12% of their rubric questions.
+
+Setups are `name=base` or `name=<package folder>`, plus `+system` (the `--system` prompt: the cheap alternative a
+package has to beat) and `@n` (other sampling seeds: `noise=base@1` against `base` measures the noise). Each
+answers `--samples` (3) replies an item at `--temperature` (0.7, as the chat page), on the base rounded to 4 bits as
+the page runs it (`--base-bits 0` for as stored); seeds are fixed, so a run repeats exactly. Items are split in
+halves by a hash of the prompt (`--half dev` to tune, `test`, the default, to report once). The report gives, per
+metric, each setup's mean against the first's, the paired difference with a 95% bootstrap interval over items, and
+better / worse / no clear difference by whether the interval leaves out 0; under 30 items it says "too few items",
+since on 6 email items the base came out "worse" than itself on a check. `report.json` and `judge.json` keep it all;
+a setup whose results file is there already isn't run again.
+
+**Publishing only what helps.** `pack-publish` holds back a package (its domain is then answered by the base
+model) unless all of these hold (`judge::rejection`):
+- its test perplexity is lower than the base's;
+- the judge rates its answers higher on the same questions;
+- its IFEval prompt-level strict score isn't clearly worse, judged per prompt against the base
+  (`--ifeval`, default `runs/profiles/ifeval-360m.json`, from `score_ifeval.py --packs`; rejected below −2 paired
+  standard errors);
+- it isn't more than two standard errors worse on TruthfulQA MC1 (`--truthfulqa`);
+- it isn't more than two standard errors worse on MMLU, on its subjects or in general (`pack-mmlu` now scores
+  the general set for every package, including domains with no subjects).
+
+A result that is missing, or older than the package, counts as a rejection. `--allow-worse` publishes it
+anyway. The shipped packages passed the earlier gate (perplexity, judge, MMLU); they fail the IFEval test.

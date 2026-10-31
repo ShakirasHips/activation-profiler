@@ -152,6 +152,12 @@ pub(crate) fn generate(model: &Model, prompts: Vec<&[u32]>, stop: &[u32], max: u
 
 /// `generate` with `masks` (a package, say) on the model, keeping replies that didn't end: (reply, whether it ended).
 pub(crate) fn generate_with(model: &Model, none: &Masks, prompts: Vec<&[u32]>, stop: &[u32], max: usize, temperature: f32) -> Result<Vec<(Vec<u32>, bool)>> {
+    generate_dry(model, none, prompts, stop, max, temperature, None)
+}
+
+/// `generate_with`, and with `dry` each row's logits are lowered where a token would repeat a run of its own reply
+/// (`crate::dry`, the chat page's repetition guard).
+pub(crate) fn generate_dry(model: &Model, none: &Masks, prompts: Vec<&[u32]>, stop: &[u32], max: usize, temperature: f32, dry: Option<&crate::dry::Dry>) -> Result<Vec<(Vec<u32>, bool)>> {
     let (b, len) = (prompts.len(), prompts.iter().map(|p| p.len()).max().unwrap_or(0));
     let pads: Vec<usize> = prompts.iter().map(|p| len - p.len()).collect();
     let ids: Vec<u32> = prompts.iter().zip(&pads).flat_map(|(p, &n)| std::iter::repeat_n(stop[0], n).chain(p.iter().copied())).collect();
@@ -169,6 +175,21 @@ pub(crate) fn generate_with(model: &Model, none: &Masks, prompts: Vec<&[u32]>, s
     let mut out: Vec<Vec<u32>> = vec![Vec::new(); b];
     let mut ended = vec![false; b];
     for _ in 0..max {
+        if let Some(d) = dry {
+            let vocab = last.dim(D::Minus1)?;
+            let pens: Vec<Vec<(u32, f32)>> = out.iter().zip(&ended).map(|(o, &e)| if e { Vec::new() } else { d.penalties(o) }).collect();
+            if pens.iter().any(|p| !p.is_empty()) {
+                let mut down = vec![0f32; b * vocab];
+                for (i, p) in pens.iter().enumerate() {
+                    for &(t, x) in p {
+                        if (t as usize) < vocab {
+                            down[i * vocab + t as usize] = -x;
+                        }
+                    }
+                }
+                last = (last.to_dtype(DType::F32)? + Tensor::from_vec(down, (b, vocab), dev)?)?;
+            }
+        }
         // Temperature 0: greedy, as benchmarks decode.
         let next = if temperature > 0.0 { tiny::sample(&last.to_dtype(DType::F32)?, &temps, 0.05)? } else { last.argmax(D::Minus1)? };
         let picked = next.to_vec1::<u32>()?;

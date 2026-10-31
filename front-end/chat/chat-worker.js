@@ -1,7 +1,10 @@
 // The chat page's model, off the page's thread: downloads the base model when asked (kept in the browser's cache
 // after), embeds the conversation here and sends only the vectors to the server's router (`chat-route.js`), which
-// answers which packages each question needs, downloads those not loaded yet, and writes the reply token by token. Messages in: init, load, ask, stop, reset, device, context; out: base, progress, ready, route,
-// text, done, followups, device, context, error (see chat-app.js). After a reply asked with `followUps`, the same model and packages write
+// answers which packages each question needs, downloads those not loaded yet, and writes the reply token by token. Messages in: init, load, ask, stop, reset, device, context, private; out: base, progress, ready, route,
+// text, done, followups, device, context, private, error (see chat-app.js). `private` keeps the router and every
+// published package in the browser's cache, and an `ask` with `onDevice` then picks packages here (route-local.js), so
+// nothing about the question leaves the device; without the network, packages are picked here too, from what is kept.
+// An `ask` with `pin` (a domain, or 'base') skips the router: the user chose what answers. After a reply asked with `followUps`, the same model and packages write
 // a few follow-up questions (followups.js), dropped as soon as anything else is asked of the worker. `load` with `gpu` runs the model with WebGPU where it can, and `device` moves the
 // loaded model between the GPU and the CPU (answered by `device`). `load` and `context` set how many tokens a
 // conversation holds (answered by `context`). A conversation that outgrows it is compacted (compact.js): its oldest
@@ -11,7 +14,9 @@
 // (and its follow-ups) are done, while the user reads and types; the next `ask` uses that memo if it still covers
 // what it was asked with.
 import { ChatModel, ChatSession } from './chat-model.js';
-import { parseModel, routeRequest } from './chat-route.js';
+import { parseModel, routeRequest, routeVectors } from './chat-route.js';
+import { LocalRouter } from './route-local.js';
+import { DRY } from './dry.js';
 import { FOLLOW_UP_PROMPT, parseFollowUps } from './followups.js';
 import { SUMMARY_TOKENS, compactFrom, summaryRequest, transcript, userQuotes, withMemo, withMemoLast } from './compact.js';
 import { NOTE_K, Notes, withNotes } from './notes.js';
@@ -23,8 +28,9 @@ let server = '', base = null, model = null, loading = null, session = null, stop
 let gotBase;
 const baseReady = new Promise((resolve, reject) => (gotBase = { resolve, reject }));
 baseReady.catch(() => {});
-// router.json (its embedder's name and settings) and the embedder, loaded at the first question.
-let routerInfo = null, embedder = null;
+// router.json (its embedder's name, settings and packages), the embedder, and the router for scoring here
+// (route-local.js; null if its centroids couldn't be had), loaded at the first question.
+let routerInfo = null, embedder = null, local = null;
 const packs = new Map();
 // The follow-up questions being written, if any, and whether to give up on them.
 let suggesting = null, dropSuggest = false;
@@ -141,25 +147,91 @@ async function setContext(n) {
   post({ type: 'context', context: model.context, maxContext: model.limit });
 }
 
-// The router's settings and embedder, fetched again when `fresh` (the server has a new embedder).
-async function loadEmbedder(fresh = false) {
+// A fetch that failed for want of a network (each browser says it its own way).
+const offline = (e) => e instanceof TypeError && /fetch|network|load failed/i.test(e.message);
+
+// The router's settings, embedder and centroids, fetched again when `fresh` (the server has a new embedder).
+async function loadRouter(fresh = false) {
   if (embedder && !fresh) return;
   const res = await fetch(url('router/router.json'), { cache: 'no-cache' });
   if (!res.ok) throw new Error(`no router on the server (${res.status})`);
-  routerInfo = await res.json();
+  const info = await res.json();
   // Named by its contents, so the browser's cache keeps it for good.
-  embedder = parseModel(await (await cached(`router/${routerInfo.embedder}`)).res.arrayBuffer());
+  const e = parseModel(await (await cached(`router/${info.embedder}`)).res.arrayBuffer());
+  // The centroids too (131 KB, checked like router.json), so packages can be picked here: when asked to, and when
+  // the server can't be reached. A pair that doesn't match (a release half done) leaves them out.
+  let l = null;
+  try {
+    const st = await fetch(url('router/router.safetensors'), { cache: 'no-cache' });
+    if (st.ok) l = new LocalRouter(info, await st.arrayBuffer());
+  } catch {}
+  routerInfo = info;
+  embedder = e;
+  local = l;
 }
 
-// Which packages the conversation's user turns need: embedded here, and only the vectors sent.
-async function routeTurns(users) {
+// The published packages, one per domain the base doesn't answer: [{domain, name, path, files, bytes, rank}].
+function packageList() {
+  if (local) return local.packages();
+  const baseOnly = new Set(routerInfo?.base_only ?? []);
+  return Object.entries(routerInfo?.packages ?? {}).filter(([d]) => !baseOnly.has(d)).map(([domain, p]) => ({ domain, ...p }));
+}
+
+// Which packages the conversation's user turns need: embedded here, and only the vectors sent to the server. With
+// `onDevice`, scored here and sent nowhere; and if the server can't be reached, scored here too (`offline`).
+async function routeTurns(users, onDevice = false) {
+  const here = (extra) => {
+    const v = routeVectors(embedder, routerInfo, users);
+    return { ...local.answer(v.context, v.last), ...extra };
+  };
   for (let attempt = 0; ; attempt++) {
-    await loadEmbedder(attempt > 0);
-    const res = await fetch(url('route'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(routeRequest(embedder, routerInfo, users)) });
+    await loadRouter(attempt > 0);
+    if (onDevice) {
+      if (!local) throw new Error("the router's centroids couldn't be loaded, so packages can't be picked on this device");
+      return here({ here: true });
+    }
+    let res;
+    try {
+      res = await fetch(url('route'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(routeRequest(embedder, routerInfo, users)) });
+    } catch (e) {
+      if (!offline(e) || !local) throw e;
+      return here({ offline: true });
+    }
     if (res.status === 409 && attempt === 0) continue;
     if (!res.ok) throw new Error(`the router answered ${res.status}`);
     return res.json();
   }
+}
+
+// Packages picked on the device: the router and every published package kept in the browser's cache, so a question
+// needs nothing from the network (a question waits for this). Says how far it has got with `private` messages.
+let keeping = null;
+function keepAll() {
+  keeping ??= (async () => {
+    await loadRouter(true);
+    if (!local) throw new Error("the router's centroids couldn't be loaded");
+    const list = packageList(), total = list.reduce((n, p) => n + p.bytes, 0);
+    let got = 0;
+    const c = await caches.open(CACHE);
+    post({ type: 'private', state: 'downloading', got, total, count: list.length });
+    for (const p of list) {
+      for (const f of p.files) {
+        const u = url(`${p.path}/${f}`);
+        if (await c.match(u)) continue;
+        const res = await fetch(u);
+        if (!res.ok) throw new Error(`${p.path}/${f}: ${res.status}`);
+        await c.put(u, res);
+      }
+      got += p.bytes;
+      post({ type: 'private', state: 'downloading', got, total, count: list.length });
+    }
+    post({ type: 'private', state: 'ready', total, count: list.length });
+  })();
+  keeping.catch((e) => {
+    keeping = null;
+    post({ type: 'private', state: 'error', message: e.message ?? String(e) });
+  });
+  return keeping;
 }
 
 // Each loaded package's notes (notes.jsonl, if it has any), by its path.
@@ -239,7 +311,7 @@ async function earlyMemo(chat, memo) {
   return job.memo && job.from === from && job.prior === (memo?.summary ?? null) && same && chat.length > job.memo.upTo ? job.memo : null;
 }
 
-async function ask({ id, chat, memo = null, temperature, maxTokens, packages = true, followUps = false, spoken = false }) {
+async function ask({ id, chat, memo = null, temperature, maxTokens, packages = true, followUps = false, spoken = false, onDevice = false, pin = null, dry = true }) {
   const m0 = memo;
   // Still summarising ahead of this question: say so while it finishes.
   if (early && !early.memo) post({ type: 'compacting', id });
@@ -283,21 +355,47 @@ async function ask({ id, chat, memo = null, temperature, maxTokens, packages = t
   const picks = [];
   if (packages) {
     const t = performance.now();
-    const r = await routeTurns(users);
+    if (onDevice) await keepAll();
+    let r;
+    try {
+      if (pin) {
+        // Chosen for this conversation: no routing.
+        await loadRouter();
+        const p = packageList().find((x) => x.domain === pin);
+        r = { picked: p ? [{ ...p, score: null }] : [], scores: [] };
+      } else r = await routeTurns(users, onDevice);
+    } catch (e) {
+      // No network and no router kept: the base model answers.
+      if (!offline(e)) throw e;
+      r = { picked: [], scores: [], offline: true };
+    }
     const routeMs = performance.now() - t;
-    for (const p of r.picked) picks.push(p.path ? { ...p, ...(await pack(p)) } : { ...p, lora: null, status: 'the base model' });
+    for (const p of r.picked) {
+      if (!p.path) {
+        picks.push({ ...p, lora: null, status: 'the base model' });
+        continue;
+      }
+      try {
+        picks.push({ ...p, ...(await pack(p)) });
+      } catch (e) {
+        if (!offline(e)) throw e;
+        // Never downloaded, and no network to get it now.
+        picks.push({ domain: p.domain, score: p.score, lora: null, missing: true, status: 'not on this device, and offline' });
+      }
+    }
     // The picked packages' notes for the latest question, the best NOTE_K of them all, after it (as few as fit).
     const q = kept.at(-1);
     let found = picks.flatMap((p) => p.notes?.search(q).map((n) => ({ ...n, from: p.name })) ?? []).sort((a, b) => b.score - a.score).slice(0, NOTE_K);
     while (found.length && !fits([...kept.slice(0, -1), withMemo(withNotes(q, found.map((n) => n.text)), memo)])) found = found.slice(0, -1);
     if (found.length) turns = [...kept.slice(0, -1), withMemo(withNotes(q, found.map((n) => n.text)), memo)];
     const notes = found.map(({ text, from }) => ({ text, from }));
-    post({ type: 'route', id, ms: routeMs, threshold: r.threshold, scores: r.scores, picks: picks.map(({ lora, notes, ...p }) => p), notes });
+    post({ type: 'route', id, ms: routeMs, threshold: r.threshold, scores: r.scores, picks: picks.map(({ lora, notes, ...p }) => p), notes,
+      choices: packageList().map(({ domain, name }) => ({ domain, name })), pinned: pin, here: !!r.here, offline: !!r.offline });
   } else {
     // Off: no router call and no downloads; the base model answers alone.
     post({ type: 'route', id, off: true });
   }
-  const mix = picks.length ? picks.map((p) => ({ key: p.name ?? 'base', lora: p.lora, weight: 1 })) : [{ key: 'base', lora: null, weight: 1 }];
+  const mix = picks.length ? picks.map((p) => ({ key: p.lora ? p.name : 'base', lora: p.lora, weight: 1 })) : [{ key: 'base', lora: null, weight: 1 }];
   // Two domains answered by the base are one part.
   const seen = new Set(), unique = mix.filter((x) => !seen.has(x.key) && seen.add(x.key));
   // Voice mode: the reply will be heard, not read.
@@ -307,6 +405,8 @@ async function ask({ id, chat, memo = null, temperature, maxTokens, packages = t
   const text = await session.reply(turns, unique, {
     temperature,
     maxTokens,
+    // The repetition guard (dry.js), on unless the page turns it off.
+    dry: dry ? DRY : null,
     shouldStop: () => stop,
     onText: (s) => {
       n++;
@@ -353,6 +453,9 @@ self.onmessage = async ({ data: m }) => {
       await setContext(m.context);
     } else if (m.type === 'ask') {
       await ask(m);
+    } else if (m.type === 'private') {
+      // Says how it goes itself (`private` messages).
+      if (m.on) keepAll().catch(() => {});
     } else if (m.type === 'stop') {
       stop = true;
       dropSuggest = true;

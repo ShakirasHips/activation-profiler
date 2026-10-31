@@ -1,10 +1,17 @@
 // Stands in for chat-worker.js in the tests: the same messages, with no model. It answers every question with
 // REPLY a few characters at a time, and FOLLOW_UPS after it when asked for them. A question asking for a long
-// answer gets LONG instead, slowly, so there is time to scroll while it is written, and a stop ends it there.
+// answer gets LONG instead, slowly, so there is time to scroll while it is written, and a stop ends it there. A
+// question asked again (Retry) gets AGAIN. "fail" in a question gets an error once. Packages chosen by the user
+// (`pin`) skip the router, and `private` reports keeping every package as the worker does.
 const REPLY = 'Dense sourdough is usually **underproofed**.\n\n1. Let it rise longer, somewhere warm.\n2. Feed your starter the day before.';
 const FOLLOW_UPS = ['How warm should the kitchen be?', 'How do I know my starter is ready?', 'Can I use bread flour?'];
 const LONG = Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 1}: keep the dough warm and give it time to rise.`).join('\n\n');
-let loading = null, context = 2048, stopped = false;
+const AGAIN = 'Second try: let it **rise longer** somewhere warm.';
+// The published packages the router knows (its `choices`).
+const CHOICES = ['cooking', 'law', 'parenting'].map((d) => ({ domain: d, name: `${d}-r2` }));
+let loading = null, context = 2048, stopped = false, failed = false;
+// Each question's text and how many times it was asked.
+const asked = new Map();
 const post = (m) => self.postMessage(m);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -28,12 +35,25 @@ self.onmessage = async ({ data: m }) => {
     post({ type: 'context', context, maxContext: 4096 });
   }
   else if (m.type === 'stop') stopped = true;
+  else if (m.type === 'private') {
+    post({ type: 'private', state: 'downloading', got: 0, total: 9353000, count: 13 });
+    await sleep(100);
+    post({ type: 'private', state: 'ready', total: 9353000, count: 13 });
+  }
   else if (m.type === 'ask') {
     stopped = false;
     await load();
-    if (m.packages) {
+    if (/fail/i.test(m.chat.at(-1)) && !failed) {
+      failed = true;
+      post({ type: 'error', id: m.id, message: 'the router answered 503' });
+      return;
+    }
+    if (m.packages && m.pin) {
+      const pick = CHOICES.find((c) => c.domain === m.pin);
+      post({ type: 'route', id: m.id, ms: 1, scores: [], picks: pick ? [{ ...pick, path: `packs/${pick.name}-test`, status: 'from the cache' }] : [], choices: CHOICES, pinned: m.pin });
+    } else if (m.packages) {
       post({ type: 'route', id: m.id, ms: 12, threshold: 0.43, scores: [{ domain: 'cooking', score: 0.433 }, { domain: 'parenting', score: 0.425 }, { domain: 'chitchat', score: 0.421 }],
-        picks: [{ domain: 'cooking', name: 'cooking-r2', path: 'packs/cooking-r2-test', bytes: 719517, status: 'downloaded 0.72 MB in 0.3 s' }] });
+        picks: [{ domain: 'cooking', name: 'cooking-r2', path: 'packs/cooking-r2-test', bytes: 719517, status: 'downloaded 0.72 MB in 0.3 s' }], choices: CHOICES, here: !!m.onDevice });
     } else post({ type: 'route', id: m.id, off: true });
     // "compact" in a question stands for a conversation that outgrew the context; "remember" answers with the
     // summary the page sent back.
@@ -44,7 +64,9 @@ self.onmessage = async ({ data: m }) => {
     const long = /long answer/i.test(m.chat.at(-1));
     // "slowly": written at about 6 tokens a second.
     const slow = /slowly/i.test(m.chat.at(-1));
-    let reply = /remember/i.test(m.chat.at(-1)) ? `Remembered (${m.memo?.upTo}): ${m.memo?.summary}` : long ? LONG : REPLY;
+    const key = `${m.chat.length}:${m.chat.at(-1)}`, times = (asked.get(key) ?? 0) + 1;
+    asked.set(key, times);
+    let reply = /remember/i.test(m.chat.at(-1)) ? `Remembered (${m.memo?.upTo}): ${m.memo?.summary}` : long ? LONG : times > 1 ? AGAIN : REPLY;
     for (let n = 8; n < reply.length; n += long ? 40 : 8) {
       post({ type: 'text', id: m.id, text: reply.slice(0, n) });
       if (long) await new Promise((r) => setTimeout(r, 30));

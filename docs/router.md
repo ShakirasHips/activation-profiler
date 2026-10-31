@@ -1,0 +1,132 @@
+# The router
+
+Paths are relative to the repository's root. Commands, the layout and the current state are in CLAUDE.md.
+
+**The router** (`back-end/profiler/src/router.rs`) picks the packages: it embeds the conversation's user turns with potion-base-8M at
+4 bits (`front-end/embedder/model.bin`, which the chat page runs in the browser too), each earlier turn weighted half
+the next, and scores each domain by the cosine to its nearest of 16 centroids (spherical k-means over up to
+12,000 user turns of its training conversations). It picks the best domain and any within 0.02 of it, or none if
+the best is under the cut-off, chosen on half the test questions to separate in-domain turns from 48 hand-written
+off-topic ones (`data/domains/offtopic.txt`). A domain costs 8 KB of centroids (f16), so 1,000 packages make an
+8 MB index. The package used for a domain is its smallest one in `runs/packs/`, except for the domains the base model
+answers by itself (`route-build --base-only chitchat`, kept by later builds): they are still routed, so a greeting
+isn't sent to law, but count as the base model in the mix. Chit-chat is one because its package made things worse.
+SODA's dialogues are between two people, so the package taught the assistant to play one: "You doing much
+tomorrow?" got "Yeah, I'm going to work." and "I'm so tired today" got "You look tired too." The base answers as
+an assistant, and the assistant-style small talk there is (`everyday-conversations`) is what SmolLM2-Instruct
+was already tuned on. The Packages tab's chat has **Pick
+packages automatically**, which shows the scores and what it picked.
+
+Right domain first, on every user turn of the held-out conversations:
+
+| Scored by | First turn (970) | Later turn alone (1,163) | Later turn with earlier ones |
+|---|---|---|---|
+| 1 centroid a domain (its mean) | 93.4% | 90.5% | 94.6% |
+| 4 centroids | 94.2% | 90.7% | 95.0% |
+| **16 centroids (saved)** | **95.1%** | 92.4% | **95.0%** |
+| every stored turn (mean of the 5 nearest) | 96.7% | 93.6% | 90.5% |
+
+These are with the f32 model. Earlier turns matter for chit-chat's short replies. At the cut-off (0.41), on the other
+half, 97.1% of in-domain turns get a package and 91.7% of off-topic questions don't; the ones that get through go to finance (a car's
+check-engine light, 0.59), whose StackExchange questions share their "how do I" phrasing. Greetings ("hi!",
+0.86) go to chit-chat. Of the 87 law-about-money and finance-about-law questions, 69 go to law, 13 to finance and
+2 to both. Subtracting the mean embedding first (to drop what every text shares) gained a point on picking the
+domain but cost the cut-off badly (75% of in-domain turns accepted), so it isn't used. With more domains, an
+off-topic question would more often have a package of its own to go to. With the 4-bit model the router uses now:
+95.3% / 93.1% / 95.0%, and a cut-off of 0.44 that 94.6% of in-domain turns pass and 91.7% of off-topic ones don't.
+(These numbers are for the first three domains.) The router now has 12 domains: the 10 with packages, plus
+chit-chat and general, which the base answers (`route-build --base-only chitchat,general,smalltalk`; smalltalk has
+no `train.jsonl`, so it isn't a domain). General catches everyday questions that would otherwise go to the
+nearest package. The cut-off is chosen only on what it does to packages: turns of chit-chat and general are left
+out of the in-domain turns, and an off-topic question routed to one of them counts as turned away, since the base
+answers it either way. Counting them as before had pushed it to 0.485, where "How do I stop my sourdough being
+so dense?" (cooking 0.433) got no package. Now it is 0.430: on the second half, 98.4% of turns of domains with a
+package get one and 91.7% of off-topic questions don't (touch typing goes to parenting, weather and climate to
+gardening). Domains within the margin of the best are mixed in only if they clear the cut-off themselves, so that
+question doesn't also bring in parenting (0.425) and chit-chat (0.421). In-domain turns go to the right domain 89–95% of the time (general 75%,
+chit-chat 86%).
+
+Earlier turns at half weight sent a question after small talk to chit-chat: "Hey, how are you?" then "How do i go
+about dealing we weeds?" scored chitchat 0.64, gardening 0.59, so the base model answered. So when the earlier
+turns make a conversation small talk (its best domain is one the base answers), and the latest turn by itself
+clears the cut-off for a domain with a package, the latest turn decides (`router_core::Index::route`, which the
+profiler, its server and the Lambda function share). A vague follow-up still keeps its topic
+("what about the tax if I take it out early" after a 401k question goes to finance). On the held-out later turns,
+which never change topic, it costs 87.1% → 83.7% right (`route-build` prints "Later turns as routed"). All 39
+turns it gets wrong are in two-person chit-chat dialogues and now get a package: "It does?" scores finance 0.60.
+A margin over the cut-off wouldn't separate them, since they score 0.49–0.74 and the weeds question 0.59. Routing
+each later turn alone, or leaving earlier small-talk turns out, did as well or worse (83.7%, 80.7%). A vague
+follow-up after a real question can still go to chit-chat: "yeah, why is that?" after "My tomatoes have yellow
+leaves" scores chitchat 0.64, gardening 0.41, with the context or without.
+
+**Words weighted by domain** (`route-build --word-floor 0.25`, the default since 2026-10-29). A text's vector is
+the mean of its tokens', so "Where was Raphael Lemkin born?" was mostly "where", "was" and "born", which every
+domain uses. `route-build` now weights each token by how unevenly the domains' user turns use it: one minus the
+entropy of its rate per domain over the most it can be, from 0.25 up (the 0.27, where 0.26, help 0.30, dog 0.77,
+mortgage 0.94, war 0.93), with tokens seen fewer than 5 times, such as most names, at 1. The weights go into the
+embedder itself (each token's group scales, so it stays 4 bits and 4.2 MB): every client embeds as routing does
+and its code is unchanged, and the file's new name tells the server it changed. The page's code routes 40 WW2
+questions to the same domain at the same score as Rust. Against the unweighted router, same data:
+
+| | first turn | later, alone / with context | later as routed | in-domain get a package | off-topic turned away | WW2 fact questions to ww2 |
+|---|---|---|---|---|---|---|
+| unweighted (cut-off 0.430) | 89.7% | 82.2% / 87.0% | 82.8% | 98.4% | 83.3% | 164 of 309 |
+| a stopword list, both sides | 88.6% | 78.2% / 81.5% | 77.7% | 97.3% | 87.5% | 153 |
+| domain weights from 0.02 | 89.7% | 75.2% / 83.0% | 80.0% | 97.3% | 91.7% | 191 |
+| **domain weights from 0.25** (cut-off 0.395) | **90.3%** | 81.3% / **87.7%** | **83.7%** | 98.3% | **91.7%** | **203** |
+
+Leaving out a fixed list of joining words did worse everywhere: potion's vectors already make them short, and
+without them a question of names is left to rare tokens it embeds weakly.
+
+**Chat-style questions, clear winners and a must-route list** (issue #35, 2026-10-31). "How do I stop my sourdough
+being so dense?" stopped getting the cooking package when writing, tech and smalltalk were added: cooking 0.397, the
+new cut-off 0.400. The cut-off was set on the domains' held-out conversations, long forum posts, while the chat gets
+short typed questions, which score lower. Three changes:
+- `scripts/route_questions.py`: the 8B writes messages as people type them to a chat (40 prompts of 10 for each of 15
+  domains, chitchat left out; about 390 a domain), 100 a domain held out (`chat-eval.jsonl`, scored by `route-build`
+  and used to set the cut-offs) and the rest added to the domain's routing questions (`route-chat.jsonl`, read with
+  `route.jsonl`).
+- A clear winner under the cut-off is picked anyway (`Settings::lead`, `lead_floor` in router.json; `router_core::pick`):
+  at least `lead_floor` and `lead` ahead of the next domain. With only 48 off-topic questions, choosing it by a
+  trade-off swung from run to run (once 12.5 points of off-topic questions for under one of in-domain ones), so
+  `route-build` takes the setting that gives the most in-domain questions their own package without letting a single
+  more off-topic question through, over both halves: 0.37 and 0.11.
+- `data/domains/route-must.jsonl`: 48 conversations as people type them, each with the domain it must go to ("base":
+  no package). `route-build` scores the new router and the one it replaces on them, and doesn't save a router that
+  gets one wrong that the old one gets right (`--allow-misses` saves it anyway).
+
+Same code and test questions (the held-out conversations of all 16 domains now, so not comparable with the table
+above), with and without the chat-style routing questions:
+
+| | forum first turns | later, alone / with context | chat-style, right domain | chat-style getting their package | must-route |
+|---|---|---|---|---|---|
+| live router (cut-off 0.400) | | | | | 42 of 48 |
+| without chat questions (cut-off 0.400) | 88.8% | 74.8% / 77.6% | 80.6% | 81.7% | 43 of 48 |
+| **with them** (cut-off 0.410, clear winners) | 88.7% | 74.0% / 76.7% | **85.3%** | **85.9%** | **45 of 48** |
+
+In-domain turns getting a package (98.2%) and off-topic ones turned away (91.7%) are the same in both. The chat-style
+questions in the index are most of the gain; clear winners add 0.3 points. Still wrong: "Do I need a lawyer to write
+a will?" (writing 0.64, law 0.48: "write"), "what should i pack for a week in italy" (travel 0.385, 0.10 ahead) and
+"what happened at dunkirk" (ww2 0.32). Scoring each domain by the mean of its 5 nearest stored questions instead of
+its nearest of 16 centroids does better on every column (forum first turns 92.1%, later with context 83.7%,
+chat-style 90.9%), at the cost of keeping the questions themselves (up to 12,000 a domain) in the router.
+
+More centroids scored by the mean of the nearest few (`route-build --centroids N --near K`; `Settings::near`, 1 for a
+router.json from before) come close for 1 MB instead of 98 MB. Right domain first, same test questions:
+
+| | forum first turns | later, alone / with context | chat-style |
+|---|---|---|---|
+| 16 centroids, nearest 1 (live) | 88.7% | 74.0% / 76.7% | 85.3% |
+| a sample of 2,000 questions a domain, 5 nearest | 90.5% | 73.2% / 72.8% | 88.5% |
+| 64 centroids, mean of nearest 3 | 90.3% | 78.4% / 82.7% | 88.2% |
+| 128 centroids, mean of nearest 3 | 90.8% | 80.1% / 82.8% | 88.4% |
+| every stored question, 5 nearest | 92.1% | 83.4% / 83.7% | 90.9% |
+
+128 and 3 also took chat-style questions getting their own package from 85.9% to 89.7% and later turns as routed from
+71.9% to 79.4%, but its cut-off (0.445) let one more of the 24 off-topic questions through and it sent "What is the
+capital of France?" to WW2 (0.447), so the must-route check refused it; with 5 nearest the sourdough question fell
+under the cut-off, with 64 centroids "How do I fix a leaking tap?" went to writing. Each variant gains on average and
+loses one borderline question, so the live router stays until the cut-off rests on more than 48 off-topic questions:
+counting the base-only domains' held-out questions as off-topic instead pulled it down to 0.345 and let 37.5% of the
+real off-topic questions through. `route-build` reports the two apart now. The must-route check judges by what the
+user gets: a domain with no package in the packages' folder counts as the base model.

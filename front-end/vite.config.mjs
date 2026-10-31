@@ -11,7 +11,10 @@ import { defineConfig } from 'vite';
 
 const root = import.meta.dirname;
 const PAGES = ['chat/chat.html', 'packages/index.html', 'about/index.html', '404.html'];
-const AS_THEY_ARE = ['favicon.svg', 'favicon.ico', 'apple-touch-icon.png', 'og.png', 'robots.txt', 'sitemap.xml', 'fonts/OFL.txt'];
+// sw.js must keep its name and place (a service worker's address is its identity, and its folder its scope), and
+// the manifest (which Vite renames like any asset) names its icons by path.
+const AS_THEY_ARE = ['favicon.svg', 'favicon.ico', 'apple-touch-icon.png', 'og.png', 'robots.txt', 'sitemap.xml', 'fonts/OFL.txt',
+  'sw.js', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
 
 // Vite moves stylesheets to the end of <head>, after each page's own <style>, which then loses to site.css where
 // both set something. So they go back before the head's first script, where the sources have them.

@@ -78,6 +78,8 @@ pub struct AnswerSettings {
     pub train_split: bool,
     /// Replies per question (each sampled on its own).
     pub samples: usize,
+    /// The chat page's repetition guard (`crate::dry`).
+    pub dry: bool,
     pub out: PathBuf,
 }
 
@@ -105,6 +107,7 @@ fn with_notes(store: Option<&crate::retrieve::Store>, q: &str, min: f32) -> Stri
 pub fn answer(s: &AnswerSettings) -> Result<()> {
     let (model, tok) = if s.common.gpu { pack::load_base(&s.common)? } else { load_as(&s.common, Some(DType::F32))? };
     let stop: Vec<u32> = ["<|im_end|>", "<|endoftext|>"].iter().filter_map(|t| tok.token_to_id(t)).collect();
+    let dry = s.dry.then(|| crate::dry::Dry::new(&tok));
     let mut file = std::io::BufWriter::new(std::fs::File::create(&s.out)?);
     for d in &s.data {
         let domain = d.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
@@ -128,7 +131,7 @@ pub fn answer(s: &AnswerSettings) -> Result<()> {
             .collect::<Result<_>>()?;
         let mut kept = 0;
         for (qs, ids) in qs.chunks(25).zip(ids.chunks(25)) {
-            let replies = distill_chat::generate_with(&model, &masks, ids.iter().map(Vec::as_slice).collect(), &stop, s.max_tokens, s.temperature)?;
+            let replies = distill_chat::generate_dry(&model, &masks, ids.iter().map(Vec::as_slice).collect(), &stop, s.max_tokens, s.temperature, dry.as_ref())?;
             for (q, r) in qs.iter().zip(replies) {
                 // A reply that didn't end is kept as it is: running on is part of what's judged. (Until 2026-10-26
                 // these were written empty, which the judge rated about 6.6.)
@@ -467,6 +470,8 @@ pub struct IfEvalSettings {
     /// at least `notes_min` of it.
     pub notes: bool,
     pub notes_min: f32,
+    /// The chat page's repetition guard (`crate::dry`).
+    pub dry: bool,
     /// A folder: one reply file per setup, `base.jsonl` and `<package>.jsonl`.
     pub out: PathBuf,
 }
@@ -486,6 +491,7 @@ pub fn ifeval(s: &IfEvalSettings) -> Result<()> {
         .collect::<Result<_>>()?;
     let (model, tok) = if s.common.gpu { pack::load_base(&s.common)? } else { load_as(&s.common, Some(DType::F32))? };
     let stop: Vec<u32> = ["<|im_end|>", "<|endoftext|>"].iter().filter_map(|t| tok.token_to_id(t)).collect();
+    let dry = s.dry.then(|| crate::dry::Dry::new(&tok));
     let ids: Vec<Vec<u32>> = prompts
         .iter()
         .map(|p| Ok(tok.encode(pack::chat_prompt(&tok, std::slice::from_ref(p)).as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec()))
@@ -537,7 +543,7 @@ pub fn ifeval(s: &IfEvalSettings) -> Result<()> {
             let mut order: Vec<usize> = (0..prompts.len()).filter(|&i| picks[i] == g).collect();
             order.sort_by_key(|&i| ids[i].len());
             for chunk in order.chunks(s.batch) {
-                let out = distill_chat::generate_with(&model, &masks, chunk.iter().map(|&i| ids[i].as_slice()).collect(), &stop, s.max_tokens, 0.0)?;
+                let out = distill_chat::generate_dry(&model, &masks, chunk.iter().map(|&i| ids[i].as_slice()).collect(), &stop, s.max_tokens, 0.0, dry.as_ref())?;
                 for (&i, (r, ended)) in chunk.iter().zip(out) {
                     unended += !ended as usize;
                     replies[i] = tok.decode(&r, true).map_err(anyhow::Error::msg)?.trim().to_string();

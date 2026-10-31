@@ -1,0 +1,91 @@
+# Serving, releasing and the packages page
+
+Paths are relative to the repository's root. Commands, the layout and the current state are in CLAUDE.md.
+
+**Serving.** `pack-publish` writes what the cloud serves into `runs/site/`: `router/` (router.json, now listing
+each domain's package, the centroids, and the embedder as `embedder-<hash>.bin`) and `packs/<package>-<hash>/` for the smallest package of
+each domain, at 4 bits (`pack::quantise4`: groups of 32 with an f16 scale, as `front-end/embedder/pack-model.mjs` packs the embedder; 0.72 MB at
+rank 2). Package folders are named by a hash of their contents, so they never change once uploaded. 4 bits cost
+nothing measurable: law 14.098 → 14.103, chit-chat 3.959 → 3.960.
+
+The conversation never leaves the device: the client embeds it and sends only vectors. `front-end/chat/chat-route.js` (with
+`front-end/embedder/embedder.js`'s tokenizer, which matches Hugging Face's) and `Embedder::route_vectors` in Rust work out the
+conversation's vector (earlier turns at `decay`) and, if it has earlier turns, the latest turn's alone. `POST
+/route` with `{"embedder": "embedder-<hash>.bin", "context": [256 numbers], "last": [256 numbers] or null}` (five
+decimals; about 4.4 KB) answers `{picked: [{domain, score, name, path, files, bytes, rank}], scores, threshold,
+margin, ms}`, and the package files are served from `path`.
+
+The backend is Rust, like the rest, in three crates:
+- `back-end/router-core` (serde only): router.json's format, the scoring and picking, the request check and the
+  answer. The profiler's `Router` uses it too.
+- `back-end/router-server`: the HTTP service, one axum app for `POST /route`. It reads the body itself, so every
+  error, a body over the limit included, gets a JSON answer.
+- `back-end/router-lambda`: that app on Lambda through `lambda_http`, in its own workspace like `front-end/guesser/guesser-wasm/`.
+  Without TLS it builds as pure Rust for aarch64-unknown-linux-musl with Rust's own linker: `sh
+  back-end/router-lambda/build.sh` (needs `rustup target add aarch64-unknown-linux-musl`) writes a static 1.7 MB
+  `bootstrap`, zipped with router.json and the centroids (1.0 MB).
+
+`activation-profiler serve` (`back-end/profiler/src/serve.rs`) mounts the same app and adds the site's files with `tower-http`
+(from `runs/site/` and `front-end/`; ranges, ETags and lengths, and no `..`), reloading the router when
+router.json changes. Requests are served concurrently: a route during the model's download answers at once. So
+local testing runs exactly the Lambda's code. Checked against a stand-in for Lambda's runtime API with full
+function URL events: the sourdough question after a greeting got the cooking package, a GET a 405 and a text
+request a 409. The server needs only router.json and the centroids, and answers 409 when `embedder` isn't the one router.json names (vectors from another embedder
+don't compare), so the client fetches router.json again and retries once. The client reads router.json (checked
+on every load) and the embedder (4.2 MB, named by its contents, so kept for good) from the server. On 44 test
+conversations the page's way gives the same picks through `serve` as Rust routing locally. Scoring takes about
+0.1 ms. The local server logs only what it picked. A package download still tells the server the topic, the first time; after that
+it comes from the cache. A vector isn't the text, but potion's is a weighted average of word vectors, so roughly
+which words were used can be recovered from it. **Releasing.** `deploy/bundle-site.sh` runs `pack-publish`, packs `runs/site/` (about 230 MB, nearly all the chat model)
+into `site.tar` and attaches it to a new GitHub Release, `site-<date>-<time>`; nothing goes live. Two workflows,
+each started by hand from the Actions tab, on main only, one release at a time, put it online. **Release back-end**
+(`.github/workflows/release-backend.yml`) runs the router's tests, builds its Lambda function from that commit,
+unpacks the newest bundle (or the one named) into `runs/site/`, deploys with `PUBLISH=0 sh deploy/deploy-backend.sh`
+(the stack, the function and the published data) and checks the data and `/route` answer. **Release front-end**
+(`release-frontend.yml`) runs the front-end tests, then `deploy/deploy-frontend.sh` (the pages, built by Vite; no
+bundle) and checks the pages answer. A change that needs both releases the back end first. Both sign in to AWS
+through GitHub's OIDC as the `github-release` role. The role (`deploy/github-oidc.yaml`, stack
+`github-release`, made once by hand) can only be taken by this repository's main branch and only update the site's
+stack, bucket, function, distribution and DNS records; a template change that adds another kind of resource needs
+its permissions added there. No AWS keys are stored in GitHub; the role's ARN is the repository variable
+`AWS_ROLE_ARN`. Releases don't take the site down: new files go up under new names before anything names them.
+
+`deploy/deploy-packs.sh` deploys the whole site, back end then pages (`--delete` takes it down; the settings
+the scripts share are in `deploy/site-env.sh`), `deploy/packs.yaml`: an S3 bucket, the Lambda function (provided.al2023, arm64,
+128 MB, behind a public function URL) and one CloudFront distribution for both (`/route` to the function,
+uncached; everything else from the bucket, cached), at `DOMAIN` (default tiny-ai.duckii.dev, with its Route 53
+records and the certificate from `deploy/cert.yaml`'s stack in us-east-1; `DOMAIN=` leaves it at CloudFront's own
+address). The chat is at `/` and the packages page at `/packages/`, with an About page at `/about/`; a CloudFront
+function opens a folder's `index.html`, since S3 has none (and, on responses, adds the cross-origin isolation headers
+the chat's threads need), and sends the old guesser address (`/guesser/`, taken
+down on 2026-10-28) and the chat's own file (`/chat/chat.html`) to `/` with a 301, so search engines see one home
+page; each page names its address as canonical, and the chat carries `WebSite` structured data for the site's name. Each page has the same bar at the top linking them all.
+The guesser was a stack of its own until 2026-10-26; moving the address to this stack took the site down for about
+20 minutes, since CloudFront gives an address to one distribution only (the script stops if another holds it), and
+the old distribution had to be deleted first. The router ships inside the function's zip, so the function
+reads nothing and its role only writes logs. Each deploy uploads the files first, then the zip as
+`lambda/router-<hash>.zip`, and points the stack at it (`CodeKey`), so the function never names a package that
+isn't uploaded yet. The first deploy creates the stack with a Node placeholder function, since the bucket has to
+exist before the zip can go in it and CloudFormation takes inline code only for Node and Python. Like every file
+in the bucket, the zip can be read through CloudFront; it holds nothing that isn't public already. The function is capped at `MAX_CONCURRENCY` copies at once
+(default 10, reserved concurrency) where the account's Lambda limit leaves room for that: AWS keeps 100 unreserved,
+or all of it on new accounts limited to 10 or 50 (this one is 50), which then cap it themselves, so nothing is
+reserved. The deploy
+publishes from `runs/packs/`.
+
+**The packages page** (`front-end/packages/`, at `/packages/`)
+shows what is published. `pack-publish` also writes `runs/site/packages.json`: every routed domain with its
+package (size, rank, training tokens and steps, router centroids), its test perplexity from `pack.json`, the
+judge's mean rating with and without it (`--answers-base runs/answers/360m.jsonl`, `--answers-packs
+runs/answers/360m-newpacks.jsonl`, with the first three judged questions as examples, not chosen ones; the page
+doesn't show them) and its
+MMLU subjects (`--mmlu runs/profiles/mmlu-360m.json`). A result older than a package's `pack.json` rated an
+earlier one, so it is left out for that package; base-only domains get no "with" ratings. The page also routes a
+typed question as the chat does (embedded in the page, vectors only) and draws every domain's score against the
+cut-off.
+
+The client is `ask` and the Packages tab's **Ask a question** section: the conversation is embedded here (the
+server's embedder is downloaded into `runs/packs-cache/router/`) and its vectors go to the server, the packages it picks
+that aren't in `runs/packs-cache/` are downloaded, and the base model answers with them (equal
+weights). The section keeps a conversation, so follow-ups are routed with the earlier questions, keeps the model
+loaded between questions, and takes the server from `runs/server.txt` once deployed (else localhost:8787).

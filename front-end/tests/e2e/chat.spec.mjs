@@ -32,7 +32,7 @@ test('a reply can be copied', async ({ page, context, browserName }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await openChat(page);
   await page.getByRole('button', { name: 'How do I stop my sourdough being so dense?' }).click();
-  const copy = page.locator('.msg.bot .meta button');
+  const copy = page.locator('.msg.bot .meta button:not(.again)');
   await copy.click();
   await expect(copy).toHaveText('Copied');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('Dense sourdough is usually **underproofed**.');
@@ -44,9 +44,9 @@ test('a starter question gets the router line, a Markdown reply and follow-ups',
   await expect(page.locator('.msg.user')).toHaveText('How do I stop my sourdough being so dense?');
   const route = page.locator('.route');
   await expect(route.locator('summary')).toHaveText('cooking package');
-  await expect(route.locator('p')).toBeHidden();
+  await expect(route.locator('p:not(.pick)')).toBeHidden();
   await route.locator('summary').click();
-  await expect(route.locator('p')).toHaveText('cooking: downloaded 0.72 MB in 0.3 s. Scores cooking 0.43, parenting 0.42, chitchat 0.42; routed in 12 ms.');
+  await expect(route.locator('p:not(.pick)')).toHaveText('cooking: downloaded 0.72 MB in 0.3 s. Scores cooking 0.43, parenting 0.42, chitchat 0.42; routed in 12 ms.');
   const reply = page.locator('.msg.bot');
   await expect(reply.locator('strong')).toHaveText('underproofed');
   await expect(reply.locator('ol li')).toHaveCount(2);

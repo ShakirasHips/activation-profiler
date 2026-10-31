@@ -16,7 +16,9 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never', outputFolder: 'report' }]] : 'list',
   expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.002, animations: 'disabled', caret: 'hide' } },
-  use: { baseURL: `http://127.0.0.1:${PORT}`, reducedMotion: 'reduce', trace: 'retain-on-failure' },
+  // The site's service worker (sw.js) would serve requests that the tests' stand-ins replace (page.route doesn't see
+  // what a service worker answers), so it is kept out, except in offline.spec.mjs, which tests it.
+  use: { baseURL: `http://127.0.0.1:${PORT}`, reducedMotion: 'reduce', trace: 'retain-on-failure', serviceWorkers: 'block' },
   projects: [
     { name: 'desktop', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } } },
     { name: 'phone', use: { ...devices['Pixel 7'] } },

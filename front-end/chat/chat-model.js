@@ -11,6 +11,7 @@ import { GUESSER_WASM } from '../guesser/guesser-wasm.js';
 import { GUESSER_WASM_MT } from '../guesser/guesser-wasm-mt.js';
 import { readFile, Tokenizer } from '../guesser/guesser.js';
 import { ChatGpu } from './chat-gpu.js';
+import { applyDry, dryPenalties } from './dry.js';
 
 const MATRICES = ['self_attn.q_proj', 'self_attn.k_proj', 'self_attn.v_proj', 'self_attn.o_proj', 'mlp.gate_proj', 'mlp.up_proj', 'mlp.down_proj'];
 const PACK_MATRICES = ['q', 'k', 'v', 'o', 'gate', 'up', 'down'];
@@ -308,6 +309,18 @@ export class ChatModel {
     return new TextDecoder().decode(all);
   }
 
+  /** Whether each token ends a run for the repetition guard (dry.js): a line break, colon, quote or asterisk in it. */
+  get breakers() {
+    if (!this._breakers) {
+      const b = new Uint8Array(this.vocab), stops = new Set([0x0a, 0x3a, 0x22, 0x2a]);
+      for (let t = 0; t < this.vocab; t++) {
+        for (let i = t ? this.ends[t - 1] : 0; i < this.ends[t]; i++) if (stops.has(this.bytes[i])) b[t] = 1;
+      }
+      this._breakers = b;
+    }
+    return this._breakers;
+  }
+
   newSeq(cap = this.context) {
     if (this.gpu) return { gpu: this.gpu.newSeq(cap), len: 0, cap, lora: null };
     return { ptr: this.wasm.seq_new(cap), len: 0, cap, lora: null };
@@ -460,9 +473,10 @@ export class ChatSession {
   /**
    * The assistant's next reply in `chat` (turns alternating, user first, ending with the user's), from the
    * next-token distributions of `mix` ([{ key, lora (or null for the base), weight }]) averaged by weight.
-   * `onText(text so far)` after every token; `shouldStop()` is checked between tokens. Resolves to the reply.
+   * `onText(text so far)` after every token; `shouldStop()` is checked between tokens. `dry` (dry.js's settings, or
+   * null) keeps the reply from repeating itself. Resolves to the reply.
    */
-  async reply(chat, mix, { temperature = 0.7, maxTokens = 300, onText = () => {}, shouldStop = () => false, rand = Math.random } = {}) {
+  async reply(chat, mix, { temperature = 0.7, maxTokens = 300, onText = () => {}, shouldStop = () => false, rand = Math.random, dry = null } = {}) {
     const m = this.model;
     const ids = m.prompt(chat);
     if (ids.length + 8 > m.context) throw new Error('the conversation is too long');
@@ -485,6 +499,10 @@ export class ChatSession {
         x.p.ids.push(...next[i]);
         if (!probs) probs = new Float32Array(p.length);
         for (let j = 0; j < p.length; j++) probs[j] += (p[j] * x.weight) / total;
+      }
+      if (dry) {
+        const flags = m.breakers;
+        applyDry(probs, dryPenalties(out, (x) => flags[x] === 1, dry));
       }
       const t = pick(probs, temperature, rand);
       if (m.chat.stop.includes(t)) break;

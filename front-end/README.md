@@ -17,7 +17,9 @@ served from the site's root, and keeps only its own layout in its `<style>`.
 | File | What it is |
 |---|---|
 | `site.css` | The colours (dark, and light from the device's setting or the theme button), the font, the top bar, boxes (`.box` with `data-label`), buttons, chips, checkboxes, switches, sliders, meters, tables. |
-| `site.js` | The top bar's theme button (auto → light → dark, kept in the browser); each page's `<head>` applies a kept choice before it draws. |
+| `site.js` | The top bar's theme button (auto → light → dark, kept in the browser); each page's `<head>` applies a kept choice before it draws. It also registers the service worker. |
+| `sw.js`, `manifest.webmanifest` | The service worker, which keeps the pages and their assets so the chat opens offline, and the manifest that lets browsers install the chat as an app (see docs/chat.md, "Offline and installing"). |
+| `icon-192.png`, `icon-512.png`, `icon-maskable-512.png` | The manifest's icons: `favicon.svg` drawn by Chromium at 192 and 512 px, and for masks (which crop to a circle or squircle) its letters at 70% on a full square of its background. |
 | `fonts/` | Geist Mono, latin, 400 and 600 (SIL Open Font License, `OFL.txt`). |
 | `favicon.svg`, `og.png` | The tab icon (the ASCII duck's face, `<(o)`, in the light theme's colours with an orange beak) and the link preview. `og/icon.py` traces the letters out of Geist Mono into paths, so the icon needs no font, and writes `favicon.svg` and `og/icon.svg` (`python3 -I front-end/og/icon.py`, with `fonttools` and `brotli` installed). `og/og.html` is the preview's source: screenshot it at 1200 × 630 (the command is in the file). |
 | `favicon.ico`, `apple-touch-icon.png` | The duck for browsers and phones that ask for these names whatever the page says: `rsvg-convert -w 180 -h 180 og/icon.svg -o apple-touch-icon.png` (square: iOS rounds it), and `favicon.svg` at 16, 32 and 48 px (`rsvg-convert -w 16 -h 16 favicon.svg -o 16.png`, …) joined with `magick 16.png 32.png 48.png favicon.ico`. |
@@ -56,13 +58,15 @@ computed from, plus each token's spelling; `guesser.js` works the table out when
 
 A chat with SmolLM2-360M-Instruct at 4 bits in the guesser's WebAssembly, adding the domain packages the router
 picks for each question. It runs from the package server (`activation-profiler serve`, then
-http://localhost:8787/), which serves it with its model, packages and router; see CLAUDE.md's "Browser chat".
+http://localhost:8787/), which serves it with its model, packages and router; see docs/chat.md.
 
 | File | What it is |
 |---|---|
-| `chat.html`, `chat-app.js` | The page. Its `<base href="/chat/">` lets it be served at / as well (CloudFront's default root object). A sent question goes to the top of the window and the reply is written into space kept under it, so nothing on screen moves while it is written (`tests/e2e/chat.spec.mjs` checks every frame). Conversations are kept in the browser's `localStorage` (**Chats** lists them, newest first, at most 50), and each reply's line says how full the context is. |
+| `chat.html`, `chat-app.js` | The page. Its `<base href="/chat/">` lets it be served at / as well (CloudFront's default root object). A sent question goes to the top of the window and the reply is written into space kept under it, so nothing on screen moves while it is written (`tests/e2e/chat.spec.mjs` checks every frame). Conversations are kept in the browser's `localStorage` (**Chats** lists them, newest first, at most 50), and each reply's line says how full the context is. The last reply has **Retry** and **Edit**, and the router's line a choice of package. |
 | `chat-worker.js` | Runs the model off the page's thread; downloads the model and packages and keeps them in the Cache API. |
 | `chat-model.js` | The model (`ChatModel`) and a conversation over a mix of packages (`ChatSession`). |
+| `dry.js` | The repetition guard: a token that would continue a run the reply has already written loses probability, more the longer the run (DRY, at llama.cpp's settings). |
+| `route-local.js` | The router's scoring on the device (router-core's, in JavaScript), for **On device** and for when the server can't be reached. |
 | `chat-gpu.js` | The model on the GPU (the guesser's WebGPU kernels plus a package's LoRA update), used when the GPU switch is on; it falls back to the CPU where WebGPU fails. |
 | `followups.js` | The follow-up questions under a reply: the request the worker adds to the conversation after answering (with the same packages), and the reading of the model's answer into at most three questions. The **Follow-ups** switch turns them off. |
 | `duck.js`, `md.js` | The duck scenes under a reply as it is written, and the Markdown renderer for replies. |

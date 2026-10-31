@@ -1,6 +1,7 @@
 // The router's half that runs on the device: the conversation's user turns embedded with the router's embedder
 // (potion-base-8M at 4 bits; `../embedder/embedder.js` reads it and tokenizes exactly as Hugging Face does), as the profiler's `router.rs`
-// embeds them. Only the vectors go to the server's POST /route (`crates/router-core`), never the text.
+// embeds them. Only the vectors go to the server's POST /route (`back-end/router-core`), never the text; or, when
+// packages are picked on the device, nowhere (route-local.js scores them here).
 import { parseModel, embed } from '../embedder/embedder.js';
 
 export { parseModel };
@@ -22,11 +23,14 @@ function embedTurns(model, turns, decay) {
 // Five decimals keep every pick and score of the full vectors, at half the request's size.
 const round = (v) => Array.from(v, (x) => Math.round(x * 1e5) / 1e5);
 
+/** The conversation's vectors for `turns` (the user turns, oldest first), given router.json's settings: `context`
+ *  (earlier turns at `decay`) and `last` (the latest turn alone, or null for a single turn). */
+export function routeVectors(model, router, turns) {
+  return { context: embedTurns(model, turns, router.decay), last: turns.length > 1 ? embedTurns(model, turns, 0) : null };
+}
+
 /** The body of a POST /route for `turns` (the user turns, oldest first), given router.json's settings. */
 export function routeRequest(model, router, turns) {
-  return {
-    embedder: router.embedder,
-    context: round(embedTurns(model, turns, router.decay)),
-    last: turns.length > 1 ? round(embedTurns(model, turns, 0)) : null,
-  };
+  const { context, last } = routeVectors(model, router, turns);
+  return { embedder: router.embedder, context: round(context), last: last && round(last) };
 }

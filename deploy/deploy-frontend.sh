@@ -40,6 +40,7 @@ type_of() {
     *.xml) echo "application/xml; charset=utf-8" ;;
     *.woff2) echo font/woff2 ;;
     *.txt) echo "text/plain; charset=utf-8" ;;
+    *.webmanifest) echo application/manifest+json ;;
     *) echo application/octet-stream ;;
   esac
 }

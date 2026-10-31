@@ -1,0 +1,288 @@
+# The browser chat (`front-end/chat/chat.html`)
+
+Paths are relative to the repository's root. Commands, the layout and the current state are in CLAUDE.md.
+
+A chat page that runs SmolLM2-360M-Instruct in the browser and loads its parts as it goes: the model when the page
+asks (once; the browser keeps it), then each question is embedded on the device, its vectors go to the router
+(`POST /route`), and the packages it picks
+are downloaded (0.72 MB each) and added to the model. Served by the package server, so local and deployed are the
+same: `activation-profiler serve` serves it at http://localhost:8787/ next to the router and the site's files, and
+`deploy/deploy-frontend.sh` uploads it to the site's root.
+
+```sh
+$B chat-export --packs runs/site/packs/law-r2-<hash> --eval data/domains/law/eval.jsonl   # -> runs/site/models/
+node front-end/chat/chat-selftest.mjs                                     # the page's model against Rust's, and its speed
+```
+
+- **The model file** (`chat-export`, `back-end/profiler/src/chat_web.rs`): `guesser.bin`'s format with the whole vocabulary, every
+  layer's matrices at 4 bits (`web::quantize`, as `tiny::round4`), the embedding (tied with the output layer) at
+  int8, the tokenizer's merges and each token's bytes: 225.6 MB, as `models/<name>-<hash>.bin` with
+  `models/base.json` naming it. On 180 law conversations, 4 bits take the base from 22.0 to 23.9 and the base
+  with the law package from 16.3 to 18.5, so the package's gain shrinks from −26% to −22.5%. On the teacher's
+  law answers (200 conversations), a package trained against the 4-bit base (`pack-train --base-bits 4`,
+  `runs/packs-q4/law-r2`) wins most of that back: base 4.17 at f32 and 4.85 on the page, the shipped package 3.61 and
+  4.15 (−14%), the 4-bit-trained one 3.80 and 3.82 (−21%). It is worse at f32, which `ask` and the GUI use, so the
+  shipped packages are still trained at f32. `BASE_BITS=4` before any command rounds the base's layer matrices
+  as the page stores them when it loads (`load_as`), so every benchmark can measure the base and packages as the
+  page runs them.
+- **The forward pass** is the guesser's WebAssembly (`front-end/guesser/guesser-wasm/`), which already runs any Llama with
+  grouped-query attention. A sequence can now carry a LoRA update (`lora_new`, `seq_set_lora`): every projection of
+  its rows adds `scale · B (A x)`, as `model::Lora` does. Merging a package into 4-bit weights would round most of
+  it away. `front-end/chat/chat-model.js` (`ChatModel`) streams the file straight into the module's memory (so it is never held
+  twice), builds the chat template's tokens as `pack::chat_prompt` does, reads published packages, and
+  `ChatSession` keeps one sequence per part of the mix (the base, or a package), runs only what is new since the
+  last turn, and mixes the parts' next-token distributions by weight, sampling as `pack::reply` does. Each sequence
+  holds the page's context (84 MB of keys and values per 1,024 positions); those not in the current mix are freed.
+- **Threads** (2026-10-31): the CPU model's matrix products are shared between threads. `sh
+  front-end/guesser/build-wasm.sh` also builds `guesser-wasm-mt.js` with nightly Rust (atomics and a shared memory,
+  the standard library rebuilt with them: `rustup toolchain install nightly --component rust-src --target
+  wasm32-unknown-unknown`); where the page is cross-origin isolated, `chat-model.js` runs it with up to three helper
+  threads (one per core beyond two; `chat-thread.js`), each the same module on the same shared memory with a stack of
+  its own (`__stack_pointer`), so the model is held once. `matvec` cuts each product's output rows into chunks of 16
+  that the calling thread and the helpers claim from one 64-bit counter holding the job's generation, chunk count and
+  next chunk (so a helper can only claim a chunk of the job it read), and helpers spin about a millisecond before they
+  sleep, since a step's products come back to back. Anywhere else it is the single-threaded build as before. Chromium
+  on a desktop, the same outputs bit for bit: reading a prompt 74 → 162 (2 helpers) → 196 tokens/s (3), writing 36.5 →
+  64.5 → 79 tokens/s; a voice turn's end to the reply's first sound 2.47 → 1.34 s. Cross-origin isolation is three
+  headers on every response (COOP same-origin, COEP require-corp, CORP same-origin): CloudFront's FolderIndex function
+  adds them on responses (`deploy/packs.yaml`), `serve` and the tests' server too. A page with them may only start
+  workers whose scripts have them as well, so the tests' stand-in workers get them (`ISOLATED` in helpers.mjs).
+- **Slow replies** (chat-app.js `speed`): the writing speed of each reply (first word to last, so reading a long
+  conversation first doesn't count) is kept for the last three; when their median is under 8 tokens a second (about
+  reading speed, and only just ahead of the voice), the reply's stats line and the talk screen suggest the other
+  device: the GPU where WebGPU is and the CPU is in use, or the CPU if the GPU is the slow one, with a button that
+  switches. Once a device; "No thanks" is remembered.
+- **Start-up**: the worker gets its `init` first thing. It used to be the page script's last line, after reopening the
+  saved chat, which threw (reopening takes the starter questions' box, and its More button, off the page before the
+  button's handler was set); every question then failed with "can't access property path, P is null" (`base`), since
+  the worker never learned where the model is. A saved chat that can't be shown is set aside instead.
+- **Context** (the page's menu, remembered in the browser): 1K, 2K (the default; 1K on phones, whose tabs have far less
+  memory, from 2026-10-31) or 4K tokens. Changing it makes
+  the sequences again at the new size (the next reply reads the conversation again; packages stay loaded). A reply
+  can be up to 1,000 tokens, and the conversation keeps room for one (or for half the context, if less). The rotary tables and the GPU's kernels are built for the most the file
+  allows: `chat-export --context` (default 4096; the model reads 8,192) records it as `max_position_embeddings`,
+  and files exported before 2026-10-28 say 2048, so 4K stays greyed out until the model is exported again. On
+  the GPU, attention keeps a score per position in workgroup memory, so a context over 4,032 asks for more than
+  WebGPU's 16 KB least (the RTX 4090 allows 48 KB); where the adapter has less, the GPU's context is what fits.
+  A 3,841-token prompt (Node, RTX 4090): 17.6 s on the GPU, 137 s on one CPU thread, the same greedy reply.
+- **Auto compact** (`front-end/chat/compact.js`): past the context, the oldest exchanges aren't dropped but summarised
+  by the base model (greedy, up to 200 tokens, in the third person, a few seconds on the GPU and about 20 on one CPU
+  thread), and what the user wrote in them is kept as quotes (up to 800 characters, earliest first), since the
+  360M's summaries keep the gist and drop names and numbers. The memo goes into each later question as notes in front
+  of it; a later compaction summarises the old summary with the next exchanges. The page shows "Earlier messages
+  summarised" above the question, with the summary on a click, keeps the memo (`memo`, sent with every `ask`) and
+  forgets it on New chat. So the next question needn't wait for it, the worker compacts as soon as a reply (and its
+  follow-ups) are done if a next question of 160 tokens wouldn't fit, while the user reads and types, in a session
+  of its own so the conversation's keys and values stay; the next question uses that memo if it covers the same
+  turns, waits for it if it is still being written, and summarises more after it if the question is longer. On the
+  CPU at a 1K context (Node, 40 s between questions), the question that needed compacting got its first token after
+  3.5 s instead of 30 s. Where the memo goes mattered on the 360M (a 1K context, a conversation about repainting
+  cabinets that opened with "My name is Priya and I have a golden retriever called Biscuit who is 3"): after the
+  system prompt it refused ("I don't have access to personal information"), as an exchange of its own it only said
+  "I'll keep that in mind", at the start of the first turn kept it said the quotes back as its own; as notes in
+  the question it answers "The name and age of your dog is Biscuit." and ordinary questions as before, but a
+  detail its summary left out (the colours it had suggested) is gone.
+- **Checked against Rust** (`front-end/chat/chat-selftest.mjs`, cases from `chat-export`): the tokenizer, the prompt's tokens,
+  the last logits on three conversations within 1e-4 with and without the law package, and greedy text identical.
+- **Speed** (Node, one thread, Ryzen CPU): the prompt at 74 tokens/s, writing at 37 tokens/s (27 ms a token).
+  The matrix products round each row's input to i16 in groups of 32 (a scale per group) and multiply eight
+  weights at a time in integers (`i32x4_dot_i16x8`, `matvec_rows_q` in `guesser-wasm/lib.rs`) instead of widening
+  every weight to f32: from 46 and 21.6 tokens/s (46 ms a token), the same greedy replies, the largest logit
+  difference from Rust 3.5e-3 (was 5.5e-5; the self-test allows 1e-2). The guesser's self-test stays within its
+  1e-3 (8.3e-4) with every suggestion identical, typing 15 → 11 ms a keystroke. Between tokens the reply yields
+  with a message on a channel of its own, not `setTimeout(0)`, which browsers hold back 4 ms after five in a row
+  (measured 3.96 ms in Chromium's worker, about 40% of a token on the GPU). Before both, headless Firefox wrote
+  10–18 tokens/s.
+- **GPU** (the page's **GPU** switch, shown where the browser has WebGPU, on by default and remembered): `front-end/chat/chat-gpu.js` (`ChatGpu`) runs the same file with the guesser's WebGPU kernels
+  (`guesser-gpu.js`), plus two kernels for a package's `scale · B (A x)` on every projection, with the factors in
+  f32 in the key/value pool. A step runs up to 64 tokens of one sequence, so its working memory is sized for that,
+  not for the context. `ChatModel.useGpu()` switches to it, and where it fails the page says why and stays on the
+  CPU. With the GPU on, the model downloads into an ordinary buffer (`ChatModel.load`'s `plain`), goes up to the GPU and
+  is let go; the CPU model is made only if the GPU fails or is switched off (`useCpu()`, from the browser's cache).
+  Before, it went into the WebAssembly memory first, which never shrinks, so the page held the 225 MB model twice; on
+  a phone, whose GPU shares its memory, that with voice mode (about 600 MB) crashed the tab (Chromium at phone size:
+  1.07 GB for a talk session on the CPU). The switch also moves a loaded model either way (`dropGpu()` goes back; the worker's `device` message): the
+  conversation's keys and values and the loaded packages belong to the old device and are freed
+  (`ChatSession.close()`), so the next reply reads the conversation again and packages reload from the browser's
+  cache. In Node, a law reply came out the same on the CPU, the GPU, the CPU again and the GPU again (2.0 s against
+  0.27 s). Before this, the page loaded a model already in the cache as soon as it opened and disabled the switch
+  for good. `node front-end/chat/chat-selftest.mjs --gpu <node_modules>` runs the self-test on it with Dawn's Node package.
+  On the RTX 4090 (with a game using it at about 40%, so not idle), Dawn's Node package: the prompt at 860–960
+  tokens/s against 43 on one CPU thread, a 15-token reply in 175 ms (first token after 41 ms), and a second turn of
+  20 tokens in 195 ms against 1,419 ms. The largest logit difference from Rust is 3.4e-5, and every greedy reply is
+  identical. A browser's timing hasn't been measured.
+- **The page** (`chat.html`, `chat-app.js`) shows the model's download, the packages loaded, and under each question
+  what the router picked and whether the package was downloaded or already there. `chat-worker.js` runs the model
+  off the page's thread and keeps the model and packages in the Cache API (every file is named by its contents but
+  `base.json`). `?server=` points it at another package server.
+- **Asking again** (2026-10-31): the last reply's line has **Retry** (the same question answered again, with the same
+  packages unless another is chosen; the keys and values up to the question are kept, so only the reply is written)
+  and **Edit** (the question goes back into the box and its exchange goes; a chat left empty is taken off Chats). A
+  question the worker failed on has **Try again**. Only the last exchange has them, so the conversation before it
+  never changes under a summary (`memo`) made from it.
+- **Choosing a package** (2026-10-31): the router's line, opened, has **Answer with**: the router's pick, any published
+  package (by the router's scores, the rest after) or the base model alone. Choosing answers the question again with
+  it and keeps it for the rest of the chat (saved with it as `chosen`). A chosen package skips the router (`ask`'s
+  `pin`), and the line says "(your choice)". So a near miss under the cut-off (issue #35: the sourdough question)
+  can be put right by the person asking.
+- **On device** (2026-10-31; a switch in the settings, off by default, remembered): the worker keeps router.json,
+  `router/router.safetensors` and every published package in the Cache API (about 14 MB with the embedder, once;
+  `private` messages say how far it has got) and picks packages itself with `route-local.js`, router-core's scoring
+  in JavaScript (the server's picks and scores on all 48 must-route conversations, `tests/unit/route-local.test.mjs`,
+  from `tests/fixtures/router-local/make.mjs`). Nothing about a question leaves the device then: no `POST /route`,
+  and no download that names a topic. The worker reads the centroids with router.json in any case (131 KB, checked on
+  every load), so when the server can't be reached it picks packages the same way from what it has kept, and a
+  package never downloaded is answered by the base model ("offline:" on the router's line).
+- **Offline and installing** (2026-10-31): `sw.js`, the site's service worker (`site.js` registers it on every page),
+  keeps the pages and the small files that say what is published (from the network when there is one, so they are
+  never stale; a page waits for it at most 4 s), and the built `assets/` for good, all of them (1.9 MB, without the
+  Kokoro voice's runtime) as soon as it installs. It leaves the model, packages, embedder and voice models to the
+  pages' own caches, so nothing is kept twice. With the model downloaded, the chat then opens and answers with no
+  network; the kept pages keep their cross-origin isolation headers, so the model still runs on threads.
+  `manifest.webmanifest` (Vite renames it like any asset; its icons, `icon-*.png`, are drawn from `favicon.svg`) lets
+  browsers install it as an app, and where Chromium offers that to the page an **Install** button shows. The browser
+  tests keep the service worker out (it would answer what their stand-ins replace), except `offline.spec.mjs`.
+- **The repetition guard** (`dry.js`, 2026-10-31): the 360M often goes round in circles ("🍽️🍽️🍽️…",
+  "again_again_again", a paragraph written again and again until the reply runs out of room), so every reply is
+  sampled with DRY at llama.cpp's settings: a token that would continue a run of tokens the reply has already
+  written loses e^-(0.8 · 1.75^(run − 2)) of its probability once the run is 2 tokens long, and a run stops at a
+  token holding a line break, colon, quote or asterisk, so lists and headings can repeat their shape. Only the
+  reply's own tokens count, so it can still quote the question. Follow-ups and summaries are written without it.
+  Greedy, on every 13th IFEval prompt (42) with the page's own 4-bit base on the CPU, 300 tokens: replies with over
+  30% of their 4-word runs repeated went from 19 to 1, repeated runs from 33.2% to 7.7% of a reply, 5 replies that
+  ran on to the limit ended, none the other way, and 11 came out word for word the same. The one loop left is a
+  broken table, "| **|**" line after line: every round holds breakers, so no run gets long (a loop of whole lines,
+  such as "WAN WAN!" again and again, gets through the same way). Without the line break as a breaker repeated runs
+  were 4.6%, with the same table left, but a list or table repeating its layout across lines would then be
+  penalised, so it isn't used. `pack-answer --dry` and
+  `pack-ifeval --dry` write as the page does (`back-end/profiler/src/dry.rs`), so the judge and IFEval can check
+  what it costs: `runs/logs/dry-eval.sh` (not run yet, since the GPU was busy).
+- **Voice mode** (the **Talk** button, issue #19; `voice.js`): talk instead of typing, hear the reply, talk over it to
+  stop it, all on the device. The microphone (`mic-worklet.js`, brought down to 16 kHz) feeds Silero VAD
+  (`hear-worker.js`, 2.2 MB) frame by frame; `voice-turns.js` starts a turn after ~0.1 s of speech, ends it after 0.7 s
+  of quiet, keeps 0.3 s from before the start and drops turns under 0.25 s of speech. A finished turn goes to
+  Moonshine tiny at 8 bits (`voice-worker.js`, 32 MB) and its words are asked as if typed. The reply is said a
+  sentence at a time as it is written (`speech-text.js`: Markdown dropped, a code block said to be on screen, long
+  sentences split at commas), and the model is asked for one to three short sentences; it is stopped after three.
+  While the reply is written or said, held, clear speech (0.8 for 0.25 s, against the echo of its own voice)
+  interrupts it: the voice stops, writing stops, and the conversation keeps only the sentences that had started
+  being said (marked "interrupted"). The models are the site's own (`python3 -I scripts/fetch_voice.py` → `models/`,
+  named by their contents, and `models/voice.json`, checked on every load), on transformers.js 3.8.1 and its ONNX
+  runtime (21.6 MB of WebAssembly, served brotli-compressed at 2.9 MB), loaded only when voice is turned on.
+  Measured in headless Chromium on a Ryzen desktop: Moonshine hears 7 s of speech in 0.26–0.39 s (word-perfect but
+  for "underproofed" → "undeproved"); Silero gives speech 0.999 and silence under 0.012. Kokoro-82M at 8 bits makes
+  speech at 0.68× real time on one thread (1.08× at 4, 1.16× at 8, which need the page cross-origin isolated, and
+  0.64× at full precision), too slow for conversation, so the voice is a student distilled from it (below) where
+  `voice.json` names one, else the device's own (`speechSynthesis`, on-device voices only; `?voice=device`);
+  `?voice=kokoro` uses Kokoro (its eSpeak NG phonemizer is GPL-3.0, loaded only then). A full conversation with the real models and a recorded "user" as the
+  microphone (Chromium's `--use-file-for-fake-audio-capture`): the question heard 0.3 s after it ended, an
+  interruption caught 0.9 s after it began. `tests/e2e/fake-voice.mjs` stands in for the models, the microphone
+  and the voice in the browser tests.
+- **The student voice** (issue #19): Kokoro-82M distilled into a 13.5M-parameter model that runs many times faster
+  than real time on one CPU thread.
+  - *Data*: `scripts/tts_data.py` (in `runs/tts-venv312`, Python 3.12 from uv, with kokoro, misaki and spaCy's
+    en_core_web_sm) has Kokoro (af_heart) read the teacher answers as speech, smalltalk weighted three times, and
+    saves each clip's phonemes (misaki's, as Kokoro was trained on), durations (frames of 600 samples, 25 ms),
+    pitch and loudness curves (two a frame) and audio: 10 hours (4,066 clips, 1.7 GB) in `runs/tts-data/train` in
+    about 15 minutes on the RTX 4090, and 300 held-out clips. Kokoro's decoder is 53.3M of its 81.8M parameters, so
+    the saving is mostly there.
+  - *Model* (`voice/student.py`): non-autoregressive. An encoder over the phonemes (4 transformer blocks, width 192,
+    convolutions for feed-forward), durations, each phoneme held for its frames, pitch and loudness (4 ConvNeXt
+    blocks), and a Vocos-style decoder (8 ConvNeXt blocks at width 384, then each 12.5 ms hop's log magnitude and
+    phase and an inverse FFT, n_fft 1200, hop 300).
+  - *Training* (`voice/train.py`; `runs/logs/voice-v1.sh` into `runs/voice/v1`, 100,000 steps of batch 16, about 9
+    hours on the RTX 4090): every stage learns from Kokoro's own, with Kokoro's durations, pitch and loudness
+    standing in for the predicted ones so the audio lines up sample for sample. Mel and multi-resolution STFT
+    losses throughout, and from step 20,000 HiFi-GAN's multi-period and UnivNet's multi-resolution discriminators
+    (least squares, feature matching); without them the phase is guessed and the voice sounds metallic. A step
+    took 19 ms before them and 402 ms after. Held out at step 100,000 (its best): mel L1 0.2435, STFT 0.752,
+    durations off by 0.24 frames, pitch by 18.6 Hz.
+  - *Export* (`voice/export.py runs/voice/v1/student.pt runs/voice/web --compare`): `voice.bin`, every matrix at int8
+    with a scale per row (14.2 MB), and `selftest.json`. int8 costs nothing measurable (mel 0.2380 → 0.2387, pitch
+    18.1 → 18.2 Hz on 40 held-out clips), though the waveform moves (SNR 1 dB against f32): the predicted phase is
+    sensitive, and the ear hears the spectrum.
+  - *Runner* (`front-end/chat/voice-wasm/`, Rust, WebAssembly SIMD; `sh front-end/chat/build-voice-wasm.sh` writes
+    `voice-wasm.js`, 67 KB; `voice-tts.js` wraps it): activations a row per phoneme or hop, every linear layer and
+    convolution one blocked matrix product (4 rows by 4 outputs, each 16 int8 weights widened once), and a
+    mixed-radix inverse FFT. `node front-end/chat/voice-selftest.mjs` checks it against PyTorch: durations within
+    6e-6, audio at 79–85 dB SNR, 14× real time in Node on one Ryzen thread (12 s of speech in 0.86 s). The first
+    version widened the weights to f32 at load (16–18×) and kept the dictionary as JavaScript objects, 137 MB in
+    all, and voice mode crashed phones; the weights now stay int8 (the WebAssembly memory 75 → 30 MB, 90 → 46 MB
+    after a 300-phoneme sentence) and the dictionary is searched as text (47 MB of heap → the text, ~12 MB;
+    loading 433 → 22 ms).
+  - *Text to phonemes* (`front-end/chat/g2p.js`): misaki's English G2P ported to JavaScript, with misaki's
+    dictionaries and, for the words they lack, what misaki's eSpeak fallback said when the training data was made
+    (`voice/lexicon.py`: 25,432 of the commonest unknown words in the teacher answers and real text, from 183,562 in
+    the dictionaries; `lexicon.txt.gz`, 1.6 MB, with Kokoro's phoneme ids, sorted "word<TAB>phonemes" lines that
+    `g2p.js` binary-searches in place). spaCy's tokenizer and tagger are
+    rules: the tag matters for 790 words, mostly noun against verb ("use", "record"), guessed from the word before
+    ("to" or a modal: verb; a determiner: noun; else misaki's default; defaulting to the noun did worse). Words
+    in no dictionary are split into two known ones, else spelled out. `node front-end/chat/g2p-check.mjs` compares it
+    with misaki on the training data's own clips: phoneme accuracy 99.61% (held out) and 99.21% (training), with 92.0%
+    and 86.7% of clips exactly the same; most differences are stress on "that", "in" and noun/verb pairs, and
+    brackets.
+  - *In the page*: `student-voice-worker.js` loads `voice.bin` and the lexicon from `models/voice.json`'s `student`
+    folder (`scripts/fetch_voice.py` copies `runs/voice/web` there, named by its contents), says each sentence and
+    `voice.js` plays it through the page's audio, the next made while one plays; if it fails to load, the device's
+    voice speaks instead.
+  - *The talk screen* (`front-end/chat/talk-screen.js`): Talk opens it over the chat. The site's duck, big, in rings
+    that swell with the microphone while you talk and with the voice's loudness (an AnalyserNode on what it plays)
+    while it speaks, its beak opening with it; wide eyes while hearing, a squint while thinking. Under it the state,
+    the last thing heard and the sentence being said, and End (or Escape). Tapping the duck while it speaks stops the
+    reply as talking over it would (`Voice.interrupt`).
+  - *Memory* (Chromium, each worker on its own): the voice detector 148 MB on the ONNX runtime, the speech recogniser
+    344 MB, the student voice 104 MB. Most of it is the runtime: each worker compiles its own copy of its WebAssembly
+    (21.6 MB with WebGPU; the CPU-only build, 11 MB, saved 33 MB), and its memory options (no arena, no pattern
+    planning) changed nothing. So the detector now runs in the voice's own WebAssembly (`Vad` in
+    `front-end/chat/voice-wasm/`): Silero VAD v5's 16 kHz weights (`voice/vad_export.py`, `vad.bin`, 1.2 MB: a fixed
+    STFT as a convolution, four convolutions, one LSTM step, a sigmoid), 31 MB for the worker, 0.35 ms a 32 ms frame;
+    `node front-end/chat/vad-selftest.mjs` checks it against onnxruntime on recorded speech (within 7e-5, the same
+    call on all 249 frames). `models/voice.json`'s `vad_wasm` names it; `vad` (the ONNX file) stays for pages loaded
+    before.
+  - *The speech recogniser in our WebAssembly too* (`front-end/chat/voice-wasm/stt.rs`, `hear-worker.js`): Moonshine
+    tiny from Hugging Face's PyTorch weights (`voice/stt_export.py`, `stt.bin`, 27.8 MB, every matrix int8 with a scale
+    per row; the int8 transcripts are the f32 ones on every test clip). Raw 16 kHz audio through three strided
+    convolutions (the same int8 matrix product, reading runs of rows), 6 encoder layers with rotary positions on 32 of
+    each head's 36 dimensions in interleaved pairs, then greedy decoding with cross-attention and a key/value cache,
+    and SentencePiece pieces to text. `node front-end/chat/stt-selftest.mjs`: every clip's tokens exactly PyTorch's.
+    The file streams straight into the module's memory. Chromium, the same 2.7 s question: +116 MB, loaded in 0.14 s,
+    heard in 129 ms, against +360 MB, 1.05 s and 130 ms on the ONNX runtime. `voice.json`'s `stt_wasm` names it.
+    So voice mode no longer loads the ONNX runtime at all (only `?voice=kokoro` does); with it loaded, a talk session's
+    page held 410 MB where it held 684 MB that morning. Threaded too where the page is cross-origin isolated
+    (`voice-wasm-mt.js` from `build-voice-wasm.sh`, up to three helpers through `chat-thread.js`): voice-wasm's `pool::par`
+    shares out the matrix products by chunks of 32 output rows, the encoder's attention by head and GELU by chunks,
+    with the chat's generation-tagged counter; attention's dot products are SIMD now. Chromium, the same text: a 2.7 s
+    question 137 → 123 ms (SIMD) → 46 ms (3 helpers), 12.3 s of speech 756 → 715 → 239 ms. The student voice uses the
+    same pool (at most 2 helpers, leaving 4 cores, since it speaks while the chat model may still be writing on the
+    CPU): 15× → 44× real time with 3 helpers, the same audio (85 dB SNR against PyTorch); in a talk session the
+    reply's first piece is ready 80 ms after it is written.
+  - *Less memory still*: matrices that need no padding are read where they are in the file (`Reader::mat`), which
+    then stays in memory, instead of being copied out of it (WebAssembly memory never shrinks, so the page held both):
+    the recogniser's WebAssembly memory after a question about 62 → 34 MB, the voice's 30–46 → 27 MB. The detector and
+    the recogniser share one worker and one instance (`hear-worker.js`, `Vad.within`), a worker less (about 30 MB):
+    the detector's frames wait while a question is transcribed, tens of milliseconds, when nobody is talking over
+    anything. Making room in WebAssembly memory can grow it, which detaches a buffer read before: `voice-tts.js` takes
+    an address before reading `memory.buffer` (reading it first threw once the files were kept).
+  - *Hopping in and out* (2026-10-31): Talk opens with a short spoken greeting, one of six at random ("What's on your
+    mind?"), said as a reply of its own that the conversation doesn't keep; talking over it or tapping the duck stops
+    it without touching the chat. Ending voice mode mid-reply used to let the sentences already made and waiting
+    their turn play anyway (a cancel now starts a new `epoch`, and a sentence from an older one isn't played). The
+    microphone is kept, muted, for 5 minutes after voice mode ends (or until the page is hidden), so opening it again
+    doesn't ask again: Safari and Firefox ask each time it is taken anew. When the browser is going to ask
+    (`navigator.permissions` says "prompt"), the talk screen says how to have it remember, in that browser's words
+    ("Allow while visiting the site", "Remember this decision", Safari's Settings for This Website): no page can make
+    that choice itself. The first piece of a spoken reply goes to the
+    voice at the first comma after six words (`Sentences({ early })`), before its sentence ends, and the three-sentence
+    limit counts whole sentences. Questions asked by voice keep their instruction in the conversation the model reads
+    later (chat-worker.js `spokenTurns`), so the next turn reuses the session's keys and values. Measured (desktop CPU,
+    two recorded questions): first word to first sound 2.0 s → 0.84 s and 1.7 s → 0.86 s. The second turn still read
+    its 163 tokens afresh (2.5 s to the first word), because it went to the cooking package after the first went to
+    the base model, and a package's part has its own keys and values; on the GPU that is about 0.2 s.
+  - *Its own echo*: the device's voice plays through the system, whose echo cancellation removes it from the
+    microphone, but most browsers don't cancel what a page plays itself, so the student voice kept interrupting itself.
+    `EchoGate` (`voice-turns.js`) learns, while the voice is clearly playing, what share of it comes back in the
+    microphone (against the loudest it played over the last quarter second, since the echo arrives late), and while
+    it plays a frame counts as speech only if the microphone is 2.5 times louder than that echo explains. Simulated
+    with the student voice's samples as the echo and a recorded question talked over it: echo alone gets through at
+    most 2 frames in a row at 40% coupling and 4 at 150% (no echo cancellation; interrupting needs 8), and talking
+    over it still interrupts. A margin of 2.0 let the 150% echo reach 8.

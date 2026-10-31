@@ -31,6 +31,7 @@ mod deltamem;
 mod maker;
 mod retrieve;
 mod dpo;
+mod dry;
 
 use std::path::{Path, PathBuf};
 
@@ -578,6 +579,9 @@ struct PackAnswerArgs {
     /// Replies per question, each sampled on its own.
     #[arg(long, default_value_t = 1)]
     samples: usize,
+    /// Write as the chat page does, with its repetition guard (front-end/chat/dry.js, src/dry.rs).
+    #[arg(long)]
+    dry: bool,
     #[arg(long)]
     out: PathBuf,
 }
@@ -719,7 +723,7 @@ struct FactEvalArgs {
     common: Common,
     #[command(flatten)]
     mem: FactMemArgs,
-    /// CounterFact's counterfact.json (see CLAUDE.md).
+    /// CounterFact's counterfact.json (see docs/facts.md).
     #[arg(long, default_value = "data/counterfact/counterfact.json")]
     counterfact: PathBuf,
     /// First rewrite to take.
@@ -1041,6 +1045,9 @@ struct PackIfevalArgs {
     /// The least share of the prompt a note must cover (its rare words, weighted), 0 for any.
     #[arg(long, default_value_t = 0.0)]
     notes_min: f32,
+    /// Write as the chat page does, with its repetition guard (front-end/chat/dry.js, src/dry.rs).
+    #[arg(long)]
+    dry: bool,
     /// A folder for the reply files (one per setup).
     #[arg(long)]
     out: PathBuf,
@@ -1679,6 +1686,7 @@ fn main() -> Result<()> {
             notes_router: a.notes_router,
             train_split: a.train_split,
             samples: a.samples,
+            dry: a.dry,
             out: a.out,
         }),
         Cmd::Judge(a) => judge::judge(&a.common, &a.files, a.batch),
@@ -1841,7 +1849,7 @@ fn main() -> Result<()> {
         }
         Cmd::PackIfeval(a) => {
             let packs = (a.packs != "none").then(|| PathBuf::from(&a.packs));
-            judge::ifeval(&judge::IfEvalSettings { common: a.common, packs, prompts: a.prompts, max_tokens: a.max_tokens, batch: a.batch, route: a.route, notes: a.notes, notes_min: a.notes_min, out: a.out })
+            judge::ifeval(&judge::IfEvalSettings { common: a.common, packs, prompts: a.prompts, max_tokens: a.max_tokens, batch: a.batch, route: a.route, notes: a.notes, notes_min: a.notes_min, dry: a.dry, out: a.out })
         }
         Cmd::PackEval(a) => {
             let rows = pack::eval(&a.common, &a.packs, &a.eval, a.max_conversations, &mut |m| eprintln!("{m}"))?;

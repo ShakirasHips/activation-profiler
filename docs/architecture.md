@@ -1,7 +1,7 @@
 # Architecture
 
 How the deployed parts fit together: the AWS infrastructure, the one backend service (the router), and how
-packages get from training to users. CLAUDE.md has the details behind each box. `deploy/` holds the templates and
+packages get from training to users. The files in `docs/` have the details behind each box. `deploy/` holds the templates and
 scripts named here.
 
 Keep this up to date: change it in the same commit as anything that adds, removes or rewires a service, a bucket,
@@ -25,7 +25,9 @@ flowchart LR
     worker["Worker<br/>chat-worker.js"]
     embed["Embedder<br/>front-end/embedder/"]
     llm["SmolLM2-360M, 4-bit<br/>WebAssembly or WebGPU"]
-    cache[("Cache API<br/>model, packages, embedder")]
+    cache[("Cache API<br/>model, packages, embedder,<br/>router (On device)")]
+    sw["Service worker<br/>sw.js: pages kept for offline"]
+    page <--> sw
     page <--> worker
     worker --> embed
     worker --> llm
@@ -55,8 +57,8 @@ flowchart LR
   end
   acm -.-> cf1
 
-  worker -- "vectors only" --> cf1
-  worker -- "page, model, packages,<br/>router.json, embedder" --> cf1
+  worker -- "vectors only<br/>(nothing with On device)" --> cf1
+  worker -- "page, model, packages,<br/>router.json, centroids, embedder" --> cf1
   pkpage -- "packages.json, router.json;<br/>POST /route (vectors only)" --> cf1
   vworkers -- "voice.json, voice models<br/>(nothing sent: speech stays on the device)" --> cf1
 ```
@@ -103,6 +105,17 @@ sequenceDiagram
 
 If the embedder has changed since the worker read router.json, `/route` answers 409. The worker then reads
 router.json again, fetches the new embedder and retries once.
+
+With **On device** (a switch in the chat's settings), the worker keeps router.json, `router/router.safetensors` (the
+centroids, 131 KB) and every published package in the Cache API (about 14 MB with the embedder, once), and scores the
+conversation itself with `front-end/chat/route-local.js`, router-core's scoring in JavaScript (it gives the server's
+picks and scores on all 48 must-route conversations, `front-end/tests/unit/route-local.test.mjs`). Then nothing
+about a question leaves the device: no `POST /route`, and no package download that names a topic. When the server
+can't be reached, the worker scores the same way with whatever it has kept, and a package it never downloaded is
+answered by the base model. The service worker (`front-end/sw.js`, registered by `site.js` on every page) keeps the
+pages, the built assets and the small files that name what is published, so the chat opens and answers offline once
+its model is downloaded; with `manifest.webmanifest` it can be installed as an app. It leaves the model, packages,
+embedder and voice models to the pages' own caches.
 
 ## From training to users
 

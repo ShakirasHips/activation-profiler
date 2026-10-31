@@ -22,6 +22,9 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0b0e12" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f2efe6" media="(prefers-color-scheme: light)">
 <link rel="preload" href="/fonts/geist-mono-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/site.css">
 <script>try{var t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
@@ -120,6 +123,10 @@
   #form .prompt { color: var(--accent); align-self: flex-start; padding-top: 6px; }
   /* Voice mode: the Talk button lit while it is on, and what it is doing on the question box's top left. */
   .meta .cut { color: var(--error); }
+  /* What answers instead, under the router's line (opened with it). */
+  .route .pick { margin-top: 4px; }
+  .route .pick select { font-size: 0.72rem; padding: 1px 4px; margin-left: 4px; max-width: 100%; }
+  .msg.error .meta { margin-top: 8px; }
   .meta .slow { color: var(--accent); display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   #talk[aria-pressed="true"] { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
   .voice-state { position: absolute; left: 12px; top: -10px; transform: translateY(-100%); font-size: 0.7rem;
@@ -223,12 +230,14 @@
     <span id="privacy">Your questions go to the router to pick packages; the model itself runs on your device.</span>
     <span class="controls" id="controls">
       <label title="Fetch domain packages the router picks for each question; off, the base model answers alone and nothing leaves your device"><input id="packages" type="checkbox" checked> Packages</label>
+      <label title="Keep the router and every package in this browser (about 14 MB, once) and pick packages on your device, so nothing about your questions leaves it"><input id="private" type="checkbox"> On device</label>
       <label title="After each reply, suggest a few questions to ask next (the model writes them on your device)"><input id="followups" type="checkbox" checked> Follow-ups</label>
       <label id="gpu-l" hidden title="Run the model on your graphics card with WebGPU"><input id="gpu" type="checkbox"> GPU</label>
       <label title="How many tokens of the conversation the model reads; older exchanges are dropped past it. Longer takes more memory and is slower"><select id="context"><option value="1024">1K</option><option value="2048" selected>2K</option><option value="4096">4K</option></select> context</label>
       <label>Temp <input id="temp" type="range" min="0" max="1.2" step="0.1" value="0.7"> <span id="temp-v">0.7</span></label>
     </span>
     <span class="actions">
+      <button id="install" type="button" hidden title="Install the chat as an app: it opens in its own window and works offline once the model is downloaded">Install</button>
       <button id="chats-b" type="button" aria-haspopup="dialog">Chats</button>
       <button id="settings" type="button" aria-expanded="false" aria-controls="controls">Settings</button>
       <button id="new" type="button" title="Start a new chat (this one stays under Chats)">New chat</button>

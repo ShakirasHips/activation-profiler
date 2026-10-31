@@ -67,6 +67,11 @@ const chat = []; // user and assistant turns, alternating
 // The latest auto compaction (compact.js): a summary of chat's turns before `upTo` and what the user wrote in them
 // (the worker reads the rest after it).
 let memo = null;
+// The package the user chose for this conversation (a domain, or 'base' for the base model alone), or null for the
+// router's pick: kept with the conversation.
+let chosen = null;
+// What the worker last said about keeping every package on the device (its `private` messages).
+let keepState = null;
 let base = null, ready = false, busy = false, current = null, nextId = 1, context = 0, device = '';
 // The last reply's follow-up questions: its row under the reply, shown once both the questions and the reply's
 // last words are there.
@@ -363,7 +368,7 @@ const chatList = () => {
 function save() {
   if (!chat.length) return;
   chatId ??= `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  store.set(`chat-${chatId}`, { chat, memo, routes });
+  store.set(`chat-${chatId}`, { chat, memo, routes, chosen });
   const list = chatList().filter((c) => c.id !== chatId);
   list.unshift({ id: chatId, title: chat[0].replace(/\s+/g, ' ').slice(0, 100), at: Date.now() });
   for (const c of list.splice(KEEP)) store.drop(`chat-${c.id}`);
@@ -379,6 +384,7 @@ function clearChat() {
   suggestions = null;
   chat.length = 0;
   memo = null;
+  chosen = null;
   pin = null;
   routes.length = 0;
   chatId = null;
@@ -399,6 +405,7 @@ function openChat(id) {
   store.set('chat-open', id);
   chat.push(...saved.chat);
   memo = saved.memo ?? null;
+  chosen = saved.chosen ?? null;
   routes.push(...(saved.routes ?? []));
   document.body.classList.add('chatting');
   $('empty').remove();
@@ -408,6 +415,7 @@ function openChat(id) {
     if (routes[i / 2]) put(Object.assign(document.createElement('div'), { className: 'route', textContent: routes[i / 2] }));
     showReply(bubble('bot', ''), chat[i + 1]);
   }
+  againButtons();
   showChats();
   scrollTo(0, document.scrollingElement.scrollHeight);
 }
@@ -480,6 +488,83 @@ function copyButton(text) {
     setTimeout(() => (b.textContent = 'Copy'), 1500);
   };
   return b;
+}
+
+// The last exchange can be asked again: Retry writes the reply again (to the same question, with the same packages
+// unless another is chosen), and Edit takes the question back into the box, its reply gone, to change and send. Both
+// sit on the last reply's line, and leave the conversation before it as it was.
+const lastQuestion = () => [...$('log').querySelectorAll(':scope > .msg.user')].at(-1);
+
+function againButtons() {
+  for (const b of document.querySelectorAll('.msg.bot .again')) b.remove();
+  const meta = [...$('log').querySelectorAll(':scope > .msg.bot > .meta')].at(-1);
+  if (!meta || chat.length < 2 || chat.length % 2) return;
+  const retryB = Object.assign(document.createElement('button'), { type: 'button', className: 'again', textContent: 'Retry', title: 'Write this reply again' });
+  retryB.onclick = () => retry();
+  const editB = Object.assign(document.createElement('button'), { type: 'button', className: 'again', textContent: 'Edit', title: 'Take this question back to change it and ask again (its reply goes)' });
+  editB.onclick = () => edit();
+  meta.append(retryB, editB);
+}
+
+// The last reply off the page and out of the conversation, and with `question` the question too.
+function dropLast(question) {
+  const q = lastQuestion();
+  if (!q) return;
+  for (let el = q.nextElementSibling; el && el !== spacer;) {
+    const next = el.nextElementSibling;
+    el.remove();
+    el = next;
+  }
+  if (question) q.remove();
+  suggestions = null;
+  lastPond = null;
+  chat.length -= question ? 2 : 1;
+  routes.length = chat.length >> 1;
+}
+
+function retry() {
+  if (busy || chat.length < 2 || chat.length % 2) return;
+  const q = chat.at(-2);
+  dropLast(false);
+  ask(q, { again: true });
+}
+
+function edit() {
+  if (busy || chat.length < 2 || chat.length % 2) return;
+  const q = chat.at(-2);
+  dropLast(true);
+  // Nothing left: the chat isn't kept, and the page starts again (with the question in the box).
+  if (chat.length) {
+    save();
+    againButtons();
+  } else deleteChat(chatId);
+  const box = $('input');
+  box.value = q;
+  box.dispatchEvent(new Event('input'));
+  box.focus();
+  box.setSelectionRange(q.length, q.length);
+}
+
+// Under the router's line: what answers instead (the router's pick, any published package, or the base model alone).
+// Choosing answers the question again with it, and keeps it for the rest of this chat. Scores order the packages.
+function packagePicker(m) {
+  const row = document.createElement('p');
+  row.className = 'pick';
+  const sel = document.createElement('select');
+  sel.setAttribute('aria-label', 'Answer with');
+  const order = new Map(m.scores.map((x, i) => [x.domain, i]));
+  const rank = (d) => order.get(d) ?? Infinity;
+  const choices = [...m.choices].sort((a, b) => rank(a.domain) - rank(b.domain) || a.domain.localeCompare(b.domain));
+  sel.append(new Option("the router's pick", ''), ...choices.map((c) => new Option(`the ${c.domain} package`, c.domain)), new Option('the base model alone', 'base'));
+  sel.value = chosen ?? '';
+  sel.disabled = busy;
+  sel.title = 'Answers this question again with it, and the rest of this chat too';
+  sel.onchange = () => {
+    chosen = sel.value || null;
+    retry();
+  };
+  row.append('Answer with ', sel);
+  return row;
 }
 
 function bubble(cls, text) {
@@ -600,19 +685,22 @@ function showFollowUps() {
   if (atEnd) toEnd();
 }
 
-function ask(text) {
+// Asks `text`; with `again`, the conversation already ends with it (Retry), and its reply is written again.
+function ask(text, { again = false } = {}) {
   text = text.trim();
   if (!text || busy) return;
-  chat.push(text);
+  if (!again) chat.push(text);
   lastPond?.remove();
   lastPond = null;
   // The last reply's suggestions go with the duck's space, in the same frame as the new messages.
   suggestions?.row.remove();
   suggestions = null;
-  const question = bubble('user', text);
+  // Retry, Edit and the choice of package belong to the last exchange only.
+  for (const el of document.querySelectorAll('.msg.bot .again, .route .pick')) el.remove();
+  const question = again ? lastQuestion() : bubble('user', text);
   const route = document.createElement('div');
   route.className = 'route';
-  route.textContent = $('packages').checked ? 'Asking the router…' : 'Packages off: the base model alone.';
+  route.textContent = !$('packages').checked ? 'Packages off: the base model alone.' : chosen ? 'Your choice of package…' : 'Asking the router…';
   put(route);
   const reply = bubble('bot waiting', '');
   waiting(reply, ready ? '' : `${base?.cached ? 'Loading' : 'Downloading'} the model first`);
@@ -631,7 +719,7 @@ function ask(text) {
   head.asked();
   if (!ready) startLoad();
   send({ type: 'ask', id, chat: [...chat], memo, temperature: Number($('temp').value), maxTokens: spoken ? 300 : 1000, packages: $('packages').checked,
-    followUps: $('followups').checked && !spoken, spoken });
+    followUps: $('followups').checked && !spoken, spoken, onDevice: $('private').checked, pin: chosen });
 }
 
 function startLoad() {
@@ -681,18 +769,25 @@ worker.onmessage = ({ data: m }) => {
     // One short line, what was picked; the downloads, scores and timing open on a tap.
     const top = m.scores.slice(0, 3).map((s) => `${s.domain} ${s.score.toFixed(2)}`).join(', ');
     const d = document.createElement('details'), sum = document.createElement('summary'), more = document.createElement('p');
-    if (!m.picks.length) sum.append('no package close enough: the base model alone');
+    if (m.offline) sum.append('offline: ');
+    if (!m.picks.length) {
+      sum.append(m.pinned === 'base' ? 'your choice: the base model alone'
+        : m.pinned ? `your choice (${m.pinned}) isn't published: the base model alone`
+        : m.offline && !m.scores.length ? 'the base model alone' : 'no package close enough: the base model alone');
+    }
     m.picks.forEach((p, i) => {
       const b = document.createElement('b');
       b.textContent = p.name ? p.name.replace(/-r\d+$/, '') : p.domain;
-      sum.append(...(i ? [' + '] : []), b, p.name ? ' package' : ' → the base model');
-      if (p.name) {
-        more.append(`${b.textContent}: ${p.status}. `);
-        addPack(p.name, p.status.startsWith('downloaded'));
-      }
+      sum.append(...(i ? [' + '] : []), b, p.name ? ' package' : p.missing ? ' → the base model (not downloaded)' : ' → the base model');
+      if (p.name || p.missing) more.append(`${b.textContent}: ${p.status}. `);
+      if (p.name) addPack(p.name, p.status.startsWith('downloaded'));
     });
-    more.append(`Scores ${top}; routed in ${m.ms.toFixed(0)} ms.`);
+    if (m.pinned && m.picks.length) sum.append(' (your choice)');
+    if (m.pinned) more.append("Chosen by you for this chat, so the router wasn't asked.");
+    else if (m.scores.length) more.append(`Scores ${top}; ${m.here ? 'picked on this device' : m.offline ? 'picked on this device, as the router is out of reach' : 'routed'} in ${m.ms.toFixed(0)} ms.`);
+    else if (m.offline) more.append("No network, and the router isn't kept on this device yet.");
     d.append(sum, more);
+    if (m.choices?.length) d.append(packagePicker(m));
     current.route.className = 'route picked';
     current.route.replaceChildren(d);
     if (m.notes?.length) {
@@ -738,11 +833,13 @@ worker.onmessage = ({ data: m }) => {
     const slow = speed.add(m.tokens, current.firstAt);
     if (slow) meta.append(slow);
     const stopDuck = current.stopDuck;
+    for (const sel of current.route.querySelectorAll('.pick select')) sel.disabled = false;
     if (m.text && !current.spoken) startFollowUps(m.id, reply);
     typeTo(reply, cut !== null ? `${cut} —` : m.text || '(no reply)', () => {
       stopDuck();
       if (!busy) head.done();
       reply.append(meta);
+      againButtons();
       if (suggestions?.reply === reply) {
         suggestions.typed = true;
         showFollowUps();
@@ -762,6 +859,9 @@ worker.onmessage = ({ data: m }) => {
     // Back to the text box for the next question, but not on a touch screen, where that opens the keyboard
     // over the reply, nor in voice mode.
     else if (matchMedia('(pointer: fine)').matches && !voice.on) $('input').focus();
+  } else if (m.type === 'private') {
+    keepState = m;
+    showPackages();
   } else if (m.type === 'followups' && suggestions?.id === m.id) {
     suggestions.questions = m.questions;
     showFollowUps();
@@ -774,7 +874,24 @@ worker.onmessage = ({ data: m }) => {
     where.classList.remove('waiting');
     where.classList.add('error');
     where.textContent = m.message;
-    if (current) chat.pop();
+    if (current) {
+      // The question stays on the page, with a button that asks it again.
+      const q = chat.pop();
+      const again = Object.assign(document.createElement('button'), { type: 'button', className: 'again', textContent: 'Try again' });
+      again.onclick = () => {
+        if (busy) return;
+        for (let el = lastQuestion()?.nextElementSibling; el && el !== spacer;) {
+          const next = el.nextElementSibling;
+          el.remove();
+          el = next;
+        }
+        chat.push(q);
+        ask(q, { again: true });
+      };
+      const meta = Object.assign(document.createElement('div'), { className: 'meta' });
+      meta.append(again);
+      where.append(meta);
+    }
     current = null;
     setBusy(false);
     if (!ready) setModel(`Couldn't load the model: ${m.message}`, { button: base ? 'Try again' : null });
@@ -869,20 +986,39 @@ $('context').onchange = () => {
 };
 // The packages switch, on unless turned off before (remembered in this browser). Off, questions skip the
 // router, so nothing leaves the device; it applies from the next question.
+// With On device (remembered too), the worker keeps the router and every package in the browser (about 14 MB, once)
+// and picks packages here, so nothing about a question leaves the device.
 const showPackages = () => {
-  $('privacy').textContent = $('packages').checked
-    ? 'Your questions go to the router to pick packages; the model itself runs on your device.'
-    : 'Packages are off: nothing leaves your device, and the base model answers alone.';
+  const on = $('packages').checked, k = keepState;
+  $('private').disabled = !on;
+  $('privacy').textContent = !on ? 'Packages are off: nothing leaves your device, and the base model answers alone.'
+    : !$('private').checked ? 'Your questions go to the router to pick packages; the model itself runs on your device.'
+    : k?.state === 'downloading' ? `Keeping every package on this device: ${mb(k.got)} of ${mb(k.total)}…`
+    : k?.state === 'error' ? `Couldn't keep the packages on this device: ${k.message}`
+    : `Packages are picked on your device${k?.count ? ` (all ${k.count} kept here)` : ''}: nothing about your questions leaves it.`;
+};
+const keepAll = () => {
+  if ($('packages').checked && $('private').checked) send({ type: 'private', on: true });
 };
 try {
   $('packages').checked = localStorage.getItem('chat-packages') !== 'off';
+  $('private').checked = localStorage.getItem('chat-private') === 'on';
 } catch {}
 showPackages();
+keepAll();
 $('packages').onchange = () => {
   try {
     localStorage.setItem('chat-packages', $('packages').checked ? 'on' : 'off');
   } catch {}
   showPackages();
+  keepAll();
+};
+$('private').onchange = () => {
+  try {
+    localStorage.setItem('chat-private', $('private').checked ? 'on' : 'off');
+  } catch {}
+  showPackages();
+  keepAll();
 };
 // The follow-ups switch, on unless turned off before (remembered in this browser). Writing them keeps the
 // device busy for a few seconds after each reply.
@@ -897,6 +1033,25 @@ $('followups').onchange = () => {
     suggestions?.row.remove();
     suggestions = null;
   }
+};
+// Installing the chat as an app, where the browser offers it to the page (Chromium's beforeinstallprompt: the button
+// shows then); other browsers install from their own menu (Safari: Share > Add to Home Screen).
+let installer = null;
+addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installer = e;
+  $('install').hidden = false;
+});
+addEventListener('appinstalled', () => {
+  installer = null;
+  $('install').hidden = true;
+});
+$('install').onclick = async () => {
+  if (!installer) return;
+  installer.prompt();
+  await installer.userChoice.catch(() => {});
+  installer = null;
+  $('install').hidden = true;
 };
 // Starting questions, three at a time, in a different order each visit; More examples shows the next three. The
 // sourdough one is always among the first.

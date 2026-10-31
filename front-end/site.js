@@ -1,4 +1,5 @@
-// What every page shares beyond site.css: the theme button at the end of the top bar. It goes auto (the
+// What every page shares beyond site.css: the service worker (sw.js, which keeps the site's files so the chat works
+// offline and can be installed as an app), and the theme button at the end of the top bar. It goes auto (the
 // device's setting) → light → dark, and the choice is kept in this browser; each page's <head> applies a kept
 // choice before it draws, so there is no flash of the other theme.
 const KEY = 'theme';
@@ -38,4 +39,9 @@ if (bar) {
     show(t);
   };
   bar.append(b);
+}
+
+// Where the browser allows it (https, or this computer); a browser that refuses (a private window, tests) just goes on.
+if ('serviceWorker' in navigator) {
+  addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 }
