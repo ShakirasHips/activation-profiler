@@ -8,6 +8,7 @@
 //   const chat = new ChatSession(m);
 //   await chat.reply(['My landlord kept my deposit…'], [{ key: 'law', lora: law, weight: 1 }], { onText });
 import { GUESSER_WASM } from '../guesser/guesser-wasm.js';
+import { GUESSER_WASM_MT } from '../guesser/guesser-wasm-mt.js';
 import { readFile, Tokenizer } from '../guesser/guesser.js';
 import { ChatGpu } from './chat-gpu.js';
 
@@ -24,6 +25,48 @@ function instantiate() {
   const bytes = Uint8Array.from(atob(GUESSER_WASM), (c) => c.charCodeAt(0));
   if (!WebAssembly.validate(bytes)) throw new Error('this browser lacks WebAssembly SIMD');
   return new WebAssembly.Instance(new WebAssembly.Module(bytes), {}).exports;
+}
+
+// Helper threads for the CPU model: one per core beyond two (one runs the model, one is left for the page and voice
+// mode), at most three, where the page is cross-origin isolated (shared memory needs it). 0 where not.
+export function helpersWanted() {
+  const ok = globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined' && typeof Worker !== 'undefined';
+  return ok ? Math.max(0, Math.min(3, (globalThis.navigator?.hardwareConcurrency ?? 1) - 2)) : 0;
+}
+
+/**
+ * The CPU model's module: the threaded build (guesser-wasm-mt.js) with `helpers` helper threads (chat-thread.js), each
+ * an instance of the same module on one shared memory, which share every matrix product; or, with none, or if that
+ * fails, the single-threaded one. Its memory is the shared one (up to 2 GB, the most the build allows).
+ */
+async function instantiateCpu(helpers = helpersWanted()) {
+  if (helpers > 0) {
+    const started = [];
+    try {
+      const module = await WebAssembly.compile(Uint8Array.from(atob(GUESSER_WASM_MT), (c) => c.charCodeAt(0)));
+      const memory = new WebAssembly.Memory({ initial: 17, maximum: 32768, shared: true });
+      const { exports } = await WebAssembly.instantiate(module, { env: { memory } });
+      const wasm = Object.assign({}, exports, { memory, helpers });
+      const STACK = 1 << 20;
+      await Promise.all(Array.from({ length: helpers }, () => {
+        const w = new Worker(new URL('./chat-thread.js', import.meta.url), { type: 'module' });
+        started.push(w);
+        const stack = wasm.alloc(STACK) + STACK;
+        return new Promise((resolve, reject) => {
+          w.onmessage = ({ data }) => (data === 'ready' ? resolve() : reject(new Error(data)));
+          w.onerror = (e) => reject(new Error(e.message || 'a helper thread failed to start'));
+          w.postMessage({ module, memory, stack });
+        });
+      }));
+      wasm.set_helpers(helpers);
+      wasm.threads = started;
+      return wasm;
+    } catch (e) {
+      started.forEach((w) => w.terminate());
+      console.warn(`the chat model runs on one thread: ${e.message ?? e}`);
+    }
+  }
+  return Object.assign({}, instantiate(), { helpers: 0 });
 }
 
 function fromHalf(h) {
@@ -83,12 +126,12 @@ export class ChatModel {
    * phone, whose GPU shares its memory, that and voice mode crashed the tab). `reload()` gives the file again (from
    * the browser's cache) should the CPU be needed after all.
    */
-  static async load(url, { onProgress = () => {}, fetchFn = fetch, plain = false } = {}) {
+  static async load(url, { onProgress = () => {}, fetchFn = fetch, plain = false, helpers = helpersWanted() } = {}) {
     const res = await fetchFn(url);
     if (!res.ok) throw new Error(`loading ${url}: ${res.status} ${res.statusText}`);
     const total = Number(res.headers.get('content-length')) || 0;
     const reader = res.body.getReader();
-    const wasm = plain ? null : instantiate();
+    const wasm = plain ? null : await instantiateCpu(helpers);
     // Where the file goes: the module's memory, or a buffer of its own.
     const room = (n) => (plain ? { buffer: new ArrayBuffer(n), at: 0 } : { at: wasm.alloc(n), get buffer() { return wasm.memory.buffer; } });
     let dest = null, got = 0;
@@ -115,7 +158,7 @@ export class ChatModel {
       }
     }
     const reload = async () => new Uint8Array(await (await fetchFn(url)).arrayBuffer());
-    return plain ? new ChatModel({ plain: new Uint8Array(dest.buffer, 0, got), reload }) : new ChatModel({ wasm, file: dest.at, bytes: got, reload });
+    return plain ? new ChatModel({ plain: new Uint8Array(dest.buffer, 0, got), reload, helpers }) : new ChatModel({ wasm, file: dest.at, bytes: got, reload, helpers });
   }
 
   /** From the file's bytes (Node, tests); `plain` as in load(). */
@@ -135,6 +178,7 @@ export class ChatModel {
     this.plain = src.plain ?? null;
     this.fileBytes = src.bytes ?? src.plain.byteLength;
     this.reload = src.reload ?? null;
+    this.helpers = src.helpers ?? 0;
     this.gpu = null;
     this.gpuContext = null;
     // Views of the module's memory last only until it grows: take addresses, and copy what is kept.
@@ -193,7 +237,7 @@ export class ChatModel {
   async useCpu() {
     if (this.wasm) return;
     const b = this.plain ?? (await this.reload());
-    const wasm = instantiate();
+    const wasm = await instantiateCpu(this.helpers);
     const file = wasm.alloc(b.byteLength);
     new Uint8Array(wasm.memory.buffer, file, b.byteLength).set(b);
     Object.assign(this, { wasm, file, fileBytes: b.byteLength, plain: null });

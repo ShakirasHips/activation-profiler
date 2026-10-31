@@ -29,6 +29,10 @@ function file(path) {
 }
 
 createServer(async (req, res) => {
+  // Cross-origin isolated, as CloudFront serves the site (its FolderIndex function), so the chat model may use threads.
+  res.setHeader('cross-origin-opener-policy', 'same-origin');
+  res.setHeader('cross-origin-embedder-policy', 'require-corp');
+  res.setHeader('cross-origin-resource-policy', 'same-origin');
   const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (path === '/route') {
     if (req.method !== 'POST') return void res.writeHead(405).end();

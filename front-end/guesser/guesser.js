@@ -30,7 +30,8 @@ export function readFile(buffer, at = 0) {
   const bytes = new Uint8Array(buffer, at);
   if (String.fromCharCode(...bytes.subarray(0, 4)) !== 'TNYG') throw new Error('not a guesser file');
   const len = new DataView(buffer, at).getUint32(4, true);
-  const header = JSON.parse(new TextDecoder().decode(bytes.subarray(8, 8 + len)));
+  // A copy: TextDecoder won't read a view of shared memory (the chat's threaded build).
+  const header = JSON.parse(new TextDecoder().decode(bytes.slice(8, 8 + len)));
   const base = at + Math.ceil((8 + len) / 8) * 8;
   const blobs = {};
   for (const b of header.blobs) {

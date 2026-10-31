@@ -1875,7 +1875,8 @@ the scripts share are in `deploy/site-env.sh`), `deploy/packs.yaml`: an S3 bucke
 uncached; everything else from the bucket, cached), at `DOMAIN` (default tiny-ai.duckii.dev, with its Route 53
 records and the certificate from `deploy/cert.yaml`'s stack in us-east-1; `DOMAIN=` leaves it at CloudFront's own
 address). The chat is at `/` and the packages page at `/packages/`, with an About page at `/about/`; a CloudFront
-function opens a folder's `index.html`, since S3 has none, and sends the old guesser address (`/guesser/`, taken
+function opens a folder's `index.html`, since S3 has none (and, on responses, adds the cross-origin isolation headers
+the chat's threads need), and sends the old guesser address (`/guesser/`, taken
 down on 2026-10-28) and the chat's own file (`/chat/chat.html`) to `/` with a 301, so search engines see one home
 page; each page names its address as canonical, and the chat carries `WebSite` structured data for the site's name. Each page has the same bar at the top linking them all.
 The guesser was a stack of its own until 2026-10-26; moving the address to this stack took the site down for about
@@ -1941,6 +1942,20 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   `ChatSession` keeps one sequence per part of the mix (the base, or a package), runs only what is new since the
   last turn, and mixes the parts' next-token distributions by weight, sampling as `pack::reply` does. Each sequence
   holds the page's context (84 MB of keys and values per 1,024 positions); those not in the current mix are freed.
+- **Threads** (2026-10-31): the CPU model's matrix products are shared between threads. `sh
+  front-end/guesser/build-wasm.sh` also builds `guesser-wasm-mt.js` with nightly Rust (atomics and a shared memory,
+  the standard library rebuilt with them: `rustup toolchain install nightly --component rust-src --target
+  wasm32-unknown-unknown`); where the page is cross-origin isolated, `chat-model.js` runs it with up to three helper
+  threads (one per core beyond two; `chat-thread.js`), each the same module on the same shared memory with a stack of
+  its own (`__stack_pointer`), so the model is held once. `matvec` cuts each product's output rows into chunks of 16
+  that the calling thread and the helpers claim from one 64-bit counter holding the job's generation, chunk count and
+  next chunk (so a helper can only claim a chunk of the job it read), and helpers spin about a millisecond before they
+  sleep, since a step's products come back to back. Anywhere else it is the single-threaded build as before. Chromium
+  on a desktop, the same outputs bit for bit: reading a prompt 74 → 162 (2 helpers) → 196 tokens/s (3), writing 36.5 →
+  64.5 → 79 tokens/s; a voice turn's end to the reply's first sound 2.47 → 1.34 s. Cross-origin isolation is three
+  headers on every response (COOP same-origin, COEP require-corp, CORP same-origin): CloudFront's FolderIndex function
+  adds them on responses (`deploy/packs.yaml`), `serve` and the tests' server too. A page with them may only start
+  workers whose scripts have them as well, so the tests' stand-in workers get them (`ISOLATED` in helpers.mjs).
 - **Slow replies** (chat-app.js `speed`): the writing speed of each reply (first word to last, so reading a long
   conversation first doesn't count) is kept for the last three; when their median is under 8 tokens a second (about
   reading speed, and only just ahead of the voice), the reply's stats line and the talk screen suggest the other

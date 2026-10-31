@@ -1,3 +1,4 @@
+#![cfg_attr(target_feature = "atomics", feature(stdarch_wasm_atomic_wait))]
 //! The browser guesser's forward pass in WebAssembly SIMD: the student's layers, its keys and values, and the
 //! output layer, so a step runs in one call instead of many between JavaScript and small kernels. guesser.js
 //! (`WasmModel`) keeps the tokenizer, the word search and which sequence is which; this keeps the numbers.
@@ -69,14 +70,14 @@ fn half(h: u16) -> f32 {
 
 /// `out[r, o] = Σ_c W[o, c] · x[r, c]` for `rows` rows of `x` [rows, d], `T` rows at a time so each weight is
 /// widened once for `T` products.
-unsafe fn matvec_rows<const T: usize>(m: &Mat, x: *const f32, r0: usize, out: *mut f32) {
+unsafe fn matvec_rows<const T: usize>(m: &Mat, x: *const f32, r0: usize, out: *mut f32, o0: usize, o1: usize) {
     let (n, d) = (m.n, m.d);
     let xs: [*const f32; T] = core::array::from_fn(|i| unsafe { x.add((r0 + i) * d) });
     unsafe {
         if m.bits == 4 {
             let groups = d / 32;
             let (mask, eight) = (i8x16_splat(15), i8x16_splat(8));
-            for o in 0..n {
+            for o in o0..o1 {
                 let w = m.q.add(o * (d / 2));
                 let s = (m.s as *const u16).add(o * groups);
                 let mut acc = [f32x4_splat(0.0); T];
@@ -97,7 +98,7 @@ unsafe fn matvec_rows<const T: usize>(m: &Mat, x: *const f32, r0: usize, out: *m
             }
         } else {
             let body = d - d % 16;
-            for o in 0..n {
+            for o in o0..o1 {
                 let w = m.q.add(o * d) as *const i8;
                 let mut acc = [f32x4_splat(0.0); T];
                 for c in (0..body).step_by(16) {
@@ -123,7 +124,7 @@ unsafe fn matvec_rows<const T: usize>(m: &Mat, x: *const f32, r0: usize, out: *m
 /// `quantize`), `T` rows at a time: integer products eight at a time (`i32x4_dot_i16x8`) instead of widening every
 /// weight to f32. Each group's sum is exact in i32; rounding x to 16 bits is the only error (2⁻¹⁶ of its group's
 /// largest value).
-unsafe fn matvec_rows_q<const T: usize>(m: &Mat, xq: *const i16, xs: *const f32, r0: usize, out: *mut f32) {
+unsafe fn matvec_rows_q<const T: usize>(m: &Mat, xq: *const i16, xs: *const f32, r0: usize, out: *mut f32, o0: usize, o1: usize) {
     let (n, d) = (m.n, m.d);
     let groups = d / 32;
     let xq: [*const v128; T] = core::array::from_fn(|i| unsafe { xq.add((r0 + i) * d) as *const v128 });
@@ -131,7 +132,7 @@ unsafe fn matvec_rows_q<const T: usize>(m: &Mat, xq: *const i16, xs: *const f32,
     unsafe {
         if m.bits == 4 {
             let (mask, eight) = (i8x16_splat(15), i8x16_splat(8));
-            for o in 0..n {
+            for o in o0..o1 {
                 let w = m.q.add(o * (d / 2));
                 let s = (m.s as *const u16).add(o * groups);
                 let mut acc = [f32x4_splat(0.0); T];
@@ -155,7 +156,7 @@ unsafe fn matvec_rows_q<const T: usize>(m: &Mat, xq: *const i16, xs: *const f32,
                 }
             }
         } else {
-            for o in 0..n {
+            for o in o0..o1 {
                 let w = m.q.add(o * d) as *const v128;
                 let mut acc = [f32x4_splat(0.0); T];
                 for g in 0..groups {
@@ -194,42 +195,170 @@ fn quantize(x: &[f32], rows: usize, d: usize, xq: &mut Vec<i16>, xs: &mut Vec<f3
     }
 }
 
-/// Scratch for `quantize`, shared by every matvec (one thread).
+/// Scratch for `quantize`, shared by every matvec (on the calling thread; helpers only read it).
 static mut XQ: Vec<i16> = Vec::new();
 static mut XS: Vec<f32> = Vec::new();
 
-fn matvec(m: &Mat, x: &[f32], rows: usize, out: &mut [f32]) {
-    assert!(x.len() >= rows * m.d && out.len() >= rows * m.n && (m.bits != 4 || m.d % 32 == 0));
-    let out = out.as_mut_ptr();
+/// A matrix product to do: the matrix, its input (as i16 in groups with their scales, from `quantize`, or as f32 when
+/// `q` is null) for `rows` rows, and where the output goes.
+#[derive(Clone, Copy)]
+struct Job {
+    m: *const Mat,
+    q: *const i16,
+    s: *const f32,
+    x: *const f32,
+    rows: usize,
+    out: *mut f32,
+}
+
+/// `job`'s output rows `o0..o1`, for every input row, four input rows at a time.
+unsafe fn run(job: &Job, o0: usize, o1: usize) {
+    let m = unsafe { &*job.m };
+    let (rows, out) = (job.rows, job.out);
     let mut r = 0;
     unsafe {
-        if m.d % 32 == 0 {
-            let (xq, xs) = (&mut *(&raw mut XQ), &mut *(&raw mut XS));
-            quantize(x, rows, m.d, xq, xs);
-            let (q, s) = (xq.as_ptr(), xs.as_ptr());
+        if !job.q.is_null() {
+            let (q, s) = (job.q, job.s);
             while r + 4 <= rows {
-                matvec_rows_q::<4>(m, q, s, r, out);
+                matvec_rows_q::<4>(m, q, s, r, out, o0, o1);
                 r += 4;
             }
             match rows - r {
-                3 => matvec_rows_q::<3>(m, q, s, r, out),
-                2 => matvec_rows_q::<2>(m, q, s, r, out),
-                1 => matvec_rows_q::<1>(m, q, s, r, out),
+                3 => matvec_rows_q::<3>(m, q, s, r, out, o0, o1),
+                2 => matvec_rows_q::<2>(m, q, s, r, out, o0, o1),
+                1 => matvec_rows_q::<1>(m, q, s, r, out, o0, o1),
                 _ => {}
             }
             return;
         }
-        let x = x.as_ptr();
+        let x = job.x;
         while r + 4 <= rows {
-            matvec_rows::<4>(m, x, r, out);
+            matvec_rows::<4>(m, x, r, out, o0, o1);
             r += 4;
         }
         match rows - r {
-            3 => matvec_rows::<3>(m, x, r, out),
-            2 => matvec_rows::<2>(m, x, r, out),
-            1 => matvec_rows::<1>(m, x, r, out),
+            3 => matvec_rows::<3>(m, x, r, out, o0, o1),
+            2 => matvec_rows::<2>(m, x, r, out, o0, o1),
+            1 => matvec_rows::<1>(m, x, r, out, o0, o1),
             _ => {}
         }
+    }
+}
+
+fn matvec(m: &Mat, x: &[f32], rows: usize, out: &mut [f32]) {
+    assert!(x.len() >= rows * m.d && out.len() >= rows * m.n && (m.bits != 4 || m.d % 32 == 0));
+    let mut job = Job { m, q: core::ptr::null(), s: core::ptr::null(), x: x.as_ptr(), rows, out: out.as_mut_ptr() };
+    unsafe {
+        if m.d % 32 == 0 {
+            let (xq, xs) = (&mut *(&raw mut XQ), &mut *(&raw mut XS));
+            quantize(x, rows, m.d, xq, xs);
+            (job.q, job.s) = (xq.as_ptr(), xs.as_ptr());
+        }
+        #[cfg(target_feature = "atomics")]
+        if threads::parallel(&job) {
+            return;
+        }
+        run(&job, 0, m.n);
+    }
+}
+
+/// With shared memory (the threaded build, guesser-wasm-mt.js), helper threads share each matrix product: the same
+/// module instantiated in other workers on the same memory, each running `thread_main` with a stack of its own.
+/// The output rows are cut into chunks of CHUNK, which the calling thread and the helpers claim from one counter
+/// until none are left. The counter (`NEXT`) holds the job's generation and chunk count with the next chunk, in one
+/// 64-bit word, so a helper can only claim a chunk of the job it read, and the job stays put until every chunk
+/// claimed is done (the caller waits for that). Products come back to back within a step, so helpers spin a while
+/// before they sleep.
+#[cfg(target_feature = "atomics")]
+mod threads {
+    use super::{Job, run};
+    use core::arch::wasm32::{memory_atomic_notify, memory_atomic_wait32};
+    use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::*};
+
+    const CHUNK: usize = 16;
+    /// About a millisecond of spinning before a helper sleeps.
+    const SPIN: u32 = 300_000;
+    static mut JOB: Job = Job { m: core::ptr::null(), q: core::ptr::null(), s: core::ptr::null(), x: core::ptr::null(), rows: 0, out: core::ptr::null_mut() };
+    static GEN: AtomicU32 = AtomicU32::new(0);
+    /// Generation (16 bits), chunks (24), the next chunk to claim (24).
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    static DONE: AtomicU32 = AtomicU32::new(0);
+    pub static HELPERS: AtomicU32 = AtomicU32::new(0);
+
+    fn pack(g: u32, chunks: u32, next: u32) -> u64 {
+        ((g as u64) << 48) | ((chunks as u64) << 24) | next as u64
+    }
+
+    /// A chunk of generation `g`'s job, if one is left.
+    fn claim(g: u32) -> Option<usize> {
+        let mut v = NEXT.load(Acquire);
+        loop {
+            let (vg, chunks, next) = ((v >> 48) as u32, ((v >> 24) & 0xff_ffff) as u32, (v & 0xff_ffff) as u32);
+            if vg != g || next >= chunks {
+                return None;
+            }
+            match NEXT.compare_exchange_weak(v, v + 1, AcqRel, Acquire) {
+                Ok(_) => return Some(next as usize),
+                Err(now) => v = now,
+            }
+        }
+    }
+
+    /// Claims and does chunks of generation `g` until none are left.
+    unsafe fn work(g: u32) {
+        while let Some(c) = claim(g) {
+            // The job can't change while a chunk of it is claimed and not done.
+            let job = unsafe { *(&raw const JOB) };
+            let n = unsafe { (*job.m).n };
+            let o0 = c * CHUNK;
+            unsafe { run(&job, o0, (o0 + CHUNK).min(n)) };
+            DONE.fetch_add(1, Release);
+        }
+    }
+
+    /// Shares `job` with the helpers and does it with them; false if there are none, or it is too small to share.
+    pub unsafe fn parallel(job: &Job) -> bool {
+        let m = unsafe { &*job.m };
+        if HELPERS.load(Relaxed) == 0 || m.n < 2 * CHUNK || m.n * m.d * job.rows < 1 << 17 {
+            return false;
+        }
+        let chunks = m.n.div_ceil(CHUNK) as u32;
+        let g = (GEN.load(Relaxed) + 1) & 0xffff;
+        unsafe { *(&raw mut JOB) = *job };
+        DONE.store(0, Relaxed);
+        NEXT.store(pack(g, chunks, 0), Release);
+        GEN.store(g, Release);
+        unsafe { memory_atomic_notify(GEN.as_ptr() as *mut i32, u32::MAX) };
+        unsafe { work(g) };
+        while DONE.load(Acquire) < chunks {
+            core::hint::spin_loop();
+        }
+        true
+    }
+
+    /// A helper thread's life: wait for a job, share it, again. Called once by chat-thread.js; never returns.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn thread_main() {
+        let mut seen = GEN.load(Acquire);
+        loop {
+            let mut spins = 0u32;
+            while GEN.load(Acquire) == seen {
+                if spins < SPIN {
+                    spins += 1;
+                    core::hint::spin_loop();
+                } else {
+                    unsafe { memory_atomic_wait32(GEN.as_ptr() as *mut i32, seen as i32, -1) };
+                }
+            }
+            seen = GEN.load(Acquire);
+            unsafe { work(seen) };
+        }
+    }
+
+    /// How many helper threads are running `thread_main` (0: every product on the calling thread).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn set_helpers(n: u32) {
+        HELPERS.store(n, Release);
     }
 }
 

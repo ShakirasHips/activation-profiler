@@ -160,10 +160,19 @@ Resources:
       Name: !Sub "${AWS::StackName}-folder-index"
       AutoPublish: true
       FunctionConfig:
-        Comment: Folder addresses to their index.html; the old guesser page and the chat's file to /
+        Comment: Folder addresses to their index.html; the old guesser page and the chat's file to /; responses cross-origin isolated
         Runtime: cloudfront-js-2.0
+      # On requests: folder addresses and redirects. On responses: cross-origin isolation (COOP, COEP, CORP), which
+      # shared memory needs, so the chat model can run on several CPU threads; the pages load nothing from elsewhere.
       FunctionCode: |
         function handler(event) {
+          if (event.context.eventType === 'viewer-response') {
+            var h = event.response.headers;
+            h['cross-origin-opener-policy'] = { value: 'same-origin' };
+            h['cross-origin-embedder-policy'] = { value: 'require-corp' };
+            h['cross-origin-resource-policy'] = { value: 'same-origin' };
+            return event.response;
+          }
           var r = event.request;
           if (r.uri === '/guesser' || r.uri === '/guesser/' || r.uri === '/guesser/index.html' ||
               r.uri === '/chat/chat.html') {
@@ -215,6 +224,8 @@ Resources:
           ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03
           FunctionAssociations:
             - EventType: viewer-request
+              FunctionARN: !GetAtt FolderIndex.FunctionMetadata.FunctionARN
+            - EventType: viewer-response
               FunctionARN: !GetAtt FolderIndex.FunctionMetadata.FunctionARN
         # An address with nothing behind it gets the site's own page, as a 404 (S3 answers 403 for a missing
         # file, since CloudFront may not list the bucket). The router never answers 403 or 404 itself.
