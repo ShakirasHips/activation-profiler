@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { openChat, openSettings } from './helpers.mjs';
-import { fakeVoice, speak, willHear } from './fake-voice.mjs';
+import { fakeVoice, speak, startTalk, willHear } from './fake-voice.mjs';
 
 test('offers the model download and starter questions', async ({ page }) => {
   await openChat(page);
@@ -270,6 +270,23 @@ test('a compacted conversation shows its summary above the question, and sends i
   await expect(page.locator('.msg.bot').last()).toContainText('Remembered (undefined): undefined');
 });
 
+test('a chat reopened after a reload starts cleanly and goes on', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await openChat(page);
+  await page.locator('#input').fill('How do I stop my sourdough being so dense?');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .meta')).toHaveCount(1);
+  await page.reload();
+  await expect(page.locator('.msg.user')).toHaveCount(1);
+  await page.locator('#input').fill('Give me a long answer about sourdough.');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .meta')).toHaveCount(2);
+  await page.locator('#new').click();
+  await page.locator('#more').click();
+  expect(errors).toEqual([]);
+});
+
 test('phones start at a 1K context, desktops at 2K', async ({ page }, info) => {
   await openChat(page);
   await expect(page.locator('#context')).toHaveValue(info.project.name === 'desktop' ? '2048' : '1024');
@@ -280,7 +297,9 @@ test.describe('voice mode', () => {
     await fakeVoice(page);
     await openChat(page);
     const state = page.locator('#voice-state');
-    await page.locator('#talk').click();
+    // It greets first, and the greeting isn't part of the conversation.
+    expect(await startTalk(page)).toMatch(/\?|ears\.$/);
+    await expect(page.locator('.msg')).toHaveCount(0);
     await expect(state).toHaveText('Listening');
     await expect(page.locator('#talk')).toHaveAttribute('aria-pressed', 'true');
     await willHear(page, 'How do I stop my sourdough being so dense?');
@@ -306,7 +325,7 @@ test.describe('voice mode', () => {
   test('a spoken reply ends after three sentences', async ({ page }) => {
     await fakeVoice(page, { speakMs: 100 });
     await openChat(page);
-    await page.locator('#talk').click();
+    await startTalk(page);
     await expect(page.locator('#voice-state')).toHaveText('Listening');
     await willHear(page, 'Give me a long answer about sourdough.');
     await speak(page);
@@ -320,7 +339,7 @@ test.describe('voice mode', () => {
     await fakeVoice(page, { speakMs: 1500 });
     await openChat(page);
     const state = page.locator('#voice-state');
-    await page.locator('#talk').click();
+    await startTalk(page);
     await expect(state).toHaveText('Listening');
     await willHear(page, 'Give me a long answer about sourdough.', 'What about rye bread?');
     await speak(page);
@@ -343,7 +362,7 @@ test.describe('voice mode', () => {
     await fakeVoice(page, { student: true, speakMs: 100 });
     await openChat(page);
     const state = page.locator('#voice-state');
-    await page.locator('#talk').click();
+    await startTalk(page);
     await expect(state).toHaveText('Listening');
     await willHear(page, 'How do I stop my sourdough being so dense?');
     await speak(page);
@@ -355,7 +374,7 @@ test.describe('voice mode', () => {
   test('tapping the duck on the talk screen stops the reply', async ({ page }) => {
     await fakeVoice(page, { student: true, speakMs: 1500 });
     await openChat(page);
-    await page.locator('#talk').click();
+    await startTalk(page);
     const screen = page.locator('#talk-screen');
     await expect(screen.locator('#talk-state')).toHaveText('Listening');
     await willHear(page, 'Give me a long answer about sourdough.');
@@ -367,6 +386,29 @@ test.describe('voice mode', () => {
     await expect(page.locator('.msg.bot').first().locator('.meta')).toContainText('interrupted');
     await page.keyboard.press('Escape');
     await expect(screen).toBeHidden();
+  });
+
+  test('ending voice mode mid-reply stops the voice for good, and it starts afresh when reopened', async ({ page }) => {
+    await fakeVoice(page, { student: true, speakMs: 800 });
+    await openChat(page);
+    await startTalk(page);
+    const screen = page.locator('#talk-screen');
+    await expect(screen.locator('#talk-state')).toHaveText('Listening');
+    await willHear(page, 'Give me a long answer about sourdough.');
+    await speak(page);
+    await expect(screen.locator('#talk-state')).toHaveText('Speaking · tap the duck to stop');
+    // Let the next sentences be made and wait their turn, then end.
+    await page.waitForTimeout(300);
+    await page.locator('#talk-end').click();
+    const played = await page.evaluate(() => window.__played.length);
+    await page.waitForTimeout(2500);
+    expect(await page.evaluate(() => window.__played.length)).toBe(played);
+    // Back in: a greeting, then listening, with nothing left over to say, and the microphone not asked for again.
+    await startTalk(page);
+    await expect(screen.locator('#talk-state')).toHaveText('Listening');
+    await page.waitForTimeout(1500);
+    expect(await page.evaluate(() => window.__played.length)).toBe(0);
+    expect(await page.evaluate(() => window.__askedMic)).toBe(1);
   });
 
   test('without the microphone, voice mode says why', async ({ page }) => {

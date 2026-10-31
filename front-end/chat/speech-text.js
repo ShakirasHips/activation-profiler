@@ -60,19 +60,29 @@ function pieces(s) {
 }
 
 /** The sentences of a reply as it is written: take(text) gives the ones completed since the last call, take(text,
- *  true) the rest as well, once the reply is done. `text` is the whole reply so far each time. */
+ *  true) the rest as well, once the reply is done. `text` is the whole reply so far each time. With `early`, the
+ *  reply's very first piece is given at the first comma after EARLY_WORDS words, before its sentence ends, so the
+ *  voice can start sooner. `ended` counts whole sentences (a line ending counts as one). */
+const EARLY_WORDS = 6;
 export class Sentences {
-  constructor() {
+  constructor({ early = false } = {}) {
     this.at = 0;
     this.lineStart = true;
     this.code = false;
+    this.early = early;
+    this.said = 0;
+    this.ended = 0;
   }
 
   take(text, done = false) {
     const out = [];
     const say = (s) => {
       const p = plain(s);
-      if (p) out.push(...pieces(p));
+      if (p) {
+        out.push(...pieces(p));
+        this.said++;
+      }
+      return !!p;
     };
     while (this.at < text.length) {
       const nl = text.indexOf('\n', this.at);
@@ -108,16 +118,36 @@ export class Sentences {
       const stop = sentenceEnd(line);
       if (stop >= 0) {
         say(line.slice(0, stop));
+        this.ended++;
         this.at += stop;
         while (this.at < text.length && text[this.at] === ' ') this.at++;
         continue;
       }
-      if (!whole) break;
-      say(line);
+      if (!whole) {
+        // The first piece of the reply, at a comma well into its first sentence.
+        const comma = this.early && !this.said ? earlyBreak(line) : -1;
+        if (comma < 0) break;
+        say(line.slice(0, comma + 1));
+        this.at += comma + 1;
+        while (this.at < text.length && text[this.at] === ' ') this.at++;
+        continue;
+      }
+      // A line that ends without a full stop counts as a sentence; an empty one, or the rest of one after its last
+      // full stop, doesn't.
+      if (say(line)) this.ended++;
       next();
     }
     return out;
   }
+}
+
+/** Where `line` (a sentence not yet finished) has a comma after at least EARLY_WORDS words, followed by more of it:
+ *  -1 if nowhere yet. */
+function earlyBreak(line) {
+  for (let at = line.indexOf(', '); at >= 0; at = line.indexOf(', ', at + 1)) {
+    if (line.slice(0, at).trim().split(/\s+/).length >= EARLY_WORDS) return at;
+  }
+  return -1;
 }
 
 /** A whole reply as text to say, sentence by sentence. */

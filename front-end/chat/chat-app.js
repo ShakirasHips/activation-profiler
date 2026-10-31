@@ -10,6 +10,8 @@ import { Voice } from './voice.js';
 const $ = (id) => document.getElementById(id);
 const server = new URLSearchParams(location.search).get('server') ?? location.origin;
 const worker = new Worker(new URL('./chat-worker.js', import.meta.url), { type: 'module' });
+// First, before anything below can fail: the worker learns where the model is.
+worker.postMessage({ type: 'init', server });
 
 // Voice mode (voice.js): what it is doing, shown on the question box and on the talk screen (talk-screen.js) that
 // opens with it; what was heard is asked as if typed, and talking over a reply stops it.
@@ -896,10 +898,17 @@ if (Array.isArray(old?.chat) && old.chat.length) {
   memo = null;
 }
 store.drop('chat-conversation');
-showChats();
-if (store.get('chat-open')) openChat(store.get('chat-open'));
+// Before a chat is reopened, which takes the starters' box (and this button in it) off the page until a new chat.
 $('more').onclick = () => {
   starterAt = (starterAt + 3) % STARTERS.length;
   showStarters();
 };
-send({ type: 'init', server });
+showChats();
+// A saved chat that can't be shown again is set aside, not left to stop the page starting.
+try {
+  if (store.get('chat-open')) openChat(store.get('chat-open'));
+} catch (e) {
+  console.error('the open chat could not be shown again', e);
+  store.drop('chat-open');
+  clearChat();
+}

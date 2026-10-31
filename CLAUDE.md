@@ -1941,6 +1941,10 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   `ChatSession` keeps one sequence per part of the mix (the base, or a package), runs only what is new since the
   last turn, and mixes the parts' next-token distributions by weight, sampling as `pack::reply` does. Each sequence
   holds the page's context (84 MB of keys and values per 1,024 positions); those not in the current mix are freed.
+- **Start-up**: the worker gets its `init` first thing. It used to be the page script's last line, after reopening the
+  saved chat, which threw (reopening takes the starter questions' box, and its More button, off the page before the
+  button's handler was set); every question then failed with "can't access property path, P is null" (`base`), since
+  the worker never learned where the model is. A saved chat that can't be shown is set aside instead.
 - **Context** (the page's menu, remembered in the browser): 1K, 2K (the default; 1K on phones, whose tabs have far less
   memory, from 2026-10-31) or 4K tokens. Changing it makes
   the sequences again at the new size (the next reply reads the conversation again; packages stay loaded). A reply
@@ -2092,6 +2096,18 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     heard in 129 ms, against +360 MB, 1.05 s and 130 ms on the ONNX runtime. `voice.json`'s `stt_wasm` names it.
     So voice mode no longer loads the ONNX runtime at all (only `?voice=kokoro` does); with it loaded, a talk session's
     page held 410 MB where it held 684 MB that morning.
+  - *Hopping in and out* (2026-10-31): Talk opens with a short spoken greeting, one of six at random ("What's on your
+    mind?"), said as a reply of its own that the conversation doesn't keep; talking over it or tapping the duck stops
+    it without touching the chat. Ending voice mode mid-reply used to let the sentences already made and waiting
+    their turn play anyway (a cancel now starts a new `epoch`, and a sentence from an older one isn't played). The
+    microphone is kept, muted, for 5 minutes after voice mode ends (or until the page is hidden), so opening it again
+    doesn't ask again: Safari and Firefox ask each time it is taken anew. The first piece of a spoken reply goes to the
+    voice at the first comma after six words (`Sentences({ early })`), before its sentence ends, and the three-sentence
+    limit counts whole sentences. Questions asked by voice keep their instruction in the conversation the model reads
+    later (chat-worker.js `spokenTurns`), so the next turn reuses the session's keys and values. Measured (desktop CPU,
+    two recorded questions): first word to first sound 2.0 s → 0.84 s and 1.7 s → 0.86 s. The second turn still read
+    its 163 tokens afresh (2.5 s to the first word), because it went to the cooking package after the first went to
+    the base model, and a package's part has its own keys and values; on the GPU that is about 0.2 s.
   - *Its own echo*: the device's voice plays through the system, whose echo cancellation removes it from the
     microphone, but most browsers don't cancel what a page plays itself, so the student voice kept interrupting itself.
     `EchoGate` (`voice-turns.js`) learns, while the voice is clearly playing, what share of it comes back in the

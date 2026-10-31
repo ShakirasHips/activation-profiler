@@ -41,8 +41,17 @@ export async function fakeVoice(page, { speakMs = 400, mic = true, student = fal
   await page.route(/\/models\/voice\.json$/, (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify(config) }));
   await page.addInitScript(({ speakMs, mic }) => {
     window.__spoken = [];
+    // When the page's own audio starts playing a sentence (the student voice), for tests of what is heard.
+    window.__played = [];
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...a) {
+      window.__played.push(performance.now());
+      return start.apply(this, a);
+    };
     new BroadcastChannel('fake-voice-said').onmessage = ({ data }) => window.__spoken.push(data);
+    window.__askedMic = 0;
     navigator.mediaDevices.getUserMedia = async () => {
+      window.__askedMic++;
       if (!mic) throw Object.assign(new Error('denied'), { name: 'NotAllowedError' });
       const ctx = new AudioContext();
       const osc = ctx.createOscillator();
@@ -91,4 +100,18 @@ export async function speak(page, frames = 20) {
 /** The questions the fake recogniser hears, in order. */
 export async function willHear(page, ...questions) {
   await page.evaluate((heard) => new BroadcastChannel('fake-voice').postMessage({ heard }), questions);
+}
+
+/** Opens voice mode and waits for its greeting to be said, then forgets it (and anything played), so a test sees only
+ *  what comes after. Answers the greeting. */
+export async function startTalk(page) {
+  await page.locator('#talk').click();
+  await page.waitForFunction(() => window.__spoken.length >= 1);
+  await page.locator('#voice-state').filter({ hasText: /^Listening$/ }).waitFor();
+  return page.evaluate(() => {
+    const g = window.__spoken[0];
+    window.__spoken = [];
+    window.__played = [];
+    return g;
+  });
 }

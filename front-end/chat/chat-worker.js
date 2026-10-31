@@ -17,8 +17,12 @@ import { SUMMARY_TOKENS, compactFrom, summaryRequest, transcript, userQuotes, wi
 import { NOTE_K, Notes, withNotes } from './notes.js';
 
 const CACHE = 'tiny-ai-chat-v1';
-// `base` is models/base.json, and `baseReady` settles once it is read (a question can come before that).
-let server = '', base = null, baseReady = null, model = null, loading = null, session = null, stop = false;
+// `base` is models/base.json, and `baseReady` settles once it is read: it exists from the start, so a message that
+// comes before 'init' (or while base.json is on its way) waits for it rather than reading a null `base`.
+let server = '', base = null, model = null, loading = null, session = null, stop = false;
+let gotBase;
+const baseReady = new Promise((resolve, reject) => (gotBase = { resolve, reject }));
+baseReady.catch(() => {});
 // router.json (its embedder's name and settings) and the embedder, loaded at the first question.
 let routerInfo = null, embedder = null;
 const packs = new Map();
@@ -33,6 +37,9 @@ let asked = 0;
 const NEXT_QUESTION = 160;
 // Added to a question asked in voice mode (only in what the model reads; the conversation keeps the question).
 const SPOKEN = '\n\n(Answer briefly, in one to three short sentences, as in a conversation. No lists or headings.)';
+// The questions asked by voice (their place in the conversation, and their text), which keep SPOKEN in the
+// conversation the model reads from then on.
+const spokenTurns = new Map();
 // The longest reply the page asks for (it sends it with every question).
 let maxReply = 1000;
 // Room kept for a reply: a whole one, or half the context if that is less (a long reply then stops at the
@@ -266,6 +273,12 @@ async function ask({ id, chat, memo = null, temperature, maxTokens, packages = t
   while (kept.length > 1 && !fits(withMemoLast(kept, memo))) kept = kept.slice(2);
   // Routed by what the user wrote, without the notes.
   const users = kept.filter((_, i) => i % 2 === 0);
+  // Earlier questions asked by voice read as they did when asked, instruction and all, so the session's keys and
+  // values from then still match and only the new turn is read (without it, a voice turn read the last exchange
+  // again: 2.5 s before the first word on a desktop CPU).
+  if (spoken) spokenTurns.set(chat.length - 1, chat.at(-1));
+  const at0 = chat.length - kept.length;
+  kept = kept.map((t, j) => (j % 2 === 0 && j < kept.length - 1 && spokenTurns.get(at0 + j) === t ? `${t}${SPOKEN}` : t));
   let turns = withMemoLast(kept, memo);
   const picks = [];
   if (packages) {
@@ -323,11 +336,11 @@ self.onmessage = async ({ data: m }) => {
   try {
     if (m.type === 'init') {
       server = m.server.replace(/\/$/, '');
-      baseReady = (async () => {
+      (async () => {
         const res = await fetch(url('models/base.json'), { cache: 'no-cache' });
         if (!res.ok) throw new Error(`no model on the server (${res.status})`);
         base = await res.json();
-      })();
+      })().then(gotBase.resolve, gotBase.reject);
       await baseReady;
       post({ type: 'base', ...base, cached: await isCached(base.path) });
     } else if (m.type === 'load') {
@@ -344,6 +357,7 @@ self.onmessage = async ({ data: m }) => {
       stop = true;
       dropSuggest = true;
     } else if (m.type === 'reset') {
+      spokenTurns.clear();
       dropEarly = true;
       early = null;
       await quiet();

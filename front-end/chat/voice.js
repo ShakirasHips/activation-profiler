@@ -69,7 +69,8 @@ class DeviceSpeaker {
  *  Sentences are made in order while earlier ones play. */
 class WorkerSpeaker {
   constructor(worker, ctx, voice, name) {
-    Object.assign(this, { worker, ctx, voice, name, seq: 0, end: 0, playing: new Set(), waiting: new Map() });
+    // `epoch` counts cancels: a sentence made before one, waiting for the one before it to end, isn't played.
+    Object.assign(this, { worker, ctx, voice, name, seq: 0, end: 0, epoch: 0, playing: new Set(), waiting: new Map() });
     // Everything it plays goes through this, so the talk screen can follow how loud it is.
     this.analyser = Object.assign(ctx.createAnalyser(), { fftSize: 1024 });
     this.analyser.connect(ctx.destination);
@@ -84,7 +85,7 @@ class WorkerSpeaker {
   }
 
   say(text, started) {
-    const seq = this.seq++;
+    const seq = this.seq++, epoch = this.epoch;
     const made = new Promise((r) => this.waiting.set(seq, r));
     this.worker.postMessage({ type: 'say', id: seq, seq, text, voice: this.voice });
     // Played in order: each starts when the one before has ended.
@@ -93,7 +94,7 @@ class WorkerSpeaker {
       const audio = await made;
       this.waiting.delete(seq);
       await prev;
-      if (!audio) return;
+      if (!audio || epoch !== this.epoch) return;
       const buf = this.ctx.createBuffer(1, audio.length, 24000);
       buf.copyToChannel(audio, 0);
       const src = this.ctx.createBufferSource();
@@ -121,6 +122,7 @@ class WorkerSpeaker {
   }
 
   cancel() {
+    this.epoch++;
     this.worker.postMessage({ type: 'cancel' });
     for (const r of this.waiting.values()) r(null);
     this.waiting.clear();
@@ -146,6 +148,12 @@ function startWorker(w, init) {
   w.postMessage(init);
   return { w, ready };
 }
+
+const KEEP_MIC_MS = 5 * 60 * 1000;
+
+// What it says when voice mode opens, one at random: short, so the first question isn't kept waiting.
+const GREETINGS = ["What's on your mind?", 'Hi! What can I help with?', 'Hey there. What would you like to talk about?',
+  "I'm listening. What's up?", 'Go ahead, I\'m all ears.', 'What would you like to know?'];
 
 /**
  * Voice mode. `hooks`: state(name, detail) as it changes ('loading', 'listening', 'hearing', 'thinking',
@@ -176,11 +184,17 @@ export class Voice {
   async start() {
     if (this.on) return;
     this.on = true;
-    this.setState('loading', 'Asking for the microphone…');
+    clearTimeout(this.release);
     try {
-      this.mic = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
-      });
+      // The microphone kept from the last time voice mode was on, if it still is, so the browser doesn't ask again.
+      if (this.mic?.getAudioTracks().some((t) => t.readyState === 'live')) {
+        this.mic.getAudioTracks().forEach((t) => (t.enabled = true));
+      } else {
+        this.setState('loading', 'Asking for the microphone…');
+        this.mic = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+        });
+      }
     } catch (e) {
       this.on = false;
       this.setState('off');
@@ -207,6 +221,7 @@ export class Voice {
       };
       // The worklet needs to be pulled by the output to run; it writes nothing.
       this.source.connect(this.node).connect(this.ctx.destination);
+      this.greet();
     } catch (e) {
       this.stop();
       throw e;
@@ -270,12 +285,26 @@ export class Voice {
   stop() {
     this.on = false;
     this.cancel();
-    this.mic?.getTracks().forEach((t) => t.stop());
     this.source?.disconnect();
     this.node?.disconnect();
-    this.mic = this.source = this.node = null;
+    this.source = this.node = null;
+    // The microphone is muted but kept for a while, so opening voice mode again doesn't ask for it again (Safari and
+    // Firefox ask each time it is taken anew); it is let go after KEEP_MIC_MS, or as soon as the page is hidden.
+    this.mic?.getAudioTracks().forEach((t) => (t.enabled = false));
+    clearTimeout(this.release);
+    this.release = setTimeout(() => this.releaseMic(), KEEP_MIC_MS);
+    if (!this.watching) {
+      this.watching = true;
+      document.addEventListener('visibilitychange', () => document.hidden && !this.on && this.releaseMic());
+    }
     this.workers?.vad.w.postMessage({ type: 'reset' });
     this.setState('off');
+  }
+
+  releaseMic() {
+    clearTimeout(this.release);
+    this.mic?.getTracks().forEach((t) => t.stop());
+    this.mic = null;
   }
 
   // One frame's chance of speech, from the detector.
@@ -292,9 +321,9 @@ export class Voice {
     const e = this.turns.push(chance, audio, busy);
     if (!e) return;
     if (e.type === 'interrupt') {
-      const said = this.said;
+      const said = this.said, greeting = this.reply?.greeting;
       this.cancel();
-      this.hooks.interrupt(said);
+      if (!greeting) this.hooks.interrupt(said);
       this.setState('hearing');
     } else if (e.type === 'start') this.setState('hearing');
     else if (e.type === 'drop') this.setState(this.reply ? 'speaking' : 'listening');
@@ -314,10 +343,18 @@ export class Voice {
     this.hooks.heard(text);
   }
 
+  /** Says a greeting, as a reply of its own that the conversation doesn't keep: talking over it or tapping the
+   *  duck stops it without touching the chat, and a question asked meanwhile replaces it. */
+  greet() {
+    const r = (this.reply = { sentences: null, said: [], pending: 0, done: true, greeting: true });
+    this.queue([GREETINGS[Math.floor(Math.random() * GREETINGS.length)]]);
+    this.finish(r);
+  }
+
   /** A reply starts being written. */
   begin() {
     this.cancel();
-    this.reply = { sentences: new Sentences(), said: [], pending: 0, done: false };
+    this.reply = { sentences: new Sentences({ early: true }), said: [], pending: 0, done: false };
     if (this.on) this.setState('thinking');
   }
 
@@ -326,7 +363,7 @@ export class Voice {
     const r = this.reply;
     if (!r || r.done) return 0;
     const s = r.sentences.take(t);
-    r.count = (r.count ?? 0) + s.length;
+    r.count = r.sentences.ended;
     // Where in the reply the third sentence ended, for a reply stopped there.
     if (r.count >= 3 && r.stopAt === undefined) r.stopAt = r.sentences.at;
     this.queue(s);
@@ -380,9 +417,9 @@ export class Voice {
   /** Stops the reply being said, as talking over it would, and listens again. */
   interrupt() {
     if (!this.reply && this.state !== 'speaking') return;
-    const said = this.said;
+    const said = this.said, greeting = this.reply?.greeting;
     this.cancel();
-    this.hooks.interrupt(said);
+    if (!greeting) this.hooks.interrupt(said);
     if (this.on) this.setState('listening');
   }
 
