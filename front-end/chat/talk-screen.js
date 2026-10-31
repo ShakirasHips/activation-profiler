@@ -22,7 +22,8 @@ const STYLE = `
   .talk-state { margin: 0; min-height: 1.4em; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em;
     color: var(--accent); text-align: center; }
   .talk[data-state="loading"] .talk-state, .talk[data-state="thinking"] .talk-state { color: var(--muted); }
-  .talk[data-state="error"] .talk-state { color: var(--error); text-transform: none; letter-spacing: 0; }
+  .talk[data-state="error"] .talk-state { color: var(--error); }
+  .talk[data-state="error"] .talk-state, .talk[data-state="loading"] .talk-state { text-transform: none; letter-spacing: 0; max-width: 34em; }
   .talk-captions { width: min(560px, 100%); min-height: 5.5em; display: flex; flex-direction: column; gap: 8px; text-align: center; }
   .talk-captions p { margin: 0; font-size: 0.85rem; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical;
     -webkit-line-clamp: 3; line-clamp: 3; }

@@ -2101,7 +2101,10 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     it without touching the chat. Ending voice mode mid-reply used to let the sentences already made and waiting
     their turn play anyway (a cancel now starts a new `epoch`, and a sentence from an older one isn't played). The
     microphone is kept, muted, for 5 minutes after voice mode ends (or until the page is hidden), so opening it again
-    doesn't ask again: Safari and Firefox ask each time it is taken anew. The first piece of a spoken reply goes to the
+    doesn't ask again: Safari and Firefox ask each time it is taken anew. When the browser is going to ask
+    (`navigator.permissions` says "prompt"), the talk screen says how to have it remember, in that browser's words
+    ("Allow while visiting the site", "Remember this decision", Safari's Settings for This Website): no page can make
+    that choice itself. The first piece of a spoken reply goes to the
     voice at the first comma after six words (`Sentences({ early })`), before its sentence ends, and the three-sentence
     limit counts whole sentences. Questions asked by voice keep their instruction in the conversation the model reads
     later (chat-worker.js `spokenTurns`), so the next turn reuses the session's keys and values. Measured (desktop CPU,

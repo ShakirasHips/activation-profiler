@@ -151,6 +151,21 @@ function startWorker(w, init) {
 
 const KEEP_MIC_MS = 5 * 60 * 1000;
 
+/** What to say while the browser asks for the microphone: when it is going to ask (not already allowed for good),
+ *  how to have it remember, in the words of this browser's prompt. No page can make the choice for the user. */
+async function micHint() {
+  let state = 'prompt';
+  try {
+    state = (await navigator.permissions.query({ name: 'microphone' })).state;
+  } catch {}
+  if (state !== 'prompt') return 'Starting the microphone…';
+  const ua = navigator.userAgent;
+  const how = /Firefox\//.test(ua) ? 'tick “Remember this decision”'
+    : /Safari\//.test(ua) && !/Chrome|Chromium|Android/.test(ua) ? 'allow it in Safari’s Settings for This Website'
+    : 'choose “Allow while visiting the site”';
+  return `Allow the microphone. To skip this next time, ${how}.`;
+}
+
 // What it says when voice mode opens, one at random: short, so the first question isn't kept waiting.
 const GREETINGS = ["What's on your mind?", 'Hi! What can I help with?', 'Hey there. What would you like to talk about?',
   "I'm listening. What's up?", 'Go ahead, I\'m all ears.', 'What would you like to know?'];
@@ -190,7 +205,7 @@ export class Voice {
       if (this.mic?.getAudioTracks().some((t) => t.readyState === 'live')) {
         this.mic.getAudioTracks().forEach((t) => (t.enabled = true));
       } else {
-        this.setState('loading', 'Asking for the microphone…');
+        this.setState('loading', await micHint());
         this.mic = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
         });
