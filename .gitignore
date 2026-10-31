@@ -15,6 +15,7 @@
 /front-end/guesser/guesser-wasm/target
 /front-end/guesser/guesser-wasm/target-mt
 /front-end/chat/voice-wasm/target
+/front-end/chat/voice-wasm/target-mt
 /front-end/dist
 /front-end/node_modules
 

@@ -5,7 +5,75 @@
 //! through cross-attention (their keys and values worked out once) and its own earlier tokens through a cache.
 //! Attention uses rotary positions on the first `rot` dimensions of each head, in interleaved pairs, as Moonshine does.
 
-use crate::{Lin, Norm, Reader, gelu, gemm, layer_norm, up4};
+use crate::{Lin, Norm, Reader, gelu, gemm, layer_norm, pool, up4};
+use core::arch::wasm32::*;
+
+/// An attention to share out by head: its arguments as raw pointers, and a row of `tk` scores for each head.
+struct Attend {
+    q: *const f32,
+    k: *const f32,
+    v: *const f32,
+    out: *mut f32,
+    s: *mut f32,
+    tq: usize,
+    tk: usize,
+    d: usize,
+    hd: usize,
+}
+
+/// `Σ a[i] b[i]` for `n` values, four at a time.
+unsafe fn dot(a: *const f32, b: *const f32, n: usize) -> f32 {
+    let mut acc = f32x4_splat(0.0);
+    let mut i = 0;
+    unsafe {
+        while i + 4 <= n {
+            acc = f32x4_add(acc, f32x4_mul(v128_load(a.add(i) as *const v128), v128_load(b.add(i) as *const v128)));
+            i += 4;
+        }
+        let mut r = f32x4_extract_lane::<0>(acc) + f32x4_extract_lane::<1>(acc) + f32x4_extract_lane::<2>(acc) + f32x4_extract_lane::<3>(acc);
+        while i < n {
+            r += *a.add(i) * *b.add(i);
+            i += 1;
+        }
+        r
+    }
+}
+
+/// Head `h` of an attention: every query row's softmax over the keys, and its weighted sum of the values.
+unsafe fn attend_head(a: &Attend, h: usize) {
+    let (d, hd, tk) = (a.d, a.hd, a.tk);
+    let scale = 1.0 / (hd as f32).sqrt();
+    let s = unsafe { std::slice::from_raw_parts_mut(a.s.add(h * tk), tk) };
+    for i in 0..a.tq {
+        let qi = unsafe { a.q.add(i * d + h * hd) };
+        let mut max = f32::NEG_INFINITY;
+        for (j, sj) in s.iter_mut().enumerate() {
+            *sj = unsafe { dot(qi, a.k.add(j * d + h * hd), hd) } * scale;
+            max = max.max(*sj);
+        }
+        let mut sum = 0.0;
+        for x in s.iter_mut() {
+            *x = (*x - max).exp();
+            sum += *x;
+        }
+        let o = unsafe { a.out.add(i * d + h * hd) };
+        for (j, sj) in s.iter().enumerate() {
+            let p = f32x4_splat(sj / sum);
+            let vj = unsafe { a.v.add(j * d + h * hd) };
+            let mut c = 0;
+            unsafe {
+                while c + 4 <= hd {
+                    v128_store(o.add(c) as *mut v128, f32x4_add(v128_load(o.add(c) as *const v128), f32x4_mul(p, v128_load(vj.add(c) as *const v128))));
+                    c += 4;
+                }
+                while c < hd {
+                    *o.add(c) += sj / sum * *vj.add(c);
+                    c += 1;
+                }
+            }
+        }
+    }
+}
 
 struct EncLayer {
     n1: Norm,
@@ -150,35 +218,17 @@ impl Stt {
         }
     }
 
-    /// Attention of `q` [tq, d] over `k`, `v` [tk, d]; with `causal`, query row i (at position `causal + i`) sees
-    /// keys up to its own position.
-    fn attend(&self, q: &[f32], k: &[f32], v: &[f32], tq: usize, tk: usize, causal: Option<usize>) -> Vec<f32> {
+    /// Attention of `q` [tq, d] over `k`, `v` [tk, d], a head at a time (shared between threads when there is enough).
+    fn attend(&self, q: &[f32], k: &[f32], v: &[f32], tq: usize, tk: usize) -> Vec<f32> {
         let (d, hd) = (self.d, self.d / self.heads);
-        let scale = 1.0 / (hd as f32).sqrt();
         let mut out = vec![0.0; tq * d];
-        let mut s = vec![0.0f32; tk];
-        for h in 0..self.heads {
-            for i in 0..tq {
-                let n = causal.map_or(tk, |c| (c + i + 1).min(tk));
-                let qi = &q[i * d + h * hd..][..hd];
-                let mut max = f32::NEG_INFINITY;
-                for j in 0..n {
-                    s[j] = qi.iter().zip(&k[j * d + h * hd..][..hd]).map(|(a, b)| a * b).sum::<f32>() * scale;
-                    max = max.max(s[j]);
-                }
-                let mut sum = 0.0;
-                for x in &mut s[..n] {
-                    *x = (*x - max).exp();
-                    sum += *x;
-                }
-                let o = &mut out[i * d + h * hd..][..hd];
-                for j in 0..n {
-                    let p = s[j] / sum;
-                    for (oc, vc) in o.iter_mut().zip(&v[j * d + h * hd..][..hd]) {
-                        *oc += p * vc;
-                    }
-                }
-            }
+        let mut scratch = vec![0.0f32; self.heads * tk];
+        let a = Attend { q: q.as_ptr(), k: k.as_ptr(), v: v.as_ptr(), out: out.as_mut_ptr(), s: scratch.as_mut_ptr(), tq, tk, d, hd };
+        let ctx = &a as *const Attend as *const ();
+        if tq * tk * d >= 1 << 16 {
+            pool::par(self.heads, ctx, |ctx, h| unsafe { attend_head(&*(ctx as *const Attend), h) });
+        } else {
+            (0..self.heads).for_each(|h| unsafe { attend_head(&a, h) });
         }
         out
     }
@@ -218,7 +268,7 @@ impl Stt {
             let (mut q, mut k, v) = (self.lin(&l.q, &a, d, t), self.lin(&l.k, &a, d, t), self.lin(&l.v, &a, d, t));
             self.rotate(&mut q, 0);
             self.rotate(&mut k, 0);
-            let o = self.lin(&l.o, &self.attend(&q, &k, &v, t, t, None), d, t);
+            let o = self.lin(&l.o, &self.attend(&q, &k, &v, t, t), d, t);
             x.iter_mut().zip(&o).for_each(|(a, b)| *a += b);
             let mut m = x.clone();
             layer_norm(&mut m, d, d, &l.n2);
@@ -256,12 +306,12 @@ impl Stt {
                 self.rotate(&mut kk, pos);
                 kc.extend_from_slice(&kk);
                 vc.extend_from_slice(&v);
-                let o = self.lin(&l.o, &self.attend(&q, kc, vc, 1, pos + 1, None), d, 1);
+                let o = self.lin(&l.o, &self.attend(&q, kc, vc, 1, pos + 1), d, 1);
                 x.iter_mut().zip(&o).for_each(|(a, b)| *a += b);
                 let mut a = x.clone();
                 layer_norm(&mut a, d, d, &l.n2);
                 let q = self.lin(&l.cq, &a, d, 1);
-                let o = self.lin(&l.co, &self.attend(&q, ck, cv, 1, te, None), d, 1);
+                let o = self.lin(&l.co, &self.attend(&q, ck, cv, 1, te), d, 1);
                 x.iter_mut().zip(&o).for_each(|(a, b)| *a += b);
                 let mut a = x.clone();
                 layer_norm(&mut a, d, d, &l.n3);

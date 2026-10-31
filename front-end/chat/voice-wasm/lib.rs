@@ -1,3 +1,4 @@
+#![cfg_attr(target_feature = "atomics", feature(stdarch_wasm_atomic_wait))]
 //! The chat's student voice (voice/student.py, distilled from Kokoro-82M) in WebAssembly SIMD: phoneme ids in,
 //! 24 kHz audio out, in one call. Also voice mode's speech detector, Silero VAD v5 (`Vad`, below), and its speech
 //! recogniser, Moonshine tiny (stt.rs). Build: sh
@@ -255,13 +256,44 @@ fn widen(b: v128) -> [v128; 4] {
 fn gemm(l: &Lin, x: &[f32], xs: usize, t: usize, out: &mut [f32], os: usize) {
     let (k, rows) = (l.m.k, up4(l.m.rows));
     assert!(t == 0 || (x.len() >= (t - 1) * xs + k && out.len() >= (t - 1) * os + rows && k % 16 == 0));
+    let g = Gemm { l, x: x.as_ptr(), xs, t, out: out.as_mut_ptr(), os };
+    // Shared out between threads (pool::par) in chunks of output rows, when there is enough to share.
+    let chunks = rows.div_ceil(GEMM_CHUNK);
+    if chunks > 1 && rows * k * t.max(1) >= 1 << 17 {
+        pool::par(chunks, &g as *const Gemm as *const (), |ctx, c| unsafe {
+            let g = &*(ctx as *const Gemm);
+            let o0 = c * GEMM_CHUNK;
+            gemm_part(g, o0, (o0 + GEMM_CHUNK).min(up4((*g.l).m.rows)));
+        });
+    } else {
+        unsafe { gemm_part(&g, 0, rows) };
+    }
+}
+
+/// Output rows a thread takes at a time (a multiple of 4).
+const GEMM_CHUNK: usize = 32;
+
+/// A `gemm` to share out: its arguments as raw pointers.
+struct Gemm {
+    l: *const Lin,
+    x: *const f32,
+    xs: usize,
+    t: usize,
+    out: *mut f32,
+    os: usize,
+}
+
+/// `gemm`'s output rows `o0..o1` (multiples of 4) for every input row.
+unsafe fn gemm_part(g: &Gemm, o0: usize, o1: usize) {
+    let l = unsafe { &*g.l };
+    let (k, t, xs, os, out) = (l.m.k, g.t, g.xs, g.os, g.out);
     let w = l.m.q.as_ptr();
-    let xp = x.as_ptr();
+    let xp = g.x;
     unsafe {
         // One row (the recogniser's decoder, a token at a time): four outputs at a time against it, not the same row
         // four times over.
         if t == 1 {
-            for o0 in (0..rows).step_by(4) {
+            for o0 in (o0..o1).step_by(4) {
                 let mut acc = [f32x4_splat(0.0); 4];
                 let mut j = 0;
                 while j < k {
@@ -273,7 +305,7 @@ fn gemm(l: &Lin, x: &[f32], xs: usize, t: usize, out: &mut [f32], os: usize) {
                     j += 16;
                 }
                 for i in 0..4 {
-                    out[o0 + i] = hsum(acc[i]) * l.m.scale[o0 + i] + l.b[o0 + i];
+                    *out.add(o0 + i) = hsum(acc[i]) * l.m.scale[o0 + i] + l.b[o0 + i];
                 }
             }
             return;
@@ -283,7 +315,7 @@ fn gemm(l: &Lin, x: &[f32], xs: usize, t: usize, out: &mut [f32], os: usize) {
             // Four rows of x at a time (the last block repeats its last row and stores only the real ones).
             let tr = [t0, (t0 + 1).min(t - 1), (t0 + 2).min(t - 1), (t0 + 3).min(t - 1)];
             let xr = tr.map(|r| xp.add(r * xs));
-            for o0 in (0..rows).step_by(4) {
+            for o0 in (o0..o1).step_by(4) {
                 let wr = [0, 1, 2, 3].map(|i| w.add((o0 + i) * k));
                 let mut acc = [[f32x4_splat(0.0); 4]; 4];
                 let mut j = 0;
@@ -304,12 +336,112 @@ fn gemm(l: &Lin, x: &[f32], xs: usize, t: usize, out: &mut [f32], os: usize) {
                 for r in 0..4 {
                     if t0 + r < t {
                         for i in 0..4 {
-                            out[(t0 + r) * os + o0 + i] = hsum(acc[r][i]) * l.m.scale[o0 + i] + l.b[o0 + i];
+                            *out.add((t0 + r) * os + o0 + i) = hsum(acc[r][i]) * l.m.scale[o0 + i] + l.b[o0 + i];
                         }
                     }
                 }
             }
             t0 += 4;
+        }
+    }
+}
+
+/// Work shared between threads. With shared memory (the threaded build, voice-wasm-mt.js), `par(n, ctx, f)` runs
+/// `f(ctx, i)` for every i below n on the calling thread and the helper threads (the same module in other workers on
+/// the same memory, each running `thread_main` with a stack of its own), which claim items from one counter holding
+/// the job's generation, item count and next item in a 64-bit word, so a helper only claims items of the job it
+/// read, and the job stays put until every item claimed is done. Helpers spin about a millisecond between jobs
+/// before they sleep. Without it, a loop. `f` mustn't call `par` itself.
+pub mod pool {
+    #[cfg(target_feature = "atomics")]
+    mod threads {
+        use core::arch::wasm32::{memory_atomic_notify, memory_atomic_wait32};
+        use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::*};
+
+        type Task = unsafe fn(*const (), usize);
+        const SPIN: u32 = 300_000;
+        static mut TASK: (Option<Task>, *const ()) = (None, core::ptr::null());
+        static GEN: AtomicU32 = AtomicU32::new(0);
+        /// Generation (16 bits), items (24), the next item to claim (24).
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        static DONE: AtomicU32 = AtomicU32::new(0);
+        static HELPERS: AtomicU32 = AtomicU32::new(0);
+
+        fn claim(g: u32) -> Option<usize> {
+            let mut v = NEXT.load(Acquire);
+            loop {
+                let (vg, n, next) = ((v >> 48) as u32, ((v >> 24) & 0xff_ffff) as u32, (v & 0xff_ffff) as u32);
+                if vg != g || next >= n {
+                    return None;
+                }
+                match NEXT.compare_exchange_weak(v, v + 1, AcqRel, Acquire) {
+                    Ok(_) => return Some(next as usize),
+                    Err(now) => v = now,
+                }
+            }
+        }
+
+        unsafe fn work(g: u32) {
+            while let Some(i) = claim(g) {
+                // The task can't change while an item of it is claimed and not done.
+                let (f, ctx) = unsafe { *(&raw const TASK) };
+                unsafe { f.unwrap()(ctx, i) };
+                DONE.fetch_add(1, Release);
+            }
+        }
+
+        pub fn par(n: usize, ctx: *const (), f: Task) {
+            if HELPERS.load(Relaxed) == 0 || n < 2 {
+                for i in 0..n {
+                    unsafe { f(ctx, i) };
+                }
+                return;
+            }
+            assert!(n < 1 << 24);
+            let g = (GEN.load(Relaxed) + 1) & 0xffff;
+            unsafe { *(&raw mut TASK) = (Some(f), ctx) };
+            DONE.store(0, Relaxed);
+            NEXT.store(((g as u64) << 48) | ((n as u64) << 24), Release);
+            GEN.store(g, Release);
+            unsafe { memory_atomic_notify(GEN.as_ptr() as *mut i32, u32::MAX) };
+            unsafe { work(g) };
+            while DONE.load(Acquire) < n as u32 {
+                core::hint::spin_loop();
+            }
+        }
+
+        /// A helper thread's life: wait for a job, share it, again. Called once by chat-thread.js; never returns.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn thread_main() {
+            let mut seen = GEN.load(Acquire);
+            loop {
+                let mut spins = 0u32;
+                while GEN.load(Acquire) == seen {
+                    if spins < SPIN {
+                        spins += 1;
+                        core::hint::spin_loop();
+                    } else {
+                        unsafe { memory_atomic_wait32(GEN.as_ptr() as *mut i32, seen as i32, -1) };
+                    }
+                }
+                seen = GEN.load(Acquire);
+                unsafe { work(seen) };
+            }
+        }
+
+        /// How many helper threads run `thread_main` (0: everything on the calling thread).
+        #[unsafe(no_mangle)]
+        pub extern "C" fn set_helpers(n: u32) {
+            HELPERS.store(n, Release);
+        }
+    }
+    #[cfg(target_feature = "atomics")]
+    pub use threads::par;
+
+    #[cfg(not(target_feature = "atomics"))]
+    pub fn par(n: usize, ctx: *const (), f: unsafe fn(*const (), usize)) {
+        for i in 0..n {
+            unsafe { f(ctx, i) };
         }
     }
 }
@@ -354,11 +486,25 @@ fn erf(x: f32) -> f32 {
     (if x < 0.0 { -e } else { e }) as f32
 }
 
-/// GELU as PyTorch's default (exact, with erf), in place.
+/// GELU as PyTorch's default (exact, with erf), in place; in chunks shared between threads when long.
 fn gelu(x: &mut [f32]) {
-    for v in x {
-        *v = 0.5 * *v * (1.0 + erf(*v * std::f32::consts::FRAC_1_SQRT_2));
+    const CHUNK: usize = 8192;
+    let f = |x: &mut [f32]| {
+        for v in x {
+            *v = 0.5 * *v * (1.0 + erf(*v * std::f32::consts::FRAC_1_SQRT_2));
+        }
+    };
+    if x.len() < 2 * CHUNK {
+        return f(x);
     }
+    let all = (x.as_mut_ptr(), x.len());
+    pool::par(all.1.div_ceil(CHUNK), &all as *const (*mut f32, usize) as *const (), |ctx, c| unsafe {
+        let (p, n) = *(ctx as *const (*mut f32, usize));
+        let at = c * CHUNK;
+        for v in std::slice::from_raw_parts_mut(p.add(at), CHUNK.min(n - at)) {
+            *v = 0.5 * *v * (1.0 + erf(*v * std::f32::consts::FRAC_1_SQRT_2));
+        }
+    });
 }
 
 // ------------------------------------------------------------------------------------------- the stages

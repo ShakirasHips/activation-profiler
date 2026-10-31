@@ -2115,7 +2115,11 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     The file streams straight into the module's memory. Chromium, the same 2.7 s question: +116 MB, loaded in 0.14 s,
     heard in 129 ms, against +360 MB, 1.05 s and 130 ms on the ONNX runtime. `voice.json`'s `stt_wasm` names it.
     So voice mode no longer loads the ONNX runtime at all (only `?voice=kokoro` does); with it loaded, a talk session's
-    page held 410 MB where it held 684 MB that morning.
+    page held 410 MB where it held 684 MB that morning. Threaded too where the page is cross-origin isolated
+    (`voice-wasm-mt.js` from `build-voice-wasm.sh`, up to three helpers through `chat-thread.js`): voice-wasm's `pool::par`
+    shares out the matrix products by chunks of 32 output rows, the encoder's attention by head and GELU by chunks,
+    with the chat's generation-tagged counter; attention's dot products are SIMD now. Chromium, the same text: a 2.7 s
+    question 137 → 123 ms (SIMD) → 46 ms (3 helpers), 12.3 s of speech 756 → 715 → 239 ms.
   - *Hopping in and out* (2026-10-31): Talk opens with a short spoken greeting, one of six at random ("What's on your
     mind?"), said as a reply of its own that the conversation doesn't keep; talking over it or tapping the duck stops
     it without touching the chat. Ending voice mode mid-reply used to let the sentences already made and waiting

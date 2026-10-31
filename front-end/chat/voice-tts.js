@@ -3,10 +3,48 @@
 // runs voice mode's speech detector (Vad, Silero VAD v5 from voice/vad_export.py's vad.bin) and speech recogniser (Stt,
 // Moonshine tiny from voice/stt_export.py's stt.bin).
 import { VOICE_WASM } from './voice-wasm.js';
+import { VOICE_WASM_MT } from './voice-wasm-mt.js';
 
 const b64 = (s) => (typeof atob === 'function' ? Uint8Array.from(atob(s), (c) => c.charCodeAt(0)) : Buffer.from(s, 'base64'));
 
 export const RATE = 24000;
+
+/**
+ * The module with helper threads (chat-thread.js), where the page is cross-origin isolated: the threaded build on one
+ * shared memory, every instance sharing the matrix products and attention heads (voice-wasm's pool); one per core
+ * beyond two, at most three. Else the single-threaded build. Answers its exports (with `memory`) and `helpers`.
+ */
+async function instantiate(threads) {
+  const ok = globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined' && typeof Worker !== 'undefined';
+  const helpers = threads && ok ? Math.max(0, Math.min(3, (globalThis.navigator?.hardwareConcurrency ?? 1) - 2)) : 0;
+  if (helpers > 0) {
+    const started = [];
+    try {
+      const module = await WebAssembly.compile(b64(VOICE_WASM_MT));
+      const memory = new WebAssembly.Memory({ initial: 17, maximum: 32768, shared: true });
+      const { exports } = await WebAssembly.instantiate(module, { env: { memory } });
+      const x = Object.assign({}, exports, { memory });
+      const STACK = 1 << 20;
+      await Promise.all(Array.from({ length: helpers }, () => {
+        const w = new Worker(new URL('./chat-thread.js', import.meta.url), { type: 'module' });
+        started.push(w);
+        const stack = x.alloc(STACK) + STACK;
+        return new Promise((resolve, reject) => {
+          w.onmessage = ({ data }) => (data === 'ready' ? resolve() : reject(new Error(data)));
+          w.onerror = (e) => reject(new Error(e.message || 'a helper thread failed to start'));
+          w.postMessage({ module, memory, stack });
+        });
+      }));
+      x.set_helpers(helpers);
+      return { x, helpers };
+    } catch (e) {
+      started.forEach((w) => w.terminate());
+      console.warn(`the speech recogniser runs on one thread: ${e.message ?? e}`);
+    }
+  }
+  const { instance } = await WebAssembly.instantiate(b64(VOICE_WASM), {});
+  return { x: instance.exports, helpers: 0 };
+}
 
 export class VoiceModel {
   /** voice.bin's bytes (an ArrayBuffer or Uint8Array). */
@@ -85,13 +123,12 @@ export class Stt {
   }
 
   /** From a fetch Response, streamed straight into the module's memory (a phone's tab can't spare a copy of
-   *  the file on the side), calling `onProgress(got, total)`. */
+   *  the file on the side), calling `onProgress(got, total)`; with helper threads where it can have them. */
   static async fromResponse(res, onProgress = () => {}) {
     const total = +res.headers.get('content-length') || 0;
     if (!total || res.headers.get('content-encoding')) return Stt.load(await res.arrayBuffer());
-    const { instance } = await WebAssembly.instantiate(b64(VOICE_WASM), {});
     const s = new Stt();
-    s.x = instance.exports;
+    ({ x: s.x, helpers: s.helpers } = await instantiate(true));
     const at = s.x.alloc(total);
     const reader = res.body.getReader();
     let got = 0;
@@ -113,7 +150,8 @@ export class Stt {
   hear(audio, maxTokens = Math.ceil((audio.length / 16000) * 6.5) + 4) {
     new Float32Array(this.x.memory.buffer, this.x.stt_input(audio.length), audio.length).set(audio);
     const n = this.x.stt_run(maxTokens);
-    return new TextDecoder().decode(new Uint8Array(this.x.memory.buffer, this.x.stt_text(), n)).trim();
+    // A copy: TextDecoder won't read a view of shared memory (the threaded build).
+    return new TextDecoder().decode(new Uint8Array(this.x.memory.buffer, this.x.stt_text(), n).slice()).trim();
   }
 
   /** The last hear()'s token ids. */
