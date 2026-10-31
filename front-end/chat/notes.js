@@ -5,10 +5,11 @@
 
 export const NOTE_K = 2;
 // The least share of a question a note must cover to be given (`cover`). Given with every question, Wikipedia notes
-// made the packages' answers to forum questions worse (judged -0.38 on 400); at 0.5, 11 of those 400 got notes and
-// the judge saw no difference, while fact questions about the articles still got theirs (33.8% right against 36.1%
-// with every note; at 0.3, 36.5%, but the 38 forum questions given notes were judged 0.42 worse). docs/maker.md.
-export const NOTE_MIN = 0.5;
+// made the packages' answers to forum questions worse (judged -0.38 on 400). At 0.5, 11 of those 400 got notes and
+// the judge saw no difference, but 27 of 500 typed chat questions did, and those were judged 0.86 worse: the stores
+// held off-topic articles the search had found (a tomato-watering question got a passage of O.J. Simpson's book). At
+// 0.7, 2 of 500 typed questions get notes, until the stores are cleaned. docs/maker.md.
+export const NOTE_MIN = 0.7;
 
 const words = (text) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
