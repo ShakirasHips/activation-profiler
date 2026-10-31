@@ -2035,6 +2035,14 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     while it speaks, its beak opening with it; wide eyes while hearing, a squint while thinking. Under it the state,
     the last thing heard and the sentence being said, and End (or Escape). Tapping the duck while it speaks stops the
     reply as talking over it would (`Voice.interrupt`).
+  - *Its own echo*: the device's voice plays through the system, whose echo cancellation removes it from the
+    microphone, but most browsers don't cancel what a page plays itself, so the student voice kept interrupting itself.
+    `EchoGate` (`voice-turns.js`) learns, while the voice is clearly playing, what share of it comes back in the
+    microphone (against the loudest it played over the last quarter second, since the echo arrives late), and while
+    it plays a frame counts as speech only if the microphone is 2.5 times louder than that echo explains. Simulated
+    with the student voice's samples as the echo and a recorded question talked over it: echo alone gets through at
+    most 2 frames in a row at 40% coupling and 4 at 150% (no echo cancellation; interrupting needs 8), and talking
+    over it still interrupts. A margin of 2.0 let the 150% echo reach 8.
 
 ## Tests
 

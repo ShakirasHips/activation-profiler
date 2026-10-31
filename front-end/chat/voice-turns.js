@@ -73,3 +73,27 @@ export class Turns {
     return { type: 'end', audio };
   }
 }
+
+/**
+ * Tells the user's voice from the reply's own, leaking from the speakers into the microphone (the browser's echo
+ * cancellation doesn't remove sound the page plays itself on most browsers). While the reply plays, the microphone's
+ * level is mostly its echo, a steady share of what is played: push(mic, out) for each frame (RMS levels; `out` the
+ * loudest the voice was over the last quarter second, since its echo arrives late) learns that share, and answers
+ * whether the microphone is louder than the echo explains, so could be the user talking over it. With nothing
+ * playing, anything could be.
+ */
+export class EchoGate {
+  constructor({ margin = 2.5, floor = 0.004, start = 1, rate = 0.1, slow = 0.02, learnAbove = 0.02 } = {}) {
+    Object.assign(this, { margin, floor, rate, slow, learnAbove, share: start });
+  }
+
+  push(mic, out) {
+    if (out < 1e-4) return true;
+    const user = mic > this.margin * this.share * out + this.floor;
+    // Learnt only while the voice is clearly playing (between words the share is mostly room noise over almost
+    // nothing), mostly from the frames that look like echo, so talking over the reply barely teaches it to expect
+    // more; slowly from the rest too, so an echo louder than it first allows for is learnt within a second or two.
+    if (out > this.learnAbove) this.share += (user ? this.slow : this.rate) * (mic / out - this.share);
+    return user;
+  }
+}

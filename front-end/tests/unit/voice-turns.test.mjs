@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULTS, FRAME, Turns } from '../../chat/voice-turns.js';
+import { DEFAULTS, EchoGate, FRAME, Turns } from '../../chat/voice-turns.js';
 
 // Frames whose first sample is their number, so the audio given back shows which frames it holds.
 let n = 0;
@@ -53,4 +53,26 @@ test('while the reply is spoken, only clear, held speech interrupts it', () => {
   assert.deepEqual(feed(t, speech(DEFAULTS.interruptFrames - 1), true), []);
   t.reset();
   assert.deepEqual(feed(t, speech(DEFAULTS.interruptFrames), true).map((e) => e.type), ['interrupt']);
+});
+
+test('the echo gate learns how much of the reply leaks back, and lets the user through over it', () => {
+  const gate = new EchoGate();
+  // The reply's echo at a fifth of its level, with a little noise: never the user, once learnt (and not before either).
+  const out = (i) => 0.05 + 0.03 * Math.sin(i / 3);
+  const echo = Array.from({ length: 200 }, (_, i) => gate.push(0.2 * out(i) * (1 + 0.2 * Math.sin(i * 7.1)), out(i)));
+  assert.equal(echo.filter(Boolean).length, 0);
+  assert.ok(Math.abs(gate.share - 0.2) < 0.05);
+  // The user talking over it, louder than its echo: through for longer than an interruption needs.
+  const over = Array.from({ length: 2 * DEFAULTS.interruptFrames }, (_, i) => gate.push(0.2 * out(i) + 0.08, out(i)));
+  assert.ok(over.every(Boolean));
+  // Nothing playing: anything is let through.
+  assert.equal(gate.push(0.001, 0), true);
+});
+
+test('an echo louder than the gate first allows for is learnt within a couple of seconds', () => {
+  const gate = new EchoGate();
+  // The microphone turned up: the echo three times the reply's level. It gets through at first (too briefly to
+  // interrupt alone, with the detector's chance needed too), then not.
+  const results = Array.from({ length: 100 }, () => gate.push(0.15, 0.05));
+  assert.ok(results.slice(-50).every((r) => !r));
 });

@@ -7,7 +7,13 @@
 // (voice-worker.js, ?voice=kokoro), which is too slow on most CPUs. While the reply is being written or said, the detector listens for an interruption, which
 // stops both at once; `said` is then what was actually spoken, for the conversation to keep.
 import { Sentences } from './speech-text.js';
-import { Turns } from './voice-turns.js';
+import { EchoGate, Turns } from './voice-turns.js';
+
+const rmsOf = (a) => {
+  let sum = 0;
+  for (const v of a) sum += v * v;
+  return Math.sqrt(sum / a.length);
+};
 
 /** The device's own voices: instant and nothing to download, but robotic on some systems. Only voices that run on
  *  the device are used (Chrome's "Google" voices send the text away). */
@@ -102,13 +108,16 @@ class WorkerSpeaker {
     return this.last;
   }
 
-  /** How loud it is now, 0 to 1. */
-  level() {
+  /** The RMS of what it is playing now. */
+  rms() {
     if (!this.playing.size) return 0;
     this.analyser.getFloatTimeDomainData(this.samples);
-    let sum = 0;
-    for (const v of this.samples) sum += v * v;
-    return Math.min(1, Math.sqrt(sum / this.samples.length) * 6);
+    return rmsOf(this.samples);
+  }
+
+  /** How loud it is now, 0 to 1. */
+  level() {
+    return Math.min(1, this.rms() * 6);
   }
 
   cancel() {
@@ -186,13 +195,14 @@ export class Voice {
       // The microphone last, once everything it feeds is ready.
       await this.ctx.audioWorklet.addModule(new URL('./mic-worklet.js', import.meta.url));
       this.turns = new Turns();
+      // What the voice played over the last quarter second, for telling its echo from the user (EchoGate).
+      this.gate = new EchoGate();
+      this.played = [];
       this.setState('listening', name);
       this.source = this.ctx.createMediaStreamSource(this.mic);
       this.node = new AudioWorkletNode(this.ctx, 'mic');
       this.node.port.onmessage = ({ data: frame }) => {
-        let sum = 0;
-        for (const v of frame) sum += v * v;
-        this.micLevel = Math.min(1, Math.sqrt(sum / frame.length) * 8);
+        this.micLevel = Math.min(1, rmsOf(frame) * 8);
         this.workers.vad.w.postMessage({ type: 'frame', frame }, [frame.buffer]);
       };
       // The worklet needs to be pulled by the output to run; it writes nothing.
@@ -271,6 +281,13 @@ export class Voice {
   frame(chance, audio) {
     if (!this.on || !this.turns) return;
     const busy = this.state === 'thinking' || this.state === 'speaking';
+    // While a voice the page plays itself is speaking, only what is louder than its echo can be the user. (The
+    // device's own voice goes through the system, whose echo cancellation removes it.)
+    if (busy && this.speaker?.rms) {
+      this.played.push(this.speaker.rms());
+      if (this.played.length > 8) this.played.shift();
+      if (!this.gate.push(rmsOf(audio), Math.max(...this.played))) chance = Math.min(chance, 0.1);
+    } else this.played = [];
     const e = this.turns.push(chance, audio, busy);
     if (!e) return;
     if (e.type === 'interrupt') {
