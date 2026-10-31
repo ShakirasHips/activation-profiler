@@ -512,6 +512,59 @@ function showContext(m) {
   for (const o of sel.options) o.disabled = Number(o.value) > m.maxContext;
 }
 
+// Replies that are slow to write: past a few, a suggestion to try the other device (the GPU where WebGPU is, or the
+// CPU if the GPU is the slow one), next to the reply's stats and on the talk screen, with a button that switches.
+// Writing speed only (the first word to the end), so a long conversation read first doesn't count against it.
+const SLOW = 8; // tokens a second: about reading speed, and only just ahead of the voice
+const speed = {
+  rates: [],
+  gpu: false,
+  canGpu: false,
+  told: false,
+  device(m) {
+    if (m.gpu !== this.gpu) this.rates = [];
+    this.gpu = m.gpu;
+    this.canGpu = !!navigator.gpu && !m.gpuError;
+    this.told = false;
+  },
+  /** A finished reply of `tokens`, its first at `firstAt`: answers the suggestion to show, if it is time for one. */
+  add(tokens, firstAt) {
+    if (!firstAt || tokens < 12) return null;
+    this.rates.push((1000 * (tokens - 1)) / (performance.now() - firstAt));
+    this.rates = this.rates.slice(-3);
+    const median = [...this.rates].sort((a, b) => a - b)[Math.floor(this.rates.length / 2)];
+    let dismissed = false;
+    try {
+      dismissed = localStorage.getItem('chat-slow-tip') === (this.gpu ? 'gpu' : 'cpu');
+    } catch {}
+    if (this.told || dismissed || this.rates.length < 2 || median >= SLOW || (!this.gpu && !this.canGpu)) return null;
+    this.told = true;
+    const text = this.gpu ? `Slow on the GPU here (${median.toFixed(1)}/s): the CPU may be faster` : `Slow on the CPU (${median.toFixed(1)}/s): try the GPU`;
+    const tip = Object.assign(document.createElement('span'), { className: 'slow' });
+    const go = Object.assign(document.createElement('button'), { type: 'button', textContent: this.gpu ? 'Use the CPU' : 'Use the GPU' });
+    const no = Object.assign(document.createElement('button'), { type: 'button', textContent: 'No thanks', title: "Don't suggest this again" });
+    const done = () => {
+      tip.remove();
+      talk.notice(null);
+    };
+    go.onclick = () => {
+      done();
+      if ($('gpu').disabled) return;
+      $('gpu').checked = !this.gpu;
+      $('gpu').onchange();
+    };
+    no.onclick = () => {
+      done();
+      try {
+        localStorage.setItem('chat-slow-tip', this.gpu ? 'gpu' : 'cpu');
+      } catch {}
+    };
+    tip.append(text, go, no);
+    talk.notice(text, go.textContent, () => go.onclick());
+    return tip;
+  },
+};
+
 function where(m) {
   return m.gpu ? 'on the GPU' : m.gpuError ? `on the CPU (no GPU: ${m.gpuError})` : 'on the CPU';
 }
@@ -601,6 +654,7 @@ worker.onmessage = ({ data: m }) => {
     }
   } else if (m.type === 'ready') {
     ready = true;
+    speed.device(m);
     setModel(`${base.model.split('/').pop()} ready ${where(m)} (${(m.ms / 1000).toFixed(1)} s). Context ${m.context} tokens.`);
     device = where(m);
     showContext(m);
@@ -608,6 +662,7 @@ worker.onmessage = ({ data: m }) => {
     $('gpu').checked = m.gpu;
     $('gpu').disabled = busy;
   } else if (m.type === 'device') {
+    speed.device(m);
     showContext(m);
     setModel(`${base.model.split('/').pop()}, ready ${(device = where(m))} (moved in ${(m.ms / 1000).toFixed(1)} s). Context ${context} tokens.`);
     $('gpu').checked = m.gpu;
@@ -657,6 +712,7 @@ worker.onmessage = ({ data: m }) => {
     q.before(note);
     scrollBy(0, q.getBoundingClientRect().top - y);
   } else if (m.type === 'text' && current?.id === m.id) {
+    current.firstAt ??= performance.now();
     typeTo(current.reply, m.text);
     // Spoken replies end after three sentences: more is a lecture, not an answer, and the voice takes time.
     if (current.spoken && voice.text(m.text) >= 3 && !current.enough) {
@@ -679,6 +735,8 @@ worker.onmessage = ({ data: m }) => {
     stats.textContent = `${m.tokens} tokens in ${(m.ms / 1000).toFixed(1)} s (${((1000 * m.tokens) / m.ms).toFixed(1)}/s)${m.used ? ` · context ${Math.min(100, Math.round((100 * m.used) / m.context))}% full` : ''}`;
     meta.append(stats);
     if (m.text) meta.append(copyButton(m.text));
+    const slow = speed.add(m.tokens, current.firstAt);
+    if (slow) meta.append(slow);
     const stopDuck = current.stopDuck;
     if (m.text && !current.spoken) startFollowUps(m.id, reply);
     typeTo(reply, cut !== null ? `${cut} —` : m.text || '(no reply)', () => {

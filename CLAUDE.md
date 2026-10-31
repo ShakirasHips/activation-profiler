@@ -1941,6 +1941,11 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   `ChatSession` keeps one sequence per part of the mix (the base, or a package), runs only what is new since the
   last turn, and mixes the parts' next-token distributions by weight, sampling as `pack::reply` does. Each sequence
   holds the page's context (84 MB of keys and values per 1,024 positions); those not in the current mix are freed.
+- **Slow replies** (chat-app.js `speed`): the writing speed of each reply (first word to last, so reading a long
+  conversation first doesn't count) is kept for the last three; when their median is under 8 tokens a second (about
+  reading speed, and only just ahead of the voice), the reply's stats line and the talk screen suggest the other
+  device: the GPU where WebGPU is and the CPU is in use, or the CPU if the GPU is the slow one, with a button that
+  switches. Once a device; "No thanks" is remembered.
 - **Start-up**: the worker gets its `init` first thing. It used to be the page script's last line, after reopening the
   saved chat, which threw (reopening takes the starter questions' box, and its More button, off the page before the
   button's handler was set); every question then failed with "can't access property path, P is null" (`base`), since

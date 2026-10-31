@@ -42,10 +42,13 @@ self.onmessage = async ({ data: m }) => {
       post({ type: 'compacted', id: m.id, memo: { summary: 'The user asked about sourdough.', quotes: [m.chat[0]], upTo: m.chat.length - 1 } });
     }
     const long = /long answer/i.test(m.chat.at(-1));
+    // "slowly": written at about 6 tokens a second.
+    const slow = /slowly/i.test(m.chat.at(-1));
     let reply = /remember/i.test(m.chat.at(-1)) ? `Remembered (${m.memo?.upTo}): ${m.memo?.summary}` : long ? LONG : REPLY;
     for (let n = 8; n < reply.length; n += long ? 40 : 8) {
       post({ type: 'text', id: m.id, text: reply.slice(0, n) });
       if (long) await new Promise((r) => setTimeout(r, 30));
+      if (slow) await new Promise((r) => setTimeout(r, 330));
       if (stopped) {
         reply = reply.slice(0, n);
         break;

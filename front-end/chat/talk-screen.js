@@ -31,6 +31,9 @@ const STYLE = `
   .talk-captions .you:not(:empty)::before { content: "you: "; color: var(--faint); }
   .talk-captions .bot { color: var(--text); }
   .talk-end { min-width: 9rem; }
+  .talk-notice { margin: 0; font-size: 0.8rem; color: var(--muted); text-align: center; display: flex; gap: 8px;
+    align-items: center; justify-content: center; flex-wrap: wrap; }
+  .talk-notice[hidden] { display: none; }
   @media (prefers-reduced-motion: reduce) { .talk-ring { transform: none !important; animation: none !important; } }
 `;
 
@@ -55,6 +58,7 @@ export class TalkScreen {
       <div class="talk-ring"></div><pre class="talk-duck" aria-hidden="true"></pre></div>
       <p class="talk-state" id="talk-state" aria-live="polite"></p>
       <div class="talk-captions"><p class="you"></p><p class="bot"></p></div>
+      <p class="talk-notice" id="talk-notice" hidden></p>
       <button id="talk-end" class="talk-end" type="button">End</button>`;
     document.body.append(el);
     this.duck = el.querySelector('.talk-duck');
@@ -95,6 +99,20 @@ export class TalkScreen {
     this.s = s;
     this.el.dataset.state = s;
     this.el.querySelector('#talk-state').textContent = text || LABELS[s] || '';
+  }
+
+  /** A note under the captions with a button (`label`, `act`), or none (`text` null). */
+  notice(text, label, act) {
+    const el = this.el.querySelector('#talk-notice');
+    el.hidden = !text;
+    el.replaceChildren();
+    if (!text) return;
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: label });
+    b.onclick = () => {
+      el.hidden = true;
+      act();
+    };
+    el.append(text, b);
   }
 
   /** The last words heard (`who` 'you') or being said ('bot'). */

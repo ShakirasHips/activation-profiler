@@ -86,13 +86,14 @@ test('follow-ups and packages can be switched off, and stay off', async ({ page 
   await expect(page.getByLabel('Packages')).not.toBeChecked();
 });
 
-test('the context starts at 2K, can be changed once loaded, and is remembered', async ({ page }) => {
+test('the context starts at 2K (1K on phones), can be changed once loaded, and is remembered', async ({ page }, info) => {
   await openChat(page);
   const ctx = page.locator('#context');
-  await expect(ctx).toHaveValue('2048');
+  const start = info.project.name === 'desktop' ? '2048' : '1024';
+  await expect(ctx).toHaveValue(start);
   await page.locator('#input').fill('Hello');
   await page.locator('#input').press('Enter');
-  await expect(page.locator('#model-text')).toContainText('Context 2048 tokens');
+  await expect(page.locator('#model-text')).toContainText(`Context ${start} tokens`);
   await expect(page.locator('.msg.bot .meta')).toBeVisible();
   await openSettings(page);
   await ctx.selectOption('4096');
@@ -272,7 +273,8 @@ test('a compacted conversation shows its summary above the question, and sends i
 
 test('a chat reopened after a reload starts cleanly and goes on', async ({ page }) => {
   const errors = [];
-  page.on('pageerror', (e) => errors.push(e.message));
+  // WebKit reports a ResizeObserver that couldn't deliver everything in one frame as an error; it is harmless.
+  page.on('pageerror', (e) => /ResizeObserver loop/.test(e.message) || errors.push(e.message));
   await openChat(page);
   await page.locator('#input').fill('How do I stop my sourdough being so dense?');
   await page.locator('#input').press('Enter');
@@ -285,6 +287,24 @@ test('a chat reopened after a reload starts cleanly and goes on', async ({ page 
   await page.locator('#new').click();
   await page.locator('#more').click();
   expect(errors).toEqual([]);
+});
+
+test('slow replies on the CPU bring a suggestion to try the GPU, once', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'gpu', { value: {}, configurable: true }));
+  await openChat(page);
+  await page.evaluate(() => localStorage.setItem('chat-gpu', 'off'));
+  for (const [i, q] of ['Tell me slowly about sourdough.', 'And slowly about rye?'].entries()) {
+    await page.locator('#input').fill(q);
+    await page.locator('#input').press('Enter');
+    await expect(page.locator('.msg.bot > .meta')).toHaveCount(i + 1, { timeout: 15000 });
+    await expect(page.locator('#send')).toBeVisible();
+  }
+  const tip = page.locator('.meta .slow');
+  await expect(tip).toHaveCount(1);
+  await expect(tip).toContainText('Slow on the CPU');
+  await tip.getByRole('button', { name: 'Use the GPU' }).click();
+  await expect(tip).toHaveCount(0);
+  await expect(page.locator('#gpu')).toBeChecked();
 });
 
 test('phones start at a 1K context, desktops at 2K', async ({ page }, info) => {
