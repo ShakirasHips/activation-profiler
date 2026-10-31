@@ -1,24 +1,21 @@
-// Voice mode in the tests (chat.spec.mjs), with no models and no microphone: stand-ins for vad-worker.js and
-// voice-worker.js, the microphone (a quiet tone) and the device's voice (speechSynthesis, recording what it says),
+// Voice mode in the tests (chat.spec.mjs), with no models and no microphone: stand-ins for hear-worker.js (the
+// detector and the recogniser), the microphone (a quiet tone) and the device's voice (speechSynthesis, recording what it says),
 // or with `student`, for student-voice-worker.js (quiet audio as long as `speakMs`; what it says recorded the same way).
 // The fake detector's chances come from a script the test sends over the BroadcastChannel 'fake-voice'
 // ({ chances: [...] }, one a frame, then quiet); the fake speech recogniser answers each turn with the next of
 // the questions sent the same way ({ heard: [...] }).
 import { ISOLATED } from './helpers.mjs';
 
-const VAD = `
-let script = [];
-new BroadcastChannel('fake-voice').onmessage = ({ data }) => { if (data.chances) script.push(...data.chances); };
+// Hearing (hear-worker.js): the detector's chances from a script the test sends, the recogniser's words likewise.
+const HEAR = `
+let script = [], heard = [];
+new BroadcastChannel('fake-voice').onmessage = ({ data }) => {
+  if (data.chances) script.push(...data.chances);
+  if (data.heard) heard.push(...data.heard);
+};
 self.onmessage = ({ data: m }) => {
   if (m.type === 'init') self.postMessage({ type: 'ready' });
   else if (m.type === 'frame') self.postMessage({ type: 'chance', chance: script.length ? script.shift() : 0.01, frame: m.frame }, [m.frame.buffer]);
-};`;
-
-const STT = `
-let heard = [];
-new BroadcastChannel('fake-voice').onmessage = ({ data }) => { if (data.heard) heard.push(...data.heard); };
-self.onmessage = ({ data: m }) => {
-  if (m.type === 'init') self.postMessage({ type: 'ready', role: m.role });
   else if (m.type === 'hear') setTimeout(() => self.postMessage({ type: 'heard', id: m.id, text: heard.shift() ?? '', ms: 50 }), 50);
 };`;
 
@@ -35,8 +32,7 @@ self.onmessage = ({ data: m }) => {
 
 /** The chat page's voice mode with the stand-ins; each sentence takes `speakMs` to say. */
 export async function fakeVoice(page, { speakMs = 400, mic = true, student = false } = {}) {
-  await page.route(/\/vad-worker[-.\w]*\.js$/, (r) => r.fulfill({ contentType: 'text/javascript', headers: ISOLATED, body: VAD }));
-  await page.route(/\/(voice|stt)-worker[-.\w]*\.js$/, (r) => r.fulfill({ contentType: 'text/javascript', headers: ISOLATED, body: STT }));
+  await page.route(/\/hear-worker[-.\w]*\.js$/, (r) => r.fulfill({ contentType: 'text/javascript', headers: ISOLATED, body: HEAR }));
   await page.route(/\/student-voice-worker[-.\w]*\.js$/, (r) => r.fulfill({ contentType: 'text/javascript', headers: ISOLATED, body: STUDENT(speakMs) }));
   const config = { tts: 'models/tts', stt_wasm: 'models/stt.bin', vad_wasm: 'models/vad.bin', voice: 'af_heart', ...(student ? { student: 'models/student' } : {}) };
   await page.route(/\/models\/voice\.json$/, (r) => r.fulfill({ contentType: 'application/json', headers: ISOLATED, body: JSON.stringify(config) }));

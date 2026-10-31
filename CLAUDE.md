@@ -2046,7 +2046,7 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   `base.json`). `?server=` points it at another package server.
 - **Voice mode** (the **Talk** button, issue #19; `voice.js`): talk instead of typing, hear the reply, talk over it to
   stop it, all on the device. The microphone (`mic-worklet.js`, brought down to 16 kHz) feeds Silero VAD
-  (`vad-worker.js`, 2.2 MB) frame by frame; `voice-turns.js` starts a turn after ~0.1 s of speech, ends it after 0.7 s
+  (`hear-worker.js`, 2.2 MB) frame by frame; `voice-turns.js` starts a turn after ~0.1 s of speech, ends it after 0.7 s
   of quiet, keeps 0.3 s from before the start and drops turns under 0.25 s of speech. A finished turn goes to
   Moonshine tiny at 8 bits (`voice-worker.js`, 32 MB) and its words are asked as if typed. The reply is said a
   sentence at a time as it is written (`speech-text.js`: Markdown dropped, a code block said to be on screen, long
@@ -2126,7 +2126,7 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     `node front-end/chat/vad-selftest.mjs` checks it against onnxruntime on recorded speech (within 7e-5, the same
     call on all 249 frames). `models/voice.json`'s `vad_wasm` names it; `vad` (the ONNX file) stays for pages loaded
     before.
-  - *The speech recogniser in our WebAssembly too* (`front-end/chat/voice-wasm/stt.rs`, `stt-worker.js`): Moonshine
+  - *The speech recogniser in our WebAssembly too* (`front-end/chat/voice-wasm/stt.rs`, `hear-worker.js`): Moonshine
     tiny from Hugging Face's PyTorch weights (`voice/stt_export.py`, `stt.bin`, 27.8 MB, every matrix int8 with a scale
     per row; the int8 transcripts are the f32 ones on every test clip). Raw 16 kHz audio through three strided
     convolutions (the same int8 matrix product, reading runs of rows), 6 encoder layers with rotary positions on 32 of
@@ -2143,6 +2143,13 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     same pool (at most 2 helpers, leaving 4 cores, since it speaks while the chat model may still be writing on the
     CPU): 15× → 44× real time with 3 helpers, the same audio (85 dB SNR against PyTorch); in a talk session the
     reply's first piece is ready 80 ms after it is written.
+  - *Less memory still*: matrices that need no padding are read where they are in the file (`Reader::mat`), which
+    then stays in memory, instead of being copied out of it (WebAssembly memory never shrinks, so the page held both):
+    the recogniser's WebAssembly memory after a question about 62 → 34 MB, the voice's 30–46 → 27 MB. The detector and
+    the recogniser share one worker and one instance (`hear-worker.js`, `Vad.within`), a worker less (about 30 MB):
+    the detector's frames wait while a question is transcribed, tens of milliseconds, when nobody is talking over
+    anything. Making room in WebAssembly memory can grow it, which detaches a buffer read before: `voice-tts.js` takes
+    an address before reading `memory.buffer` (reading it first threw once the files were kept).
   - *Hopping in and out* (2026-10-31): Talk opens with a short spoken greeting, one of six at random ("What's on your
     mind?"), said as a reply of its own that the conversation doesn't keep; talking over it or tapping the duck stops
     it without touching the chat. Ending voice mode mid-reply used to let the sentences already made and waiting

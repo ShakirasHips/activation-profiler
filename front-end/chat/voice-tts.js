@@ -57,7 +57,7 @@ export class VoiceModel {
     const at = m.x.alloc(b.length);
     new Uint8Array(m.x.memory.buffer, at, b.length).set(b);
     const err = m.x.init(at, b.length);
-    m.x.free(at, b.length);
+    // The file stays: the weights are read where they are in it (voice-wasm's Reader::mat).
     if (err) throw new Error(`voice.bin isn't a student voice (${err})`);
     m.positions = m.x.positions();
     return m;
@@ -66,7 +66,9 @@ export class VoiceModel {
   /** Audio for phoneme ids (with the opening and closing 0), as a Float32Array; `speed` over 1 is faster. */
   speak(ids, speed = 1) {
     if (ids.length > this.positions) throw new Error(`at most ${this.positions} phonemes at once`);
-    new Uint32Array(this.x.memory.buffer, this.x.input(ids.length), ids.length).set(ids);
+    // The address first: making room can grow the memory, which detaches a buffer read before it.
+    const at = this.x.input(ids.length);
+    new Uint32Array(this.x.memory.buffer, at, ids.length).set(ids);
     const n = this.x.speak(ids.length, speed);
     return new Float32Array(this.x.memory.buffer, this.x.audio(), n).slice();
   }
@@ -81,8 +83,13 @@ export class VoiceModel {
 export class Vad {
   static async load(bytes) {
     const { instance } = await WebAssembly.instantiate(b64(VOICE_WASM), {});
+    return Vad.within(instance.exports, bytes);
+  }
+
+  /** In a module already loaded (`x`, its exports: the recogniser's, so hearing takes one instance). */
+  static within(x, bytes) {
     const v = new Vad();
-    v.x = instance.exports;
+    v.x = x;
     const b = new Uint8Array(bytes);
     const at = v.x.alloc(b.length);
     new Uint8Array(v.x.memory.buffer, at, b.length).set(b);
@@ -95,7 +102,8 @@ export class Vad {
 
   /** The chance that `frame` (512 samples at 16 kHz) is speech, read after the last 64 samples of the one before. */
   frame(frame) {
-    const x = new Float32Array(this.x.memory.buffer, this.x.vad_input(), 576);
+    const at = this.x.vad_input();
+    const x = new Float32Array(this.x.memory.buffer, at, 576);
     x.set(this.context);
     x.set(frame, 64);
     this.context = frame.slice(-64);
@@ -118,7 +126,7 @@ export class Stt {
     const at = s.x.alloc(b.length);
     new Uint8Array(s.x.memory.buffer, at, b.length).set(b);
     const err = s.x.stt_init(at, b.length);
-    s.x.free(at, b.length);
+    // The file stays: the weights are read where they are in it (voice-wasm's Reader::mat).
     if (err) throw new Error(`stt.bin isn't a speech recogniser (${err})`);
     return s;
   }
@@ -143,14 +151,15 @@ export class Stt {
       onProgress(got, total);
     }
     const err = got === total ? s.x.stt_init(at, total) : 1;
-    s.x.free(at, total);
+    // The file stays: the weights are read where they are in it (voice-wasm's Reader::mat).
     if (err) throw new Error(`stt.bin isn't a speech recogniser (${err})`);
     return s;
   }
 
   /** The text of `audio` (16 kHz); at most `maxTokens` tokens, about six a second of speech by default. */
   hear(audio, maxTokens = Math.ceil((audio.length / 16000) * 6.5) + 4) {
-    new Float32Array(this.x.memory.buffer, this.x.stt_input(audio.length), audio.length).set(audio);
+    const at = this.x.stt_input(audio.length);
+    new Float32Array(this.x.memory.buffer, at, audio.length).set(audio);
     const n = this.x.stt_run(maxTokens);
     // A copy: TextDecoder won't read a view of shared memory (the threaded build).
     return new TextDecoder().decode(new Uint8Array(this.x.memory.buffer, this.x.stt_text(), n).slice()).trim();

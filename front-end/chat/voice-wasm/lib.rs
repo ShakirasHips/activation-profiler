@@ -62,26 +62,37 @@ impl Reader<'_> {
 
     /// A matrix [rows, taps, cols] as voice.bin stores it (int8, then an f32 scale per row), laid out as
     /// [up4(rows), taps × up16(cols)] int8.
+    ///
+    /// A matrix that needs no padding (rows a multiple of 4, columns of 16) is read where it is in the file, which
+    /// must then stay in memory as long as the model: a copy would double what the weights take, since WebAssembly
+    /// memory never shrinks.
     fn mat(&mut self, rows: usize, taps: usize, cols: usize) -> Mat {
         let (cs, n) = (up16(cols), rows * taps * cols);
         let src = &self.b[self.at..self.at + n];
-        let mut q = vec![0i8; up4(rows) * taps * cs];
-        for r in 0..rows {
-            for j in 0..taps {
-                for c in 0..cols {
-                    q[(r * taps + j) * cs + c] = src[(r * taps + j) * cols + c] as i8;
+        let (q, own) = if rows % 4 == 0 && cols % 16 == 0 {
+            (src.as_ptr() as *const i8, Vec::new())
+        } else {
+            let mut own = vec![0i8; up4(rows) * taps * cs];
+            for r in 0..rows {
+                for j in 0..taps {
+                    for c in 0..cols {
+                        own[(r * taps + j) * cs + c] = src[(r * taps + j) * cols + c] as i8;
+                    }
                 }
             }
-        }
+            (own.as_ptr(), own)
+        };
         self.at += n;
         self.at += (4 - self.at % 4) % 4;
         let scale = self.vec(rows, up4(rows));
-        Mat { q, scale, rows, k: taps * cs, taps }
+        Mat { q, _own: own, scale, rows, k: taps * cs, taps }
     }
 }
 
 struct Mat {
-    q: Vec<i8>,
+    /// The weights: in the file, or in `_own` when they needed padding.
+    q: *const i8,
+    _own: Vec<i8>,
     scale: Vec<f32>,
     rows: usize,
     /// Inputs a row reads: taps × the padded input row.
@@ -287,7 +298,7 @@ struct Gemm {
 unsafe fn gemm_part(g: &Gemm, o0: usize, o1: usize) {
     let l = unsafe { &*g.l };
     let (k, t, xs, os, out) = (l.m.k, g.t, g.xs, g.os, g.out);
-    let w = l.m.q.as_ptr();
+    let w = l.m.q;
     let xp = g.x;
     unsafe {
         // One row (the recogniser's decoder, a token at a time): four outputs at a time against it, not the same row
@@ -835,8 +846,8 @@ pub unsafe extern "C" fn free(ptr: *mut u8, bytes: usize) {
     unsafe { std::alloc::dealloc(ptr, Layout::from_size_align_unchecked(bytes.max(1), 16)) }
 }
 
-/// Sets the model up from voice.bin at `ptr` (from `alloc`; free it afterwards). Answers 0, or what was wrong with
-/// the file.
+/// Sets the model up from voice.bin at `ptr` (from `alloc`; keep it, since the model reads its weights there).
+/// Answers 0, or what was wrong with the file.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn init(ptr: *const u8, len: usize) -> u32 {
     let b = unsafe { std::slice::from_raw_parts(ptr, len) };

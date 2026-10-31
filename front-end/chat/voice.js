@@ -1,6 +1,6 @@
 // Voice mode for the chat (chat-app.js): talk, hear the reply, talk over it to interrupt. All on the device: the
-// microphone's sound goes to a voice detector (vad-worker.js, Silero) whose chances drive the turn-taking
-// (voice-turns.js); a finished turn goes to speech to text (voice-worker.js, Moonshine) and its words to the chat.
+// microphone's sound goes to a voice detector (hear-worker.js, Silero) whose chances drive the turn-taking
+// (voice-turns.js); a finished turn goes to speech to text (the same worker, Moonshine) and its words to the chat.
 // The reply is said a sentence at a time as it is written (speech-text.js), by a speaker: the student voice
 // (student-voice-worker.js: distilled from Kokoro, 14 MB, many times faster than real time) where the server has it,
 // else the device's own voices (speechSynthesis, on-device ones only; ?voice=device), or Kokoro itself
@@ -250,22 +250,21 @@ export class Voice {
     this.config = await res.json();
     if (!this.config.vad_wasm || !this.config.stt_wasm) throw new Error('the server has no speech recogniser for this page yet');
     this.setState('loading', 'Loading speech recognition…');
-    const vad = startWorker(new Worker(new URL('./vad-worker.js', import.meta.url), { type: 'module' }), { type: 'init', url: `${this.server}/${this.config.vad_wasm}` });
-    const stt = startWorker(new Worker(new URL('./stt-worker.js', import.meta.url), { type: 'module' }), { type: 'init', url: `${this.server}/${this.config.stt_wasm}` });
-    stt.w.addEventListener('message', ({ data: m }) => {
-      if (m.type === 'progress') this.setState('loading', `Downloading speech recognition: ${(m.got / 1e6).toFixed(0)} of ${(m.total / 1e6).toFixed(0)} MB`);
+    // The detector and the recogniser share one worker and one instance of the voice's WebAssembly.
+    const hear = startWorker(new Worker(new URL('./hear-worker.js', import.meta.url), { type: 'module' }), {
+      type: 'init', vad: `${this.server}/${this.config.vad_wasm}`, stt: `${this.server}/${this.config.stt_wasm}`,
+    });
+    hear.w.addEventListener('message', ({ data: m }) => {
+      if (m.type === 'chance') this.frame(m.chance, m.frame);
+      else if (m.type === 'progress') this.setState('loading', `Downloading speech recognition: ${(m.got / 1e6).toFixed(0)} of ${(m.total / 1e6).toFixed(0)} MB`);
       else if (m.type === 'heard') this.heard(m.text);
       else if (m.type === 'error' && m.id !== undefined) this.hooks.error(m.message);
     });
-    vad.w.addEventListener('message', ({ data: m }) => {
-      if (m.type === 'chance') this.frame(m.chance, m.frame);
-    });
-    this.workers = { vad, stt, ready: Promise.all([vad.ready, stt.ready]) };
+    this.workers = { vad: hear, stt: hear, ready: hear.ready };
     try {
       await this.workers.ready;
     } catch (e) {
-      vad.w.terminate();
-      stt.w.terminate();
+      hear.w.terminate();
       this.workers = null;
       throw e;
     }

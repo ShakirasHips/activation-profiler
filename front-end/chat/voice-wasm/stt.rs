@@ -297,7 +297,8 @@ impl Stt {
             // The token's embedding, from the int8 table.
             let k = self.embed.m.k;
             let s = self.embed.m.scale[token as usize];
-            let mut x: Vec<f32> = self.embed.m.q[token as usize * k..][..d].iter().map(|&q| q as f32 * s).collect();
+            let row = unsafe { std::slice::from_raw_parts(self.embed.m.q.add(token as usize * k), d) };
+            let mut x: Vec<f32> = row.iter().map(|&q| q as f32 * s).collect();
             for (l, ((ck, cv), (kc, vc))) in self.dec.iter().zip(cross.iter().zip(cache.iter_mut())) {
                 let mut a = x.clone();
                 layer_norm(&mut a, d, d, &l.n1);
@@ -382,8 +383,8 @@ fn state() -> &'static mut State {
     unsafe { &mut *(&raw mut STATE) }
 }
 
-/// Sets the recogniser up from stt.bin at `ptr` (from `alloc`; free it afterwards). Answers 0, or what was wrong
-/// with the file.
+/// Sets the recogniser up from stt.bin at `ptr` (from `alloc`; keep it, since the recogniser reads its weights
+/// there). Answers 0, or what was wrong with the file.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn stt_init(ptr: *const u8, len: usize) -> u32 {
     let b = unsafe { std::slice::from_raw_parts(ptr, len) };
