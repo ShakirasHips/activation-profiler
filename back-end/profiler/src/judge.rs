@@ -24,6 +24,10 @@ pub struct Answer {
     /// The judge's rating, once judged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub score: Option<f64>,
+    /// What the model was asked, when it isn't `question`: the question with its notes (`--notes`), which is what
+    /// DPO pairs from these answers must train on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<String>,
 }
 
 /// The questions of the test half of `dir/eval.jsonl` (the second half, as `pack::train_base` and `pack::train`
@@ -130,14 +134,15 @@ pub fn answer(s: &AnswerSettings) -> Result<()> {
             .map(|q| Ok(tok.encode(pack::chat_prompt(&tok, std::slice::from_ref(q)).as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec()))
             .collect::<Result<_>>()?;
         let mut kept = 0;
-        for (qs, ids) in qs.chunks(25).zip(ids.chunks(25)) {
+        for ((qs, ids), asked) in qs.chunks(25).zip(ids.chunks(25)).zip(asked.chunks(25)) {
             let replies = distill_chat::generate_dry(&model, &masks, ids.iter().map(Vec::as_slice).collect(), &stop, s.max_tokens, s.temperature, dry.as_ref())?;
-            for (q, r) in qs.iter().zip(replies) {
+            for ((q, r), asked) in qs.iter().zip(replies).zip(asked) {
                 // A reply that didn't end is kept as it is: running on is part of what's judged. (Until 2026-10-26
                 // these were written empty, which the judge rated about 6.6.)
                 let r = r.0;
                 let text = tok.decode(&r, true).map_err(anyhow::Error::msg)?.trim().to_string();
-                let a = Answer { domain: domain.clone(), question: q.clone(), answer: text, package: package.as_ref().map(|p| p.display().to_string()), score: None };
+                let asked = (asked != q).then(|| asked.clone());
+                let a = Answer { domain: domain.clone(), question: q.clone(), answer: text, package: package.as_ref().map(|p| p.display().to_string()), score: None, asked };
                 writeln!(file, "{}", serde_json::to_string(&a)?)?;
                 kept += 1;
             }

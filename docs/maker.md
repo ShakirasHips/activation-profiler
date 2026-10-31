@@ -64,3 +64,86 @@ built with its domain, `work/data/`): the four Riverside questions routed to it 
 (0.41 against 0.455), so the base answered it wrongly. Routing is the weak link: the domain's centroids come from
 its conversations, which are about cooking in general, so `make-package` writes its facts' questions to
 `work/data/route.jsonl` (with it, 3 of the 5 routed by Rust's `route`, against 1 without).
+
+**Wikipedia notes for every domain** (`runs/logs/notes-all.sh`, `notes-dpo.sh`, 2026-10-31). The pets test repeated
+for the ten forum domains: the 8B (at 8 bits, `QUANT=q8`) wrote questions from 400 passages of each domain's
+hand-picked articles (`data/wiki/<domain>.txt`; `wiki_questions.py system <domain>` is the pets prompt about any
+topic), 553–621 a domain, and the 360M (4-bit base) answered each twice, with two notes of about 400 characters
+found by words in a store of those articles. Right, mean over the ten domains (by domain in
+`runs/logs/notes-all.log`):
+
+| | right |
+|---|---|
+| the base, no notes | 3.4% |
+| the live package, no notes | 7.1% |
+| the base with notes | **39.3%** (34.1% parenting – 43.1% cooking) |
+| the live package with notes | 28.6% (23.0% parenting – 36.0% diy) |
+
+The packages lose a quarter of what notes give, 2.6 (law) to 19.7 points (cooking): they write twice as much (118
+words against 57 for cars) and run on past the note. The pets package did better with notes before its DPO
+(32.4%) than after (24.6%). Qwen3-8B, asked whether each question makes sense and its answer is right
+(`wiki_questions.py checks`, `yes-no`), passed 96% of them, though some read badly ("How many solutions are there
+for exhaust heat management?" → "One"), so scores are over all questions (over the passed ones: 40.2% / 29.2%).
+
+`fetch_wiki.py search` adds the articles a domain's questions lead to: 400 of its training questions (forum and
+chat-style, never held-out ones) searched on Wikipedia by their first 12 words that say something, the 300 titles
+found most often by rank (1 for the first hit, 1/2 the second, ...) not already listed (`data/wiki/<domain>-search.txt`).
+For cooking that is 344 articles and 60,934 passages, 14.9 MB of text against 0.7 MB, so a shipped store needs
+cutting down. With it the base with notes gets 39.7% on cooking (43.1% with the hand-picked store alone): more
+passages to pick the wrong one from.
+
+Teaching a package to use notes (`improve_data.py notes-pairs`): the 8B writes questions from the found articles only
+(958 for cooking, `data/wiki-qa-train/`), the live package answers each four times with notes from the whole store
+(`pack-answer --notes`, which now records the prompt with its notes as `asked`), and a reply that says the answer
+(as whole words) is chosen over one that doesn't, shortest right against longest wrong, two pairs a question at
+most. For cooking, 438 pairs (27% of the replies were right) with its 417 judged pairs, DPO from the live package
+(2,000 steps; held-out pairs favoured more than the reference 61.6%). On the hand-picked articles' questions, with
+the whole store:
+
+| cooking | right | words |
+|---|---|---|
+| the base with notes | 39.7% | 59 |
+| the live package with notes | 25.0% | 107 |
+| **after notes pairs, with notes** | **33.4%** (+8.4) | 94 |
+| the live package / after, no notes | 6.7% / 6.8% | 119 / 111 |
+
+More than half the gap to the base closes, and without notes nothing changes.
+
+**All ten domains, with fact pairs too** (`runs/logs/info-dpo.sh`, `info-dpo2.sh`, `info-dpo3.sh`, 2026-10-31 to
+11-01). One DPO a domain from the live package on three kinds of pairs: its judged pairs from the last DPO (so it
+keeps what it gained), its notes pairs (321–498 a domain), and fact pairs (`fact_check.py pairs`: the live package
+answers 600 training questions twice, Qwen3-8B checks every claim, and the reply with fewer false claims is chosen
+if the judge rates it no more than 0.5 lower and it makes no fewer true claims than one less than the other; 153–237
+a domain, 2.3 false claims fewer on average). Two mixes: the pairs as they are (`runs/packs-info`), and the notes
+pairs twice (`runs/packs-info2x`), since on cooking the mix lost half of what notes pairs alone gave. Right on the
+hand-picked articles' questions with two notes from the whole store:
+
+| | cooking | law | finance | travel | gardening | diy | fitness | pets | cars | parenting | mean |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| the base with notes | 39.7 | 33.6 | 33.3 | 31.9 | 41.3 | 40.9 | 39.8 | 36.4 | 36.2 | 32.3 | 36.5 |
+| the live package with notes | 25.0 | 31.2 | 22.2 | 24.6 | 30.3 | 34.1 | 29.5 | 25.8 | 28.9 | 21.7 | 27.3 |
+| one of each pair | 29.1 | 37.1 | 31.0 | 31.4 | 37.8 | 43.1 | 34.8 | 30.0 | 38.8 | 25.9 | 33.9 |
+| **notes pairs twice** | 33.4 | 37.0 | 31.5 | 33.1 | 42.2 | 45.3 | 38.0 | 30.8 | 42.9 | 27.2 | **36.1** |
+
+Without notes both stay where the live packages are (5–8%). On the judge's 40 test questions a domain (400, against
+the live packages; notes given as `pack-answer --notes --notes-min`):
+
+| | judged | false claims an answer (`fact_check.py`) |
+|---|---|---|
+| the live packages | 7.44 | 1.36 (17.3% of claims) |
+| notes pairs twice, no notes | **+0.12 [+0.06, +0.19]** | 1.28 (15.9%) |
+| notes pairs twice, notes covering 0.5 of the question | **+0.12 [+0.05, +0.19]** | **1.12 (15.0%), −0.30 [−0.52, −0.08]** |
+| notes pairs twice, notes covering 0.3 | +0.08 [+0.00, +0.15] | |
+| notes pairs twice, every note | −0.38 [−0.49, −0.27] | 1.39 (20.4%) |
+| one of each pair, no notes / 0.5 / every note | +0.05 / +0.08 / −0.31 | 1.22 / 1.27 / 1.19 |
+
+Notes with every question make long advice answers worse, as on 2026-10-29. Cover (`Notes::cover`, the share of
+the question's distinct words, weighted by rarity, that a passage has) decides: at 0.5, 11 of the 400 forum
+questions got notes and the judge saw no difference; at 0.3, 38 did, and those were judged 0.42 worse
+[−0.77, −0.11] than without. On the fact questions (notes pairs twice): every note 36.1% right, cover 0.3 36.5%,
+cover 0.5 33.8%. The chat gives notes at 0.5 (`NOTE_MIN` in `front-end/chat/notes.js`). The fact pairs cut false
+claims about a sixth, a small effect next to the notes: fact questions about the articles go from 7% right to 34%.
+
+A store of a domain's Wikipedia articles is 15–20 MB of text (`notes.jsonl` with each passage's source); the deploy
+uploads it brotli-compressed (cooking 20.1 → 4.3 MB), since CloudFront compresses neither octet-streams nor files
+over 10 MB. On device, which keeps every package in the browser, then fetches about 50 MB and keeps about 200 MB.

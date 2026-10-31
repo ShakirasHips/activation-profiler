@@ -7,7 +7,10 @@
 - instruction pairs: the package answers questions with format instructions twice, and where one reply follows every
   instruction (IFEval's checker, strict) and the other doesn't, the one that does is chosen (if-pairs; needs lm_eval,
   so run it with runs/venv/bin/python);
-- corrections: the teacher rewrites the package's own answers (correct-prompts, corrections).
+- corrections: the teacher rewrites the package's own answers (correct-prompts, corrections);
+- notes pairs: the package answers fact questions with notes (pack-answer --notes) several times, and a reply that
+  says the question's answer is chosen over one that doesn't, the prompt being the question with its notes
+  (notes-pairs; the questions and answers from wiki_questions.py's facts.jsonl).
 
     python3 -I scripts/improve_data.py qgen-prompts travel 200 data/improve/travel/qgen.jsonl
     python3 -I scripts/improve_data.py questions travel data/improve/travel/qgen/train.jsonl data/improve/travel/new.jsonl 1500
@@ -16,6 +19,7 @@
     python3 -I scripts/improve_data.py best data/improve/travel/best3.jsonl data/improve/travel/best.jsonl
     python3 -I scripts/improve_data.py pairs runs/answers/own2-travel.jsonl data/improve/travel/pairs.jsonl 1.0
     runs/venv/bin/python -I scripts/improve_data.py if-pairs runs/answers/if2-tech.jsonl data/domains-if/tech/instructions.jsonl data/improve/tech/if-pairs.jsonl
+    python3 -I scripts/improve_data.py notes-pairs runs/answers/notes4-cooking.jsonl data/wiki-qa-train/cooking/facts.jsonl data/improve/cooking/notes-pairs.jsonl
     python3 -I scripts/improve_data.py correct-prompts runs/answers/own1-travel.jsonl data/improve/travel/correct-in.jsonl
     python3 -I scripts/improve_data.py corrections data/improve/travel/correct/train.jsonl data/improve/travel/corrected.jsonl
     python3 -I scripts/improve_data.py system qgen|correct travel
@@ -147,6 +151,32 @@ def if_pairs(src, specs, out):
     print(f"{len(rows)} pairs of {len(by)} questions; {100 * sum(follows) / max(len(follows), 1):.0f}% of replies follow every instruction", file=sys.stderr)
 
 
+def says(reply, answer):
+    """Whether `answer` appears in `reply` as whole words, as pack-test checks a text answer."""
+    return re.search(r"(?<![a-z0-9])" + re.escape(answer.lower()) + r"(?![a-z0-9])", reply.lower()) is not None
+
+
+def notes_pairs(src, facts, out, per_question=2):
+    answer = {f["question"]: f["answer"] for f in map(json.loads, open(facts))}
+    by = collections.defaultdict(list)
+    for x in map(json.loads, open(src)):
+        # pack-dpo reads 768 tokens a pair, so prompts over about 1,500 characters would leave no room for a reply.
+        if x["question"] in answer and x.get("asked") and x["answer"].strip() and len(x["asked"]) <= 1500:
+            by[x["question"]].append(x)
+    rows, right = [], []
+    for q, xs in by.items():
+        good = [x for x in xs if says(x["answer"], answer[q])]
+        bad = [x for x in xs if not says(x["answer"], answer[q])]
+        right += [1] * len(good) + [0] * len(bad)
+        # The shortest right reply against the longest wrong ones: the package's habit is to run on past the note.
+        good.sort(key=lambda x: len(x["answer"]))
+        bad.sort(key=lambda x: -len(x["answer"]))
+        for g, b in list(zip(good, bad))[:per_question]:
+            rows.append({"domain": g["domain"], "question": g["asked"], "chosen": g["answer"], "rejected": b["answer"]})
+    write(out, rows)
+    print(f"{len(rows)} pairs of {len(by)} questions; {100 * sum(right) / max(len(right), 1):.0f}% of replies right", file=sys.stderr)
+
+
 def correct_prompts(src, out):
     rows = [user(f"Question:\n{x['question']}\n\nDraft answer:\n{x['answer']}") for x in map(json.loads, open(src))
             if x["answer"].strip() and len(x["question"]) <= 1500]
@@ -181,6 +211,8 @@ if __name__ == "__main__":
         pairs(a[0], a[1], float(a[2]))
     elif cmd == "if-pairs":
         if_pairs(a[0], a[1], a[2])
+    elif cmd == "notes-pairs":
+        notes_pairs(a[0], a[1], a[2])
     elif cmd == "correct-prompts":
         correct_prompts(a[0], a[1])
     elif cmd == "corrections":

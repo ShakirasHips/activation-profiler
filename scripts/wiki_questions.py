@@ -4,6 +4,10 @@ scripts/fetch_wiki.py), so the test doesn't come from the teacher's answers that
     python3 -I scripts/wiki_questions.py prompts data/wiki/pets data/wiki-qa/pets 400
         -> data/wiki-qa/pets/prompts.jsonl: up to 400 passages (about 900 characters, at most 12 an article), for
            pack-distill with QUESTION_SYSTEM
+    python3 -I scripts/wiki_questions.py checks data/wiki-qa/pets
+        -> data/wiki-qa/pets/check.jsonl: whether each question is fair, for `yes-no` (-> checked.jsonl)
+    python3 -I scripts/wiki_questions.py score runs/facts/fair-checked.jsonl runs/tests/notes-*
+        -> each setup's share right, over all questions and over the fair ones
     python3 -I scripts/wiki_questions.py system law
         -> the system prompt for a domain (pets has its own, the others share one about their topic)
     python3 -I scripts/wiki_questions.py tests data/wiki-qa/pets
@@ -130,12 +134,60 @@ def tests(root):
     print(f"{len(test)} questions; left out {bad}", file=sys.stderr)
 
 
+CHECK = """A quiz question was written from this encyclopedia passage:
+\"\"\"{passage}\"\"\"
+
+Question: {question}
+Answer: {answer}
+
+Does the question make sense on its own, as something a person could ask, and is this answer, as given, correct \
+and complete for it according to the passage?"""
+
+
+def checks(root):
+    """<root>/check.jsonl: for `yes-no`, whether each question of facts.jsonl is a fair one (some are not: "How many
+    solutions are there for exhaust heat management?" -> "One"). Lines are in test.jsonl's order, with its id."""
+    facts = [json.loads(l) for l in open(os.path.join(root, "facts.jsonl"))]
+    with open(os.path.join(root, "check.jsonl"), "w") as f:
+        for i, x in enumerate(facts):
+            f.write(json.dumps({"id": f"wiki-{i + 1}", "prompt": CHECK.format(passage=x["passage"], question=x["question"], answer=x["answer"])}) + "\n")
+    print(f"{len(facts)} checks", file=sys.stderr)
+
+
+def score(checked, dirs):
+    """Share right for each setup of pack-test folders (`runs/tests/<name>-<domain>`, each setup's <setup>.jsonl),
+    over all questions and over the fair ones only (`checked`: yes-no's output on the checks, with their domain).
+    A folder's domain is its name after the last "-"."""
+    fair = {(r["domain"], r["id"]): r["yes"] >= 0.5 for r in map(json.loads, open(checked))}
+    totals = {}
+    for d in dirs:
+        domain = os.path.basename(d.rstrip("/")).rsplit("-", 1)[-1]
+        setups = json.load(open(os.path.join(d, "test.json")))["setups"]
+        cells = []
+        for setup in setups:
+            rows = [json.loads(l) for l in open(os.path.join(d, setup + ".jsonl"))]
+            right = lambda rs: 100 * sum(sum(r["scores"]) / len(r["scores"]) for r in rs) / max(1, len(rs))
+            ok = [r for r in rows if fair.get((domain, r["id"]))]
+            cells.append(f"{setup} {right(rows):.1f}/{right(ok):.1f}")
+            key = setup.replace(domain, "pkg")
+            t = totals.setdefault(key, [0, 0, 0.0, 0.0])
+            t[0] += len(rows); t[1] += len(ok); t[2] += right(rows) * len(rows); t[3] += right(ok) * len(ok)
+        n_ok = sum(1 for (dd, _), v in fair.items() if dd == domain and v)
+        print(f"{domain:10} fair {n_ok:4} of {sum(1 for dd, _ in fair if dd == domain):4}:  " + "   ".join(cells))
+    print("all:       " + "   ".join(f"{k} {t[2] / max(1, t[0]):.1f}/{t[3] / max(1, t[1]):.1f}" for k, t in totals.items()))
+    print("(right %, all questions / fair ones)")
+
+
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "prompts":
         prompts(args[0], args[1], int(args[2]))
     elif cmd == "tests":
         tests(args[0])
+    elif cmd == "score":
+        score(args[0], args[1:])
+    elif cmd == "checks":
+        checks(args[0])
     elif cmd == "system":
         print(system(args[0] if args else "pets"))
     else:

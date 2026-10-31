@@ -60,11 +60,20 @@ fi
 BUCKET=$(output BucketName)
 URL=$(output Url)
 
+NOTES_TMP=$(mktemp)
 for f in $(cd "$SITE" && find packs models -type f ! -name base.json ! -name voice.json | sort); do
   if aws s3api head-object --bucket "$BUCKET" --key "$f" --region "$REGION" > /dev/null 2>&1; then continue; fi
-  aws s3 cp "$SITE/$f" "s3://$BUCKET/$f" --region "$REGION" --content-type application/octet-stream --cache-control "$KEEP" --only-show-errors
+  case "$f" in
+    # A package's notes are plain text, 15-20 MB with Wikipedia's articles: stored brotli-compressed (about a fifth),
+    # which browsers undo themselves. CloudFront compresses neither octet-streams nor anything over 10 MB.
+    */notes.jsonl) brotli -q 11 -c "$SITE/$f" > "$NOTES_TMP"
+      aws s3 cp "$NOTES_TMP" "s3://$BUCKET/$f" --region "$REGION" --content-type application/x-ndjson \
+        --content-encoding br --cache-control "$KEEP" --only-show-errors ;;
+    *) aws s3 cp "$SITE/$f" "s3://$BUCKET/$f" --region "$REGION" --content-type application/octet-stream --cache-control "$KEEP" --only-show-errors ;;
+  esac
   echo "Uploaded $f"
 done
+rm -f "$NOTES_TMP"
 # Clients read router.json and the embedder (named by its contents, so cached for good) through CloudFront; the
 # function has its own copy of router.json and the centroids. router.json last, since it names the others.
 for f in $(cd "$SITE/router" && ls | grep -v '^router.json$'); do

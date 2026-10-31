@@ -4,6 +4,11 @@
 // instead, the right passage came first a third of the time against over half.
 
 export const NOTE_K = 2;
+// The least share of a question a note must cover to be given (`cover`). Given with every question, Wikipedia notes
+// made the packages' answers to forum questions worse (judged -0.38 on 400); at 0.5, 11 of those 400 got notes and
+// the judge saw no difference, while fact questions about the articles still got theirs (33.8% right against 36.1%
+// with every note; at 0.3, 36.5%, but the 38 forum questions given notes were judged 0.42 worse). docs/maker.md.
+export const NOTE_MIN = 0.5;
 
 const words = (text) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
@@ -32,8 +37,9 @@ export class Notes {
     this.idf = new Map([...df].map(([w, d]) => [w, Math.log(1 + (n - d + 0.5) / (d + 0.5))]));
   }
 
-  /** The `k` passages sharing most of `query`'s rare words, best first: [{text, score}]. BM25, k1 1.2, b 0.75. */
-  search(query, k = NOTE_K) {
+  /** The `k` passages sharing most of `query`'s rare words, best first: [{text, score}]. BM25, k1 1.2, b 0.75.
+   *  With `min`, only passages covering at least that share of the query (`cover`), as retrieve.rs's search. */
+  search(query, k = NOTE_K, min = 0) {
     const q = [...new Set(words(query))];
     const out = [];
     this.docs.forEach(({ tf, len }, i) => {
@@ -42,9 +48,27 @@ export class Notes {
         const f = tf.get(w), idf = this.idf.get(w);
         if (f && idf) s += (idf * f * 2.2) / (f + 1.2 * (0.25 + (0.75 * len) / this.avgLen));
       }
-      if (s > 0) out.push({ text: this.passages[i].text, score: s });
+      if (s > 0) out.push({ i, score: s });
     });
-    return out.sort((a, b) => b.score - a.score).slice(0, k);
+    return out
+      .sort((a, b) => b.score - a.score)
+      .filter(({ i }) => min <= 0 || this.cover(query, i) >= min)
+      .slice(0, k)
+      .map(({ i, score }) => ({ text: this.passages[i].text, score }));
+  }
+
+  /** How much of `query` passage `i` covers (retrieve.rs's cover): the summed weight of the query's distinct words
+   *  it has, over the query's, a word no passage has counting at the highest weight. A long post covers little of
+   *  any passage; a short question about something one names, most of it. */
+  cover(query, i) {
+    const n = this.docs.length, unseen = Math.log(1 + (n + 0.5) / 0.5);
+    let has = 0, all = 0;
+    for (const w of new Set(words(query))) {
+      const idf = this.idf.get(w) ?? unseen;
+      all += idf;
+      if (this.docs[i].tf.has(w)) has += idf;
+    }
+    return all > 0 ? has / all : 0;
   }
 }
 

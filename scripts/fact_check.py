@@ -13,7 +13,9 @@ Qwen3-8B passed nearly everything ("a reverse fly machine strengthens the lats",
         --out runs/facts/verified.jsonl
     python3 -I scripts/fact_check.py score-claims runs/facts/verify.jsonl runs/facts/verified.jsonl 20 --first q4-base.jsonl
 
-`claims` takes `pack-answer` files (domain, question, answer) and writes one prompt a reply, plus a `.keys` file
+`pairs <answers> <verify.jsonl> <verified.jsonl> <out>` makes DPO pairs from a judged `pack-answer` file with two
+replies a question that went through the same steps: the reply with fewer false claims is chosen, if it isn't
+judged much worse and doesn't just say less. `claims` takes `pack-answer` files (domain, question, answer) and writes one prompt a reply, plus a `.keys` file
 naming each one's file, domain and question. `score-claims` reports, for each file, the claims a reply makes, the chance
 each is true, and how many are more likely false than true, by domain and over all, with the change against the
 `--first` file on the same questions (95% bootstrap intervals over questions), and with a number, that many of the
@@ -188,13 +190,14 @@ def prompts(out, files, k=3, suffix=""):
 def claim_prompts(out, files, suffix=" /no_think"):
     rows, keys = [], []
     for f in files:
-        for l in open(f):
+        for i, l in enumerate(open(f)):
             r = json.loads(l)
             a = (r.get("answer") or "").strip()
             if not a or r["domain"] in NO_FACTS:
                 continue
             rows.append({"messages": [{"role": "user", "content": CLAIMS.format(question=clip(r["question"], 1200), answer=clip(a, 2400), suffix=suffix)}]})
-            keys.append({"file": os.path.basename(f), "domain": r["domain"], "question": r["question"]})
+            # `i`, the reply's line in its file, tells apart several replies to one question.
+            keys.append({"file": os.path.basename(f), "domain": r["domain"], "question": r["question"], "i": i})
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     with open(out, "w") as fo:
         fo.writelines(json.dumps(r) + "\n" for r in rows)
@@ -213,23 +216,32 @@ def claim_lines(text):
     return out[:15]
 
 
-def verify_prompts(prompt_file, gen_file, out):
+def verify_prompts(prompt_file, gen_file, out, done=None):
+    """With `done` (an earlier yes-no output), claims it already checked are written there's way to `out`'s
+    -verified file too, so only new prompts need yes-no."""
     keys = [json.loads(l) for l in open(prompt_file + ".keys")]
     content = [json.loads(l)["messages"][0]["content"] for l in open(prompt_file)]
-    key_of = {c: k for c, k in zip(content, keys)}
+    # Two files can hold the same reply to a question (pack-answer samples alike when the prompt is the same, as
+    # with and without notes where none were found): pack-distill answers that prompt once, and it counts for both.
+    key_of = defaultdict(list)
+    for c, k in zip(content, keys):
+        key_of[c].append(k)
     n, rows = 0, []
     for l in open(gen_file):
         m = json.loads(l)["messages"]
-        k = key_of.get(m[0]["content"])
-        if not k:
-            continue
-        n += 1
-        claims = claim_lines(m[1]["content"])
-        if not claims:  # a reply that claims nothing still counts, as one with no claims
-            rows.append({**k, "claim": None})
-        q = clip(k["question"].split("\n", 1)[0], 300)
-        for c in claims:
-            rows.append({**k, "claim": c, "prompt": VERIFY.format(question=q, claim=c), "kind": KIND.format(question=q, claim=c)})
+        for k in key_of.get(m[0]["content"], []):
+            n += 1
+            claims = claim_lines(m[1]["content"])
+            if not claims:  # a reply that claims nothing still counts, as one with no claims
+                rows.append({**k, "claim": None})
+            q = clip(k["question"].split("\n", 1)[0], 300)
+            for c in claims:
+                rows.append({**k, "claim": c, "prompt": VERIFY.format(question=q, claim=c), "kind": KIND.format(question=q, claim=c)})
+    if done:
+        yes = {r["prompt"]: r["yes"] for r in map(json.loads, open(done))}
+        with open(out.replace(".jsonl", "-verified.jsonl"), "w") as fo:
+            fo.writelines(json.dumps({**r, "yes": yes[r["prompt"]]}) + "\n" for r in rows if r["claim"] and r["prompt"] in yes)
+        print(f"{sum(1 for r in rows if r['claim'] and r['prompt'] not in yes)} claims not checked before", file=sys.stderr)
     with open(out, "w") as fo:
         fo.writelines(json.dumps(r) + "\n" for r in rows if r["claim"])
     # The same claims asked whether they are general facts or advice (`kind`), to leave out the rest.
@@ -238,6 +250,39 @@ def verify_prompts(prompt_file, gen_file, out):
     with open(out + ".empty", "w") as fo:
         fo.writelines(json.dumps(r) + "\n" for r in rows if not r["claim"])
     print(f"{sum(1 for r in rows if r['claim'])} claims from {n} replies", file=sys.stderr)
+
+
+def fact_pairs(answers, verify, verified, out, max_drop=0.5):
+    """DPO pairs from `answers` (pack-answer with several samples a question, judged), checked by `claims`, `verify`
+    and `yes-no`: of two replies to a question, the one with fewer false claims is chosen, if the judge rates it no
+    more than `max_drop` lower and it makes no fewer true claims than one less than the other, so a reply doesn't
+    win just by saying less."""
+    name = os.path.basename(answers)
+    rows = [json.loads(l) for l in open(answers)]
+    true, false = Counter(), Counter()
+    for r in map(json.loads, open(verified)):
+        if r["file"] == name:
+            (true if r["yes"] >= 0.5 else false)[r["i"]] += 1
+    checked = {r["i"] for r in map(json.loads, open(verified)) if r["file"] == name}
+    checked |= {r["i"] for r in map(json.loads, open(verify + ".empty")) if r["file"] == name}
+    by = defaultdict(list)
+    for i, r in enumerate(rows):
+        if i in checked and r.get("score") is not None and r["answer"].strip() and len(r["question"]) <= 1500:
+            by[(r["domain"], r["question"])].append(i)
+    out_rows, n = [], 0
+    for (d, q), idx in by.items():
+        if len(idx) < 2:
+            continue
+        n += 1
+        a, b = sorted(idx[:2], key=lambda i: false[i])
+        if false[a] < false[b] and rows[a]["score"] >= rows[b]["score"] - max_drop and true[a] >= true[b] - 1:
+            out_rows.append({"domain": d, "question": q, "chosen": rows[a]["answer"], "rejected": rows[b]["answer"],
+                             "false": [false[a], false[b]], "true": [true[a], true[b]]})
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    with open(out, "w") as fo:
+        fo.writelines(json.dumps(r) + "\n" for r in out_rows)
+    fewer = sum(r["false"][1] - r["false"][0] for r in out_rows) / max(1, len(out_rows))
+    print(f"{len(out_rows)} pairs of {n} questions (the chosen reply {fewer:.1f} false claims fewer)", file=sys.stderr)
 
 
 def score_claims(verify, verified, show=0, first=None, kind=False):
@@ -392,7 +437,9 @@ if __name__ == "__main__":
     if cmd == "claims":
         claim_prompts(a[0], a[1:])
     elif cmd == "verify":
-        verify_prompts(a[0], a[1], a[2])
+        verify_prompts(a[0], a[1], a[2], a[3] if len(a) > 3 else None)
+    elif cmd == "pairs":
+        fact_pairs(a[0], a[1], a[2], a[3])
     elif cmd == "score-claims":
         # score-claims <verify.jsonl> <verified.jsonl> [examples] [--first <file>] [--kind]
         kind = "--kind" in a

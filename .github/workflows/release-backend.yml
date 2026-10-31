@@ -75,6 +75,10 @@ jobs:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ap-southeast-2
 
+      # Packages' notes are uploaded brotli-compressed (deploy/deploy-backend.sh).
+      - name: Tools
+        run: sudo apt-get install -y --no-install-recommends brotli
+
       - name: Deploy
         run: PUBLISH=0 sh deploy/deploy-backend.sh
 
