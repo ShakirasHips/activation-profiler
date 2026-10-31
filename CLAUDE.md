@@ -1948,7 +1948,11 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   (`guesser-gpu.js`), plus two kernels for a package's `scale · B (A x)` on every projection, with the factors in
   f32 in the key/value pool. A step runs up to 64 tokens of one sequence, so its working memory is sized for that,
   not for the context. `ChatModel.useGpu()` switches to it, and where it fails the page says why and stays on the
-  CPU. The switch also moves a loaded model either way (`dropGpu()` goes back; the worker's `device` message): the
+  CPU. With the GPU on, the model downloads into an ordinary buffer (`ChatModel.load`'s `plain`), goes up to the GPU and
+  is let go; the CPU model is made only if the GPU fails or is switched off (`useCpu()`, from the browser's cache).
+  Before, it went into the WebAssembly memory first, which never shrinks, so the page held the 225 MB model twice; on
+  a phone, whose GPU shares its memory, that with voice mode (about 600 MB) crashed the tab (Chromium at phone size:
+  1.07 GB for a talk session on the CPU). The switch also moves a loaded model either way (`dropGpu()` goes back; the worker's `device` message): the
   conversation's keys and values and the loaded packages belong to the old device and are freed
   (`ChatSession.close()`), so the next reply reads the conversation again and packages reload from the browser's
   cache. In Node, a law reply came out the same on the CPU, the GPU, the CPU again and the GPU again (2.0 s against
@@ -2035,6 +2039,10 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     while it speaks, its beak opening with it; wide eyes while hearing, a squint while thinking. Under it the state,
     the last thing heard and the sentence being said, and End (or Escape). Tapping the duck while it speaks stops the
     reply as talking over it would (`Voice.interrupt`).
+  - *Memory* (Chromium, each worker on its own): the voice detector 148 MB (115 MB since it runs on ONNX Runtime's
+    CPU-only build, 11 MB of WebAssembly against 21.6 MB with WebGPU; each worker compiles its own copy), the speech
+    recogniser 344 MB, the student voice 104 MB. The runtime's memory options (no arena, no pattern planning) changed
+    nothing.
   - *Its own echo*: the device's voice plays through the system, whose echo cancellation removes it from the
     microphone, but most browsers don't cancel what a page plays itself, so the student voice kept interrupting itself.
     `EchoGate` (`voice-turns.js`) learns, while the voice is clearly playing, what share of it comes back in the

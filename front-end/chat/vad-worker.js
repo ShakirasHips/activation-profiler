@@ -1,12 +1,12 @@
 // The voice detector for voice mode (voice.js): Silero VAD on the ONNX runtime, giving the chance that each 32 ms
 // frame of 16 kHz audio is speech. Each frame goes in with the last 64 samples of the one before, and the model's
 // state carries over, as Silero's own wrapper does it. A worker of its own, so it keeps up while the other models
-// are busy. The runtime's WebAssembly is the same file transformers.js uses, so it is downloaded once.
-import * as ort from '../node_modules/onnxruntime-web/dist/ort.bundle.min.mjs';
+// are busy. It runs on the runtime's CPU-only build (11 MB of WebAssembly), not the 21.6 MB one with WebGPU that
+// transformers.js needs: each worker compiles its own copy, and the larger one took about 150 MB of a phone's memory.
+import * as ort from '../node_modules/onnxruntime-web/dist/ort.wasm.bundle.min.mjs';
 
 ort.env.wasm.wasmPaths = {
-  mjs: new URL('../node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.mjs', import.meta.url).href,
-  wasm: new URL('../node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.wasm', import.meta.url).href,
+  wasm: new URL('../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm', import.meta.url).href,
 };
 ort.env.wasm.numThreads = 1;
 
@@ -35,7 +35,8 @@ self.onmessage = ({ data: m }) => {
   if (m.type === 'init') {
     queue = queue.then(async () => {
       try {
-        session = await ort.InferenceSession.create(m.url, { executionProviders: ['wasm'] });
+        // Without the runtime's memory arena and pattern planning: a phone's tab has little memory to spare.
+        session = await ort.InferenceSession.create(m.url, { executionProviders: ['wasm'], enableCpuMemArena: false, enableMemPattern: false });
         reset();
         self.postMessage({ type: 'ready' });
       } catch (e) {

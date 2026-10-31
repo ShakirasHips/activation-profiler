@@ -76,55 +76,69 @@ function factBook(t, info) {
 }
 
 export class ChatModel {
-  /** Downloads the model straight into the WebAssembly module's memory, calling `onProgress(bytes, total)`. */
-  static async load(url, { onProgress = () => {}, fetchFn = fetch } = {}) {
-    const wasm = instantiate();
+  /**
+   * Downloads the model, calling `onProgress(bytes, total)`: straight into the WebAssembly module's memory, or with
+   * `plain` (for the GPU) into an ordinary buffer, which useGpu() uploads and lets go. WebAssembly memory never
+   * shrinks, so a model that runs on the GPU would otherwise keep a second copy of itself for good (225 MB; on a
+   * phone, whose GPU shares its memory, that and voice mode crashed the tab). `reload()` gives the file again (from
+   * the browser's cache) should the CPU be needed after all.
+   */
+  static async load(url, { onProgress = () => {}, fetchFn = fetch, plain = false } = {}) {
     const res = await fetchFn(url);
     if (!res.ok) throw new Error(`loading ${url}: ${res.status} ${res.statusText}`);
     const total = Number(res.headers.get('content-length')) || 0;
     const reader = res.body.getReader();
-    let file = 0, got = 0;
+    const wasm = plain ? null : instantiate();
+    // Where the file goes: the module's memory, or a buffer of its own.
+    const room = (n) => (plain ? { buffer: new ArrayBuffer(n), at: 0 } : { at: wasm.alloc(n), get buffer() { return wasm.memory.buffer; } });
+    let dest = null, got = 0;
     const chunks = [];
     // With its length known (and nothing compressed), each piece goes where it belongs, so the file is never held
     // twice; otherwise the pieces are kept and copied in at the end.
     const direct = total > 0 && !res.headers.get('content-encoding');
-    if (direct) file = wasm.alloc(total);
+    if (direct) dest = room(total);
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (direct && got + value.length <= total) new Uint8Array(wasm.memory.buffer, file + got, value.length).set(value);
+      if (direct && got + value.length <= total) new Uint8Array(dest.buffer, dest.at + got, value.length).set(value);
       else chunks.push(value);
       got += value.length;
       onProgress(got, total || got);
     }
     if (!direct || got !== total) {
-      const all = direct ? [new Uint8Array(wasm.memory.buffer, file, total).slice(), ...chunks] : chunks;
-      file = wasm.alloc(got);
+      const all = direct ? [new Uint8Array(dest.buffer, dest.at, total).slice(), ...chunks] : chunks;
+      dest = room(got);
       let at = 0;
       for (const c of all) {
-        new Uint8Array(wasm.memory.buffer, file + at, c.length).set(c);
+        new Uint8Array(dest.buffer, dest.at + at, c.length).set(c);
         at += c.length;
       }
     }
-    return new ChatModel(wasm, file, got);
+    const reload = async () => new Uint8Array(await (await fetchFn(url)).arrayBuffer());
+    return plain ? new ChatModel({ plain: new Uint8Array(dest.buffer, 0, got), reload }) : new ChatModel({ wasm, file: dest.at, bytes: got, reload });
   }
 
-  /** From the file's bytes (Node, tests). */
-  static fromBytes(bytes) {
+  /** From the file's bytes (Node, tests); `plain` as in load(). */
+  static fromBytes(bytes, { plain = false } = {}) {
+    const b = new Uint8Array(bytes.buffer ?? bytes, bytes.byteOffset ?? 0, bytes.byteLength);
+    if (plain) return new ChatModel({ plain: b.slice(), reload: async () => b.slice() });
     const wasm = instantiate();
-    const file = wasm.alloc(bytes.byteLength);
-    new Uint8Array(wasm.memory.buffer, file, bytes.byteLength).set(new Uint8Array(bytes.buffer ?? bytes, bytes.byteOffset ?? 0, bytes.byteLength));
-    return new ChatModel(wasm, file, bytes.byteLength);
+    const file = wasm.alloc(b.byteLength);
+    new Uint8Array(wasm.memory.buffer, file, b.byteLength).set(b);
+    return new ChatModel({ wasm, file, bytes: b.byteLength });
   }
 
-  constructor(wasm, file, bytes) {
-    this.wasm = wasm;
-    this.file = file;
-    this.fileBytes = bytes;
+  /** `src`: { wasm, file, bytes } (the file in the module's memory), or { plain } (a Uint8Array of it); `reload`. */
+  constructor(src) {
+    this.wasm = src.wasm ?? null;
+    this.file = src.file ?? 0;
+    this.plain = src.plain ?? null;
+    this.fileBytes = src.bytes ?? src.plain.byteLength;
+    this.reload = src.reload ?? null;
     this.gpu = null;
     this.gpuContext = null;
     // Views of the module's memory last only until it grows: take addresses, and copy what is kept.
-    const { meta, blobs } = readFile(wasm.memory.buffer, file);
+    const { meta, blobs } = this.read();
     const c = meta.config;
     this.meta = meta;
     this.config = c;
@@ -143,6 +157,20 @@ export class ChatModel {
     this.tokenizer = new Tokenizer({ 'tok.byte_ids': copy('tok.byte_ids'), 'tok.merges': copy('tok.merges'), 'tok.teacher_ids': copy('tok.teacher_ids') }, this.vocab);
     this.bytes = copy('tok.bytes');
     this.ends = copy('tok.bytes_ends');
+    const hd = c.head_dim ?? c.hidden_size / c.num_attention_heads;
+    this.desc = { h: c.hidden_size, inter: c.intermediate_size, kv: (c.num_key_value_heads ?? c.num_attention_heads) * hd, q: c.num_attention_heads * hd };
+    if (this.wasm) this.initCpu();
+  }
+
+  /** readFile's views of the model file, wherever it is. */
+  read() {
+    return this.wasm ? readFile(this.wasm.memory.buffer, this.file) : readFile(this.plain.buffer, this.plain.byteOffset);
+  }
+
+  /** Sets the CPU model up from the file in the module's memory. */
+  initCpu() {
+    const c = this.config;
+    const { blobs } = this.read();
     const vec = (name) => blobs[name].byteOffset;
     const mat = (name) => {
       const q = blobs[name], s = blobs[`${name}.scale`];
@@ -150,7 +178,6 @@ export class ChatModel {
     };
     const f32 = (v) => new Uint32Array(Float32Array.of(v).buffer)[0];
     const hd = c.head_dim ?? c.hidden_size / c.num_attention_heads;
-    this.desc = { h: c.hidden_size, inter: c.intermediate_size, kv: (c.num_key_value_heads ?? c.num_attention_heads) * hd, q: c.num_attention_heads * hd };
     const desc = [c.hidden_size, c.num_attention_heads, c.num_key_value_heads ?? c.num_attention_heads, hd, c.intermediate_size, this.vocab, this.layers, 1, this.maxContext, f32(c.rms_norm_eps), f32(c.rope_theta)];
     desc.push(vec('model.norm.weight'), ...mat('model.embed_tokens.weight'), ...mat(c.tie_word_embeddings ? 'model.embed_tokens.weight' : 'lm_head.weight'));
     for (let l = 0; l < this.layers; l++) {
@@ -159,14 +186,28 @@ export class ChatModel {
       for (const m of MATRICES) desc.push(...mat(`${p}${m}.weight`));
     }
     this.put(Uint32Array.from(desc));
-    wasm.init();
+    this.wasm.init();
   }
 
-  /** Moves the model to the GPU (WebGPU): sequences and packages made after this run there. Throws where it can't. */
+  /** The CPU model, made now if the model was loaded for the GPU (from the file still held, or reload()). */
+  async useCpu() {
+    if (this.wasm) return;
+    const b = this.plain ?? (await this.reload());
+    const wasm = instantiate();
+    const file = wasm.alloc(b.byteLength);
+    new Uint8Array(wasm.memory.buffer, file, b.byteLength).set(b);
+    Object.assign(this, { wasm, file, fileBytes: b.byteLength, plain: null });
+    this.initCpu();
+  }
+
+  /** Moves the model to the GPU (WebGPU): sequences and packages made after this run there. Throws where it can't.
+   *  A model loaded `plain` lets go of its file once it is on the GPU. */
   async useGpu() {
-    const { meta, blobs } = readFile(this.wasm.memory.buffer, this.file);
-    this.gpu = await ChatGpu.create(this.wasm.memory, this.file, this.fileBytes, meta, blobs, this.maxContext);
+    const { meta, blobs } = this.read();
+    const [memory, file] = this.wasm ? [this.wasm.memory, this.file] : [{ buffer: this.plain.buffer }, this.plain.byteOffset];
+    this.gpu = await ChatGpu.create(memory, file, this.fileBytes, meta, blobs, this.maxContext);
     this.gpuContext = this.gpu.context;
+    this.plain = null;
     this.setContext(this.context);
   }
 
@@ -178,11 +219,13 @@ export class ChatModel {
     return this.context;
   }
 
-  /** Back to the CPU. Sequences and packages made on the GPU can't be used after: free the sequences first. */
-  dropGpu() {
+  /** Back to the CPU (made now if the model was loaded for the GPU). Sequences and packages made on the GPU can't be
+   *  used after: free the sequences first. */
+  async dropGpu() {
     this.gpu?.destroy();
     this.gpu = null;
     this.gpuContext = null;
+    await this.useCpu();
   }
 
   /** The most positions a conversation can hold on the device in use. */

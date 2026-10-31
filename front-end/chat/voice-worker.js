@@ -20,6 +20,9 @@ env.backends.onnx.wasm.wasmPaths = {
 // Several threads need the page to be cross-origin isolated (COOP and COEP headers); without them, one.
 env.backends.onnx.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
 
+// Without the runtime's memory arena and pattern planning, which keep what the largest run needed allocated for good:
+// a phone's tab has little memory to spare.
+const LEAN = { enableCpuMemArena: false, enableMemPattern: false };
 const post = (m, transfer = []) => self.postMessage(m, transfer);
 let role = null, config = null, ready = null;
 let asr = null, tts = null, tokenizer = null;
@@ -39,7 +42,7 @@ function progress(p) {
 
 async function load() {
   if (role === 'stt') {
-    asr = await pipeline('automatic-speech-recognition', config.stt, { dtype: 'q8', device: 'wasm', progress_callback: progress });
+    asr = await pipeline('automatic-speech-recognition', config.stt, { dtype: 'q8', device: 'wasm', progress_callback: progress, session_options: LEAN });
   } else {
     [tts, tokenizer] = await Promise.all([
       StyleTextToSpeech2Model.from_pretrained(config.tts, { dtype: 'q8', device: 'wasm', progress_callback: progress }),

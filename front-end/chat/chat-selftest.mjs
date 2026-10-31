@@ -21,7 +21,8 @@ if (gpuAt > 0) {
 const test = JSON.parse(readFileSync(args[0] ?? 'front-end/chat/chat-selftest.json', 'utf8'));
 const site = args[1] ?? 'runs/site';
 let t = performance.now();
-const m = ChatModel.fromBytes(readFileSync(join(site, test.model)));
+// On the GPU as the page loads it there: the file in a buffer of its own, let go once uploaded.
+const m = ChatModel.fromBytes(readFileSync(join(site, test.model)), { plain: gpuAt > 0 });
 if (gpuAt > 0) await m.useGpu();
 console.log(`loaded ${test.model} in ${(performance.now() - t).toFixed(0)} ms${m.gpu ? ', on the GPU' : ''}`);
 let failed = 0;

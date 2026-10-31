@@ -75,12 +75,18 @@ function load(gpu = false, context = null) {
     const t = performance.now();
     await baseReady;
     const { res } = await cached(base.path);
+    // For the GPU, the file isn't kept in the CPU model's memory as well (ChatModel.load's `plain`); reload() reads
+    // the browser's cache again if the CPU is needed later.
+    let first = res;
     model = await ChatModel.load(base.path, {
-      fetchFn: async () => res,
+      fetchFn: async () => first ?? (await cached(base.path)).res,
       onProgress: (got, total) => post({ type: 'progress', got, total: base.bytes || total }),
+      plain: gpu,
     });
+    first = null;
     if (context) model.setContext(context);
     const gpuError = gpu ? await tryGpu() : null;
+    if (!model.gpu) await model.useCpu();
     session = new ChatSession(model);
     post({ type: 'ready', ms: performance.now() - t, context: model.context, maxContext: model.limit, gpu: !!model.gpu, gpuError });
   })().catch((e) => {
@@ -110,7 +116,7 @@ async function setDevice(gpu) {
     session.close();
     packs.clear();
     if (gpu) gpuError = await tryGpu();
-    else model.dropGpu();
+    else await model.dropGpu();
     session = new ChatSession(model);
   }
   post({ type: 'device', gpu: !!model.gpu, gpuError, ms: performance.now() - t, context: model.context, maxContext: model.limit });
