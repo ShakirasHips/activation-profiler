@@ -11,12 +11,13 @@ export const RATE = 24000;
 
 /**
  * The module with helper threads (chat-thread.js), where the page is cross-origin isolated: the threaded build on one
- * shared memory, every instance sharing the matrix products and attention heads (voice-wasm's pool); one per core
- * beyond two, at most three. Else the single-threaded build. Answers its exports (with `memory`) and `helpers`.
+ * shared memory, every instance sharing the matrix products and attention heads (voice-wasm's pool); at most `most`
+ * of them, leaving `spare` cores for everything else. Else the single-threaded build. Answers its exports (with
+ * `memory`) and `helpers`.
  */
-async function instantiate(threads) {
+async function instantiate({ most = 0, spare = 2 } = {}) {
   const ok = globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined' && typeof Worker !== 'undefined';
-  const helpers = threads && ok ? Math.max(0, Math.min(3, (globalThis.navigator?.hardwareConcurrency ?? 1) - 2)) : 0;
+  const helpers = ok ? Math.max(0, Math.min(most, (globalThis.navigator?.hardwareConcurrency ?? 1) - spare)) : 0;
   if (helpers > 0) {
     const started = [];
     try {
@@ -47,11 +48,11 @@ async function instantiate(threads) {
 }
 
 export class VoiceModel {
-  /** voice.bin's bytes (an ArrayBuffer or Uint8Array). */
-  static async load(bytes) {
-    const { instance } = await WebAssembly.instantiate(b64(VOICE_WASM), {});
+  /** voice.bin's bytes (an ArrayBuffer or Uint8Array); with `threads`, helper threads where it can have them. */
+  static async load(bytes, { threads = false } = {}) {
     const m = new VoiceModel();
-    m.x = instance.exports;
+    // It speaks while the chat model may still be writing on the CPU, so it takes fewer cores than the recogniser.
+    ({ x: m.x, helpers: m.helpers } = await instantiate(threads ? { most: 2, spare: 4 } : {}));
     const b = new Uint8Array(bytes);
     const at = m.x.alloc(b.length);
     new Uint8Array(m.x.memory.buffer, at, b.length).set(b);
@@ -128,7 +129,8 @@ export class Stt {
     const total = +res.headers.get('content-length') || 0;
     if (!total || res.headers.get('content-encoding')) return Stt.load(await res.arrayBuffer());
     const s = new Stt();
-    ({ x: s.x, helpers: s.helpers } = await instantiate(true));
+    // It runs while the chat model waits for it, so it can take the cores the chat model's helpers use.
+    ({ x: s.x, helpers: s.helpers } = await instantiate({ most: 3, spare: 2 }));
     const at = s.x.alloc(total);
     const reader = res.body.getReader();
     let got = 0;

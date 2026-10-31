@@ -2119,7 +2119,10 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     (`voice-wasm-mt.js` from `build-voice-wasm.sh`, up to three helpers through `chat-thread.js`): voice-wasm's `pool::par`
     shares out the matrix products by chunks of 32 output rows, the encoder's attention by head and GELU by chunks,
     with the chat's generation-tagged counter; attention's dot products are SIMD now. Chromium, the same text: a 2.7 s
-    question 137 → 123 ms (SIMD) → 46 ms (3 helpers), 12.3 s of speech 756 → 715 → 239 ms.
+    question 137 → 123 ms (SIMD) → 46 ms (3 helpers), 12.3 s of speech 756 → 715 → 239 ms. The student voice uses the
+    same pool (at most 2 helpers, leaving 4 cores, since it speaks while the chat model may still be writing on the
+    CPU): 15× → 44× real time with 3 helpers, the same audio (85 dB SNR against PyTorch); in a talk session the
+    reply's first piece is ready 80 ms after it is written.
   - *Hopping in and out* (2026-10-31): Talk opens with a short spoken greeting, one of six at random ("What's on your
     mind?"), said as a reply of its own that the conversation doesn't keep; talking over it or tapping the duck stops
     it without touching the chat. Ending voice mode mid-reply used to let the sentences already made and waiting

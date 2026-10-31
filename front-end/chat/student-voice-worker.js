@@ -43,7 +43,7 @@ async function load(url) {
   const lexicon = parseLexicon(text);
   vocab = new Map(Object.entries(lexicon.vocab));
   g2p = new G2P(lexicon);
-  model = await VoiceModel.load(bin);
+  model = await VoiceModel.load(bin, { threads: true });
 }
 
 /** Phoneme ids for `text`, in pieces that fit the model (cut at a space, else anywhere). */
