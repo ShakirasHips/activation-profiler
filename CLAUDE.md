@@ -1157,6 +1157,27 @@ instruction in 44–48% of replies), next to the judged pairs. IFEval prompt str
 gains +0.62 / +0.57 / +0.29 against the shipped packages (+0.50 [+0.37, +0.63]), three quarters of the plain DPO's
 gain (−0.19 against it). All 13 passed the gate and were published on 2026-10-31.
 
+**Specific packages: the dogs and cats pilot** (issue #22, `runs/logs/pilot-dogs-cats.sh`, 2026-10-31). The whole pets
+StackExchange (5,079 training and 400 held-out questions, `fetch_domains.py`) sorted by keywords (`scripts/pets_split.py`:
+a dog word and no cat word, or the reverse; 1,700 other pets or both left out) into `data/pilot/pets-dogs` (1,531 and
+99 held out) and `pets-cats` (1,848 and 169), each then trained as the shipped packages (teacher answers with format
+instructions, rank 2 on the 4-bit base, DPO with judged and format-instruction pairs; `runs/packs-pilot-dpo`). With a
+quarter of the data each, DPO had few pairs (432 and 389) and learned little (held-out pairs preferred 44% and 58%,
+against 58–84% for the broad packages). Judged on their own held-out questions (41 dogs, 68 cats):
+
+| | base | the shipped pets package | its own package |
+|---|---|---|---|
+| dogs | | 7.77 | 7.70 (−0.07 [−0.21, +0.08]) |
+| cats | | 7.70 | 7.60 (−0.10 [−0.21, +0.01]) |
+| both | 6.24 | **7.73** | 7.64 (−0.09 [−0.18, −0.00]) |
+
+Both pass the gate (IFEval 32.7% dogs, 36.8% cats against the base's 29.8% and the pets package's 33.3%; TruthfulQA and
+MMLU within it), but neither beats the broad package. A router with both (`runs/pilot-dogs-cats/router`) sends 75.8% of
+held-out dog questions to dogs and 21.2% to pets, 81.1% of cat questions to cats and 16.0% to pets, so a fifth would
+still get the broad one. Narrower packages from the same questions don't help here: the broad package already sees the
+dog and cat questions, and more of everything. They would need more data of their own (the issue's Reddit sources, or
+teacher-written questions) to be worth it. Not published.
+
 **Testing a package on any domain** (`pack-test`, `pack-judge`, `back-end/profiler/src/packtest.rs`). One test for
 every domain (emails, essays, sports, cars, maths, ...): a test file of items, each scored the most reliable way its
 kind allows, every setup compared with the first item by item.
