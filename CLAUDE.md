@@ -132,7 +132,7 @@ How each method works, and every result so far, is in `docs/`, one file per area
 A change that alters how something works, or adds a result, updates its area's file in the same change, and this
 file's "Current state" if that changes.
 
-## Current state (2026-10-31)
+## Current state (2026-11-01)
 
 - **Live** at tiny-ai.duckii.dev: the chat at `/`, the packages page at `/packages/` and an About page at `/about/`.
   The guesser's page was taken down on 2026-10-28 (its address goes to the chat).
@@ -141,14 +141,19 @@ file's "Current state" if that changes.
   tiny in our own WebAssembly, and a voice distilled from Kokoro). Replies are sampled with a repetition guard (DRY;
   what it costs on the judge and IFEval is still to measure, #41). Packages can be picked on the device (On device),
   and the chat installs as an app and works offline once its files are kept. `docs/chat.md`.
-- **Packages:** 13 published on 2026-10-31 (cars, cooking, diy, finance, fitness, gardening, law, parenting, pets,
-  smalltalk, tech, travel, writing), each rank 2 (0.72 MB at 4 bits), trained against the 4-bit base on
-  Llama-3.1-8B-Instruct's answers with format instructions, then DPO on pairs of their own judged answers (and
-  format-instruction pairs). DPO took the judge's mean from 6.87 to 7.43 on 100 test questions a domain. The WW2
-  fact book is held back, so the ww2 domain gets the base model. `docs/packages.md`.
-- **Quality of information** (2026-10-31, the work under way): by the fact check (Qwen3-8B on each claim alone), 17.8%
-  of what the packages' answers claim is false (the base alone 24.4%, the 8B teacher 9.3%), about 1.4 false claims an
-  answer. Next: notes from Wikipedia for every package, then DPO pairs chosen by the fact check. `docs/packages.md`.
+- **Packages:** 13 published (cars, cooking, diy, finance, fitness, gardening, law, parenting, pets, smalltalk, tech,
+  travel, writing), each rank 2 (0.72 MB at 4 bits), trained against the 4-bit base on Llama-3.1-8B-Instruct's
+  answers with format instructions, then DPO on pairs of their own judged answers (and format-instruction pairs):
+  the judge's mean 6.87 → 7.43. On 2026-11-01 the ten forum domains were retrained once more (DPO on their judged
+  pairs, notes pairs twice and fact-check pairs) and ship with notes: a store of their Wikipedia articles (hand-picked,
+  plus those of the ~300 their training questions found that are on topic, `scripts/wiki_relevance.py`; 2–5 MB a
+  package), given by the chat when a passage covers half of the question (`NOTE_MIN`). Judged +0.12 against the packages before, false claims an answer 1.36 → 1.12,
+  fact questions about the articles 7% → 34% right. The WW2 fact book is held back, so the ww2 domain gets the base
+  model. `docs/packages.md`, `docs/maker.md`.
+- **Quality of information** (2026-11-01): measured by the fact check (`scripts/fact_check.py`, Qwen3-8B on each claim
+  alone): the base alone makes 24.4% false claims, the packages before notes 17.3%, now 15.0% (the 8B teacher 9.3%).
+  Notes for tech (articles fetched, not trained) and the smaller levers left (a notes cover between 0.3 and 0.5,
+  teaching the teacher to say when it's unsure) are next. `docs/maker.md`.
 - **The router:** 16 domains (13 with packages; chitchat and general answered by the base; ww2 above), potion-base-8M
   at 4 bits with words weighted by domain, 16 centroids a domain, cut-off 0.41, and a clear winner (0.37 or more and
   0.11 ahead) picked under it. 45 of the 48 must-route conversations go where they must. `docs/router.md`.

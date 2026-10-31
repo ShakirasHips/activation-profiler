@@ -144,6 +144,21 @@ questions got notes and the judge saw no difference; at 0.3, 38 did, and those w
 cover 0.5 33.8%. The chat gives notes at 0.5 (`NOTE_MIN` in `front-end/chat/notes.js`). The fact pairs cut false
 claims about a sixth, a small effect next to the notes: fact questions about the articles go from 7% right to 34%.
 
-A store of a domain's Wikipedia articles is 15–20 MB of text (`notes.jsonl` with each passage's source); the deploy
+**Most found articles were off the topic.** After the release, typed chat questions (the router's held-out
+chat-style ones, 50 a domain) showed it: at cover 0.5, 27 of 500 got notes and those were judged 0.86 worse
+[−1.44, −0.31] than without, since a short question shares half its words with all sorts of passages. "How often to
+water tomatoes in a dry climate" got a passage of O.J. Simpson's book, "How do I stop my sourdough being so dense?"
+a love letter and a parody song. Wikipedia's search on a question's words returns years ("2023 in science"), news
+events, elections, sports seasons, shows and celebrities. `scripts/wiki_relevance.py` keeps a domain's hand-picked
+articles and, of the found ones, those Qwen3-8B says are not a year, event, election, team, show, song, celebrity or
+company and Qwen3-8B or Llama-3.1-8B says are about the topic (`yes-no` on the title and opening): 4 (cars, diy) to
+91 (cooking) of about 300. Asked only whether an article is about the topic, both models said no to most hand-picked
+ones ("Alternator" isn't about cars), and asked whether it would "help answer the everyday questions people ask",
+Qwen3-8B passed none of law's. With the clean stores at cover 0.5, 10 of the 500 typed questions get notes, judged
++0.28 [−0.09, +0.68] against none, and the fact questions about the hand-picked articles do as well as with the
+whole store. The packages are 2.0–5.5 MB with their notes. The chat gave notes at 0.7 for the hour between finding
+this and shipping the clean stores.
+
+A store of all of a domain's articles, junk included, was 15–20 MB of text (`notes.jsonl` with each passage's source); the deploy
 uploads it brotli-compressed (cooking 20.1 → 4.3 MB), since CloudFront compresses neither octet-streams nor files
 over 10 MB. On device, which keeps every package in the browser, then fetches about 50 MB and keeps about 200 MB.
