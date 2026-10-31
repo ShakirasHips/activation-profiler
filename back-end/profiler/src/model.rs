@@ -4,9 +4,61 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use candle_core::quantized::{GgmlDType, QMatMul, QTensor};
 use candle_core::{D, DType, Device, Module, Result, Tensor, Var};
-use candle_nn::{Embedding, Linear, RmsNorm, VarBuilder, embedding, linear_no_bias, rms_norm};
+use candle_nn::{Embedding, RmsNorm, VarBuilder, embedding, rms_norm};
 use serde::{Deserialize, Serialize};
+
+/// A projection `x·Wᵀ (+ b)`: its weight as stored, or at 8 bits on the GPU (`QUANT=q8`, see [`proj`]).
+#[derive(Clone, Debug)]
+enum Linear {
+    Dense(candle_nn::Linear),
+    Q8(QMatMul),
+}
+
+impl Linear {
+    fn new(w: Tensor, b: Option<Tensor>) -> Self {
+        Self::Dense(candle_nn::Linear::new(w, b))
+    }
+
+    fn weight(&self) -> &Tensor {
+        match self {
+            Self::Dense(l) => l.weight(),
+            Self::Q8(_) => panic!("a model loaded with QUANT=q8 keeps its layers' matrices at 8 bits and can only be run forward"),
+        }
+    }
+}
+
+impl Module for Linear {
+    fn forward(&self, x: &Tensor) -> Result<Tensor> {
+        match self {
+            Self::Dense(l) => l.forward(x),
+            // candle's quantized kernels read a contiguous input and give f32.
+            Self::Q8(q) => q.forward(&x.contiguous()?)?.to_dtype(x.dtype()),
+        }
+    }
+}
+
+fn linear_no_bias(i: usize, o: usize, vb: VarBuilder) -> Result<Linear> {
+    Ok(Linear::Dense(candle_nn::linear_no_bias(i, o, vb)?))
+}
+
+/// Whether `QUANT=q8` is set (`load_as` refuses any other value).
+pub fn quant_q8() -> bool {
+    std::env::var("QUANT").is_ok_and(|v| v == "q8")
+}
+
+/// A layer's q/k/v/o or gate/up/down projection. With `QUANT=q8` set when a model loads on the GPU, its matrix is
+/// kept as Q8_0 (blocks of 32 weights at 8 bits with an f16 scale, 8.5 bits a weight) and multiplied by candle's
+/// quantized kernels (llama.cpp's MMVQ and MMQ, which read bf16 input): an 8B model's layers take 7.4 GB instead
+/// of 13.9, for the commands that only run a model forward, such as the teacher and the judges.
+fn proj(i: usize, o: usize, vb: VarBuilder) -> Result<Linear> {
+    if !quant_q8() || !vb.device().is_cuda() || i % GgmlDType::Q8_0.block_size() != 0 {
+        return linear_no_bias(i, o, vb);
+    }
+    let w = vb.get((o, i), "weight")?.to_device(&Device::Cpu)?.to_dtype(DType::F32)?;
+    Ok(Linear::Q8(QMatMul::from_qtensor(QTensor::quantize_onto(&w, GgmlDType::Q8_0, vb.device())?)?))
+}
 
 #[derive(Deserialize, Serialize, Clone, Debug)]
 pub struct Config {
@@ -434,10 +486,10 @@ impl Attention {
     fn load(cfg: &Config, vb: VarBuilder) -> Result<Self> {
         let (h, hd, nh, nkv) = (cfg.hidden_size, cfg.head_dim(), cfg.num_attention_heads, cfg.n_kv_heads());
         Ok(Self {
-            q: linear_no_bias(h, nh * hd, vb.pp("q_proj"))?,
-            k: linear_no_bias(h, nkv * hd, vb.pp("k_proj"))?,
-            v: linear_no_bias(h, nkv * hd, vb.pp("v_proj"))?,
-            o: linear_no_bias(nh * hd, h, vb.pp("o_proj"))?,
+            q: proj(h, nh * hd, vb.pp("q_proj"))?,
+            k: proj(h, nkv * hd, vb.pp("k_proj"))?,
+            v: proj(h, nkv * hd, vb.pp("v_proj"))?,
+            o: proj(nh * hd, h, vb.pp("o_proj"))?,
             g: if cfg.attn_gate { Some(linear_no_bias(h, nh, vb.pp("g_proj"))?) } else { None },
             qk_norm: if cfg.qk_norm {
                 Some((rms_norm(hd, cfg.rms_norm_eps, vb.pp("q_norm"))?, rms_norm(hd, cfg.rms_norm_eps, vb.pp("k_norm"))?))
@@ -703,9 +755,9 @@ impl Mlp {
     fn load(cfg: &Config, vb: VarBuilder) -> Result<Self> {
         let (h, i) = (cfg.hidden_size, cfg.intermediate_size);
         Ok(Self {
-            gate: linear_no_bias(h, i, vb.pp("gate_proj"))?,
-            up: linear_no_bias(h, i, vb.pp("up_proj"))?,
-            down: linear_no_bias(i, h, vb.pp("down_proj"))?,
+            gate: proj(h, i, vb.pp("gate_proj"))?,
+            up: proj(h, i, vb.pp("up_proj"))?,
+            down: proj(i, h, vb.pp("down_proj"))?,
         })
     }
 

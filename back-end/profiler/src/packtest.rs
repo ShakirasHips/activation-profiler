@@ -663,9 +663,9 @@ fn rubric_prompt(q: &str, reply: &str, question: &str) -> String {
     )
 }
 
-/// Asks the judge every prompt and returns, for each, the probability of `tokens[0]` among `tokens`.
-fn first_choice_probs(model: &Model, tok: &Tokenizer, prompts: &[String], tokens: [u32; 2], batch: usize) -> Result<Vec<f64>> {
-    let (wrap, _) = distill_chat::template(tok, JUDGE_SYSTEM, "judge")?;
+/// Asks the judge every prompt (under `system`) and returns, for each, the probability of `tokens[0]` among `tokens`.
+fn first_choice_probs(model: &Model, tok: &Tokenizer, system: &str, prompts: &[String], tokens: [u32; 2], batch: usize) -> Result<Vec<f64>> {
+    let (wrap, _) = distill_chat::template(tok, system, "judge")?;
     // A Qwen3 judge answers without thinking first.
     let reply_start = if tok.token_to_id("<|start_header_id|>").is_some() { "" } else { pack::Template::of(tok).reply_start };
     let ids: Vec<Vec<u32>> = prompts.iter().map(|p| Ok(tok.encode((wrap(p) + reply_start).as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec())).collect::<Result<_>>()?;
@@ -693,6 +693,36 @@ fn first_choice_probs(model: &Model, tok: &Tokenizer, prompts: &[String], tokens
         dev.synchronize()?;
     }
     Ok(out)
+}
+
+pub struct YesNoSettings {
+    pub common: Common,
+    pub prompts: PathBuf,
+    pub out: PathBuf,
+    pub system: String,
+    pub batch: usize,
+}
+
+/// The chance the model (`common.model`) answers each prompt Yes rather than No: `prompts` has a JSON object a line
+/// with `prompt`, and `out` gets the same lines with `yes` added (Yes's probability over Yes and No in the reply's
+/// first token). For checking claims one at a time (`scripts/fact_check.py`).
+pub fn yes_no(s: &YesNoSettings) -> Result<()> {
+    let mut rows: Vec<serde_json::Value> = Vec::new();
+    for l in std::fs::read_to_string(&s.prompts).with_context(|| format!("reading {}", s.prompts.display()))?.lines().filter(|l| !l.trim().is_empty()) {
+        rows.push(serde_json::from_str(l)?);
+    }
+    let prompts: Vec<String> = rows.iter().map(|r| r["prompt"].as_str().map(String::from).context("a line without prompt")).collect::<Result<_>>()?;
+    let (model, tok) = load_as(&s.common, Some(if s.common.gpu { DType::BF16 } else { DType::F32 }))?;
+    let yes_no = [single_token(&tok, "Yes")?, single_token(&tok, "No")?];
+    let t0 = std::time::Instant::now();
+    let p = first_choice_probs(&model, &tok, &s.system, &prompts, yes_no, s.batch)?;
+    let mut out = std::io::BufWriter::new(std::fs::File::create(&s.out)?);
+    for (mut r, p) in rows.into_iter().zip(p) {
+        r["yes"] = serde_json::json!((p * 1e4).round() / 1e4);
+        writeln!(out, "{r}")?;
+    }
+    eprintln!("{} prompts in {:.0} s -> {}", prompts.len(), t0.elapsed().as_secs_f64(), s.out.display());
+    Ok(())
 }
 
 fn single_token(tok: &Tokenizer, s: &str) -> Result<u32> {
@@ -741,7 +771,7 @@ pub fn judge(s: &JudgeSettings) -> Result<()> {
         if prompts.is_empty() {
             continue;
         }
-        let p = first_choice_probs(&model, &tok, &prompts, yes_no, s.batch)?;
+        let p = first_choice_probs(&model, &tok, JUDGE_SYSTEM, &prompts, yes_no, s.batch)?;
         let mut per: BTreeMap<String, (f64, usize)> = BTreeMap::new();
         for (id, p) in owner.iter().zip(p) {
             let e = per.entry(id.clone()).or_default();
@@ -773,7 +803,7 @@ pub fn judge(s: &JudgeSettings) -> Result<()> {
             eprintln!("{b} against {a}: no open items to compare");
             continue;
         }
-        let p = first_choice_probs(&model, &tok, &prompts, ab, s.batch)?;
+        let p = first_choice_probs(&model, &tok, JUDGE_SYSTEM, &prompts, ab, s.batch)?;
         let mut per: BTreeMap<String, (f64, usize)> = BTreeMap::new();
         let (mut agreed, mut first) = (0usize, 0.0);
         for (k, id) in owner.iter().enumerate() {

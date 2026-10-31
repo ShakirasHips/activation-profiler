@@ -4,6 +4,8 @@ scripts/fetch_wiki.py), so the test doesn't come from the teacher's answers that
     python3 -I scripts/wiki_questions.py prompts data/wiki/pets data/wiki-qa/pets 400
         -> data/wiki-qa/pets/prompts.jsonl: up to 400 passages (about 900 characters, at most 12 an article), for
            pack-distill with QUESTION_SYSTEM
+    python3 -I scripts/wiki_questions.py system law
+        -> the system prompt for a domain (pets has its own, the others share one about their topic)
     python3 -I scripts/wiki_questions.py tests data/wiki-qa/pets
         -> data/wiki-qa/pets/test.jsonl (pack-test items: prompt, answer) and facts.jsonl (retrieve-eval's question,
            paraphrase, answer, with the passage and its article), from data/wiki-qa/pets/raw/train.jsonl
@@ -23,6 +25,29 @@ QUESTION_SYSTEM = (
     "\"answer\": the short answer, 1 to 4 words copied exactly from the passage; and \"paraphrase\": the same question "
     "asked another way. Write one JSON object a line and nothing else, and nothing at all if the passage has no such "
     "fact.")
+
+
+# For every other domain: the same rules, about its topic.
+QUESTION_SYSTEM_ANY = (
+    "You write a quiz from an encyclopedia passage about {topic}. Write up to 2 questions that someone could really "
+    "ask a chatbot about {topic}, each answered by one specific fact in the passage: a number, name, date, quantity, "
+    "ingredient, part, rule, term or place. Ask in everyday words, not the passage's: never copy a phrase of more "
+    "than three words from it, and don't mention the passage, the article or 'according to'. Each question must make "
+    "sense on its own, naming the thing it is about. Leave out the history of the subject, people's lives and "
+    "research findings, and anything that needs the passage to understand. For each give \"question\"; \"answer\": "
+    "the short answer, 1 to 4 words copied exactly from the passage; and \"paraphrase\": the same question asked "
+    "another way. Write one JSON object a line and nothing else, and nothing at all if the passage has no such fact.")
+
+TOPICS = {
+    "cars": "cars and their repair", "cooking": "cooking and baking", "diy": "home repairs and DIY",
+    "finance": "personal finance", "fitness": "exercise and fitness", "gardening": "gardening",
+    "law": "everyday law (renting, work, consumer rights, wills)", "parenting": "parenting and child development",
+    "travel": "travel", "tech": "computers, phones and the internet",
+}
+
+
+def system(domain):
+    return QUESTION_SYSTEM if domain == "pets" else QUESTION_SYSTEM_ANY.format(topic=TOPICS[domain])
 
 
 def passages(text, chars=900):
@@ -112,6 +137,6 @@ if __name__ == "__main__":
     elif cmd == "tests":
         tests(args[0])
     elif cmd == "system":
-        print(QUESTION_SYSTEM)
+        print(system(args[0] if args else "pets"))
     else:
         sys.exit(__doc__)

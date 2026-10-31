@@ -163,6 +163,8 @@ enum Cmd {
     PackTest(PackTestArgs),
     /// Have a judge model answer pack-test's rubric questions and compare two setups' replies in both orders.
     PackJudge(PackJudgeArgs),
+    /// The chance a model answers each prompt of a JSONL file Yes rather than No (one forward pass, no sampling).
+    YesNo(YesNoArgs),
     /// Write the browser chat's base model (front-end/chat/chat.html) into the published site: every layer at 4 bits, the
     /// embedding at int8, the whole tokenizer, and cases front-end/chat/chat-selftest.mjs checks the page against.
     ChatExport(ChatExportArgs),
@@ -1121,6 +1123,22 @@ struct PackJudgeArgs {
 }
 
 #[derive(Args)]
+struct YesNoArgs {
+    #[command(flatten)]
+    common: Common,
+    /// JSONL, a `prompt` a line.
+    #[arg(long)]
+    prompts: PathBuf,
+    /// The same lines with `yes` added.
+    #[arg(long)]
+    out: PathBuf,
+    #[arg(long, default_value = "You check facts carefully and answer with one word, Yes or No.")]
+    system: String,
+    #[arg(long, default_value_t = 16)]
+    batch: usize,
+}
+
+#[derive(Args)]
 struct PackEvalArgs {
     #[command(flatten)]
     common: Common,
@@ -1717,6 +1735,7 @@ fn main() -> Result<()> {
             dir: a.dir,
             batch: a.batch,
         }),
+        Cmd::YesNo(a) => packtest::yes_no(&packtest::YesNoSettings { common: a.common, prompts: a.prompts, out: a.out, system: a.system, batch: a.batch }),
         Cmd::MakePackage(a) => maker::run(&maker::Settings {
             common: Common { model: a.base, seq_len: 512, max_windows: None, gpu: a.gpu },
             name: a.name,
@@ -2259,8 +2278,20 @@ fn load_as(common: &Common, dtype: Option<DType>) -> Result<(Model, Tokenizer)> 
         eprintln!("BASE_BITS=4: {model}'s layer matrices rounded to 4 bits");
         return Ok((Model::load(&cfg, VarBuilder::from_tensors(ts, dtype, &dev))?, tokenizer));
     }
+    // QUANT=q8: the layers' matrices at 8 bits on the GPU (`model::proj`), for commands that only run the model.
+    if let Some(q) = std::env::var_os("QUANT") {
+        if q != "q8" {
+            bail!("QUANT={}: only q8 is supported", q.to_string_lossy());
+        }
+    }
     let vb = unsafe { VarBuilder::from_mmaped_safetensors(&weights, dtype, &dev)? };
-    Ok((Model::load(&cfg, vb)?, tokenizer))
+    let m = Model::load(&cfg, vb)?;
+    if model::quant_q8() && dev.is_cuda() {
+        // Each matrix went to the GPU at bf16 first; give those back.
+        trim_gpu_pool(&dev);
+        eprintln!("QUANT=q8: {model}'s layer matrices at 8 bits");
+    }
+    Ok((m, tokenizer))
 }
 
 /// The safetensors files holding `model`'s weights, downloading any not cached yet.

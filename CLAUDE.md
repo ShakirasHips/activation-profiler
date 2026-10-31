@@ -146,6 +146,9 @@ file's "Current state" if that changes.
   Llama-3.1-8B-Instruct's answers with format instructions, then DPO on pairs of their own judged answers (and
   format-instruction pairs). DPO took the judge's mean from 6.87 to 7.43 on 100 test questions a domain. The WW2
   fact book is held back, so the ww2 domain gets the base model. `docs/packages.md`.
+- **Quality of information** (2026-10-31, the work under way): by the fact check (Qwen3-8B on each claim alone), 17.8%
+  of what the packages' answers claim is false (the base alone 24.4%, the 8B teacher 9.3%), about 1.4 false claims an
+  answer. Next: notes from Wikipedia for every package, then DPO pairs chosen by the fact check. `docs/packages.md`.
 - **The router:** 16 domains (13 with packages; chitchat and general answered by the base; ww2 above), potion-base-8M
   at 4 bits with words weighted by domain, 16 centroids a domain, cut-off 0.41, and a clear winner (0.37 or more and
   0.11 ahead) picked under it. 45 of the 48 must-route conversations go where they must. `docs/router.md`.
@@ -205,7 +208,8 @@ node front-end/chat/chat-selftest.mjs                                     # the 
 ```
 
 Others, explained in their area's file: `pack-distill`, `pack-answer`, `judge`, `pack-dpo`, `pack-eval`,
-`pack-truthfulqa`, `pack-ifeval`, `pack-judge` and `route-build`'s options (`docs/packages.md`, `docs/router.md`);
+`pack-truthfulqa`, `pack-ifeval`, `pack-judge`, `yes-no` (with `scripts/fact_check.py`, the fact check) and
+`route-build`'s options (`docs/packages.md`, `docs/router.md`);
 `fact-write`, `fact-eval`, `writer-train`, `delta-train`, `delta-eval`, `delta-ask` and `delta-rehearse`
 (`docs/facts.md`); `make-package`, `retrieve-build` and `retrieve-eval` (`docs/maker.md`); `web-export`, `tiny-corpus`
 and `word-score` (`docs/tiny.md`); `sparsity` (`docs/compression.md`).
@@ -247,6 +251,8 @@ and with the judge, and isn't clearly worse on IFEval, TruthfulQA MC1 or MMLU ("
 - One GPU job at a time: a second job beside a training run has run it out of memory.
 - `BASE_BITS=4` before a command rounds the base model's matrices as the page stores them. Set it for that command
   only: exported, it once made a whole night's judge runs score the 4-bit model.
+- `QUANT=q8` before a command that only runs a model (the teacher, the judges, `yes-no`) keeps its layer matrices at
+  8 bits on the GPU: Qwen3-8B then fits at batch 8 with thinking, 5.4 times as fast (`docs/compression.md`).
 - Releases go only through the two GitHub workflows (top of this file).
 
 ## Tests

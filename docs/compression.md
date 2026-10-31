@@ -78,6 +78,17 @@ gpu_paging -- --ignored` checks allocations become managed; `PAGING_GB=4 cargo t
 gpu_paging_oversubscribes -- --ignored --nocapture` fills 4 GB more than the GPU has free and reads it back (run it
 with the GPU otherwise idle).
 
+`QUANT=q8` before a command keeps a model's layer matrices at 8 bits on the GPU (`model::proj`, 2026-10-31): Q8_0,
+blocks of 32 weights with an f16 scale (8.5 bits a weight), multiplied by candle's quantized kernels (llama.cpp's
+MMVQ and MMQ, which read bf16 input and give f32, cast back). Each matrix is read at bf16, quantized on the CPU and
+uploaded, and the GPU pool is trimmed after loading. The embedding and output layer stay bf16. It is for commands
+that only run a model, such as the teacher (`pack-distill`), `judge`, `pack-judge` and `yes-no`: reading a layer's
+weights panics, so anything that exports, edits or trains them can't use it. An 8B model's layers take 7.4 GB
+instead of 13.9. Qwen3-8B writing with thinking (up to 4,096 tokens a reply, 2,400-token prompts) ran out of the
+RTX 4090's 24 GB at batch 8; at 8 bits it peaks at 20.2 GB, and 16 such replies took 126 s at batch 8 against 651 s
+at bf16 and batch 2 (where two didn't finish). Perplexity barely moves: SmolLM2-360M-Instruct on 200 of the
+teacher's law conversations 4.426 → 4.435, with the law package 4.346 → 4.354.
+
 ## What gets measured
 
 | Unit | Score |

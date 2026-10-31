@@ -103,6 +103,34 @@ smalltalk have no package, so both columns are the base alone there: their gaps 
 6.13) are the sampling noise of 40 answers at temperature 0.7. On the old Reddit law test text the new law package is worse than the base (25.1
 against 22.0 perplexity), because it learned to answer like the teacher instead.
 
+**Fact check** (`scripts/fact_check.py`, `yes-no`, `runs/logs/fact-check.sh`, 2026-10-31). The judge rates an answer
+as a whole with nothing to check it against, and rated made-up law well, so this counts what an answer gets wrong.
+Qwen3-8B at 8 bits (`QUANT=q8`; not the model that wrote the packages' answers) lists each reply's factual claims
+as plain sentences that stand on their own (at most 15), then `yes-no` asks it of each claim alone whether it is
+true: the chance of Yes over No in its first token, one forward pass. Asked about a whole answer in one pass
+instead (claims marked OK, WRONG or UNSURE, with the 8B's answer and Wikipedia passages as help), Llama-3.1-8B and
+Qwen3-8B, thinking or not, passed nearly everything ("A reverse fly machine strengthens the lats", invented
+studies, "used by over 15 million people"); one claim at a time it says No to "Burning 1 kg of fat takes 250–500
+calories", "Hugging Face is a financial AI assistant" or a made-up calorie formula, though it still passes some
+inventions (a "Morgan Stanley ETF Explorer"). Some claims repeat the person's own situation, which it can't know;
+a second question, whether a claim is a general fact or advice, was meant to leave those out but also left out
+plain facts asked in someone's situation ("Aphids can cause significant stress to the plant.": 0.00), 65% of all
+claims, so it isn't used. The 40 test questions a domain the judge uses (writing and smalltalk left out, which are
+about wording), 13,608 claims, a claim counted false when No is likelier:
+
+| | Claims an answer | False | False claims an answer |
+|---|---|---|---|
+| the 360M alone, 4-bit (`q4-base`) | 5.4 | 24.4% | 1.32 |
+| the live packages (`q4-dpo-packs`) | 7.9 | 17.8% (−6.9 points [−10.4, −3.4]) | 1.40 (+0.11 [−0.15, +0.38]) |
+| SmolLM2-1.7B-Instruct, 4-bit | 8.5 | 17.1% | 1.45 |
+| Llama-3.1-8B-Instruct (the teacher's own answers) | 9.3 | 9.3% | 0.86 |
+
+The packages make the 360M say half as much again, a larger share of it right, but each answer still carries about
+1.4 false claims, as many as the base's and the 1.7B's. By domain, the packages' false share is highest in travel
+(26%), law (26%) and diy (23%) and lowest in parenting (8%) and pets (9%). The 8B wrote 0.86 false claims an answer,
+so a package learning its answers perfectly would still pass some on. One check of 13,608 claims takes about 5
+minutes on the RTX 4090; listing them about 20.
+
 **Against SmolLM2-1.7B-Instruct** (`runs/logs/vs-1.7b.sh`, 2026-10-29): the chat as the page runs it (the 360M on its
 4-bit base with the packages retrained on instructed answers, `runs/answers/q4-ifq4.jsonl`) against the 1.7B alone,
 on the same 40 questions a domain. Judged by Llama-3.1-8B, the 1.7B is ahead in every domain, at 4 bits too:
