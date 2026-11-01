@@ -12,6 +12,8 @@ const CODE = 'Like this:\n\n```\nprint("hello")\n```\n\nThat prints hello.';
 // The published packages the router knows (its `choices`).
 const CHOICES = ['cooking', 'law', 'parenting'].map((d) => ({ domain: d, name: `${d}-r2` }));
 let loading = null, context = 2048, stopped = false, failed = false;
+// Whether the model can think first (helpers.mjs's openChat `thinks`): as the real one, it ignores `thinking` if not.
+const THINKS = false;
 // Each question's text and how many times it was asked.
 const asked = new Map();
 const post = (m) => self.postMessage(m);
@@ -28,7 +30,7 @@ function load(n) {
     }
     await sleep(140);
     post({ type: 'progress', got: 225561224, total: 225561224 });
-    post({ type: 'ready', ms: 1200, context, maxContext: 4096, gpu: false });
+    post({ type: 'ready', ms: 1200, context, maxContext: 4096, gpu: false, thinks: THINKS });
   })();
   return loading;
 }
@@ -76,7 +78,7 @@ self.onmessage = async ({ data: m }) => {
     asked.set(key, times);
     let reply = /remember/i.test(m.chat.at(-1)) ? `Remembered (${m.memo?.upTo}): ${m.memo?.summary}` : long ? LONG : /\bcode\b/i.test(m.chat.at(-1)) ? CODE : times > 1 ? AGAIN : REPLY;
     // Asked to think first: its thoughts, a few words at a time, before the reply.
-    if (m.thinking) {
+    if (m.thinking && THINKS) {
       for (const t of ['The user asks', 'The user asks about dense bread.', 'The user asks about dense bread. Proofing is the usual cause.']) {
         post({ type: 'thinking', id: m.id, text: t });
         await sleep(20);

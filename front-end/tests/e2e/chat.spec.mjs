@@ -86,28 +86,30 @@ test('follow-ups and packages can be switched off, and stay off', async ({ page 
   await expect(page.getByLabel('Packages')).not.toBeChecked();
 });
 
-test('a model that can think offers Think, and its thoughts fold above the reply', async ({ page }) => {
+test('a model that can think thinks first by default, its thoughts folded above the reply, and Think turns it off', async ({ page }) => {
   await openChat(page, '/', { thinks: true });
   // Offered once the model is loaded and says it can.
   await expect(page.locator('#think-l')).toBeHidden();
+  // The first question, asked while the model downloads, thinks too.
   await page.locator('#input').fill('How do I stop my sourdough being so dense?');
   await page.locator('#input').press('Enter');
   await expect(page.locator('.msg.bot .meta')).toBeVisible();
-  await expect(page.locator('.thinking')).toHaveCount(0);
-  await openSettings(page);
-  await page.getByLabel('Think').check();
-  await page.locator('#input').fill('Why does it need to rise?');
-  await page.locator('#input').press('Enter');
-  await expect(page.locator('.msg.bot .meta')).toHaveCount(2);
   const thought = page.locator('.thinking');
   await expect(thought).toHaveCount(1);
   await expect(thought.locator('summary')).toHaveText(/^Thought for \d+\.\d s$/);
   await expect(thought.locator('p')).toBeHidden();
   await thought.locator('summary').click();
   await expect(thought.locator('p')).toHaveText('The user asks about dense bread. Proofing is the usual cause.');
-  await page.reload();
   await openSettings(page);
   await expect(page.getByLabel('Think')).toBeChecked();
+  await page.getByLabel('Think').uncheck();
+  await page.locator('#input').fill('Why does it need to rise?');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .meta')).toHaveCount(2);
+  await expect(thought).toHaveCount(1);
+  await page.reload();
+  await openSettings(page);
+  await expect(page.getByLabel('Think')).not.toBeChecked();
 });
 
 test('a model that can\'t think has no Think switch', async ({ page }) => {

@@ -141,7 +141,7 @@ file's "Current state" if that changes.
   several threads where the page is cross-origin isolated) or with WebGPU, checked against PyTorch
   (`scripts/qwen35_reference.py`); 379 MB (rounded by GPTQ, its vocabulary cut to the 91,683 tokens English uses),
   50–58 tokens/s in Chromium on the desktop CPU and 138–141 on the GPU. Since 2026-11-02 (release
-  `site-20261101-2157`) it answers with its own packages (below), and Think (settings, off by default) has it think
+  `site-20261101-2157`) it answers with its own packages (below), and Think (settings, on by default since 2026-11-02) has it think
   first. SmolLM2's file is still in `runs/site`, so going back is its base.json (`runs/build/base-smollm2.json`),
   `pack-publish` from `runs/packs` (SmolLM2's packages), `PUBLISH=0` bundle and Release back-end. Rust runs Qwen3.5
   too (`runs/models/qwen35-page`, the page's exact weights), so every command works on it. Voice

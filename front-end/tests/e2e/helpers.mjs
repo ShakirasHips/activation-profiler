@@ -9,7 +9,7 @@ export const ISOLATED = { 'cross-origin-embedder-policy': 'require-corp', 'cross
 /** The chat page with fake-worker.js for its model; with `thinks`, a model that can think first (as Qwen3.5); `base`
  *  changes what models/base.json says (`packages: false`, or `cached: true` for a model kept by the browser). */
 export async function openChat(page, path = '/', { thinks = false, base = null } = {}) {
-  let body = thinks ? fake.replace("gpu: false });", "gpu: false, thinks: true });") : fake;
+  let body = thinks ? fake.replace('const THINKS = false;', 'const THINKS = true;') : fake;
   if (base) body = body.replace("cached: false });", `cached: false, ...${JSON.stringify(base)} });`);
   // chat/chat-worker.js, or assets/chat-worker-<hash>.js in the built site.
   await page.route(/\/chat-worker[-.\w]*\.js$/, (r) => r.fulfill({ contentType: 'text/javascript', headers: ISOLATED, body }));

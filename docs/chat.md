@@ -224,8 +224,9 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     is within 1.8e-3 of Rust (the package moves logits by 5–9). Whether the router is asked is base.json's to say
     (`packages: false` where the published packages aren't the model's); `takesPackages` is gone. The About page names
     the model from base.json whenever it isn't SmolLM2-360M.
-  - *Thinking* (Think, in the settings, for a model with thinking blocks, which the worker's `ready` says; off by
-    default, remembered, never in voice mode): the reply starts with an open `<think>`, as Qwen's template does with
+  - *Thinking* (Think, in the settings, for a model with thinking blocks, which the worker's `ready` says; on by
+    default since 2026-11-02 (the user's call; off before), remembered, never in voice mode; sent with every question,
+    the first too, and a model that can't think ignores it): the reply starts with an open `<think>`, as Qwen's template does with
     thinking on, and its thoughts come as `thinking` messages, folded above the reply ("Thought for 12.3 s"); earlier
     turns keep only the answer. It thinks at most 1,024 tokens (`THINK_TOKENS`): then Qwen's words for a thinking
     budget ("Considering the limited time by the user, I have to give the solution based on the thinking directly

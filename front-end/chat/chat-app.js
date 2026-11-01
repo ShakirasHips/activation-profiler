@@ -953,7 +953,9 @@ function ask(text, { again = false, id: given = null, enough = false } = {}) {
 
 const askMessage = (id, chat, spoken) => ({ type: 'ask', id, chat, memo, temperature: Number($('temp').value), maxTokens: spoken ? 300 : 1000,
   packages: $('packages').checked && !alone, followUps: $('followups').checked && !spoken, spoken, onDevice: $('private').checked, pin: chosen,
-  thinking: !$('think-l').hidden && $('think').checked && !spoken });
+  // Sent with every question, the first too (asked while the model downloads, before it says it can think): a model
+  // that can't ignores it (ChatSession.reply).
+  thinking: $('think').checked && !spoken });
 
 // Voice mode: `text` asked ahead, as the user pauses, without showing it (see `ahead`). Not while a reply is being
 // written (or stopped), whose end the conversation doesn't hold yet; the question is then asked when it comes.
@@ -1422,9 +1424,9 @@ $('followups').onchange = () => {
     suggestions = null;
   }
 };
-// The Think switch, off unless turned on before (remembered in this browser).
+// The Think switch, on unless turned off before (remembered in this browser).
 try {
-  $('think').checked = localStorage.getItem('chat-think') === 'on';
+  $('think').checked = localStorage.getItem('chat-think') !== 'off';
 } catch {}
 $('think').onchange = () => {
   try {
