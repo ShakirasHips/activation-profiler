@@ -35,6 +35,17 @@ pub struct Settings {
     /// people, has the assistant play one and invent a life).
     #[serde(default)]
     pub base_only: Vec<String>,
+    /// Domains of talking rather than of a topic (small talk), answered by a package: like those the base answers,
+    /// earlier turns of one of these don't hold the topic (`Index::route`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub talk: Vec<String>,
+}
+
+impl Settings {
+    /// Whether `domain` is small talk: one the base answers, or one of `talk`.
+    pub fn is_talk(&self, domain: &str) -> bool {
+        self.base_only.iter().chain(&self.talk).any(|d| d == domain)
+    }
 }
 
 /// `router.json`.
@@ -46,6 +57,9 @@ pub struct RouterFile {
     pub domains: Vec<String>,
     /// The domain (index into `domains`) of each row of `centroids`.
     pub owner: Vec<usize>,
+    /// Domain folders `route-build` leaves out (not routed to at all), kept by later builds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
     /// Set by `publish`: the package each domain is answered with.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub packages: BTreeMap<String, Published>,
@@ -119,16 +133,16 @@ impl Index {
 
     /// The domains picked and every domain's score (best first), as indices into `file.domains`. The earlier
     /// turns count (`context`), so a vague follow-up ("why is that?") keeps the topic before it. But when they make
-    /// it small talk (a domain the base answers) and the latest turn by itself (`last`) clears the cut-off for a
-    /// domain with a package, the latest turn decides: a question after "Hey, how are you?" goes to its own domain.
+    /// it small talk (`Settings::is_talk`) and the latest turn by itself (`last`) clears the cut-off for a domain
+    /// of a topic, the latest turn decides: a question after "Hey, how are you?" goes to its own domain.
     pub fn route(&self, context: &[f32], last: Option<&[f32]>) -> (Vec<usize>, Vec<(usize, f32)>) {
         let f = &self.file;
-        let base_only = |x: &(usize, f32)| f.settings.base_only.contains(&f.domains[x.0]);
+        let talk = |x: &(usize, f32)| f.settings.is_talk(&f.domains[x.0]);
         let score = |v: &[f32]| scores(&self.centroids, &f.owner, f.domains.len(), v, f.settings.near);
         let mut s = score(context);
-        if let Some(last) = last.filter(|_| s.first().is_some_and(base_only)) {
+        if let Some(last) = last.filter(|_| s.first().is_some_and(talk)) {
             let alone = score(last);
-            if alone.first().is_some_and(|x| x.1 >= f.settings.threshold && !base_only(x)) {
+            if alone.first().is_some_and(|x| x.1 >= f.settings.threshold && !talk(x)) {
                 s = alone;
             }
         }
@@ -283,6 +297,25 @@ mod tests {
         let c = [0.3f32, 0.954];
         assert_eq!(ix.route(&c, Some(&[0.95, 0.31])).0, vec![0]);
         assert_eq!(ix.route(&c, None).0, vec![1]);
+    }
+
+    #[test]
+    fn small_talk_with_a_package_lets_the_question_decide() {
+        // "talk" answered by a package of its own instead of the base: it is picked with its package, and a question
+        // after it still goes to its own domain.
+        let mut ix = index();
+        ix.file.settings.base_only.clear();
+        ix.file.packages.insert("talk".into(), Published { name: "talk-r2".into(), path: "packs/talk-r2-1".into(), files: vec!["pack.json".into()], bytes: 1, rank: 2 });
+        let c = [0.3f32, 0.954];
+        assert_eq!(ix.route(&c, Some(&[0.95, 0.31])).0, vec![1]);
+        ix.file.settings.talk = vec!["talk".into()];
+        assert_eq!(ix.answer(&[0.0, 1.0], None)["picked"][0]["path"], "packs/talk-r2-1");
+        assert_eq!(ix.route(&c, Some(&[0.95, 0.31])).0, vec![0]);
+        // Small talk after small talk stays.
+        assert_eq!(ix.route(&c, Some(&[0.2, 0.98])).0, vec![1]);
+        // A router.json from before has neither field, and writes neither back.
+        let st: Settings = serde_json::from_value(serde_json::json!({ "embedder": "e", "tokenizer": "t", "decay": 0.5, "threshold": 0.4, "margin": 0.02 })).unwrap();
+        assert!(st.talk.is_empty() && serde_json::to_value(&st).unwrap().get("talk").is_none());
     }
 
     #[test]

@@ -76,6 +76,8 @@ export class LocalRouter {
     if (this.centroids.length !== info.owner.length * info.dims) throw new Error("router.safetensors doesn't match router.json");
     this.settings = { threshold: info.threshold, margin: info.margin, near: info.near ?? 1, lead: info.lead ?? 0, lead_floor: info.lead_floor ?? 0 };
     this.baseOnly = new Set(info.base_only ?? []);
+    // Small talk: the domains the base answers, and those of talking rather than a topic that have a package.
+    this.talk = new Set([...this.baseOnly, ...(info.talk ?? [])]);
   }
 
   /** The domains picked and every domain's score, as indices into `info.domains` (router-core's `Index::route`):
@@ -83,12 +85,12 @@ export class LocalRouter {
    *  package, the latest turn decides. */
   route(context, last = null) {
     const { info, settings } = this;
-    const baseOnly = (x) => this.baseOnly.has(info.domains[x[0]]);
+    const talk = (x) => this.talk.has(info.domains[x[0]]);
     const score = (v) => scores(this.centroids, info.owner, info.domains.length, normalised(v), settings.near);
     let s = score(context);
-    if (last && s.length && baseOnly(s[0])) {
+    if (last && s.length && talk(s[0])) {
       const alone = score(last);
-      if (alone.length && alone[0][1] >= settings.threshold && !baseOnly(alone[0])) s = alone;
+      if (alone.length && alone[0][1] >= settings.threshold && !talk(alone[0])) s = alone;
     }
     return { picked: pick(s, settings), scores: s };
   }

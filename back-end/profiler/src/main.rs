@@ -426,6 +426,19 @@ struct RouteBuildArgs {
     /// of the router being replaced.
     #[arg(long, value_delimiter = ',')]
     base_only: Option<Vec<String>>,
+    /// Domains of small talk answered by a package: like those the base answers, earlier turns of one don't hold the
+    /// topic, so a question after "Hey, how are you?" goes to its own domain (comma-separated; "none" for none). By
+    /// default, those of the router being replaced.
+    #[arg(long, value_delimiter = ',')]
+    talk: Option<Vec<String>>,
+    /// Domain folders in --data not routed to at all (comma-separated; "none" for none). By default, those the router
+    /// being replaced left out.
+    #[arg(long, value_delimiter = ',')]
+    leave_out: Option<Vec<String>>,
+    /// The cut-off, instead of choosing it on the first half of the test questions (the second half is still
+    /// reported at it).
+    #[arg(long)]
+    threshold: Option<f32>,
     /// Where router.json and router.safetensors go (the packages' folder).
     #[arg(long, default_value = "runs/packs")]
     out: PathBuf,
@@ -1889,12 +1902,16 @@ fn main() -> Result<()> {
         }
         Cmd::RouteBuild(a) => {
             let offtopic = a.offtopic.is_file().then_some(a.offtopic);
-            let base_only = match a.base_only {
+            let old = router::Router::file_of(&a.out);
+            let given = |v: Option<Vec<String>>, kept: fn(&router::RouterFile) -> Vec<String>| match v {
                 Some(v) => v.into_iter().filter(|d| d != "none").collect(),
-                None => router::Router::base_only_of(&a.out),
+                None => old.as_ref().map_or(Vec::new(), kept),
             };
+            let base_only = given(a.base_only, |f| f.settings.base_only.clone());
+            let talk = given(a.talk, |f| f.settings.talk.clone());
+            let left_out = given(a.leave_out, |f| f.left_out.clone());
             let must = a.must.is_file().then_some(a.must);
-            let s = router::BuildSettings { base_only, embedder: a.embedder, data: a.data, offtopic, must, allow_misses: a.allow_misses, centroids: a.centroids, near: a.near, max_turns: a.max_turns, decay: a.decay, margin: a.margin, word_floor: a.word_floor, out: a.out };
+            let s = router::BuildSettings { base_only, talk, left_out, threshold: a.threshold, embedder: a.embedder, data: a.data, offtopic, must, allow_misses: a.allow_misses, centroids: a.centroids, near: a.near, max_turns: a.max_turns, decay: a.decay, margin: a.margin, word_floor: a.word_floor, out: a.out };
             router::build(&s, &mut |m| eprintln!("{m}"))?;
             Ok(())
         }

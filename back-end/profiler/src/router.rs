@@ -253,15 +253,18 @@ pub use router_core::{Published, RouterFile, Settings};
 pub struct Router {
     pub settings: Settings,
     pub domains: Vec<String>,
+    /// Domain folders left out of it (`RouterFile::left_out`).
+    pub left_out: Vec<String>,
     owner: Vec<usize>,
     centroids: Vec<f32>,
     pub embedder: Embedder,
 }
 
 impl Router {
-    /// The `base_only` domains of the router in `dir`, if there is one.
-    pub fn base_only_of(dir: &Path) -> Vec<String> {
-        std::fs::read(dir.join("router.json")).ok().and_then(|b| serde_json::from_slice::<RouterFile>(&b).ok()).map_or(Vec::new(), |f| f.settings.base_only)
+    /// The router in `dir`'s file, if there is one (its `base_only`, `talk` and `left_out` are kept by the next
+    /// build unless it is told otherwise).
+    pub fn file_of(dir: &Path) -> Option<RouterFile> {
+        std::fs::read(dir.join("router.json")).ok().and_then(|b| serde_json::from_slice::<RouterFile>(&b).ok())
     }
 
     pub fn exists(dir: &Path) -> bool {
@@ -276,7 +279,7 @@ impl Router {
         if embedder.dims != f.dims || centroids.len() != f.owner.len() * f.dims {
             bail!("{} doesn't match {}", dir.display(), f.settings.embedder);
         }
-        Ok(Self { settings: f.settings, domains: f.domains, owner: f.owner, centroids, embedder })
+        Ok(Self { settings: f.settings, domains: f.domains, left_out: f.left_out, owner: f.owner, centroids, embedder })
     }
 
     pub fn save(&self, dir: &Path) -> Result<()> {
@@ -289,9 +292,9 @@ impl Router {
 
     /// The domains to use for a conversation (its user turns, oldest first), with every domain's score.
     /// The earlier turns count as `embed_turns` weights them, so a vague follow-up ("why is that?") keeps the
-    /// topic before it. But when they make it small talk (a domain the base answers) and the latest turn by itself
-    /// clears the cut-off for a domain with a package, the latest turn decides: a question after "Hey, how are
-    /// you?" goes to its own domain.
+    /// topic before it. But when they make it small talk (`Settings::is_talk`) and the latest turn by itself clears
+    /// the cut-off for a domain of a topic, the latest turn decides: a question after "Hey, how are you?" goes to
+    /// its own domain.
     pub fn route(&self, turns: &[&str]) -> (Vec<String>, Vec<(String, f32)>) {
         let (context, last) = self.embedder.route_vectors(turns, self.settings.decay);
         self.route_vectors(&context, last.as_deref())
@@ -306,7 +309,7 @@ impl Router {
     }
 
     fn file(&self) -> RouterFile {
-        RouterFile { settings: self.settings.clone(), dims: self.embedder.dims, domains: self.domains.clone(), owner: self.owner.clone(), packages: BTreeMap::new() }
+        RouterFile { settings: self.settings.clone(), dims: self.embedder.dims, domains: self.domains.clone(), owner: self.owner.clone(), left_out: self.left_out.clone(), packages: BTreeMap::new() }
     }
 }
 
@@ -353,6 +356,12 @@ fn user_turns(path: &Path) -> Result<Vec<Vec<String>>> {
 
 pub struct BuildSettings {
     pub base_only: Vec<String>,
+    /// Domains of small talk answered by a package (`Settings::talk`).
+    pub talk: Vec<String>,
+    /// Domain folders in `data` not routed to at all.
+    pub left_out: Vec<String>,
+    /// The cut-off, if given rather than chosen on the first half of the test questions.
+    pub threshold: Option<f32>,
     /// The embedding model, packed by `front-end/embedder/pack-model.mjs` (potion-base-8M), copied next to the router.
     pub embedder: PathBuf,
     /// Folder of domain folders, each with train.jsonl and eval.jsonl (and optionally route.jsonl, user turns for
@@ -386,7 +395,8 @@ struct Query {
     turns: Vec<String>,
 }
 
-/// Builds a router from every domain folder in `s.data` (except `mixed`, which only has test questions), tests
+/// Builds a router from every domain folder in `s.data` (except `mixed`, which only has test questions, and those
+/// in `s.left_out`), tests
 /// it on their held-out conversations, and saves it to `s.out`. The threshold is chosen on the first half of
 /// the test questions and reported on the second, as `search` does.
 pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
@@ -396,6 +406,7 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
         .map(|e| e.path())
         .filter(|p| p.join("train.jsonl").is_file() && p.join("eval.jsonl").is_file())
         .map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), p))
+        .filter(|(n, _)| !s.left_out.contains(n))
         .collect();
     domains.sort();
     if domains.is_empty() {
@@ -603,10 +614,11 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
         let ts: Vec<f32> = (0..=200).map(|i| i as f32 * 0.005).collect();
         let top = ts.iter().map(|&t| score(t)).fold(f64::MIN, f64::max);
         let tied: Vec<f32> = ts.iter().copied().filter(|&t| score(t) >= top - 1e-9).collect();
-        threshold = tied[tied.len() / 2];
+        threshold = s.threshold.unwrap_or(tied[tied.len() / 2]);
         let (a, r) = rates(threshold, true);
         on(String::new());
-        on(format!("Cut-off {threshold:.3} (chosen on the first half). On the second half: {a:.1}% of turns of domains with a package get one, {r:.1}% of off-topic questions don't."));
+        let how = if s.threshold.is_some() { format!("given; the first half's best {:.3} to {:.3}", tied[0], tied[tied.len() - 1]) } else { "chosen on the first half".into() };
+        on(format!("Cut-off {threshold:.3} ({how}). On the second half: {a:.1}% of turns of domains with a package get one, {r:.1}% of off-topic questions don't."));
         let mut off: Vec<(f32, &str)> = queries.iter().enumerate().filter(|(_, q)| q.domain.is_none()).map(|(i, q)| (sc[i][0].1, q.turns[0].as_str())).collect();
         off.sort_by(|a, b| b.0.total_cmp(&a.0));
 
@@ -690,8 +702,8 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
         }
     }
 
-    let settings = Settings { embedder: "embedder.bin".into(), tokenizer: EMBEDDER.into(), decay: s.decay, threshold, margin: s.margin, near: s.near, lead, lead_floor, base_only: s.base_only.clone() };
-    let router = Router { settings, domains: names, owner, centroids, embedder };
+    let settings = Settings { embedder: "embedder.bin".into(), tokenizer: EMBEDDER.into(), decay: s.decay, threshold, margin: s.margin, near: s.near, lead, lead_floor, base_only: s.base_only.clone(), talk: s.talk.clone() };
+    let router = Router { settings, domains: names, left_out: s.left_out.clone(), owner, centroids, embedder };
     // Later turns as `Router::route` scores them (which earlier turns count, and how), next to the columns above.
     let later: Vec<&Query> = queries.iter().filter(|q| q.domain.is_some() && !q.first).collect();
     let right = par_map(later.len(), |i| {

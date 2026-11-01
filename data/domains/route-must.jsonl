@@ -46,3 +46,8 @@
 {"turns": ["How do I reverse a list in Python?"], "to": ["base", "tech"]}
 {"turns": ["What's the weather like on Mars?"], "to": "base"}
 {"turns": ["Tell me a fun fact about octopuses"], "to": ["base", "pets"]}
+{"turns": ["Tell me a joke."], "to": ["smalltalk", "base"]}
+{"turns": ["Can you sing me a song?"], "to": ["smalltalk", "base"]}
+{"turns": ["What can you do?"], "to": ["smalltalk", "base"]}
+{"turns": ["Thanks, that's really helpful."], "to": ["smalltalk", "base"]}
+{"turns": ["Okay, cool."], "to": ["smalltalk", "base"]}

@@ -9,13 +9,17 @@ const fixture = (f) => new URL(`../fixtures/router-local/${f}`, import.meta.url)
 function tiny() {
   const info = { embedder: 'e.bin', decay: 0.5, threshold: 0.5, margin: 0.02, base_only: ['talk'], dims: 2, domains: ['a', 'talk'], owner: [0, 1],
     packages: { a: { name: 'a-r2', path: 'packs/a-r2-1', files: ['pack.json'], bytes: 1, rank: 2 } } };
+  return new LocalRouter(info, tinySafetensors());
+}
+
+function tinySafetensors() {
   const data = new Uint8Array([0x00, 0x3c, 0, 0, 0, 0, 0x00, 0x3c]);
   const header = new TextEncoder().encode(JSON.stringify({ centroids: { dtype: 'F16', shape: [2, 2], data_offsets: [0, data.length] } }));
   const st = new Uint8Array(8 + header.length + data.length);
   new DataView(st.buffer).setBigUint64(0, BigInt(header.length), true);
   st.set(header, 8);
   st.set(data, 8 + header.length);
-  return new LocalRouter(info, st.buffer);
+  return st.buffer;
 }
 
 test('routes and answers as router-core does', () => {
@@ -33,6 +37,19 @@ test('routes and answers as router-core does', () => {
   assert.deepEqual(ix.route([0.3, 0.954], [0.95, 0.31]).picked, [0]);
   assert.deepEqual(ix.route([0.3, 0.954]).picked, [1]);
   assert.deepEqual(ix.packages().map((p) => p.domain), ['a']);
+});
+
+test('small talk answered by a package still lets a question after it go to its own domain', () => {
+  const ix = tiny();
+  ix.info.packages.talk = { name: 'talk-r2', path: 'packs/talk-r2-1', files: ['pack.json'], bytes: 1, rank: 2 };
+  ix.baseOnly = new Set();
+  ix.talk = new Set();
+  assert.deepEqual(ix.route([0.3, 0.954], [0.95, 0.31]).picked, [1]);
+  const talk = new LocalRouter({ ...ix.info, base_only: [], talk: ['talk'] }, tinySafetensors());
+  assert.equal(talk.answer([0, 1]).picked[0].path, 'packs/talk-r2-1');
+  assert.deepEqual(talk.route([0.3, 0.954], [0.95, 0.31]).picked, [0]);
+  assert.deepEqual(talk.route([0.3, 0.954], [0.2, 0.98]).picked, [1]);
+  assert.deepEqual(talk.packages().map((p) => p.domain), ['a', 'talk']);
 });
 
 test('scores by the mean of the nearest centroids', () => {
@@ -67,10 +84,10 @@ test('f16 decodes', () => {
   assert.deepEqual([...readF16(st([0x3c00, 0xc000, 0x3555]), 'centroids')], [1, -2, Math.fround(0.33325195)]);
 });
 
-test("the published router picks what the server's Rust picks, with the same scores, on all 48 must-route conversations", () => {
+test("the published router picks what the server's Rust picks, with the same scores, on all 53 must-route conversations", () => {
   const ix = new LocalRouter(JSON.parse(readFileSync(fixture('router.json'))), readFileSync(fixture('router.safetensors')).buffer);
   const cases = JSON.parse(readFileSync(fixture('cases.json')));
-  assert.equal(cases.length, 48);
+  assert.equal(cases.length, 53);
   for (const c of cases) {
     const a = ix.answer(c.context, c.last);
     assert.deepEqual(a.picked.map((p) => p.domain), c.picked, c.turns.join(' / '));

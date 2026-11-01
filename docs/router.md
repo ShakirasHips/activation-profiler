@@ -130,3 +130,40 @@ loses one borderline question, so the live router stays until the cut-off rests 
 counting the base-only domains' held-out questions as off-topic instead pulled it down to 0.345 and let 37.5% of the
 real off-topic questions through. `route-build` reports the two apart now. The must-route check judges by what the
 user gets: a domain with no package in the packages' folder counts as the base model.
+
+**No chit-chat** (2026-11-01). Chit-chat (SODA's dialogues between two people) was a domain the base answers, so
+greetings didn't go to law; in voice mode it took most of what people say ("Hey, how's it going?" 0.92, "Okay, cool."
+0.71, "Thanks, that's really helpful." 0.74) and the base model alone answered, where the smalltalk package (the
+teacher's replies to small talk, with DPO; it passes the publish gate, its replies 49 words) was nearly always
+second. `route-build --leave-out chitchat` (kept by later builds, `left_out` in router.json) builds without it.
+Two more changes go with it:
+- `--talk smalltalk` (`Settings::talk`, kept by later builds): a domain of talking rather than a topic, answered by a
+  package. `router_core::Index::route` (and `route-local.js`) treats it as the base-only ones: when the earlier turns
+  make a conversation small talk, the latest turn decides, so "Hey, how are you?" then "How do I deal with weeds?"
+  still goes to gardening.
+- `data/domains/smalltalk/route.jsonl`: 94 requests made to the assistant itself, written by hand ("know any good
+  jokes?", "what are you good at", "keep me company for a bit", "okay", "never mind"), for routing only: neither
+  SODA nor the small-talk prompts have them, and without chit-chat "Tell me a joke." went to law (0.42; it scores
+  smalltalk 0.73 with them). Five must-route conversations were added, none of them among those requests ("Tell me
+  a joke.", "Can you sing me a song?", "What can you do?", "Thanks, that's really helpful.", "Okay, cool.", each
+  to smalltalk or the base).
+
+Taking chit-chat out changes the words' weights and moved the cut-off chosen on the first half from 0.41 to 0.42,
+which dropped the sourdough question (cooking 0.412) to no package, so the cut-off is kept at 0.41 (`route-build
+--threshold 0.41`: given, the second half still reported at it). Against the live router rebuilt the same way:
+
+| Second half | live (chit-chat) | without it |
+|---|---|---|
+| turns of domains with a package getting one | 98.2% | 97.7% |
+| off-topic questions turned away (of 24) | 91.7% | 91.7% |
+| the right package, with clear winners | 89.6% | 90.2% |
+| chat-style questions getting their own package | 85.9% | 86.9% |
+| smalltalk's held-out turns routed to it | 80.7% | 83.3% |
+| must-route (53) | 47 | 50 |
+
+The held-out later turns all came from chit-chat's dialogues, so that column is gone. Of 21 things people say to a
+voice assistant, the smalltalk package now answers 12 (before 6), the base 8 (general or nothing close enough) and
+the tech package 1: "Can you sing me a song?" (tech 0.46; before tech 0.40, just under the cut-off), the one
+must-route conversation it gets wrong that the old one got right (saved with `--allow-misses`). Still wrong as
+before: the will question (writing) and the Italy packing question (no package). The clear-winner setting moved to
+0.32 and 0.10 ahead.

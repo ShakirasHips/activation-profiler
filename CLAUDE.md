@@ -156,9 +156,11 @@ file's "Current state" if that changes.
   (retrieval) help only when the passage holds the answer, and no gate tried picks those (`docs/maker.md`). Hedging
   (packages taught to say they aren't sure rather than guess) gave nothing measurable on 991 questions and wasn't
   released (`docs/packages.md`).
-- **The router:** 16 domains (13 with packages; chitchat and general answered by the base; ww2 above), potion-base-8M
-  at 4 bits with words weighted by domain, 16 centroids a domain, cut-off 0.41, and a clear winner (0.37 or more and
-  0.11 ahead) picked under it. 45 of the 48 must-route conversations go where they must. `docs/router.md`.
+- **The router:** 15 domains (13 with packages; general answered by the base; ww2 above), potion-base-8M at 4 bits
+  with words weighted by domain, 16 centroids a domain, cut-off 0.41, and a clear winner (0.32 or more and 0.10
+  ahead) picked under it. Chit-chat was left out on 2026-11-01 (`route-build --leave-out`): small talk goes to the
+  smalltalk package, a talk domain (`--talk`), not to the base alone. 50 of the 53 must-route conversations go where
+  they must. `docs/router.md`.
 - **Open work** is on the Feature Tracker (GitHub Project 2): the package maker for everyone (#8), the chat's speed and
   memory (#13), facts through notes (#17), SmolLM2-1.7B in the chat (#18), narrower packages (#20–#34, with #21:
   recording what each package was trained on) and routing near-misses (#35).
@@ -287,7 +289,7 @@ self-tests check the page's models against Rust's or PyTorch's: `node front-end/
 
 - A second round of DPO: pairs from the DPO'd packages' own answers (about 11 minutes a domain), with the
   format-instruction pairs kept so IFEval holds.
-- DPO for the domains the base answers alone (general, chitchat), on the base's own answers.
+- DPO for the domain the base answers alone (general), on the base's own answers.
 - "My documents" in the chat: people add their own files, the page cuts them into notes and uses them with every
   question, with no training and no upload (notes did more for facts than anything else, `docs/maker.md`).
 - A choice of teacher for `make-package` (any OpenAI-compatible endpoint), so it doesn't need 24 GB of GPU.
