@@ -286,6 +286,21 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   chat. It is shown anyway 3 s after the page opened should the script never come, and `chat-intro` keeps it from
   showing again once seen or skipped. The static heading line says "0.8B parameters" (base.json's model replaces it
   for another).
+- **Smaller things, the same day** (2026-11-02): a screen reader is told the load in steps (downloading, each quarter,
+  starting, ready) and each reply once it is written, through one polite status (`#announce`), where the status row
+  and the conversation were live regions that read out about 40 download figures and every piece of a reply; the
+  meters are progress bars with their figure. Before a download, a phone on mobile data or saving data, or a slow
+  connection, is told so (Chromium's `navigator.connection`). Esc stops a reply being written and `/` goes to the
+  question box. On a phone (480 px or less) the heading is shorter: a smaller duck, the heading line on one line and
+  a short lede (the page is 105 px shorter). While the first download runs, the reply says under its meter what it is
+  (the model comes once, then starts here in about a second, even offline); the room it and the download row take is
+  kept under the conversation (`waitRoom`), as they go in one frame (about 100 px, more than SLACK) and moved the
+  question. The question box has a network light on its top border (`net`): the worker reports each request for the
+  chat's data from its resource timing (the router, a package, the model; not its own code), the light comes on with
+  each and through a download, and its title says what the last one was; it stays dark otherwise. While a model
+  thinks, the fold says for how long so far; each code block of a reply has its own Copy. The lede and the About page
+  no longer offer law (held back: answered by the model alone), and the About page names Qwen3.5 and its twelve
+  0.8 MB packages from the start.
 - **Asking again** (2026-10-31): the last reply's line has **Retry** (the same question answered again, with the same
   packages unless another is chosen; the keys and values up to the question are kept, so only the reply is written)
   and **Edit** (the question goes back into the box and its exchange goes; a chat left empty is taken off Chats). A

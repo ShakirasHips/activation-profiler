@@ -64,10 +64,9 @@
     the model itself is downloaded once and kept by your browser, then every word of every reply is worked out on your
     phone or computer, with WebAssembly or your graphics card (WebGPU).</p>
     <div class="parts cells">
-      <div id="about-chat"><span class="label">Chat</span><a href="/">SmolLM2-360M</a>, a 360-million-parameter model stored at 4 bits:
-        226 MB, downloaded once.</div>
-      <div id="about-packs"><span class="label">Packages</span><a href="/packages/index.html">Add-ons</a> of 0.72 MB for ten subjects,
-        from law to parenting, pulled in when a question needs one.</div>
+      <div id="about-chat"><span class="label">Chat</span><a href="/">Qwen3.5-0.8B</a>, stored at 4 bits: 379 MB, downloaded once.</div>
+      <div id="about-packs"><span class="label">Packages</span><a href="/packages/index.html">Add-ons</a> of 0.8 MB for twelve subjects,
+        from cars to writing, pulled in when a question needs one.</div>
     </div>
   </section>
 
@@ -79,14 +78,14 @@
 <pre class="diagram" aria-label="Your question is turned into numbers on your device. Only the numbers go to the router, which picks a package. The package is downloaded once, and the model and package write the reply on your device.">
  <i>YOUR DEVICE</i>                                    <i>tiny-ai.duckii.dev</i>
  +-----------------------------------+          +------------------------+
- |  "my landlord kept my deposit"    |          |                        |
+ |  "why is my sourdough so dense?"  |          |                        |
  |        |                          |          |   ROUTER  (Rust)       |
  |        v                          |  <b>vectors</b> |   scores 12 subjects   |
  |   embedder  (4 MB)  -----------------------&gt; |   in about 0.1 ms      |
- |                                   |  <b>"law"</b>   |                        |
+ |                                   | <b>"cooking"</b>|                        |
  |        +--------------------------------&lt;----|                        |
  |        v                          |          +------------------------+
- |   law package  (0.72 MB) &lt;----------------  files: model, packages
+ |   cooking package (0.8 MB) &lt;--------------  files: model, packages
  |        |                          | <b>download</b>  (once, then cached)
  |        v                          |
  |   model + package  --&gt;  reply     |
@@ -142,10 +141,10 @@
 <script type="module">
   import { headDuck } from '/guesser/head-duck.js';
   headDuck();
-  // The chat's model as models/base.json names it: another than SmolLM2-360M (Qwen3.5) is named here, and where the
-  // published packages aren't for it (chat-export's `packages: false`) they aren't pulled in.
+  // The chat's model as models/base.json names it (the page says Qwen3.5-0.8B until it comes), and where the published
+  // packages aren't for it (chat-export's `packages: false`) that they aren't pulled in.
   fetch('/models/base.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).then((b) => {
-    if (!b || (/SmolLM2-360M/i.test(b.model) && b.packages !== false)) return;
+    if (!b) return;
     const name = b.model.split('/').pop();
     const chat = document.getElementById('about-chat');
     chat.replaceChildren(Object.assign(document.createElement('span'), { className: 'label', textContent: 'Chat' }),

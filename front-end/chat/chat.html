@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>tiny-ai chat</title>
 <meta name="application-name" content="tiny-ai chat">
-<meta name="description" content="A small chat model running in your browser. Ask about law, money, cooking, travel, gardening, DIY, fitness, pets, cars or parenting and it pulls in a package trained on that subject; your text never leaves your device.">
+<meta name="description" content="A small chat model running in your browser. Ask about money, cooking, travel, gardening, DIY, fitness, pets, cars, parenting, tech or writing and it pulls in a package trained on that subject; your text never leaves your device.">
 <link rel="canonical" href="https://tiny-ai.duckii.dev/">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"tiny-ai","url":"https://tiny-ai.duckii.dev/"}</script>
 <meta property="og:title" content="tiny-ai chat">
@@ -75,9 +75,19 @@
   .msg.bot:has(> .dl) .dots { display: none; }
   /* A model the published packages aren't for (data-alone) answers alone: no router line, no packages row or
      switches, and the lede says so. */
-  .lede .alone { display: none; }
+  .lede .alone, .lede .short { display: none; }
   :root[data-alone] .lede .with { display: none; }
   :root[data-alone] .lede .alone { display: inline; }
+  /* On a phone the heading takes a third of the first screen less: a smaller duck, the heading line on one line, and
+     the short lede (whole spans, so the first visit's intro decodes the one shown). */
+  @media (max-width: 480px) {
+    header { gap: 14px; margin-bottom: 18px; padding-bottom: 16px; }
+    header .duck { font-size: 12px; }
+    .kicker { font-size: 0.64rem; letter-spacing: 0.05em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    h1 { font-size: 1.35rem; }
+    .lede .long { display: none; }
+    :root:not([data-alone]) .lede .short { display: inline; }
+  }
   :root[data-alone] .status .packs, :root[data-alone] #packages-l, :root[data-alone] #private-l { display: none; }
   .route:empty { display: none; }
   /* The first visit (data-intro, set in the head; intro.js): the heading decodes out of noise, the dotted rule is
@@ -95,6 +105,22 @@
   .duck .intro-noise { color: var(--muted); }
   :root.intro :is(main > .status, #log, #form, main > .foot) { transition: opacity 0.6s ease, transform 0.6s ease; }
   :root.intro :is(main > .status, #log, #form, main > .foot):not(.intro-up) { opacity: 0; transform: translateY(8px); }
+  /* The network light (chat-app.js's net messages, from the worker's requests): dim, lit while the page talks to the
+     server. On the question box's top border at the right, as a box's note sits (site.css). */
+  .net { position: absolute; right: 10px; top: -0.62rem; display: flex; align-items: center; gap: 6px; padding: 0 6px;
+    line-height: 1.2rem; border-radius: 2px; background: linear-gradient(var(--bg) 50%, var(--raise) 50%);
+    font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--faint); transition: color 0.2s; }
+  .net::before { content: ""; width: 6px; height: 6px; border-radius: 1px; background: var(--line); transition: background 0.2s, box-shadow 0.2s; }
+  .net.on { color: var(--accent); }
+  .net.on::before { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+  /* Copy on a reply's code block: at its top right, shown on hover or focus (always, on a touch screen). */
+  .md pre { position: relative; }
+  .md pre .copy-code { position: absolute; top: 4px; right: 4px; font-size: 0.62rem; padding: 1px 6px; background: var(--raise);
+    opacity: 0; transition: opacity 0.15s; }
+  .md pre:hover .copy-code, .md pre .copy-code:focus-visible { opacity: 1; }
+  @media (pointer: coarse) { .md pre .copy-code { opacity: 0.8; } }
+  /* While the first download runs, what it is, under its meter. */
+  .msg.bot .dl-note { margin: 10px 0 0; max-width: 46ch; font-size: 0.78rem; color: var(--faint); white-space: normal; }
   /* Think, for a model that could last time, shows before this one has loaded and said so. */
   :root[data-thinks] #think-l { display: flex; }
   /* Once a conversation starts the heading is the duck and the title: the line about the page has been read. */
@@ -233,21 +259,24 @@
     <div>
       <p class="kicker">0.8B parameters &middot; in your browser</p>
       <h1>tiny-ai chat</h1>
-      <p class="lede"><span class="with">A small chat model running on your device. Ask about law, money, cooking, travel,
-        gardening, DIY, fitness, pets, cars or parenting and it pulls in a small package trained on that subject.</span><span
-        class="alone">A small chat model running on your device: every word of every reply is worked out here, on your
-        phone or computer.</span></p>
+      <p class="lede"><span class="with long">A small chat model running on your device. Ask about money, cooking, travel,
+        gardening, DIY, fitness, pets, cars, parenting, tech or writing and it pulls in a small package trained on that
+        subject.</span><span class="with short">A small chat model on your device, with add-on packages for cooking, money,
+        travel, tech and more.</span><span class="alone">A small chat model running on your device: every word of every
+        reply is worked out here, on your phone or computer.</span></p>
     </div>
   </header>
   <script>try{var m=JSON.parse(localStorage.getItem('chat-model'));if(m&&m.kicker)document.querySelector('.kicker').textContent=m.kicker}catch(e){}</script>
 
-  <section class="status" aria-live="polite">
+  <section class="status">
     <div class="row"><span class="label">Model</span><span id="model-text">Checking the server…</span>
-      <div class="act"><div class="meter" id="meter" hidden><div></div></div><button id="load" class="primary" hidden>Download</button></div></div>
+      <div class="act"><div class="meter" id="meter" hidden role="progressbar" aria-label="Model download"><div></div></div><button id="load" class="primary" hidden>Download</button></div></div>
     <div class="row packs"><span class="label">Packages</span><span class="chips" id="packs"><span class="none">none yet: they load as questions need them</span></span></div>
   </section>
 
-  <section id="log" aria-live="polite">
+  <!-- What a screen reader is told (chat-app.js's say()): the model's load in steps, and each reply once written. -->
+  <p id="announce" class="sr" role="status"></p>
+  <section id="log">
     <div class="empty" id="empty">Try one of these, or ask your own.
       <div class="try">
         <button type="button">Hey, how are you?</button>
@@ -260,12 +289,13 @@
 
   <form class="box" id="form">
     <span class="prompt" aria-hidden="true">&gt;</span>
-    <textarea id="input" rows="1" placeholder="Ask a question" aria-label="Your message"></textarea>
+    <textarea id="input" rows="1" placeholder="Ask a question" aria-label="Your message" aria-keyshortcuts="/"></textarea>
     <button id="talk" type="button" aria-pressed="false" title="Voice mode: talk instead of typing; replies are said aloud, and talking over one stops it. Everything stays on your device">Talk</button>
     <button id="send" class="primary" type="submit">Send</button>
-    <button id="stop" type="button" hidden>Stop</button>
+    <button id="stop" type="button" hidden title="Stop writing (Esc)" aria-keyshortcuts="Escape">Stop</button>
     <div id="voice-state" class="voice-state" hidden aria-live="polite"></div>
     <button id="jump" type="button" hidden title="Go to the end of the conversation">&darr; Latest</button>
+    <span id="net" class="net" aria-hidden="true" title="Lights up when this page talks to the server (the router, or a package or the model downloading). What you type is never sent: the router gets numbers worked out from it here.">net</span>
   </form>
   <div class="foot">
     <span id="privacy">Your questions go to the router to pick packages; the model itself runs on your device.</span>

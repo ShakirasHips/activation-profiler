@@ -151,6 +151,9 @@ input[type=checkbox]:disabled { opacity: 0.45; cursor: default; }
 .switch input:focus-visible + .track { outline: 1px solid var(--accent); outline-offset: 2px; }
 .switch.off { opacity: 0.45; cursor: default; }
 
+/* For screen readers only. */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
 /* A progress meter, filled in blocks. chat/meter.js draws the fill once a frame (no transition: one restarted at
    every figure never got going). Busy (no figure): the blocks march, dimmed. Its own layout, so a frame's new width
    lays out nothing else. */

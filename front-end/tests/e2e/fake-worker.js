@@ -7,6 +7,8 @@ const REPLY = 'Dense sourdough is usually **underproofed**.\n\n1. Let it rise lo
 const FOLLOW_UPS = ['How warm should the kitchen be?', 'How do I know my starter is ready?', 'Can I use bread flour?'];
 const LONG = Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 1}: keep the dough warm and give it time to rise.`).join('\n\n');
 const AGAIN = 'Second try: let it **rise longer** somewhere warm.';
+// A question asking for code gets a code block.
+const CODE = 'Like this:\n\n```\nprint("hello")\n```\n\nThat prints hello.';
 // The published packages the router knows (its `choices`).
 const CHOICES = ['cooking', 'law', 'parenting'].map((d) => ({ domain: d, name: `${d}-r2` }));
 let loading = null, context = 2048, stopped = false, failed = false;
@@ -56,6 +58,8 @@ self.onmessage = async ({ data: m }) => {
       const pick = CHOICES.find((c) => c.domain === m.pin);
       post({ type: 'route', id: m.id, ms: 1, scores: [], picks: pick ? [{ ...pick, path: `packs/${pick.name}-test`, status: 'from the cache' }] : [], choices: CHOICES, pinned: m.pin });
     } else if (m.packages) {
+      // The router asked over the network, as the worker's resource timing reports it.
+      post({ type: 'net', path: '/route', bytes: 412, ms: 30 });
       post({ type: 'route', id: m.id, ms: 12, threshold: 0.43, scores: [{ domain: 'cooking', score: 0.433 }, { domain: 'parenting', score: 0.425 }, { domain: 'chitchat', score: 0.421 }],
         picks: [{ domain: 'cooking', name: 'cooking-r2', path: 'packs/cooking-r2-test', bytes: 719517, status: 'downloaded 0.72 MB in 0.3 s' }], choices: CHOICES, here: !!m.onDevice });
     } else post({ type: 'route', id: m.id, off: true });
@@ -70,7 +74,7 @@ self.onmessage = async ({ data: m }) => {
     const slow = /slowly/i.test(m.chat.at(-1));
     const key = `${m.chat.length}:${m.chat.at(-1)}`, times = (asked.get(key) ?? 0) + 1;
     asked.set(key, times);
-    let reply = /remember/i.test(m.chat.at(-1)) ? `Remembered (${m.memo?.upTo}): ${m.memo?.summary}` : long ? LONG : times > 1 ? AGAIN : REPLY;
+    let reply = /remember/i.test(m.chat.at(-1)) ? `Remembered (${m.memo?.upTo}): ${m.memo?.summary}` : long ? LONG : /\bcode\b/i.test(m.chat.at(-1)) ? CODE : times > 1 ? AGAIN : REPLY;
     // Asked to think first: its thoughts, a few words at a time, before the reply.
     if (m.thinking) {
       for (const t of ['The user asks', 'The user asks about dense bread.', 'The user asks about dense bread. Proofing is the usual cause.']) {

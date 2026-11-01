@@ -1,7 +1,8 @@
 // The chat page's model, off the page's thread: downloads the base model when asked (kept in the browser's cache
 // after), embeds the conversation here and sends only the vectors to the server's router (`chat-route.js`), which
 // answers which packages each question needs, downloads those not loaded yet, and writes the reply token by token. Messages in: init, load, ask, prepare, stop, reset, device, context, private; out: base (with the
-// browser's `room`), progress, ready, kept (whether a fresh download stayed in the cache), route,
+// browser's `room`), progress, ready, kept (whether a fresh download stayed in the cache), net (a request over the
+// network, for the page's light), route,
 // thinking, text, done, followups, device, context, private, error (see chat-app.js). An ask with `thinking` has a
 // model that can (Qwen's) think first, its thoughts sent as `thinking`. `private` keeps the router and every
 // published package in the browser's cache, and an `ask` with `onDevice` then picks packages here (route-local.js), so
@@ -66,6 +67,16 @@ let maxReply = 1000;
 const replyRoom = () => Math.min(maxReply, model.context >> 1);
 
 const post = (m) => self.postMessage(m);
+// Each request this worker makes for the chat's data (the router, packages, the model; not its own code), as it ends:
+// the page's network light (chat-app.js's netLight), so what goes over the network can be seen.
+try {
+  new PerformanceObserver((list) => {
+    for (const e of list.getEntries()) {
+      const path = new URL(e.name).pathname;
+      if (/^\/(route$|packs\/|models\/|router\/|packages\.json$)/.test(path)) post({ type: 'net', path, bytes: e.transferSize || 0, ms: e.duration });
+    }
+  }).observe({ type: 'resource' });
+} catch {}
 const url = (path) => `${server}/${path}`;
 
 // Each fresh download's copy going into the cache (by path), settled once it is kept or isn't.

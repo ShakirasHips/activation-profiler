@@ -158,18 +158,60 @@ function setModel(text, { meter = null, button = null } = {}) {
   if (button) $('load').textContent = button;
 }
 
+// Before a download: a phone on mobile data, a browser saving data or a slow connection is told so (where the browser
+// says: Chromium's navigator.connection), as the model is hundreds of megabytes.
+function onMobileData() {
+  const c = navigator.connection;
+  if (!c) return '';
+  if (c.type === 'cellular' || c.saveData) return ' You look to be on mobile data or saving it: Wi-Fi is better for this.';
+  if (/^(slow-2g|2g|3g)$/.test(c.effectiveType ?? '')) return ' This connection looks slow, so it may take a while.';
+  return '';
+}
+
+// The network light on the question box: lit while the worker talks to the server (its requests, from its resource
+// timing: the router, a package or the model), and its title says what the last one was. Dark otherwise, as nothing
+// else here goes over the network for a question.
+const NET_WHAT = [[/^\/route$/, 'the router'], [/^\/packs\//, 'a package'], [/^\/models\/base\.json$/, "the model's description"],
+  [/^\/models\//, 'the model'], [/^\/router\//, "the router's files"], [/^\/packages\.json$/, 'the list of packages']];
+let netOff = 0;
+function netHold(ms = 700) {
+  $('net').classList.add('on');
+  clearTimeout(netOff);
+  netOff = setTimeout(() => $('net').classList.remove('on'), ms);
+}
+function netLight({ path, bytes = 0, ms = 0 }) {
+  const el = $('net'), what = NET_WHAT.find(([re]) => re.test(path))?.[1] ?? path;
+  const size = !bytes ? '' : bytes < 1e5 ? `${Math.max(1, Math.round(bytes / 1e3))} KB, ` : `${mb(bytes)}, `;
+  const took = ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
+  el.title = `Last talked to the server: ${what} (${size}${took}), at ${new Date().toLocaleTimeString()}. What you type is never sent: the router gets numbers worked out from it here.`;
+  netHold();
+}
+
 // The model's load as the page shows it, on the status row and (while a question waits for it) in the reply: from
 // the network ('download', with the time left once the speed is known), from this browser's cache ('cache': it said
 // "Downloading" before, though nothing was), then 'start' (the file is in and the model is being set up; its meter
 // turns busy if that takes a while, as on the GPU) until 'ready'. The meters follow every figure; the words change at
 // most four times a second, so they can be read, and a download that stalls says so.
 const WORDS = 250; // ms
-const dl = { phase: null, got: 0, total: 0, seen: [], at: 0, lastAt: 0, doneAt: 0, wrote: 0, timer: 0, tick: 0, busy: 0 };
+const dl = { phase: null, got: 0, total: 0, seen: [], at: 0, lastAt: 0, doneAt: 0, wrote: 0, timer: 0, tick: 0, busy: 0, quarter: 0 };
+// Under the meter while the first download runs (the reply's), what it is.
+const FIRST = 'The model comes to your device once. After this it starts here in about a second, even offline, and every word of each reply is worked out on your device.';
+
+// What a screen reader is told (#announce, a polite status): the load in steps (not its figures, which changed about 40
+// times a download when the status row was a live region), and each reply once it is written (the conversation was
+// one too, and read out each piece of a reply as it came).
+function say(text) {
+  const el = $('announce');
+  el.textContent = '';
+  // Set in a later frame, so the same words twice are still read twice.
+  requestAnimationFrame(() => (el.textContent = text));
+}
 
 function startLoad() {
   if (ready || dl.phase) return;
   const now = performance.now();
-  Object.assign(dl, { phase: base?.cached ? 'cache' : 'download', got: 0, total: base?.bytes ?? 0, seen: [], at: now, lastAt: now, wrote: 0 });
+  Object.assign(dl, { phase: base?.cached ? 'cache' : 'download', got: 0, total: base?.bytes ?? 0, seen: [], at: now, lastAt: now, wrote: 0, quarter: 0 });
+  say(dl.phase === 'cache' ? 'Loading the model.' : `Downloading the model, ${mb(dl.total)}.`);
   // Once a second, so the time left keeps up with a download that slows or stops.
   dl.tick = setInterval(() => showLoad(true), 1000);
   showLoad(true);
@@ -187,11 +229,20 @@ function endLoad() {
 function loadProgress(got, total) {
   if (!dl.phase) return;
   const now = performance.now();
+  // The network light stays lit through a download (its request only ends with it).
+  if (dl.phase === 'download') netHold();
   if (got > dl.got) dl.lastAt = now;
   Object.assign(dl, { got, total });
   dl.seen.push([now, got]);
   while (dl.seen.length > 2 && now - dl.seen[0][0] > 4000) dl.seen.shift();
+  // A screen reader hears a fresh download's quarters.
+  const q = Math.floor((4 * got) / total);
+  if (dl.phase === 'download' && q > dl.quarter && q < 4) {
+    dl.quarter = q;
+    say(`Downloaded ${25 * q}%.`);
+  }
   if (got >= total && dl.phase !== 'start') {
+    say('Starting the model.');
     Object.assign(dl, { phase: 'start', doneAt: now });
     clearInterval(dl.tick);
     dl.busy = setTimeout(() => showLoad(true), 600);
@@ -237,7 +288,7 @@ function showLoad(now = false) {
   const words = write ? loadWords(t) : null;
   setModel(words?.status ?? null, { meter: busy ? 'busy' : f });
   if (current?.reply.classList.contains('waiting')) {
-    waiting(current.reply, words?.label ?? null, { f: busy ? null : f, figures: words?.figures });
+    waiting(current.reply, words?.label ?? null, { f: busy ? null : f, figures: words?.figures, note: dl.phase === 'download' ? FIRST : '' });
   }
 }
 
@@ -288,10 +339,18 @@ function boxRoom() {
   return parseFloat(getComputedStyle($('log')).marginBottom) + form.offsetHeight + parseFloat(getComputedStyle(form).bottom);
 }
 
+// While a reply waits for the model, its download row and the first download's note go with it in one frame (about
+// 100 px, more than SLACK): the room they take is kept as well, so nothing moves when they go.
+function waitRoom() {
+  let n = 0;
+  for (const el of $('log').querySelectorAll('.msg.bot > .dl, .msg.bot > .dl-note')) n += el.offsetHeight + parseFloat(getComputedStyle(el).marginTop);
+  return n;
+}
+
 function fitSpacer() {
   const r = spacer.getBoundingClientRect();
   let h = 0;
-  if (pin?.el.isConnected && spacer.isConnected) h = Math.max(0, pin.screen - PIN - (r.top - pin.el.getBoundingClientRect().top) - boxRoom() + SLACK);
+  if (pin?.el.isConnected && spacer.isConnected) h = Math.max(0, pin.screen - PIN - (r.top - pin.el.getBoundingClientRect().top) - boxRoom() + SLACK + waitRoom());
   if (Math.abs(h - r.height) > 0.5) spacer.style.height = `${h}px`;
 }
 
@@ -444,15 +503,22 @@ function waiting(el, label, load = null) {
   }
   if (label !== null && w.textContent !== (label ? `${label} ` : '')) w.textContent = label ? `${label} ` : '';
   let row = el.querySelector(':scope > .dl');
-  if (!load) return row?.remove();
+  if (!load) {
+    el.querySelector(':scope > .dl-note')?.remove();
+    return row?.remove();
+  }
   if (!row) {
     row = document.createElement('div');
     row.className = 'dl';
-    row.append(meterElement(), Object.assign(document.createElement('span'), { className: 'n num' }));
+    row.append(meterElement('', 'Model download'), Object.assign(document.createElement('span'), { className: 'n num' }));
     el.append(row);
   }
   Meter.of(row.firstChild).set(load.f);
   if (load.figures !== undefined && row.lastChild.textContent !== load.figures) row.lastChild.textContent = load.figures;
+  // What a first download is, under its row (the empty screen under the question has room for it).
+  let note = el.querySelector(':scope > .dl-note');
+  if (load.note && !note) el.append(Object.assign(document.createElement('p'), { className: 'dl-note', textContent: load.note }));
+  else if (!load.note) note?.remove();
 }
 
 // A finished reply as Markdown, with its line underneath (stats, if known, and Copy).
@@ -465,6 +531,18 @@ function showReply(el, text, stats = '') {
   if (stats) meta.append(Object.assign(document.createElement('span'), { textContent: stats }));
   if (text) meta.append(copyButton(text));
   el.replaceChildren(md, meta);
+  copyCode(md);
+}
+
+// A Copy button on each code block of a finished reply (`md`), copying just its code.
+function copyCode(md) {
+  for (const pre of md?.querySelectorAll('pre') ?? []) {
+    if (pre.querySelector('.copy-code')) continue;
+    const b = copyButton(() => pre.querySelector('code')?.textContent ?? pre.textContent);
+    b.className = 'copy-code';
+    b.title = 'Copy this code';
+    pre.append(b);
+  }
 }
 
 // The summary of the earlier messages, above the question it was made for, opened on a click.
@@ -617,6 +695,7 @@ async function copyText(text) {
   if (!ok) throw new Error('copy refused');
 }
 
+/** A Copy button for `text` (or what a function gives when it is pressed). */
 function copyButton(text) {
   const b = document.createElement('button');
   b.type = 'button';
@@ -624,7 +703,7 @@ function copyButton(text) {
   b.title = 'Copy this reply';
   b.onclick = async () => {
     try {
-      await copyText(text);
+      await copyText(typeof text === 'function' ? text() : text);
       b.textContent = 'Copied';
     } catch {
       b.textContent = "Couldn't copy";
@@ -1000,13 +1079,14 @@ function onWorker({ data: m }) {
     // A browser that offers less room than the model (a private window, a full disk) is told so before it downloads.
     else if (m.room !== null && m.room !== undefined && m.room < m.bytes * 1.05) {
       setModel(`${m.model.split('/').pop()}, ${mb(m.bytes)} to download. This browser offers only ${mb(Math.max(0, m.room))} of room, so it may not keep it, and would download it again next time.`, { button: 'Download' });
-    } else setModel(`${m.model.split('/').pop()}, ${mb(m.bytes)} to download once, then kept by your browser.`, { button: 'Download' });
+    } else setModel(`${m.model.split('/').pop()}, ${mb(m.bytes)} to download once, then kept by your browser.${onMobileData()}`, { button: 'Download' });
   } else if (m.type === 'progress') {
     // The status rows are scrolled away once a question is asked, so its reply shows the download too.
     loadProgress(m.got, m.total);
   } else if (m.type === 'ready') {
     ready = true;
     endLoad();
+    say('The model is ready.');
     speed.device(m);
     setModel(`${base.model.split('/').pop()} ready ${where(m)} (${(m.ms / 1000).toFixed(1)} s). Context ${m.context} tokens.`);
     device = where(m);
@@ -1021,6 +1101,8 @@ function onWorker({ data: m }) {
     // Downloaded now: the browser is asked to keep it even when space runs short (Chromium decides by itself; Firefox
     // asks the user, once).
     if (m.fresh) navigator.storage?.persisted?.().then((p) => p || navigator.storage.persist()).catch(() => {});
+  } else if (m.type === 'net') {
+    netLight(m);
   } else if (m.type === 'kept' && !m.ok) {
     // The browser took the download but didn't keep it: said under the model, so the next visit's download isn't a surprise.
     const t = $('model-text').textContent;
@@ -1093,6 +1175,7 @@ function onWorker({ data: m }) {
       current.thought = { sum, p, from: performance.now() };
     }
     current.thought.p.textContent = m.text;
+    if (!current.thought.done) current.thought.sum.textContent = `Thinking… ${Math.floor((performance.now() - current.thought.from) / 1000)} s`;
   } else if (m.type === 'text' && current?.id === m.id) {
     if (current.thought && !current.thought.done) thoughtFor(current.thought);
     current.firstAt ??= performance.now();
@@ -1126,10 +1209,13 @@ function onWorker({ data: m }) {
     const stopDuck = current.stopDuck;
     for (const sel of current.route.querySelectorAll('.pick select')) sel.disabled = false;
     if (m.text && !current.spoken) startFollowUps(m.id, reply);
+    const heard = current.spoken;
     typeTo(reply, cut !== null ? `${cut} —` : m.text || '(no reply)', () => {
       stopDuck();
       if (!busy) head.done();
       reply.append(meta);
+      copyCode(reply.querySelector('.md'));
+      if (!heard) say(`tiny-ai: ${reply.querySelector('.md')?.textContent ?? ''}`);
       againButtons();
       if (suggestions?.reply === reply) {
         suggestions.typed = true;
@@ -1143,6 +1229,7 @@ function onWorker({ data: m }) {
     setBusy(false);
     afterReply();
   } else if (m.type === 'private') {
+    if (m.state === 'downloading') netHold(1500);
     keepState = m;
     showPackages();
   } else if (m.type === 'followups' && suggestions?.id === m.id) {
@@ -1157,6 +1244,7 @@ function onWorker({ data: m }) {
     where.classList.remove('waiting');
     where.classList.add('error');
     where.textContent = m.message;
+    say(`Error: ${m.message}`);
     if (current) {
       // The question stays on the page, with a button that asks it again.
       const q = chat.pop();
@@ -1203,6 +1291,19 @@ $('input').addEventListener('input', () => {
   $('input').style.height = `${$('input').scrollHeight}px`;
 });
 $('stop').onclick = () => send({ type: 'stop' });
+// Esc stops a reply being written (not over the talk screen or the chats, which Esc closes); / goes to the question
+// box from anywhere that isn't a text box.
+addEventListener('keydown', (e) => {
+  if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || talk.open || $('chats').open) return;
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '') || document.activeElement?.isContentEditable;
+  if (e.key === 'Escape' && busy) {
+    e.preventDefault();
+    send({ type: 'stop' });
+  } else if (e.key === '/' && !typing) {
+    e.preventDefault();
+    $('input').focus();
+  }
+});
 $('jump').onclick = toEnd;
 $('talk').onclick = () => {
   if (voice.on) return voice.stop();

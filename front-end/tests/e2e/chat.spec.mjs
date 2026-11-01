@@ -676,3 +676,84 @@ test.describe('the first visit', () => {
     await expect(page.locator('#form')).toHaveCSS('opacity', '1');
   });
 });
+
+test('a screen reader is told the load in steps and each reply once written, not every figure or piece', async ({ page }) => {
+  await openChat(page);
+  await expect(page.locator('.status')).not.toHaveAttribute('aria-live', /.*/);
+  await expect(page.locator('#log')).not.toHaveAttribute('aria-live', /.*/);
+  await page.evaluate(() => {
+    window.said_ = [];
+    const a = document.getElementById('announce');
+    new MutationObserver(() => a.textContent && window.said_.push(a.textContent)).observe(a, { childList: true, characterData: true, subtree: true });
+  });
+  await page.locator('#input').fill('How do I stop my sourdough being so dense?');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .meta')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.said_.at(-1))).toMatch(/^tiny-ai: Dense sourdough is usually underproofed/);
+  const said = await page.evaluate(() => window.said_);
+  expect(said.slice(0, 2)).toEqual(['Downloading the model, 226 MB.', 'Downloaded 25%.']);
+  expect(said).toContain('Starting the model.');
+  expect(said).toContain('The model is ready.');
+  expect(said.length).toBeLessThan(10);
+  // The meter is a progress bar with its figure.
+  await expect(page.locator('#meter')).toHaveAttribute('role', 'progressbar');
+});
+
+test('the first download says what it is under its meter, gone once the model is ready', async ({ page }) => {
+  await openChat(page);
+  await page.locator('#input').fill('Hello');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .dl-note')).toContainText('The model comes to your device once');
+  await expect(page.locator('.msg.bot .meta')).toBeVisible();
+  await expect(page.locator('.dl-note')).toHaveCount(0);
+});
+
+test('on mobile data the download says so before it starts', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'connection', { value: { type: 'cellular', saveData: false, effectiveType: '4g' } }));
+  await openChat(page);
+  await expect(page.locator('#model-text')).toContainText('You look to be on mobile data or saving it: Wi-Fi is better for this.');
+});
+
+test('Esc stops a reply being written, and / goes to the question box', async ({ page }) => {
+  await openChat(page);
+  await page.locator('#input').fill('Give me a long answer about sourdough.');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot')).toContainText('Paragraph 2');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.msg.bot .meta')).toBeVisible();
+  expect(await page.locator('.msg.bot .md').textContent()).not.toContain('Paragraph 60');
+  await page.locator('h1').click();
+  await page.keyboard.press('/');
+  await expect(page.locator('#input')).toBeFocused();
+  await expect(page.locator('#input')).toHaveValue('');
+});
+
+test('the network light comes on when the router is asked, and says what it was', async ({ page }) => {
+  await openChat(page);
+  await page.evaluate(() => {
+    window.lit_ = false;
+    const n = document.getElementById('net');
+    new MutationObserver(() => n.classList.contains('on') && (window.lit_ = true)).observe(n, { attributes: true });
+  });
+  await expect(page.locator('#net')).not.toHaveClass(/\bon\b/);
+  await page.locator('#input').fill('How do I stop my sourdough being so dense?');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .meta')).toBeVisible();
+  expect(await page.evaluate(() => window.lit_)).toBe(true);
+  await expect(page.locator('#net')).toHaveAttribute('title', /^Last talked to the server: the router/);
+});
+
+test("a reply's code block has its own Copy, which copies just the code", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.copied_ = null;
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => (window.copied_ = t) } });
+  });
+  await openChat(page);
+  await page.locator('#input').fill('Show me some code.');
+  await page.locator('#input').press('Enter');
+  const copy = page.locator('.msg.bot pre .copy-code');
+  await expect(copy).toHaveCount(1);
+  await copy.click();
+  await expect(copy).toHaveText('Copied');
+  expect(await page.evaluate(() => window.copied_)).toBe('print("hello")');
+});

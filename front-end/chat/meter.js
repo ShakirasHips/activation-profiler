@@ -4,6 +4,7 @@
 // width on every piece behind a CSS transition, as before, restarted the transition before it could begin: in a
 // 10 s download the bar stood still in 568 of 581 frames and moved in 12 jumps of up to 44 px.
 // With no figure (set(null)) the meter shows work of no known length: its blocks march (still, with reduced motion).
+// To a screen reader it is a progress bar (role progressbar, its figure as aria-valuenow; none while busy).
 const TAU = 0.12; // s: how quickly the fill catches up (95% of a gap in about 0.35 s)
 const live = new Set();
 let frame = 0, last = 0;
@@ -29,12 +30,25 @@ export class Meter {
   }
 
   constructor(el) {
-    Object.assign(this, { el, fill: el.firstElementChild, target: 0, shown: 0 });
+    Object.assign(this, { el, fill: el.firstElementChild, target: 0, shown: 0, said: null });
+    if (!el.hasAttribute('role') && el.getAttribute('aria-hidden') !== 'true') el.setAttribute('role', 'progressbar');
+    el.setAttribute('aria-valuemin', '0');
+    el.setAttribute('aria-valuemax', '100');
+  }
+
+  /** What a screen reader is given: the figure (a whole percent, only when it changes), or none while busy. */
+  tell(f) {
+    const v = f === null ? null : Math.round(100 * f);
+    if (v === this.said) return;
+    this.said = v;
+    if (v === null) this.el.removeAttribute('aria-valuenow');
+    else this.el.setAttribute('aria-valuenow', String(v));
   }
 
   /** `f` from 0 to 1, or null for work of no known length. Never back, unless `restart` (drawn there at once). */
   set(f, { restart = false } = {}) {
     if (f === null) {
+      this.tell(null);
       live.delete(this);
       this.el.classList.add('busy');
       this.fill.style.width = '';
@@ -48,10 +62,12 @@ export class Meter {
     if (restart) {
       live.delete(this);
       this.shown = this.target = f;
+      this.tell(f);
       return this.draw();
     }
     if (f <= this.target) return;
     this.target = f;
+    this.tell(f);
     live.add(this);
     if (!frame) {
       last = performance.now();
@@ -64,10 +80,11 @@ export class Meter {
   }
 }
 
-/** A new meter's element (its fill inside), with `cls` added. */
-export function meterElement(cls = '') {
+/** A new meter's element (its fill inside), with `cls` added and `label` for screen readers. */
+export function meterElement(cls = '', label = '') {
   const el = document.createElement('div');
   el.className = `meter ${cls}`.trim();
+  if (label) el.setAttribute('aria-label', label);
   el.append(document.createElement('div'));
   return el;
 }
