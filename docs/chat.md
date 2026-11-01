@@ -166,10 +166,11 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     prompt text starts (three kept; when full, the one closest before another goes), and `rewind` loads the latest
     at or before where the conversation still matches and reads the rest again. Voice mode's `prefill` also saves
     it where the question's words end. Every turn of a session gives exactly the replies a fresh session gives.
-    The packages are for SmolLM2, so it answers alone (`ChatModel.takesPackages`; the worker turns routing off).
-    The prompt has no system turn, and each reply starts after an empty thinking block (non-thinking mode, as
-    `pack::Template` writes Qwen's).
-  - *Checked against PyTorch* (Rust doesn't run DeltaNet layers): `chat-export` writes the cases' prompts and ids,
+    Packages made for it update its own matrices (below); where base.json says `packages: false` (the live site,
+    whose packages are SmolLM2's) the worker turns routing off and it answers alone. The prompt has no system turn
+    unless base.json gives one (`system`, below), and each reply starts after an empty thinking block (non-thinking
+    mode, as `pack::Template` writes Qwen's) unless it thinks first (below).
+  - *Checked against PyTorch* (before Rust ran DeltaNet layers; see *In Rust* below): `chat-export` writes the cases' prompts and ids,
     `scripts/qwen35_reference.py` (the voice venv's transformers 5) adds the logits and greedy tokens of
     `Qwen3_5ForCausalLM` on exactly the page's matrices, and `chat-selftest.mjs front-end/chat/chat-selftest-qwen3.5-0.8b.json
     runs/site-q35` compares: the tokenizer on 12 pieces (contractions in capitals, combining accents, other
@@ -188,19 +189,80 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     conversation is 64 or 3,584 positions long (Dawn in Node), and Chromium writes the three at 138–141 tokens/s
     (the first token after 36–51 ms).
   - *The pages* follow `models/base.json`: chat-export writes `packages: false` for Qwen3.5, and then the chat's
-    heading line gives its size from the model's name ("0.8B parameters"), its lede leaves the packages out and its
-    Packages and On device switches are hidden, and the About page names the model and its download and says the
-    packages are made for SmolLM2-360M. The tests' base.json names SmolLM2, so their pages and screenshots stay as
-    they were.
+    heading line gives its size from the model's name ("0.8B parameters"), its lede leaves the packages out, its
+    Packages row, Packages and On device switches and router line are hidden, the page asks for no packages (and
+    keeps none on the device), the line under the box says nothing typed leaves the device, and the About page names
+    the model and its download and says the packages are made for SmolLM2-360M. The tests' base.json names SmolLM2,
+    so their pages and screenshots stay as they were. The page keeps what it learnt (`chat-model` in localStorage:
+    the heading line, `alone`, and whether the model can think) and draws the next visit's first frame with it
+    (`data-alone` and `data-thinks` on `<html>`, set in the head), as rewriting the lede once base.json came moved
+    the whole page up a line 40-250 ms after it opened (a layout shift of 0.12-0.14 on the desktop; now 0 on a visit
+    after the first).
   - *Released*: `runs/site/models` holds it beside SmolLM2's file, and base.json names it; checked live in headless
     Chromium, on the CPU and with WebGPU: "Qwen3.5-0.8B, 379 MB to download once", "0.8B parameters", each answer
     "Packages off: the base model alone". Going back: `runs/build/base-smollm2.json` as `runs/site/models/base.json`,
     `PUBLISH=0 sh deploy/bundle-site.sh`, Release back-end. `runs/site-q35` (`serve --site runs/site-q35`) is the
     same site for trying exports locally.
+  - *In Rust* (2026-11-01, night): `model.rs` runs it too (`HybridConfig`; the Gated DeltaNet in `hybrid.rs`), from
+    the page's own weights: `chat-export --rust-model runs/models/qwen35-page` writes every weight as the page computes
+    with it (f32, 2.4 GB, with the cut tokenizer and the norms as stored), so `pack-train`, `pack-answer`, `pack-dpo`,
+    `judge` and the rest run exactly the page's model (`BASE_BITS` and `--base-bits 4` change nothing there: it is
+    4-bit already; Hugging Face's Qwen3.5 folder is refused with a message saying so). Training and prompts run the
+    DeltaNet in chunks of 64 positions, as `transformers`' `torch_chunk_gated_delta_rule` does (within a chunk the WY
+    form, W = (I + strictly-lower(β kkᵀ ⊙ decays))⁻¹, inverted block by block, which keeps the gradient and sums no
+    series whose terms could grow and cancel when keys repeat; the memory carried from chunk to chunk), and new
+    tokens one at a time; all in f32 but the convolution (the model's dtype: in bf16 its four shifted products had
+    been most of a training step's memory). A left-padded batch's padding adds nothing to the convolution or the
+    memory. Against PyTorch (`cargo test --release qwen35_matches_pytorch -- --ignored`): logits within 3.6e-5 on the
+    four cases, greedy text the same token by token from a cache, and a left-padded batch the same as each row alone.
+    `chat-export` now writes the self-test's logits from Rust, with each package in `--packs` too.
+  - *Packages for it* (results in `docs/packages.md`): the page applies them on the CPU (guesser-wasm's `Lora` keeps
+    eight places a layer: an attention layer's q, k, v, o, gate, up, down and output gate; a DeltaNet layer's qkv, z
+    and out in the first three, and gate, up and down as any layer's) and on the GPU (`hybridLayers` adds `lora_a` and
+    `lora_b` after each matrix, gate and up then apart rather than in `gate_up`). `ChatModel.packMatrices` says which
+    goes where, and a package for another base (missing a layer's matrices) is refused. The page with a Qwen package
+    is within 1.8e-3 of Rust (the package moves logits by 5–9). Whether the router is asked is base.json's to say
+    (`packages: false` where the published packages aren't the model's); `takesPackages` is gone. The About page names
+    the model from base.json whenever it isn't SmolLM2-360M.
+  - *Thinking* (Think, in the settings, for a model with thinking blocks, which the worker's `ready` says; off by
+    default, remembered, never in voice mode): the reply starts with an open `<think>`, as Qwen's template does with
+    thinking on, and its thoughts come as `thinking` messages, folded above the reply ("Thought for 12.3 s"); earlier
+    turns keep only the answer. It thinks at most 1,024 tokens (`THINK_TOKENS`): then Qwen's words for a thinking
+    budget ("Considering the limited time by the user, I have to give the solution based on the thinking directly
+    now."), `</think>` and a blank line are written for it (`pack-answer --think` does the same,
+    `distill_chat::ThinkBudget`). Qwen3.5-0.8B thought past 1,024 tokens on all 39 questions of the comparison below;
+    cut there without those words, 8 of its 39 answers went on thinking aloud ("Wait, I need to re-read…"), and with
+    them none did (median answer 399 → 314 words). On one CPU thread a thinking reply took 114 s (median) against 105
+    s for a plain one, which is a long answer; the thinking itself is about 20 s at the page's 50 tokens/s on the
+    desktop CPU and 7 s on its GPU.
+  - *A system prompt* (base.json's `system`, given to the model as `setSystem`; the model file is named by its
+    contents, so a prompt there would mean downloading the whole model again). See *Compared* below for the ones
+    tried.
+  - *Compared* (2026-11-02): 39 typed questions (two long and one short from each of eleven topics, plus held-out
+    writing and small-talk requests; `runs/build/compare/questions.jsonl`) answered with the page's own code on the
+    CPU (`answer.mjs`: temperature 0.7, the repetition guard, up to 1,000 tokens, one seed a question) by SmolLM2 with
+    its packages, Qwen3.5 alone, with its packages, with two system prompts and thinking, side by side
+    (`build.py` writes the page; published as the private artifact "Qwen3.5 vs SmolLM2 Answers"), with the judges'
+    and the fact check's results on 550 more (`docs/packages.md`, *Qwen3.5-0.8B as the base*). Qwen3.5 alone writes
+    long markdown (median 598 words) and makes the most false claims (3.56 a reply, 43% of its claims); its packages
+    (156 words, 1.50, 22%) and the brief prompt (55 words, 1.14, 19%) each more than halve them, as SmolLM2 with
+    packages did (184 words, 1.46, 19%). Thinking cuts them less (1.98) and is slow. Qwen3-8B rates the packages
+    highest (6.12, against 5.67 alone); Llama-3.1-8B rates Qwen alone highest (7.92) and the shortest answers lowest.
 - **The page** (`chat.html`, `chat-app.js`) shows the model's download, the packages loaded, and under each question
   what the router picked and whether the package was downloaded or already there. `chat-worker.js` runs the model
   off the page's thread and keeps the model and packages in the Cache API (every file is named by its contents but
   `base.json`). `?server=` points it at another package server.
+- **Loading the model** (2026-11-02): the status row and, while a question waits for the model, its reply show the
+  load in steps: "Downloading: 141 of 379 MB · 12 s left" from the network (the time left from the last 4 s, by the
+  second under 15 s; "stalled, waiting for the network…" after 3 s with nothing), "Loading from this device" from the
+  browser's cache (it said "Downloading" before), then "Starting the model…" once the file is in, its meter marching
+  if that takes over 0.6 s (the GPU's setup). The words change at most every 250 ms; the reply's label stays the same
+  through a step, with the meter (fixed width) and figures on one row under it, so the reply's height doesn't change.
+  The meters (`chat/meter.js`, also on the talk screen for voice mode's downloads) are drawn once a frame, gliding to
+  the latest figure and never back. Before, each of the ~4,400 progress messages of a download set the width behind a
+  0.2 s CSS transition, which restarted before it could begin: in a 10 s download (the 379 MB file at 40 MB/s, headless
+  Chromium) the meter stood still in 568 of 581 frames and moved in 12 jumps of up to 44 px; now it moves in 579 of
+  581, and the status text changes 41 times instead of 386.
 - **Asking again** (2026-10-31): the last reply's line has **Retry** (the same question answered again, with the same
   packages unless another is chosen; the keys and values up to the question are kept, so only the reply is written)
   and **Edit** (the question goes back into the box and its exchange goes; a chat left empty is taken off Chats). A
@@ -313,7 +375,8 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   - *The talk screen* (`front-end/chat/talk-screen.js`): Talk opens it over the chat. The site's duck, big, in rings
     that swell with the microphone while you talk and with the voice's loudness (an AnalyserNode on what it plays)
     while it speaks, its beak opening with it; wide eyes while hearing, a squint while thinking. Under it what is
-    loading or what went wrong (whose turn it is isn't written: the duck shows it, and screen readers alone hear
+    loading (with a meter for a download) or what went wrong, in room kept for two lines, so a line that wraps
+    doesn't move the duck (whose turn it is isn't written: the duck shows it, and screen readers alone hear
     the states, `#talk-sr`), the user's words as they are heard and the sentence being said, "Just talk, any time.
     Tap the duck to stop it.", and End (or Escape). Tapping the duck while it speaks stops the reply as talking over
     it would (`Voice.interrupt`).

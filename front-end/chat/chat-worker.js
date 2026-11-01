@@ -1,7 +1,8 @@
 // The chat page's model, off the page's thread: downloads the base model when asked (kept in the browser's cache
 // after), embeds the conversation here and sends only the vectors to the server's router (`chat-route.js`), which
 // answers which packages each question needs, downloads those not loaded yet, and writes the reply token by token. Messages in: init, load, ask, prepare, stop, reset, device, context, private; out: base, progress, ready, route,
-// text, done, followups, device, context, private, error (see chat-app.js). `private` keeps the router and every
+// thinking, text, done, followups, device, context, private, error (see chat-app.js). An ask with `thinking` has a
+// model that can (Qwen's) think first, its thoughts sent as `thinking`. `private` keeps the router and every
 // published package in the browser's cache, and an `ask` with `onDevice` then picks packages here (route-local.js), so
 // nothing about the question leaves the device; without the network, packages are picked here too, from what is kept.
 // Asks run one at a time, in the order they came; `stop` with an ask's `id` stops that one (or skips it, if it hasn't
@@ -107,11 +108,14 @@ function load(gpu = false, context = null) {
       plain: gpu,
     });
     first = null;
+    // base.json may give the system prompt (a model file is named by its contents, so changing the prompt there would
+    // mean downloading the whole model again).
+    if ('system' in base) model.setSystem(base.system);
     if (context) model.setContext(context);
     const gpuError = gpu ? await tryGpu() : null;
     if (!model.gpu) await model.useCpu();
     session = new ChatSession(model);
-    post({ type: 'ready', ms: performance.now() - t, context: model.context, maxContext: model.limit, gpu: !!model.gpu, gpuError });
+    post({ type: 'ready', ms: performance.now() - t, context: model.context, maxContext: model.limit, gpu: !!model.gpu, gpuError, thinks: model.thinks });
   })().catch((e) => {
     loading = null;
     throw e;
@@ -343,8 +347,8 @@ function mixOf(picks) {
 async function prepare({ chat, memo = null, packages = true, onDevice = false, pin = null }) {
   await quiet();
   if (!model) return;
-  // The published packages are for another base model (ChatModel.takesPackages): it answers alone.
-  if (!model.takesPackages) packages = false;
+  // The published packages are for another base model (base.json's `packages: false`): it answers alone.
+  if (base.packages === false) packages = false;
   maxReply = 300;
   const from = memo?.upTo ?? 0;
   const kept = asSpoken(chat.slice(from), chat.length);
@@ -361,7 +365,7 @@ async function prepare({ chat, memo = null, packages = true, onDevice = false, p
   await session.prefill(withMemoLast(kept, memo), mixOf(picks));
 }
 
-async function ask({ id, chat, memo = null, temperature, maxTokens, packages = true, followUps = false, spoken = false, onDevice = false, pin = null, dry = true }) {
+async function ask({ id, chat, memo = null, temperature, maxTokens, packages = true, followUps = false, spoken = false, onDevice = false, pin = null, dry = true, thinking = false }) {
   const m0 = memo;
   // Still summarising ahead of this question: say so while it finishes.
   if (early && !early.memo) post({ type: 'compacting', id });
@@ -369,7 +373,7 @@ async function ask({ id, chat, memo = null, temperature, maxTokens, packages = t
   // Asked to stop before it got here (voice mode gave up on it): stopped from the start.
   stop = stopIds.has(id);
   await load();
-  if (!model.takesPackages) packages = false;
+  if (base.packages === false) packages = false;
   maxReply = maxTokens;
   const room = replyRoom();
   const fits = fitsWith(room);
@@ -451,6 +455,9 @@ async function ask({ id, chat, memo = null, temperature, maxTokens, packages = t
   const text = await session.reply(turns, unique, {
     temperature,
     maxTokens,
+    // Thinking first (a model that can, asked to; never a reply that will be heard): its thoughts as `thinking`.
+    thinking: thinking && !spoken,
+    onThinking: (s) => post({ type: 'thinking', id, text: s }),
     // The repetition guard (dry.js), on unless the page turns it off.
     dry: dry ? DRY : null,
     shouldStop: () => stop,

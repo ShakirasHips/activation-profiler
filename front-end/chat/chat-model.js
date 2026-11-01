@@ -15,6 +15,15 @@ import { applyDry, dryPenalties } from './dry.js';
 
 const MATRICES = ['self_attn.q_proj', 'self_attn.k_proj', 'self_attn.v_proj', 'self_attn.o_proj', 'mlp.gate_proj', 'mlp.up_proj', 'mlp.down_proj'];
 const PACK_MATRICES = ['q', 'k', 'v', 'o', 'gate', 'up', 'down'];
+// A hybrid model's package matrices in guesser-wasm's eight places a layer (`Lora`): an attention layer's seven and its
+// output gate; a DeltaNet layer's qkv, z and out in the first three, and gate, up and down as any layer's.
+const HYBRID_ATTN = ['q', 'k', 'v', 'o', 'gate', 'up', 'down', 'g'];
+const HYBRID_DELTA = ['qkv', 'z', 'out', null, 'gate', 'up', 'down', null];
+// The most a reply thinks before it answers (`ChatSession.reply`'s `thinking`): then its thinking is closed for it,
+// after the words Qwen suggests for a thinking budget, so it answers from what it has instead of thinking on in the
+// answer. Qwen3.5-0.8B thought past 1,024 tokens on all 39 of the comparison's questions.
+export const THINK_TOKENS = 1024;
+export const THINK_CLOSE = '\n\nConsidering the limited time by the user, I have to give the solution based on the thinking directly now.\n';
 // Prompt tokens run through the model per call: enough rows to use the 4-row kernels, little scratch memory.
 const CHUNK = 64;
 // The rotary tables and the GPU's attention kernels are built for MAX_CONTEXT positions (or the model's own limit, or
@@ -212,9 +221,12 @@ export class ChatModel {
     this.desc = { h: c.hidden_size, inter: c.intermediate_size, kv: (c.num_key_value_heads ?? c.num_attention_heads) * hd, q: c.num_attention_heads * hd };
     // Qwen3.5: attention and Gated DeltaNet layers (guesser-wasm's `Hybrid`, chat-gpu.js's hybridLayers). Its DeltaNet layers
     // keep a state as of a sequence's last position instead of keys and values for each, so going back means
-    // loading a state saved earlier (`rewind`, `checkpoint`); and the published packages are for SmolLM2.
+    // loading a state saved earlier (`rewind`, `checkpoint`). Packages made for it (`pack-train --model` on the
+    // page's weights) update its own matrices (`packMatrices`). Whether the published packages are for this model is
+    // base.json's to say (`packages: false` where they aren't).
     this.hybrid = !!c.layer_types;
-    this.takesPackages = !this.hybrid;
+    // A system prompt instead of the file's (`setSystem`; base.json's `system`).
+    this.system = this.chat.system ?? null;
     if (this.wasm) this.initCpu();
   }
 
@@ -323,16 +335,28 @@ export class ChatModel {
     return this.tokenizer.teacherIds(text);
   }
 
+  /** Whether the model can think before it answers (Qwen's <think> blocks). */
+  get thinks() {
+    return !!this.chat.think;
+  }
+
+  /** The system prompt from now on (null: none, or the file's own when `undefined`). */
+  setSystem(text) {
+    this.system = text === undefined ? (this.chat.system ?? null) : text || null;
+  }
+
   /** The conversation (user and assistant turns alternating, user first) as the chat template writes it, ready
-   *  for the assistant's reply: the tokens `pack::chat_prompt` gives. */
-  prompt(chat) {
-    const { im_start: s, im_end: e, system, think } = this.chat;
+   *  for the assistant's reply: the tokens `pack::chat_prompt` gives. With `thinking` (a model that `thinks`), the
+   *  reply starts by thinking: its <think> is left open, as Qwen's template does with thinking on. */
+  prompt(chat, { thinking = false } = {}) {
+    const { im_start: s, im_end: e, think } = this.chat;
+    const system = this.system;
     const ids = system ? [s, ...this.encode(`system\n${system}`), e, ...this.encode('\n')] : [];
     // Qwen's replies (`think`: its <think> and </think>) start after an empty thinking block, in earlier turns too
     // (pack::Template's reply_start).
     const reply = (t) => (think ? [s, ...this.encode('assistant\n'), think[0], ...this.encode('\n\n'), think[1], ...this.encode(`\n\n${t}`)] : [s, ...this.encode(`assistant\n${t}`)]);
     chat.forEach((t, i) => ids.push(...(i % 2 ? reply(t) : [s, ...this.encode(`user\n${t}`)]), e, ...this.encode('\n')));
-    ids.push(...reply(''));
+    ids.push(...(thinking && think ? [s, ...this.encode('assistant\n'), think[0], ...this.encode('\n')] : reply('')));
     return ids;
   }
 
@@ -444,16 +468,25 @@ export class ChatModel {
     return logits;
   }
 
+  /** The matrices a package updates in layer `l`, in the places the model's code keeps them (null: none there). */
+  packMatrices(l) {
+    if (!this.hybrid) return PACK_MATRICES;
+    return this.config.layer_types[l] === 'full_attention' ? HYBRID_ATTN : HYBRID_DELTA;
+  }
+
   /** A published package (its pack.json text and pack.q4.safetensors), ready for `setLora`. */
   loadPackage(json, safetensors) {
-    if (!this.takesPackages) throw new Error(`the packages are made for another base model, not ${this.meta.model}`);
     const info = typeof json === 'string' ? JSON.parse(json) : json;
     if (info.layers !== this.layers) throw new Error(`package for ${info.layers} layers, model has ${this.layers}`);
     if (info.memory) throw new Error("the page doesn't run memory layers");
     const t = readSafetensors(safetensors);
+    // A package for another base has other matrices (a SmolLM2 one none of a DeltaNet's).
+    const ms = Array.from({ length: this.layers }, (_, l) => this.packMatrices(l));
+    if (info.rank > 0 && ms.some((names, l) => names.some((m) => m && !t[`layers.${l}.${m}.a`]))) throw new Error(`the package is for another base model (${info.base}), not ${this.meta.model}`);
     const facts = factBook(t, info);
+    if (facts && this.hybrid) throw new Error("the page doesn't run fact books on a hybrid model");
     if (this.gpu) {
-      const factors = info.rank > 0 ? Array.from({ length: this.layers }, (_, l) => PACK_MATRICES.map((m) => ({ a: factor(t, `layers.${l}.${m}.a`), b: factor(t, `layers.${l}.${m}.b`) }))) : null;
+      const factors = info.rank > 0 ? ms.map((names, l) => names.map((m) => (m ? { a: factor(t, `layers.${l}.${m}.a`), b: factor(t, `layers.${l}.${m}.b`) } : null))) : null;
       return { gpu: this.gpu.loadPackage(info.rank, info.scale, factors, facts), info, bytes: safetensors.byteLength };
     }
     const desc = [info.rank, new Uint32Array(Float32Array.of(info.scale).buffer)[0]];
@@ -463,8 +496,8 @@ export class ChatModel {
       return p;
     };
     for (let l = 0; l < this.layers; l++) {
-      for (const m of PACK_MATRICES) {
-        for (const f of ['a', 'b']) desc.push(info.rank > 0 ? put(factor(t, `layers.${l}.${m}.${f}`).w) : 0);
+      for (const m of ms[l]) {
+        for (const f of ['a', 'b']) desc.push(info.rank > 0 && m ? put(factor(t, `layers.${l}.${m}.${f}`).w) : 0);
       }
     }
     desc.push(...(facts ? [facts.layer, facts.n, put(facts.keys), put(facts.values), put(facts.limits)] : [0xffffffff, 0, 0, 0, 0]));
@@ -562,18 +595,24 @@ export class ChatSession {
    * The assistant's next reply in `chat` (turns alternating, user first, ending with the user's), from the
    * next-token distributions of `mix` ([{ key, lora (or null for the base), weight }]) averaged by weight.
    * `onText(text so far)` after every token; `shouldStop()` is checked between tokens. `dry` (dry.js's settings, or
-   * null) keeps the reply from repeating itself. Resolves to the reply.
+   * null) keeps the reply from repeating itself. With `thinking` (a model that `thinks`), the reply thinks first:
+   * `onThinking(thoughts so far)` as it does, at most `thinkTokens` tokens (then its thinking is closed for it), and
+   * `maxTokens` counts the answer after. Resolves to the reply (without its thinking, which earlier turns don't keep).
    */
-  async reply(chat, mix, { temperature = 0.7, maxTokens = 300, onText = () => {}, shouldStop = () => false, rand = Math.random, dry = null } = {}) {
+  async reply(chat, mix, { temperature = 0.7, maxTokens = 300, onText = () => {}, shouldStop = () => false, rand = Math.random, dry = null, thinking = false, onThinking = () => {}, thinkTokens = THINK_TOKENS } = {}) {
     const m = this.model;
-    const ids = m.prompt(chat);
+    thinking = thinking && m.thinks;
+    const ids = m.prompt(chat, { thinking });
     if (ids.length + 8 > m.context) throw new Error('the conversation is too long');
     const total = mix.reduce((s, x) => s + x.weight, 0) || 1;
     this.keepOnly(mix);
     const parts = mix.map((x) => ({ ...x, p: this.part(x.key, x.lora, ids) }));
     let next = parts.map((x) => ids.slice(x.p.ids.length));
-    const out = [];
-    for (let n = 0; n < maxTokens && ids.length + out.length < m.context; n++) {
+    // While thinking, `thought` gets the tokens; the answer starts after </think> and the blank line after it.
+    const out = [], thought = [];
+    const end = m.chat.think?.[1];
+    let inThought = thinking, closing = null;
+    for (let n = 0; n < maxTokens && ids.length + thought.length + out.length < m.context; ) {
       if (shouldStop()) break;
       let probs = null;
       for (const [i, x] of parts.entries()) {
@@ -581,18 +620,40 @@ export class ChatSession {
         if (!probs) probs = new Float32Array(p.length);
         for (let j = 0; j < p.length; j++) probs[j] += (p[j] * x.weight) / total;
       }
-      if (dry) {
-        const flags = m.breakers;
-        applyDry(probs, dryPenalties(out, (x) => flags[x] === 1, dry));
+      let t;
+      if (closing?.length) t = closing.shift();
+      else {
+        if (dry) {
+          const flags = m.breakers;
+          applyDry(probs, dryPenalties(inThought ? thought : out, (x) => flags[x] === 1, dry));
+        }
+        t = pick(probs, temperature, rand);
+        // Thought long enough: the closing words, </think> and its blank line are written for it.
+        if (inThought && t !== end && thought.length >= thinkTokens) {
+          closing = [...m.encode(THINK_CLOSE), end, ...m.encode('\n\n')];
+          t = closing.shift();
+        }
       }
-      const t = pick(probs, temperature, rand);
-      if (m.chat.stop.includes(t)) break;
-      out.push(t);
+      if (inThought) {
+        if (t === end) {
+          inThought = false;
+          closing ??= m.encode('\n\n');
+        } else if (m.chat.stop.includes(t)) break;
+        else {
+          thought.push(t);
+          onThinking(m.decode(thought).trim());
+        }
+      } else {
+        if (m.chat.stop.includes(t)) break;
+        // The blank line after </think> isn't the answer's.
+        if (out.length || closing === null || m.decode([t]).trim()) out.push(t);
+        n++;
+        if (out.length) onText(m.decode(out));
+      }
       next = parts.map(() => [t]);
-      onText(m.decode(out));
       await tick();
     }
-    return m.decode(out);
+    return thinking ? m.decode(out).trim() : m.decode(out);
   }
 
   // A sequence holds every layer's keys and values for the whole context, so only those of this mix are kept.

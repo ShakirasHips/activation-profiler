@@ -523,7 +523,8 @@ export class ChatGpu {
       this.device.queue.writeBuffer(this.kv, 4 * at, w);
       return [at, w.length];
     };
-    const mats = factors ? factors.map((layer) => layer.map((f) => ({ a: put(f.a.w), b: put(f.b.w) }))) : null;
+    // A hybrid model's layers have no factors in some places (chat-model.js's packMatrices): null there.
+    const mats = factors ? factors.map((layer) => layer.map((f) => f && { a: put(f.a.w), b: put(f.b.w) })) : null;
     const book = facts && {
       layer: facts.layer, n: facts.n, keys: put(facts.keys), values: put(facts.values), limits: put(facts.limits),
       gate: [this.pool.alloc(ROWS * facts.n), ROWS * facts.n],
@@ -534,7 +535,7 @@ export class ChatGpu {
   freePackage(p) {
     if (!p.live) return;
     p.live = false;
-    for (const layer of p.mats ?? []) for (const m of layer) for (const [at, n] of [m.a, m.b]) this.pool.free(at, n);
+    for (const layer of p.mats ?? []) for (const m of layer) if (m) for (const [at, n] of [m.a, m.b]) this.pool.free(at, n);
     if (p.facts) for (const [at, n] of [p.facts.keys, p.facts.values, p.facts.limits, p.facts.gate]) this.pool.free(at, n);
   }
 
@@ -557,11 +558,12 @@ export class ChatGpu {
     const addLora = (l, m, x, d, out, n) => {
       if (!lora) return;
       const f = lora.mats[l][m];
+      if (!f) return;
       steps.push(['lora_a', [f.a[0], lora.rank, d, x, A.t], lora.rank, R]);
       steps.push(['lora_b', [f.b[0], lora.rank, n, A.t, out, f32(lora.scale)], wg(n), R]);
     };
     steps.push(['embed', [...this.embed, A.x], wg(h), R]);
-    if (this.hybrid) this.hybridLayers(s, R, steps);
+    if (this.hybrid) this.hybridLayers(s, R, steps, addLora, !!lora);
     else this.mats.forEach((L, l) => {
       steps.push(['rms_norm', [A.x, A.xn, h, L.ln1, eps, NONE], R, 1]);
       for (const [m, W, out] of [[0, L.q, A.q], [1, L.k, A.k], [2, L.v, A.v]]) {
@@ -601,25 +603,34 @@ export class ChatGpu {
   }
 
   /** A hybrid model's layers for a step of `R` rows of `s`, into `steps`. */
-  hybridLayers(s, R, steps) {
+  hybridLayers(s, R, steps, addLora, withLora) {
     const A = this.at, { h, nh, nkv, hd, inter, kvDim, cd, dh, kernel, memLen, nDelta, runs, rot } = this;
     const f32 = (v) => new Uint32Array(Float32Array.of(v).buffer)[0];
     const eps = f32(this.eps), wg = (x) => Math.ceil(x / 64), quads = (x) => Math.ceil(x / 4);
     // The attention's parts: CHUNK positions each, as many as the step's last row reads.
     const chunks = Math.ceil((s.len + R) / CHUNK);
     let ai = 0, di = 0;
-    for (const L of this.mats) {
+    // A package's places (chat-model.js's packMatrices): an attention layer's q 0, k 1, v 2, o 3, gate 4, up 5,
+    // down 6 and output gate 7; a DeltaNet layer's qkv 0, z 1, out 2, and gate, up and down as any layer's.
+    this.mats.forEach((L, l) => {
       steps.push(['rms_norm', [A.x, A.xn, h, L.ln1, eps, NONE], R, 1]);
       if (L.delta) {
         for (const [W, out] of [[L.qkv, A.qkv], [L.z, A.z], [L.b, A.b], [L.a, A.a]]) steps.push(['matvec', [...W, A.xn, out, 0, NONE, 0], quads(W[3]), R]);
+        addLora(l, 0, A.xn, h, A.qkv, cd);
+        addLora(l, 1, A.xn, h, A.z, dh * 128);
         const past = s.state + nDelta * memLen + di * (kernel - 1) * cd;
         steps.push(['delta_conv', [A.qkv, A.cv, cd, kernel, L.conv, past], wg(cd), R]);
         steps.push(['delta_conv_keep', [A.qkv, R, cd, kernel, past], wg(cd), 1]);
         steps.push(['delta_rule', [A.cv, A.z, A.b, A.a, A.core, s.state + di * memLen, L.dt, L.na, L.norm, dh, R, eps], dh, 1]);
         steps.push(['matvec', [...L.out, A.core, A.x, 1, NONE, 0], quads(h), R]);
+        addLora(l, 2, A.core, dh * 128, A.x, h);
         di++;
       } else {
         for (const [W, out] of [[L.q, A.q], [L.g, A.gate], [L.k, A.k], [L.v, A.v]]) steps.push(['matvec', [...W, A.xn, out, 0, NONE, 0], quads(W[3]), R]);
+        addLora(l, 0, A.xn, h, A.q, nh * hd);
+        addLora(l, 7, A.xn, h, A.gate, nh * hd);
+        addLora(l, 1, A.xn, h, A.k, kvDim);
+        addLora(l, 2, A.xn, h, A.v, kvDim);
         // Each head's queries and keys normed in place (rows of hd), then rotated and stored.
         steps.push(['rms_norm', [A.q, A.q, hd, L.qn, eps, NONE], R * nh, 1]);
         steps.push(['rms_norm', [A.k, A.k, hd, L.kn, eps, NONE], R * nkv, 1]);
@@ -628,12 +639,22 @@ export class ChatGpu {
         steps.push(['attn_join', [A.part, A.att, nh, hd, chunks], nh, R]);
         steps.push(['sigmoid_mul', [A.att, A.gate, nh * hd], wg(nh * hd), R]);
         steps.push(['matvec', [...L.o, A.att, A.x, 1, NONE, 0], quads(h), R]);
+        addLora(l, 3, A.att, nh * hd, A.x, h);
         ai++;
       }
       steps.push(['rms_norm', [A.x, A.xn, h, L.ln2, eps, NONE], R, 1]);
-      steps.push(['gate_up', [L.gate[0], L.gate[1], L.gate[2], L.up[1], L.up[2], inter, h, A.xn, A.g, NONE, A.rec], quads(inter), R]);
+      if (withLora) {
+        steps.push(['matvec', [...L.gate, A.xn, A.g, 0, NONE, 0], quads(inter), R]);
+        addLora(l, 4, A.xn, h, A.g, inter);
+        steps.push(['matvec', [...L.up, A.xn, A.u, 0, NONE, 0], quads(inter), R]);
+        addLora(l, 5, A.xn, h, A.u, inter);
+        steps.push(['silu_mul', [A.g, A.u, inter], wg(inter), R]);
+      } else {
+        steps.push(['gate_up', [L.gate[0], L.gate[1], L.gate[2], L.up[1], L.up[2], inter, h, A.xn, A.g, NONE, A.rec], quads(inter), R]);
+      }
       steps.push(['matvec', [...L.down, A.g, A.x, 1, NONE, 0], quads(h), R]);
-    }
+      addLora(l, 6, A.g, inter, A.x, h);
+    });
   }
 
   /** Encodes and submits `steps` ([kernel, params, x, y]); with `info` (a forward step's rows), also its rows and the

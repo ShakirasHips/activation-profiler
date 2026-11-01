@@ -389,11 +389,12 @@ export class Voice {
     return { input: this.on ? this.micLevel : 0, output: this.speaker?.level() ?? 0 };
   }
 
-  setState(s, detail = '') {
+  /** What it is doing (`s`), with words for it and, for a download, how far it has got (0 to 1). */
+  setState(s, detail = '', fraction = null) {
     if (s === this.state && detail === this.detail) return;
     this.state = s;
     this.detail = detail;
-    this.hooks.state(s, detail);
+    this.hooks.state(s, detail, fraction);
   }
 
   // What it is doing, from what is going on: the user talking, the voice speaking, a reply coming, or nothing.
@@ -487,7 +488,7 @@ export class Voice {
     });
     hear.w.addEventListener('message', ({ data: m }) => {
       if (m.type === 'chance') this.frame(m.chance, m.frame);
-      else if (m.type === 'progress') this.setState('loading', m.fresh ? `Downloading speech recognition: ${(m.got / 1e6).toFixed(0)} of ${(m.total / 1e6).toFixed(0)} MB` : 'Loading speech recognition…');
+      else if (m.type === 'progress') this.setState('loading', m.fresh ? `Downloading speech recognition: ${(m.got / 1e6).toFixed(0)} of ${(m.total / 1e6).toFixed(0)} MB` : 'Loading speech recognition…', m.fresh && m.total ? m.got / m.total : null);
       else if (m.type === 'heard') this.heard(m);
       else if (m.type === 'error' && m.id !== undefined) {
         this.hooks.error(m.message);
@@ -508,7 +509,7 @@ export class Voice {
     const asked = new URLSearchParams(location.search).get('voice');
     const changed = () => this.updateState();
     const progress = (w) => w.addEventListener('message', ({ data: m }) => {
-      if (m.type === 'progress') this.setState('loading', m.fresh === false ? 'Loading the voice…' : `Downloading the voice: ${(m.got / 1e6).toFixed(0)} of ${(m.total / 1e6).toFixed(0)} MB`);
+      if (m.type === 'progress') this.setState('loading', m.fresh === false ? 'Loading the voice…' : `Downloading the voice: ${(m.got / 1e6).toFixed(0)} of ${(m.total / 1e6).toFixed(0)} MB`, m.fresh !== false && m.total ? m.got / m.total : null);
     });
     if (asked === 'kokoro') {
       const tts = startWorker(new Worker(new URL('./voice-worker.js', import.meta.url), { type: 'module' }), { type: 'init', role: 'tts', config: this.config, server: this.server });

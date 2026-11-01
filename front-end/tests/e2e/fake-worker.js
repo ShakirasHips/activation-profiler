@@ -15,12 +15,16 @@ const asked = new Map();
 const post = (m) => self.postMessage(m);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Half the model, a pause (so the page can be seen downloading), then the rest.
+// Half the model in 40 pieces a few ms apart (a download reports every piece it reads), a pause (so the page can be
+// seen downloading), then the rest: 300 ms in all, as the voice tests' waits expect.
 function load(n) {
   context = n ?? context;
   loading ??= (async () => {
-    post({ type: 'progress', got: 112780612, total: 225561224 });
-    await sleep(300);
+    for (let i = 1; i <= 40; i++) {
+      post({ type: 'progress', got: Math.round((112780612 * i) / 40), total: 225561224 });
+      await sleep(4);
+    }
+    await sleep(140);
     post({ type: 'progress', got: 225561224, total: 225561224 });
     post({ type: 'ready', ms: 1200, context, maxContext: 4096, gpu: false });
   })();
@@ -67,6 +71,13 @@ self.onmessage = async ({ data: m }) => {
     const key = `${m.chat.length}:${m.chat.at(-1)}`, times = (asked.get(key) ?? 0) + 1;
     asked.set(key, times);
     let reply = /remember/i.test(m.chat.at(-1)) ? `Remembered (${m.memo?.upTo}): ${m.memo?.summary}` : long ? LONG : times > 1 ? AGAIN : REPLY;
+    // Asked to think first: its thoughts, a few words at a time, before the reply.
+    if (m.thinking) {
+      for (const t of ['The user asks', 'The user asks about dense bread.', 'The user asks about dense bread. Proofing is the usual cause.']) {
+        post({ type: 'thinking', id: m.id, text: t });
+        await sleep(20);
+      }
+    }
     for (let n = 8; n < reply.length; n += long ? 40 : 8) {
       post({ type: 'text', id: m.id, text: reply.slice(0, n) });
       if (long) await new Promise((r) => setTimeout(r, 30));

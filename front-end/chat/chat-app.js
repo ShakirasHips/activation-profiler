@@ -4,6 +4,7 @@
 import { headDuck } from '../guesser/head-duck.js';
 import { pickScene } from './duck.js';
 import { render } from './md.js';
+import { Meter, meterElement } from './meter.js';
 import { TalkScreen } from './talk-screen.js';
 import { Voice } from './voice.js';
 
@@ -27,14 +28,14 @@ let lastMeta = null;
 let ahead = null;
 const dropped = new Set();
 const voice = new Voice(server, {
-  state(s, detail) {
+  state(s, detail, fraction) {
     const el = document.getElementById('voice-state');
     el.hidden = s === 'off';
     el.dataset.state = s;
     el.textContent = s === 'loading' || (s === 'thinking' && detail) ? detail : VOICE_STATES[s] ?? '';
     document.getElementById('talk').setAttribute('aria-pressed', String(s !== 'off'));
     if (s === 'off') talk?.hide();
-    else talk?.state(s, s === 'loading' || (s === 'thinking' && detail) ? detail : '');
+    else talk?.state(s, s === 'loading' || (s === 'thinking' && detail) ? detail : '', fraction);
   },
   saying(sentence) {
     talk?.caption('bot', sentence);
@@ -45,7 +46,7 @@ const voice = new Voice(server, {
   // The words so far, while the user is still talking: the worker routes them and gets the packages and the
   // conversation ready, if it has nothing else to do.
   prepare(text) {
-    if (ready && !busy && !ahead) send({ type: 'prepare', chat: [...chat, text], memo, packages: $('packages').checked, onDevice: $('private').checked, pin: chosen });
+    if (ready && !busy && !ahead) send({ type: 'prepare', chat: [...chat, text], memo, packages: $('packages').checked && !alone, onDevice: $('private').checked, pin: chosen });
   },
   guess(text) {
     guess(text);
@@ -97,14 +98,25 @@ const chat = []; // user and assistant turns, alternating
 // (the worker reads the rest after it).
 let memo = null;
 // What models/base.json says of the model: its size in the heading's line, and, for a model the published packages
-// aren't for (`packages: false`, as chat-export writes for Qwen3.5; they are SmolLM2's), a lede without them and no
-// package switches.
+// aren't for (`packages: false`, as chat-export writes for Qwen3.5; they are SmolLM2's), `alone`: a lede without
+// them, no packages row, switches or router line (chat.html's data-alone), and nothing sent to the router. Kept for
+// the next visit (remember()), whose first frame is drawn that way, so the heading doesn't jump a line when this
+// comes (it did, 40-250 ms after the page opened: a layout shift of 0.12).
+let alone = document.documentElement.hasAttribute('data-alone');
 function describeModel(b) {
   const size = b.model.split('/').pop().match(/(\d+(?:\.\d+)?)([MB])\b/i);
-  if (size) document.querySelector('.kicker').textContent = `${size[1]}${size[2].toUpperCase()} parameters \u00b7 in your browser`;
-  if (b.packages !== false) return;
-  document.querySelector('.lede').textContent = 'A small chat model running on your device: every word of every reply is worked out here, on your phone or computer.';
-  for (const id of ['packages', 'private']) $(id).closest('label').hidden = true;
+  const kicker = size ? `${size[1]}${size[2].toUpperCase()} parameters \u00b7 in your browser` : null;
+  if (kicker) document.querySelector('.kicker').textContent = kicker;
+  alone = b.packages === false;
+  document.documentElement.toggleAttribute('data-alone', alone);
+  remember({ kicker, alone });
+  showPackages();
+  keepAll();
+}
+
+// What the page learnt of the model, for chat.html to draw the next visit's first frame with.
+function remember(part) {
+  store.set('chat-model', { ...store.get('chat-model'), ...part });
 }
 
 // The package the user chose for this conversation (a domain, or 'base' for the base model alone), or null for the
@@ -130,13 +142,100 @@ function mb(b) {
   return `${(b / 1e6).toFixed(b < 1e7 ? 1 : 0)} MB`;
 }
 
+/** The model's status row: `text` (null leaves it), its meter (a fraction, 'busy', or null for none) and a button. */
 function setModel(text, { meter = null, button = null } = {}) {
-  $('model-text').textContent = text;
-  $('model-text').title = text; // cut to fit the row on a narrow screen
-  $('meter').hidden = meter === null;
-  if (meter !== null) $('meter').firstElementChild.style.width = `${(100 * meter).toFixed(1)}%`;
+  if (text !== null) {
+    $('model-text').textContent = text;
+    $('model-text').title = text; // cut to fit the row on a narrow screen
+  }
+  const el = $('meter'), shown = !el.hidden;
+  el.hidden = meter === null;
+  if (meter !== null) Meter.of(el).set(meter === 'busy' ? null : meter, { restart: !shown });
   $('load').hidden = !button;
   if (button) $('load').textContent = button;
+}
+
+// The model's load as the page shows it, on the status row and (while a question waits for it) in the reply: from
+// the network ('download', with the time left once the speed is known), from this browser's cache ('cache': it said
+// "Downloading" before, though nothing was), then 'start' (the file is in and the model is being set up; its meter
+// turns busy if that takes a while, as on the GPU) until 'ready'. The meters follow every figure; the words change at
+// most four times a second, so they can be read, and a download that stalls says so.
+const WORDS = 250; // ms
+const dl = { phase: null, got: 0, total: 0, seen: [], at: 0, lastAt: 0, doneAt: 0, wrote: 0, timer: 0, tick: 0, busy: 0 };
+
+function startLoad() {
+  if (ready || dl.phase) return;
+  const now = performance.now();
+  Object.assign(dl, { phase: base?.cached ? 'cache' : 'download', got: 0, total: base?.bytes ?? 0, seen: [], at: now, lastAt: now, wrote: 0 });
+  // Once a second, so the time left keeps up with a download that slows or stops.
+  dl.tick = setInterval(() => showLoad(true), 1000);
+  showLoad(true);
+  $('gpu').disabled = true;
+  send({ type: 'load', gpu: $('gpu').checked, context: Number($('context').value) });
+}
+
+function endLoad() {
+  clearInterval(dl.tick);
+  clearTimeout(dl.timer);
+  clearTimeout(dl.busy);
+  Object.assign(dl, { phase: null, timer: 0, tick: 0, busy: 0 });
+}
+
+function loadProgress(got, total) {
+  if (!dl.phase) return;
+  const now = performance.now();
+  if (got > dl.got) dl.lastAt = now;
+  Object.assign(dl, { got, total });
+  dl.seen.push([now, got]);
+  while (dl.seen.length > 2 && now - dl.seen[0][0] > 4000) dl.seen.shift();
+  if (got >= total && dl.phase !== 'start') {
+    Object.assign(dl, { phase: 'start', doneAt: now });
+    clearInterval(dl.tick);
+    dl.busy = setTimeout(() => showLoad(true), 600);
+    return showLoad(true);
+  }
+  showLoad();
+}
+
+const num = (b) => (b / 1e6).toFixed(b < 1e7 ? 1 : 0);
+
+function timeLeft(now) {
+  if (now - dl.lastAt > 3000) return 'stalled';
+  const [t0, g0] = dl.seen[0] ?? [now, 0];
+  if (now - dl.at < 1500 || now - t0 < 1000) return '';
+  const s = (dl.total - dl.got) / ((dl.got - g0) / ((now - t0) / 1000));
+  if (!Number.isFinite(s)) return '';
+  // A countdown by the second near the end, in steps that don't flicker before.
+  return s < 15 ? `${Math.max(1, Math.ceil(s))} s left` : s < 60 ? `${Math.ceil(s / 5) * 5} s left`
+    : s < 5400 ? `${Math.round(s / 60)} min left` : `${(s / 3600).toFixed(1)} h left`;
+}
+
+/** The load's words now: the status row's, the reply's label (the same through each step) and the reply's figures. */
+function loadWords(now) {
+  if (dl.phase === 'start') return { status: 'Starting the model…', label: 'Starting the model', figures: '' };
+  const of = `${num(dl.got)} of ${mb(dl.total)}`;
+  if (dl.phase === 'cache') return { status: `Loading from this device: ${of}`, label: 'Loading the model', figures: of };
+  if (!dl.got && now - dl.lastAt <= 3000) return { status: `Downloading the model (${mb(dl.total)}, once)…`, label: 'Downloading the model first', figures: `0 of ${mb(dl.total)}` };
+  const left = timeLeft(now), figures = left ? `${of} · ${left}` : of;
+  return { status: `Downloading: ${figures}${left === 'stalled' ? ', waiting for the network…' : ''}`, label: 'Downloading the model first', figures };
+}
+
+function showLoad(now = false) {
+  if (!dl.phase) return;
+  const t = performance.now();
+  const write = now || t - dl.wrote >= WORDS;
+  if (write) {
+    clearTimeout(dl.timer);
+    dl.timer = 0;
+    dl.wrote = t;
+  } else dl.timer ||= setTimeout(() => showLoad(true), WORDS - (t - dl.wrote));
+  const busy = dl.phase === 'start' && t - dl.doneAt >= 600;
+  const f = dl.total ? dl.got / dl.total : 0;
+  const words = write ? loadWords(t) : null;
+  setModel(words?.status ?? null, { meter: busy ? 'busy' : f });
+  if (current?.reply.classList.contains('waiting')) {
+    waiting(current.reply, words?.label ?? null, { f: busy ? null : f, figures: words?.figures });
+  }
 }
 
 function addPack(name, fresh) {
@@ -323,10 +422,11 @@ function startDuck(after) {
 }
 let lastPond = null;
 
-// Until the first words arrive, the reply shows three dots rising in turn (after a label, if any), and how much
-// of the model has downloaded (0 to 1) while the first question waits for it. Only the label and meter change,
-// so the dots keep their rhythm.
-function waiting(el, label, meter = null) {
+// Until the first words arrive, the reply shows three dots rising in turn (after a label, if any; null leaves it).
+// While the first question waits for the model, `load` adds a row under it: a meter (`f`, 0 to 1, or null while
+// busy) and its figures (`figures`; undefined leaves them). Only the label and that row change, so the dots keep
+// their rhythm.
+function waiting(el, label, load = null) {
   let w = el.querySelector(':scope > .wait');
   if (!w) {
     w = document.createElement('span');
@@ -337,18 +437,17 @@ function waiting(el, label, meter = null) {
     for (let k = 0; k < 3; k++) dots.append(document.createElement('i'));
     el.replaceChildren(w, dots);
   }
-  w.textContent = label ? `${label} ` : '';
-  let bar = el.querySelector(':scope > .meter');
-  if (meter === null) bar?.remove();
-  else {
-    if (!bar) {
-      bar = document.createElement('div');
-      bar.className = 'meter';
-      bar.append(document.createElement('div'));
-      el.append(bar);
-    }
-    bar.firstChild.style.width = `${(100 * meter).toFixed(1)}%`;
+  if (label !== null && w.textContent !== (label ? `${label} ` : '')) w.textContent = label ? `${label} ` : '';
+  let row = el.querySelector(':scope > .dl');
+  if (!load) return row?.remove();
+  if (!row) {
+    row = document.createElement('div');
+    row.className = 'dl';
+    row.append(meterElement(), Object.assign(document.createElement('span'), { className: 'n num' }));
+    el.append(row);
   }
+  Meter.of(row.firstChild).set(load.f);
+  if (load.figures !== undefined && row.lastChild.textContent !== load.figures) row.lastChild.textContent = load.figures;
 }
 
 // A finished reply as Markdown, with its line underneath (stats, if known, and Copy).
@@ -742,10 +841,11 @@ function ask(text, { again = false, id: given = null, enough = false } = {}) {
   const question = again ? lastQuestion() : bubble('user', text);
   const route = document.createElement('div');
   route.className = 'route';
-  route.textContent = !$('packages').checked ? 'Packages off: the base model alone.' : chosen ? 'Your choice of package…' : 'Asking the router…';
+  // A model that answers alone has no router line (empty, it isn't shown).
+  route.textContent = alone ? '' : !$('packages').checked ? 'Packages off: the base model alone.' : chosen ? 'Your choice of package…' : 'Asking the router…';
   put(route);
   const reply = bubble('bot waiting', '');
-  waiting(reply, ready ? '' : `${base?.cached ? 'Loading' : 'Downloading'} the model first`);
+  waiting(reply, '');
   const id = given ?? nextId++;
   // In voice mode the reply is said as it is written: short, spoken, and without follow-up questions.
   const spoken = voice.on || given !== null;
@@ -759,12 +859,17 @@ function ask(text, { again = false, id: given = null, enough = false } = {}) {
   scrollTo({ top: question.getBoundingClientRect().top + scrollY - PIN, behavior: smooth() });
   setBusy(true);
   head.asked();
-  if (!ready) startLoad();
+  if (!ready) {
+    // The reply shows the load from where it has got to, in the frame it appears.
+    startLoad();
+    showLoad(true);
+  }
   if (given === null) send(askMessage(id, [...chat], spoken));
 }
 
 const askMessage = (id, chat, spoken) => ({ type: 'ask', id, chat, memo, temperature: Number($('temp').value), maxTokens: spoken ? 300 : 1000,
-  packages: $('packages').checked, followUps: $('followups').checked && !spoken, spoken, onDevice: $('private').checked, pin: chosen });
+  packages: $('packages').checked && !alone, followUps: $('followups').checked && !spoken, spoken, onDevice: $('private').checked, pin: chosen,
+  thinking: !$('think-l').hidden && $('think').checked && !spoken });
 
 // Voice mode: `text` asked ahead, as the user pauses, without showing it (see `ahead`). Not while a reply is being
 // written (or stopped), whose end the conversation doesn't hold yet; the question is then asked when it comes.
@@ -872,13 +977,6 @@ function afterReply() {
   else if (matchMedia('(pointer: fine)').matches && !voice.on) $('input').focus();
 }
 
-function startLoad() {
-  if (ready) return;
-  setModel(`Downloading the model (${mb(base?.bytes ?? 0)}, once)…`, { meter: 0 });
-  $('gpu').disabled = true;
-  send({ type: 'load', gpu: $('gpu').checked, context: Number($('context').value) });
-}
-
 worker.onmessage = onWorker;
 function onWorker({ data: m }) {
   if (m.id !== undefined && dropped.has(m.id)) {
@@ -896,13 +994,11 @@ function onWorker({ data: m }) {
     if (m.cached) startLoad();
     else setModel(`${m.model.split('/').pop()}, ${mb(m.bytes)} to download once, then kept by your browser.`, { button: 'Download' });
   } else if (m.type === 'progress') {
-    setModel(`Downloading the model: ${mb(m.got)} of ${mb(m.total)}`, { meter: m.got / m.total });
     // The status rows are scrolled away once a question is asked, so its reply shows the download too.
-    if (current?.reply.classList.contains('waiting')) {
-      waiting(current.reply, `${base?.cached ? 'Loading' : 'Downloading'} the model: ${mb(m.got)} of ${mb(m.total)}`, m.got / m.total);
-    }
+    loadProgress(m.got, m.total);
   } else if (m.type === 'ready') {
     ready = true;
+    endLoad();
     speed.device(m);
     setModel(`${base.model.split('/').pop()} ready ${where(m)} (${(m.ms / 1000).toFixed(1)} s). Context ${m.context} tokens.`);
     device = where(m);
@@ -910,6 +1006,10 @@ function onWorker({ data: m }) {
     if (current?.reply.classList.contains('waiting')) waiting(current.reply, '');
     $('gpu').checked = m.gpu;
     $('gpu').disabled = busy;
+    // Think is offered for a model that can think first (Qwen's thinking blocks), and remembered for the next visit.
+    $('think-l').hidden = !m.thinks;
+    document.documentElement.toggleAttribute('data-thinks', !!m.thinks);
+    remember({ thinks: !!m.thinks });
   } else if (m.type === 'device') {
     speed.device(m);
     showContext(m);
@@ -925,7 +1025,7 @@ function onWorker({ data: m }) {
     $('context').disabled = busy;
     setModel(`${base.model.split('/').pop()}, ready ${device}. Context ${context} tokens.`);
   } else if (m.type === 'route' && current?.id === m.id && m.off) {
-    current.route.textContent = 'Packages off: the base model alone.';
+    current.route.textContent = alone ? '' : 'Packages off: the base model alone.';
   } else if (m.type === 'route' && current?.id === m.id) {
     // One short line, what was picked; the downloads, scores and timing open on a tap.
     const top = m.scores.slice(0, 3).map((s) => `${s.domain} ${s.score.toFixed(2)}`).join(', ');
@@ -967,7 +1067,19 @@ function onWorker({ data: m }) {
     const q = current.route.previousElementSibling, y = q.getBoundingClientRect().top;
     q.before(note);
     scrollBy(0, q.getBoundingClientRect().top - y);
+  } else if (m.type === 'thinking' && current?.id === m.id) {
+    // The thoughts so far, folded above the reply (opened on a tap).
+    if (!current.thought) {
+      const d = document.createElement('details'), sum = document.createElement('summary'), p = document.createElement('p');
+      d.className = 'thinking';
+      sum.textContent = 'Thinking…';
+      d.append(sum, p);
+      current.reply.before(d);
+      current.thought = { sum, p, from: performance.now() };
+    }
+    current.thought.p.textContent = m.text;
   } else if (m.type === 'text' && current?.id === m.id) {
+    if (current.thought && !current.thought.done) thoughtFor(current.thought);
     current.firstAt ??= performance.now();
     typeTo(current.reply, m.text);
     // Spoken replies end after three sentences: more is a lecture, not an answer, and the voice takes time.
@@ -978,6 +1090,7 @@ function onWorker({ data: m }) {
   } else if (m.type === 'done' && current?.id === m.id && current.retract) {
     takeBack();
   } else if (m.type === 'done' && current?.id === m.id) {
+    if (current.thought && !current.thought.done) thoughtFor(current.thought);
     const reply = current.reply;
     // Talked over: the conversation keeps what was said of the reply, and the page shows where it stopped.
     const cut = current.cut;
@@ -1049,7 +1162,10 @@ function onWorker({ data: m }) {
     }
     current = null;
     setBusy(false);
-    if (!ready) setModel(`Couldn't load the model: ${m.message}`, { button: base ? 'Try again' : null });
+    if (!ready) {
+      endLoad();
+      setModel(`Couldn't load the model: ${m.message}`, { button: base ? 'Try again' : null });
+    }
   }
 }
 
@@ -1117,7 +1233,7 @@ if (navigator.gpu) {
     } catch {}
     if (!ready) return; // applies when the model loads
     $('gpu').disabled = true;
-    setModel(`Moving the model to the ${$('gpu').checked ? 'GPU' : 'CPU'}…`);
+    setModel(`Moving the model to the ${$('gpu').checked ? 'GPU' : 'CPU'}…`, { meter: 'busy' });
     send({ type: 'device', gpu: $('gpu').checked });
   };
 }
@@ -1146,21 +1262,22 @@ $('context').onchange = () => {
 const showPackages = () => {
   const on = $('packages').checked, k = keepState;
   $('private').disabled = !on;
-  $('privacy').textContent = !on ? 'Packages are off: nothing leaves your device, and the base model answers alone.'
+  $('privacy').textContent = alone ? 'Nothing you type leaves your device: the model answers here, on its own.'
+    : !on ? 'Packages are off: nothing leaves your device, and the base model answers alone.'
     : !$('private').checked ? 'Your questions go to the router to pick packages; the model itself runs on your device.'
     : k?.state === 'downloading' ? `Keeping every package on this device: ${mb(k.got)} of ${mb(k.total)}…`
     : k?.state === 'error' ? `Couldn't keep the packages on this device: ${k.message}`
     : `Packages are picked on your device${k?.count ? ` (all ${k.count} kept here)` : ''}: nothing about your questions leaves it.`;
 };
+// Asked once models/base.json is known (describeModel): a model that answers alone has no use for them.
 const keepAll = () => {
-  if ($('packages').checked && $('private').checked) send({ type: 'private', on: true });
+  if (base && !alone && $('packages').checked && $('private').checked) send({ type: 'private', on: true });
 };
 try {
   $('packages').checked = localStorage.getItem('chat-packages') !== 'off';
   $('private').checked = localStorage.getItem('chat-private') === 'on';
 } catch {}
 showPackages();
-keepAll();
 $('packages').onchange = () => {
   try {
     localStorage.setItem('chat-packages', $('packages').checked ? 'on' : 'off');
@@ -1189,6 +1306,20 @@ $('followups').onchange = () => {
     suggestions = null;
   }
 };
+// The Think switch, off unless turned on before (remembered in this browser).
+try {
+  $('think').checked = localStorage.getItem('chat-think') === 'on';
+} catch {}
+$('think').onchange = () => {
+  try {
+    localStorage.setItem('chat-think', $('think').checked ? 'on' : 'off');
+  } catch {}
+};
+// A reply's thinking is over: how long it took, in its summary.
+function thoughtFor(t) {
+  t.done = true;
+  t.sum.textContent = `Thought for ${((performance.now() - t.from) / 1000).toFixed(1)} s`;
+}
 // Installing the chat as an app, where the browser offers it to the page (Chromium's beforeinstallprompt: the button
 // shows then); other browsers install from their own menu (Safari: Share > Add to Home Screen).
 let installer = null;

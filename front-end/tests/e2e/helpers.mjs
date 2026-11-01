@@ -6,10 +6,13 @@ const fake = readFileSync(new URL('fake-worker.js', import.meta.url), 'utf8');
  *  whose scripts have them too, so stand-ins need them. */
 export const ISOLATED = { 'cross-origin-embedder-policy': 'require-corp', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-resource-policy': 'same-origin' };
 
-/** The chat page with fake-worker.js for its model. */
-export async function openChat(page, path = '/') {
+/** The chat page with fake-worker.js for its model; with `thinks`, a model that can think first (as Qwen3.5); `base`
+ *  changes what models/base.json says (`packages: false`, or `cached: true` for a model kept by the browser). */
+export async function openChat(page, path = '/', { thinks = false, base = null } = {}) {
+  let body = thinks ? fake.replace("gpu: false });", "gpu: false, thinks: true });") : fake;
+  if (base) body = body.replace("cached: false });", `cached: false, ...${JSON.stringify(base)} });`);
   // chat/chat-worker.js, or assets/chat-worker-<hash>.js in the built site.
-  await page.route(/\/chat-worker[-.\w]*\.js$/, (r) => r.fulfill({ contentType: 'text/javascript', headers: ISOLATED, body: fake }));
+  await page.route(/\/chat-worker[-.\w]*\.js$/, (r) => r.fulfill({ contentType: 'text/javascript', headers: ISOLATED, body }));
   // The same "random" order every run (the starter questions are shuffled), so screenshots compare.
   await page.addInitScript(() => {
     let seed = 1;

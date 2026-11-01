@@ -614,12 +614,14 @@ pub struct Seq {
 }
 
 /// A LoRA update of every layer's q, k, v, o, gate, up and down: per matrix, A [rank, in] and B [out, rank] (f32,
-/// in memory from `alloc`), and the package's fact book if it has one.
+/// in memory from `alloc`), and the package's fact book if it has one. A hybrid model's layers use the same eight
+/// places by kind (`LORA_*`): an attention layer's q, k, v, o, gate, up, down and its output gate; a DeltaNet layer's
+/// qkv, z and out in the first three, gate, up and down as any layer's.
 pub struct Lora {
     rank: usize,
     scale: f32,
-    /// [layer][matrix] = (A, B).
-    mats: Vec<[(*const f32, *const f32); 7]>,
+    /// [layer][matrix] = (A, B), null where a layer has no such matrix.
+    mats: Vec<[(*const f32, *const f32); 8]>,
     facts: Option<Facts>,
 }
 
@@ -657,6 +659,19 @@ unsafe fn fact_rows(args: &[u32], l: usize, x: &[f32], h: usize, out: &mut [f32]
     }
 }
 
+// A package's matrices in `Lora::mats`: a Llama layer's seven in its order; a hybrid layer's by kind.
+const LORA_Q: usize = 0;
+const LORA_K: usize = 1;
+const LORA_V: usize = 2;
+const LORA_O: usize = 3;
+const LORA_GATE: usize = 4;
+const LORA_UP: usize = 5;
+const LORA_DOWN: usize = 6;
+const LORA_GATE_OUT: usize = 7;
+const LORA_QKV: usize = 0;
+const LORA_Z: usize = 1;
+const LORA_OUT: usize = 2;
+
 /// Adds `out[r] += scale · B (A x[r])` (x [rows, d], out [rows, n]) for the rows whose sequence has an update.
 unsafe fn lora_rows(args: &[u32], l: usize, m: usize, x: &[f32], d: usize, out: &mut [f32], n: usize) {
     let mut t = [0f32; 64];
@@ -666,7 +681,7 @@ unsafe fn lora_rows(args: &[u32], l: usize, m: usize, x: &[f32], d: usize, out: 
             continue;
         }
         let lo = unsafe { &*s.lora };
-        if lo.rank == 0 {
+        if lo.rank == 0 || lo.mats[l][m].0.is_null() {
             continue;
         }
         let (a, b) = lo.mats[l][m];
@@ -1112,7 +1127,7 @@ impl Model {
     }
 
     /// `forward` for a hybrid model: one token per row as there (a sequence's rows in order of position, from its
-    /// start; no parent sequences, packages or records).
+    /// start; no parent sequences, fact books or records).
     unsafe fn forward_hybrid(&mut self, args: &[u32], want: &[u32]) -> &[f32] {
         let mut hy = self.hybrid.take().expect("a hybrid model");
         let (h, nh, hd, kv, inter, eps) = (self.h, self.nh, self.hd, self.kv, self.inter, self.eps);
@@ -1158,6 +1173,12 @@ impl Model {
                     matvec(&a.g, &self.xn, rows, &mut hy.gate);
                     matvec(&a.k, &self.xn, rows, &mut self.k);
                     matvec(&a.v, &self.xn, rows, &mut self.v);
+                    unsafe {
+                        lora_rows(args, l, LORA_Q, &self.xn, h, &mut self.q, nh * hd);
+                        lora_rows(args, l, LORA_GATE_OUT, &self.xn, h, &mut hy.gate, nh * hd);
+                        lora_rows(args, l, LORA_K, &self.xn, h, &mut self.k, kv);
+                        lora_rows(args, l, LORA_V, &self.xn, h, &mut self.v, kv);
+                    }
                     let (qn, kn) = (slice(a.q_norm, hd), slice(a.k_norm, hd));
                     // Each head's queries and keys normed, then rotated; every row's key and value stored before
                     // any row attends (rows of one sequence read each other's).
@@ -1198,6 +1219,7 @@ impl Model {
                         *x *= g;
                     }
                     matvec(&a.o, &self.att, rows, &mut self.o);
+                    unsafe { lora_rows(args, l, LORA_O, &self.att, nh * hd, &mut self.o, h) };
                     ai += 1;
                 }
                 Mixer::Delta(d) => {
@@ -1205,6 +1227,10 @@ impl Model {
                     matvec(&d.z, &self.xn, rows, &mut hy.z);
                     matvec(&d.b, &self.xn, rows, &mut hy.b);
                     matvec(&d.a, &self.xn, rows, &mut hy.a);
+                    unsafe {
+                        lora_rows(args, l, LORA_QKV, &self.xn, h, &mut hy.qkv, cd);
+                        lora_rows(args, l, LORA_Z, &self.xn, h, &mut hy.z, heads * dv);
+                    }
                     map4(&mut hy.z, silu);
                     let (conv_w, dt_bias, neg_a, norm) = (slice(d.conv, cd * kernel), slice(d.dt_bias, heads), slice(d.neg_a, heads), slice(d.norm, dv));
                     for r in 0..rows {
@@ -1265,6 +1291,7 @@ impl Model {
                         }
                     }
                     matvec(&d.out, &hy.core, rows, &mut self.o);
+                    unsafe { lora_rows(args, l, LORA_OUT, &hy.core, heads * dv, &mut self.o, h) };
                     di += 1;
                 }
             }
@@ -1274,11 +1301,16 @@ impl Model {
             rms_norm(&self.x, rows, h, slice(ly.ln2, h), eps, &mut self.xn);
             matvec(&ly.gate, &self.xn, rows, &mut self.g);
             matvec(&ly.up, &self.xn, rows, &mut self.u);
+            unsafe {
+                lora_rows(args, l, LORA_GATE, &self.xn, h, &mut self.g, inter);
+                lora_rows(args, l, LORA_UP, &self.xn, h, &mut self.u, inter);
+            }
             map4(&mut self.g, silu);
             for (g, u) in self.g.iter_mut().zip(&self.u) {
                 *g *= u;
             }
             matvec(&ly.down, &self.g, rows, &mut self.o);
+            unsafe { lora_rows(args, l, LORA_DOWN, &self.g, inter, &mut self.o, h) };
             for (x, o) in self.x.iter_mut().zip(&self.o) {
                 *x += o;
             }
@@ -1403,14 +1435,20 @@ pub unsafe extern "C" fn seq_free(s: *mut Seq) {
 
 /// A LoRA update from the `input` buffer: rank, scale (f32 bits), then for each run of a layer and each of q, k, v,
 /// o, gate, up, down the addresses of A [rank, in] and B [out, rank] (f32; anything at rank 0), then the fact
-/// book's layer (u32::MAX: none), its number of facts and the addresses of its keys, edits and limits (f32).
+/// book's layer (u32::MAX: none), its number of facts and the addresses of its keys, edits and limits (f32). For a
+/// hybrid model, eight matrices a layer (`Lora`'s places, 0 where a layer has none), and no fact book.
 #[unsafe(no_mangle)]
 pub extern "C" fn lora_new() -> *mut Lora {
     let w = &state().input;
     let (rank, scale) = (w[0] as usize, f32::from_bits(w[1]));
-    let layers = model().layers.len();
-    let mats = (0..layers).map(|l| core::array::from_fn(|m| (w[2 + 14 * l + 2 * m] as *const f32, w[3 + 14 * l + 2 * m] as *const f32))).collect();
-    let f = &w[2 + 14 * layers..];
+    let m = model();
+    let (layers, per) = match &m.hybrid {
+        Some(hy) => (hy.layers.len(), 8),
+        None => (m.layers.len(), 7),
+    };
+    let null = core::ptr::null();
+    let mats = (0..layers).map(|l| core::array::from_fn(|j| if j < per { (w[2 + 2 * per * l + 2 * j] as *const f32, w[3 + 2 * per * l + 2 * j] as *const f32) } else { (null, null) })).collect();
+    let f = &w[2 + 2 * per * layers..];
     let facts = (f[0] != u32::MAX && f[1] > 0).then(|| Facts { layer: f[0] as usize, n: f[1] as usize, keys: f[2] as *const f32, values: f[3] as *const f32, limits: f[4] as *const f32 });
     Box::into_raw(Box::new(Lora { rank, scale, mats, facts }))
 }

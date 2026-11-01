@@ -5,6 +5,8 @@
 // and End (or Escape) ends voice mode. The conversation goes on in the chat underneath. It doesn't label whose turn
 // it is (the duck shows that): the line under it says only what is loading or what went wrong, and the turns are
 // read out to screen readers alone.
+import { Meter } from './meter.js';
+
 const STYLE = `
   .talk { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center;
     justify-content: center; gap: 22px; padding: 24px 16px calc(24px + env(safe-area-inset-bottom)); background: var(--bg);
@@ -21,7 +23,13 @@ const STYLE = `
   .talk[data-state="error"] .talk-ring { border-color: var(--error); }
   @keyframes talk-spin { to { transform: rotate(360deg) scale(var(--s, 1)); } }
   .talk-duck { position: relative; margin: 0; font: 600 clamp(1.6rem, 7vw, 2.6rem)/1.1 var(--mono); color: var(--strong); }
-  .talk-state { margin: 0; min-height: 1.4em; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em;
+  /* What is loading or went wrong, and the voice's download meter under it, in room kept for two lines and the meter:
+     a line that wraps, or the meter coming and going, would move the duck (the column is centred). */
+  .talk-status { min-height: calc(2.8em + 18px); display: flex; flex-direction: column; align-items: center; gap: 8px;
+    font-size: 0.8rem; }
+  .talk-status .meter { flex: none; width: min(240px, 60vw); min-width: 0; }
+  .talk-status .meter.off { visibility: hidden; }
+  .talk-state { margin: 0; min-height: 1.4em; text-transform: uppercase; letter-spacing: 0.08em;
     color: var(--accent); text-align: center; }
   .talk[data-state="loading"] .talk-state, .talk[data-state="thinking"] .talk-state { color: var(--muted); }
   .talk[data-state="error"] .talk-state { color: var(--error); }
@@ -62,7 +70,8 @@ export class TalkScreen {
     el.setAttribute('aria-label', 'Voice conversation');
     el.innerHTML = `<div class="talk-stage" title="Tap to stop it speaking"><div class="talk-ring"></div><div class="talk-ring"></div>
       <div class="talk-ring"></div><pre class="talk-duck" aria-hidden="true"></pre></div>
-      <p class="talk-state" id="talk-state" aria-live="polite"></p>
+      <div class="talk-status"><p class="talk-state" id="talk-state" aria-live="polite"></p>
+        <div class="meter off" aria-hidden="true"><div></div></div></div>
       <p class="talk-sr" id="talk-sr" aria-live="polite"></p>
       <div class="talk-captions"><p class="you"></p><p class="bot"></p></div>
       <p class="talk-notice" id="talk-notice" hidden></p>
@@ -103,11 +112,17 @@ export class TalkScreen {
     cancelAnimationFrame(this.raf);
   }
 
-  state(s, text) {
+  /** What it is doing (`s`), the words for a state that isn't the conversation's own, and how far a download has got. */
+  state(s, text, fraction = null) {
     this.s = s;
     this.el.dataset.state = s;
     this.el.querySelector('#talk-state').textContent = QUIET.has(s) ? '' : text || '';
     this.el.querySelector('#talk-sr').textContent = LABELS[s] ?? '';
+    const meter = this.el.querySelector('.talk-status .meter'), off = meter.classList.contains('off');
+    const on = s === 'loading' && fraction !== null && fraction !== undefined;
+    meter.classList.toggle('off', !on);
+    // Speech recognition, then the voice: a figure well under the last is the next download.
+    if (on) Meter.of(meter).set(fraction, { restart: off || fraction < Meter.of(meter).target - 0.05 });
   }
 
   /** A note under the captions with a button (`label`, `act`), or none (`text` null). */

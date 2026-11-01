@@ -27,7 +27,10 @@
 <meta name="theme-color" content="#f2efe6" media="(prefers-color-scheme: light)">
 <link rel="preload" href="/fonts/geist-mono-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/site.css">
-<script>try{var t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<!-- The theme, and what the last visit learnt of the model (chat-app.js's remember()): one the packages aren't for
+     (data-alone) or that can think first (data-thinks) is drawn that way from the start, so nothing moves when
+     models/base.json says so again. -->
+<script>try{var d=document.documentElement,t=localStorage.getItem('theme'),m=JSON.parse(localStorage.getItem('chat-model'));if(t)d.dataset.theme=t;if(m&&m.alone)d.dataset.alone='';if(m&&m.thinks)d.dataset.thinks=''}catch(e){}</script>
 <style>
   /* The page keeps its place itself (chat-app.js); the browser's scroll anchoring would move it as well. */
   html, body { overflow-anchor: none; }
@@ -62,9 +65,22 @@
   .msg.bot::before { content: "tiny-ai"; display: block; margin-bottom: 4px; font-size: 0.68rem; text-transform: uppercase;
     letter-spacing: 0.08em; color: var(--accent); }
   .msg.bot.waiting { color: var(--muted); }
-  /* While the model downloads for the first question, the reply shows how far it has got. */
-  .msg.bot .meter { display: block; flex: none; width: min(240px, 100%); margin-top: 8px; }
-  .msg.bot:has(> .meter) .dots { display: none; }
+  /* While the model downloads for the first question, the reply shows how far it has got: a label that stays the same
+     through each step, and one row of a meter (its width fixed, so the figures changing never moves it) and the
+     figures (cut short rather than wrapped), so the reply's height never changes as they do. */
+  .msg.bot .dl { display: flex; align-items: center; gap: 10px; margin-top: 8px; white-space: nowrap; }
+  .msg.bot .dl .meter { flex: none; width: clamp(80px, 30vw, 240px); min-width: 0; }
+  .msg.bot .dl .n { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 0.78rem; color: var(--muted); }
+  .msg.bot:has(> .dl) .dots { display: none; }
+  /* A model the published packages aren't for (data-alone) answers alone: no router line, no packages row or
+     switches, and the lede says so. */
+  .lede .alone { display: none; }
+  :root[data-alone] .lede .with { display: none; }
+  :root[data-alone] .lede .alone { display: inline; }
+  :root[data-alone] .status .packs, :root[data-alone] #packages-l, :root[data-alone] #private-l { display: none; }
+  .route:empty { display: none; }
+  /* Think, for a model that could last time, shows before this one has loaded and said so. */
+  :root[data-thinks] #think-l { display: flex; }
   /* Once a conversation starts the heading is the duck and the title: the line about the page has been read. */
   body.chatting header { margin-bottom: 18px; padding-bottom: 14px; }
   body.chatting header .lede, body.chatting header .kicker { display: none; }
@@ -85,6 +101,10 @@
   .route.picked > details:first-child[open] > summary::after { content: " [-]"; }
   .route.picked > details:first-child > summary { color: var(--muted); }
   .route p { margin: 2px 0 0; }
+  /* A reply's thinking (a model that thinks, with Think on): folded above the reply, opened on a tap. */
+  .thinking { align-self: flex-start; max-width: 88%; font-size: 0.78rem; color: var(--muted); margin: -6px 2px -4px; }
+  .thinking summary { cursor: pointer; text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.68rem; color: var(--faint); }
+  .thinking p { white-space: pre-wrap; margin: 6px 0 0; padding-left: 10px; border-left: 2px solid var(--line-soft); }
   .compacted { align-self: stretch; text-align: center; font-size: 0.72rem; color: var(--muted); border-top: 1px solid var(--line-soft); padding-top: 8px; }
   .compacted summary { cursor: pointer; text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.68rem; }
   .compacted p { text-align: left; margin: 8px auto 0; max-width: 88%; white-space: pre-wrap; }
@@ -179,6 +199,8 @@
     .foot .actions { margin-left: auto; }
   }
   .foot label { display: flex; align-items: center; gap: 6px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; cursor: pointer; }
+  /* A switch the page leaves out (GPU without WebGPU, Think for a model that can't). */
+  .foot label[hidden] { display: none; }
   .foot input[type=range] { width: 80px; }
   .foot button { font-size: 0.7rem; padding: 3px 8px; }
   .foot select { font-size: 0.7rem; padding: 2px 4px; letter-spacing: 0.04em; }
@@ -195,15 +217,18 @@
     <div>
       <p class="kicker">360M parameters &middot; in your browser</p>
       <h1>tiny-ai chat</h1>
-      <p class="lede">A small chat model running on your device. Ask about law, money, cooking, travel, gardening, DIY,
-        fitness, pets, cars or parenting and it pulls in a small package trained on that subject.</p>
+      <p class="lede"><span class="with">A small chat model running on your device. Ask about law, money, cooking, travel,
+        gardening, DIY, fitness, pets, cars or parenting and it pulls in a small package trained on that subject.</span><span
+        class="alone">A small chat model running on your device: every word of every reply is worked out here, on your
+        phone or computer.</span></p>
     </div>
   </header>
+  <script>try{var m=JSON.parse(localStorage.getItem('chat-model'));if(m&&m.kicker)document.querySelector('.kicker').textContent=m.kicker}catch(e){}</script>
 
   <section class="status" aria-live="polite">
     <div class="row"><span class="label">Model</span><span id="model-text">Checking the server…</span>
       <div class="act"><div class="meter" id="meter" hidden><div></div></div><button id="load" class="primary" hidden>Download</button></div></div>
-    <div class="row"><span class="label">Packages</span><span class="chips" id="packs"><span class="none">none yet: they load as questions need them</span></span></div>
+    <div class="row packs"><span class="label">Packages</span><span class="chips" id="packs"><span class="none">none yet: they load as questions need them</span></span></div>
   </section>
 
   <section id="log" aria-live="polite">
@@ -229,9 +254,10 @@
   <div class="foot">
     <span id="privacy">Your questions go to the router to pick packages; the model itself runs on your device.</span>
     <span class="controls" id="controls">
-      <label title="Fetch domain packages the router picks for each question; off, the base model answers alone and nothing leaves your device"><input id="packages" type="checkbox" checked> Packages</label>
-      <label title="Keep the router and every package in this browser (about 14 MB, once) and pick packages on your device, so nothing about your questions leaves it"><input id="private" type="checkbox"> On device</label>
+      <label id="packages-l" title="Fetch domain packages the router picks for each question; off, the base model answers alone and nothing leaves your device"><input id="packages" type="checkbox" checked> Packages</label>
+      <label id="private-l" title="Keep the router and every package in this browser (about 14 MB, once) and pick packages on your device, so nothing about your questions leaves it"><input id="private" type="checkbox"> On device</label>
       <label title="After each reply, suggest a few questions to ask next (the model writes them on your device)"><input id="followups" type="checkbox" checked> Follow-ups</label>
+      <label id="think-l" hidden title="Let the model think the question through before it answers: slower, and its thinking shows above the reply"><input id="think" type="checkbox"> Think</label>
       <label id="gpu-l" hidden title="Run the model on your graphics card with WebGPU"><input id="gpu" type="checkbox"> GPU</label>
       <label title="How many tokens of the conversation the model reads; older exchanges are dropped past it. Longer takes more memory and is slower"><select id="context"><option value="1024">1K</option><option value="2048" selected>2K</option><option value="4096">4K</option></select> context</label>
       <label>Temp <input id="temp" type="range" min="0" max="1.2" step="0.1" value="0.7"> <span id="temp-v">0.7</span></label>

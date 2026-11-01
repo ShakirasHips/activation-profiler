@@ -142,15 +142,16 @@
 <script type="module">
   import { headDuck } from '/guesser/head-duck.js';
   headDuck();
-  // The chat's model as models/base.json names it: another than SmolLM2-360M (chat-export's `packages: false`, for
-  // Qwen3.5) is named here, and the packages, made for SmolLM2, aren't pulled in.
+  // The chat's model as models/base.json names it: another than SmolLM2-360M (Qwen3.5) is named here, and where the
+  // published packages aren't for it (chat-export's `packages: false`) they aren't pulled in.
   fetch('/models/base.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).then((b) => {
-    if (!b || b.packages !== false) return;
+    if (!b || (/SmolLM2-360M/i.test(b.model) && b.packages !== false)) return;
     const name = b.model.split('/').pop();
     const chat = document.getElementById('about-chat');
     chat.replaceChildren(Object.assign(document.createElement('span'), { className: 'label', textContent: 'Chat' }),
       Object.assign(document.createElement('a'), { href: '/', textContent: name }),
       `, stored at 4 bits: ${Math.round(b.bytes / 1e6)} MB, downloaded once.`);
+    if (b.packages !== false) return;
     const packs = document.getElementById('about-packs');
     packs.lastChild.textContent = ' of 0.72 MB for ten subjects, made for the smaller SmolLM2-360M; the chat answers without them for now.';
   }).catch(() => {});

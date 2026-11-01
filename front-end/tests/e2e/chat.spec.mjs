@@ -86,6 +86,39 @@ test('follow-ups and packages can be switched off, and stay off', async ({ page 
   await expect(page.getByLabel('Packages')).not.toBeChecked();
 });
 
+test('a model that can think offers Think, and its thoughts fold above the reply', async ({ page }) => {
+  await openChat(page, '/', { thinks: true });
+  // Offered once the model is loaded and says it can.
+  await expect(page.locator('#think-l')).toBeHidden();
+  await page.locator('#input').fill('How do I stop my sourdough being so dense?');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .meta')).toBeVisible();
+  await expect(page.locator('.thinking')).toHaveCount(0);
+  await openSettings(page);
+  await page.getByLabel('Think').check();
+  await page.locator('#input').fill('Why does it need to rise?');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .meta')).toHaveCount(2);
+  const thought = page.locator('.thinking');
+  await expect(thought).toHaveCount(1);
+  await expect(thought.locator('summary')).toHaveText(/^Thought for \d+\.\d s$/);
+  await expect(thought.locator('p')).toBeHidden();
+  await thought.locator('summary').click();
+  await expect(thought.locator('p')).toHaveText('The user asks about dense bread. Proofing is the usual cause.');
+  await page.reload();
+  await openSettings(page);
+  await expect(page.getByLabel('Think')).toBeChecked();
+});
+
+test('a model that can\'t think has no Think switch', async ({ page }) => {
+  await openChat(page);
+  await page.locator('#input').fill('Hello');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .meta')).toBeVisible();
+  await openSettings(page);
+  await expect(page.locator('#think-l')).toBeHidden();
+});
+
 test('the context starts at 2K (1K on phones), can be changed once loaded, and is remembered', async ({ page }, info) => {
   await openChat(page);
   const ctx = page.locator('#context');
@@ -194,13 +227,91 @@ test('each reply says how full the context is', async ({ page }) => {
 
 test('the first question shows the model downloading in its reply', async ({ page }) => {
   await openChat(page);
+  // Everything the reply's label and figures and the status row said, as they changed (the download takes 300 ms).
+  await page.evaluate(() => {
+    window.said_ = new Set();
+    const note = () => {
+      for (const el of document.querySelectorAll('.msg.bot .wait, .msg.bot .dl .n, #model-text')) window.said_.add(`${el.className || el.id}: ${el.textContent}`);
+      if (document.querySelector('.msg.bot .dl .meter')) window.said_.add('meter');
+    };
+    new MutationObserver(note).observe(document.body, { childList: true, characterData: true, subtree: true });
+  });
   await page.locator('#input').fill('Hello');
   await page.locator('#input').press('Enter');
   const reply = page.locator('.msg.bot');
-  await expect(reply).toContainText('Downloading the model: 113 MB of 226 MB');
-  await expect(reply.locator('.meter')).toBeVisible();
   await expect(reply.locator('.meta')).toBeVisible();
   await expect(reply.locator('.meter')).toHaveCount(0);
+  const said = await page.evaluate(() => [...window.said_]);
+  expect(said).toContain('wait: Downloading the model first ');
+  expect(said).toContain('meter');
+  expect(said.some((s) => /^n num: \d+(\.\d)? of 226 MB/.test(s) && !s.startsWith('n num: 0 '))).toBe(true);
+  expect(said.some((s) => /^model-text: Downloading: \d+(\.\d)? of 226 MB/.test(s))).toBe(true);
+});
+
+test('the download meters move on every frame however the pieces come, and never back', async ({ page }) => {
+  await openChat(page);
+  // Each frame: how full the status row's meter and the reply's are drawn (0 to 1).
+  await page.evaluate(() => {
+    window.fills_ = [];
+    const fill = (el) => (el && !el.closest('[hidden]') ? el.firstElementChild.getBoundingClientRect().width / (el.clientWidth - 2) : null);
+    const f = () => {
+      window.fills_.push([fill(document.getElementById('meter')), fill(document.querySelector('.msg.bot .dl .meter'))]);
+      requestAnimationFrame(f);
+    };
+    requestAnimationFrame(f);
+  });
+  await page.locator('#input').fill('Hello');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .meta')).toBeVisible();
+  const frames = await page.evaluate(() => window.fills_);
+  for (const k of [0, 1]) {
+    const shown = frames.map((f) => f[k]).filter((x) => x !== null);
+    // The first half comes in 40 pieces, then a pause, then the rest: from its first move until the model is ready,
+    // it moves on every frame (a width transition restarted at every piece stood still until the pieces stopped).
+    const rising = shown.slice(shown.findIndex((x) => x > 0));
+    expect(rising.length, `meter ${k}: frames it was shown moving`).toBeGreaterThan(5);
+    expect(Math.max(...rising), `meter ${k}: how far it got`).toBeGreaterThan(0.3);
+    const still = rising.filter((x, i) => i > 0 && x <= rising[i - 1]).length;
+    expect(still, `meter ${k}: frames it stood still or went back`).toBe(0);
+  }
+});
+
+test('a model kept by the browser loads from it, and says so', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.texts_ = [];
+    addEventListener('DOMContentLoaded', () => {
+      const t = document.getElementById('model-text');
+      new MutationObserver(() => window.texts_.push(t.textContent)).observe(t, { childList: true, characterData: true, subtree: true });
+    });
+  });
+  await openChat(page, '/', { base: { cached: true } });
+  await expect(page.locator('#model-text')).toContainText('ready on the CPU');
+  const texts = await page.evaluate(() => window.texts_);
+  expect(texts.some((t) => t.startsWith('Loading from this device: '))).toBe(true);
+  expect(texts.some((t) => /download/i.test(t))).toBe(false);
+});
+
+test('a model the packages aren\'t for answers alone: no router line or packages row, and the page is drawn that way from the start next time', async ({ page }) => {
+  await openChat(page, '/', { base: { packages: false } });
+  await expect(page.locator('header .lede')).toContainText('every word of every reply is worked out here');
+  await expect(page.locator('.status .packs .label')).toBeHidden();
+  await expect(page.locator('#privacy')).toHaveText('Nothing you type leaves your device: the model answers here, on its own.');
+  await page.locator('#input').fill('Hello');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .meta')).toBeVisible();
+  await expect(page.locator('.route')).toBeHidden();
+  await page.getByRole('button', { name: 'New chat' }).click();
+  // Opened again: drawn without packages before the worker says so, so nothing moves when it does.
+  await page.addInitScript(() => {
+    window.shifts_ = 0;
+    new PerformanceObserver((l) => l.getEntries().forEach((e) => (window.shifts_ += e.value))).observe({ type: 'layout-shift', buffered: true });
+  });
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-alone', '');
+  // Once the worker has said what the model is (and the page has drawn it).
+  await expect(page.locator('#model-text')).toContainText('226 MB to download once');
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => window.shifts_)).toBeLessThan(0.01);
 });
 
 test('on a phone the switches fold away behind Settings', async ({ page, isMobile }) => {
