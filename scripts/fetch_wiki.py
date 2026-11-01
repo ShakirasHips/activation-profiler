@@ -1,5 +1,9 @@
 """Wikipedia articles as plain text, for retrieve-build's passage stores.
 
+    python3 -I scripts/fetch_wiki.py categories data/wiki-cat/diy.txt 800 Plumbing "Home improvement" ...
+        -> the articles of those categories and their direct subcategories (theirs first), at most 800; the texts
+           come from the dump (scripts/wiki_dump.py extract)
+
     python3 -I scripts/fetch_wiki.py data/wiki/pets.txt data/wiki/pets
         -> data/wiki/pets/<title>.txt for every title in the list (one a line; redirects followed), the article's
            text with its title as the first line, without its reference sections
@@ -98,6 +102,52 @@ def find(domain, out, n_questions, n_titles):
     print(f"{domain}: {min(n_titles, len(picked))} titles -> {out}", file=sys.stderr)
 
 
+def members(category, kinds="page|subcat"):
+    """A category's articles and subcategories (titles), following continuations."""
+    out, cont = [], {}
+    while True:
+        q = urllib.parse.urlencode({"action": "query", "list": "categorymembers", "cmtitle": f"Category:{category}",
+                                    "cmtype": kinds, "cmlimit": 500, "format": "json", **cont})
+        req = urllib.request.Request(f"{API}?{q}", headers={"User-Agent": "activation-profiler retrieval test (python urllib)"})
+        for wait in (5, 15, 45, 120, None):
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    data = json.load(r)
+                break
+            except urllib.error.HTTPError as e:
+                if e.code != 429 or wait is None:
+                    raise
+                time.sleep(max(wait, int(e.headers.get("Retry-After") or 0)))
+        out += [(m["title"], m["ns"]) for m in data.get("query", {}).get("categorymembers", [])]
+        if "continue" not in data:
+            return out
+        cont = {"cmcontinue": data["continue"]["cmcontinue"]}
+        time.sleep(1)
+
+
+def categories(out, cap, cats):
+    """Articles in `cats` and their direct subcategories, the categories' own first, at most `cap`: a domain's
+    curated reading, where search results were mostly years, news and celebrities."""
+    seen, titles, subs = set(), [], []
+    for c in cats:
+        got = members(c)
+        if not got:
+            print(f"Category:{c}: empty or missing", file=sys.stderr)
+        titles += [t for t, ns in got if ns == 0]
+        subs += [t.split(":", 1)[1] for t, ns in got if ns == 14]
+        time.sleep(1)
+    for c in subs:
+        # Enough already: subcategories go deep (cooking's 12 categories have 129), at a request a second.
+        if len(set(titles)) >= cap:
+            break
+        titles += [t for t, ns in members(c, "page") if ns == 0]
+        time.sleep(1)
+    picked = [t for t in titles if not (t in seen or seen.add(t)) and not t.startswith(("List of", "Index of", "Outline of"))]
+    with open(out, "w") as f:
+        f.write("\n".join(picked[:cap]) + "\n")
+    print(f"{len(cats)} categories, {len(subs)} subcategories: {min(cap, len(picked))} of {len(picked)} articles -> {out}", file=sys.stderr)
+
+
 def main(titles, out):
     os.makedirs(out, exist_ok=True)
     done = {l.split("\n", 1)[0] for l in (open(os.path.join(out, f)).readline() for f in os.listdir(out))}
@@ -117,7 +167,9 @@ def main(titles, out):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "search":
+    if sys.argv[1] == "categories":
+        categories(sys.argv[2], int(sys.argv[3]), sys.argv[4:])
+    elif sys.argv[1] == "search":
         find(sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]))
     else:
         main(sys.argv[1], sys.argv[2])

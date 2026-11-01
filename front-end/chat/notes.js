@@ -4,15 +4,26 @@
 // instead, the right passage came first a third of the time against over half.
 
 export const NOTE_K = 2;
-// The least share of a question a note must cover to be given (`cover`). Given with every question, Wikipedia notes
-// made the packages' answers to forum questions worse (judged -0.38 on 400); at 0.5, 11 of those 400 got notes and
-// the judge saw no difference, while fact questions about the articles still got theirs. With the first stores,
-// 27 of 500 typed chat questions got notes at 0.5 and were judged 0.86 worse: the stores held off-topic articles
-// the search had found (a tomato-watering question got a passage of O.J. Simpson's book). With the stores cleaned
-// (scripts/wiki_relevance.py), 10 of 500 do, judged +0.28 [-0.09, +0.68]. docs/maker.md.
+// The least share of a question's content words a note must cover to be given (`gate`), and whether notes are given
+// at all. They aren't, since 2026-11-01: on 894 short typed questions, the 615 given Wikipedia notes at cover 0.5
+// were judged 0.59 worse than without, and with Stack Exchange answers in the stores too, 958 of 991 got notes,
+// judged 0.54 worse. A note helps when it answers the question (fact questions about the articles: 7% -> 32% right),
+// but only about one in four found by words does, and the small model follows the rest. docs/maker.md.
 export const NOTE_MIN = 0.5;
+export const GIVE_NOTES = false;
 
 const words = (text) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+// Words a question's notes aren't found by: question words, pronouns, auxiliaries and chat filler. Encyclopedia text
+// rarely has them, so they weighed heavily ("what temperature should chicken be cooked to" found a barbecue passage by
+// "what", "should" and "be"). retrieve.rs has the same list.
+const STOP = new Set(`a an the and or but if so of to in on at by for from with about into over under as is are was were be been
+being am do does did doing done have has had having can could should would will shall may might must i me my
+mine we us our you your yours he him his she her they them their it its this that these those there here what
+which who whom whose when where why how whats hows wheres not no yes any some all each every more most much
+many lot lots very really just also too only then than get got make made go going want need know tell give take
+let help please thanks thank anyone someone something anything way ways best good better tips tip idea ideas
+thing things kind sort like im ive id dont doesnt cant isnt arent wont`.split(/\s+/));
+const contentWords = (text) => [...new Set(words(text))].filter((w) => !STOP.has(w));
 
 /** The text a passage is found by: its question or its document's title, then itself (retrieve.rs's key_text). */
 function keyText(p) {
@@ -39,10 +50,10 @@ export class Notes {
     this.idf = new Map([...df].map(([w, d]) => [w, Math.log(1 + (n - d + 0.5) / (d + 0.5))]));
   }
 
-  /** The `k` passages sharing most of `query`'s rare words, best first: [{text, score}]. BM25, k1 1.2, b 0.75.
-   *  With `min`, only passages covering at least that share of the query (`cover`), as retrieve.rs's search. */
+  /** The `k` passages sharing most of `query`'s rare words, best first: [{text, score}]. BM25, k1 1.2, b 0.75, over
+   *  the query's content words. With `min`, only passages that pass `gate`, as retrieve.rs's search. */
   search(query, k = NOTE_K, min = 0) {
-    const q = [...new Set(words(query))];
+    const q = contentWords(query);
     const out = [];
     this.docs.forEach(({ tf, len }, i) => {
       let s = 0;
@@ -54,23 +65,35 @@ export class Notes {
     });
     return out
       .sort((a, b) => b.score - a.score)
-      .filter(({ i }) => min <= 0 || this.cover(query, i) >= min)
+      .filter(({ i }) => min <= 0 || this.gate(query, i, min))
       .slice(0, k)
       .map(({ i, score }) => ({ text: this.passages[i].text, score }));
   }
 
-  /** How much of `query` passage `i` covers (retrieve.rs's cover): the summed weight of the query's distinct words
-   *  it has, over the query's, a word no passage has counting at the highest weight. A long post covers little of
-   *  any passage; a short question about something one names, most of it. */
-  cover(query, i) {
+  /** Whether passage `i` is given for `query` at least cover `min`: it covers that share of the query's content
+   *  words and has at least two of them (all, if the query has fewer). With every word counted, 47% of short typed
+   *  questions got notes and a fifth of those helped. */
+  gate(query, i, min) {
+    const n = contentWords(query).length;
+    const { cover, hits } = this.coverage(query, i);
+    return n > 0 && cover >= min && hits >= Math.min(2, n);
+  }
+
+  /** How much of `query` passage `i` covers (retrieve.rs's cover): the summed weight of the query's content words it
+   *  has, over the query's, a word no passage has counting at the highest weight; and how many of them it has. */
+  coverage(query, i) {
     const n = this.docs.length, unseen = Math.log(1 + (n + 0.5) / 0.5);
-    let has = 0, all = 0;
-    for (const w of new Set(words(query))) {
+    let has = 0, all = 0, hits = 0;
+    for (const w of contentWords(query)) {
       const idf = this.idf.get(w) ?? unseen;
       all += idf;
-      if (this.docs[i].tf.has(w)) has += idf;
+      if (this.docs[i].tf.has(w)) { has += idf; hits++; }
     }
-    return all > 0 ? has / all : 0;
+    return { cover: all > 0 ? has / all : 0, hits };
+  }
+
+  cover(query, i) {
+    return this.coverage(query, i).cover;
   }
 }
 

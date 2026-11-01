@@ -25,7 +25,7 @@ import { LocalRouter } from './route-local.js';
 import { DRY } from './dry.js';
 import { FOLLOW_UP_PROMPT, parseFollowUps } from './followups.js';
 import { SUMMARY_TOKENS, compactFrom, summaryRequest, transcript, userQuotes, withMemo, withMemoLast } from './compact.js';
-import { NOTE_K, NOTE_MIN, Notes, withNotes } from './notes.js';
+import { GIVE_NOTES, NOTE_K, NOTE_MIN, Notes, withNotes } from './notes.js';
 
 const CACHE = 'tiny-ai-chat-v1';
 // `base` is models/base.json, and `baseReady` settles once it is read: it exists from the start, so a message that
@@ -430,7 +430,7 @@ async function ask({ id, chat, memo = null, temperature, maxTokens, packages = t
     }
     // The picked packages' notes for the latest question, the best NOTE_K of them all, after it (as few as fit).
     const q = kept.at(-1);
-    let found = picks.flatMap((p) => p.notes?.search(q, NOTE_K, NOTE_MIN).map((n) => ({ ...n, from: p.name })) ?? []).sort((a, b) => b.score - a.score).slice(0, NOTE_K);
+    let found = (GIVE_NOTES ? picks : []).flatMap((p) => p.notes?.search(q, NOTE_K, NOTE_MIN).map((n) => ({ ...n, from: p.name })) ?? []).sort((a, b) => b.score - a.score).slice(0, NOTE_K);
     while (found.length && !fits([...kept.slice(0, -1), withMemo(withNotes(q, found.map((n) => n.text)), memo)])) found = found.slice(0, -1);
     if (found.length) turns = [...kept.slice(0, -1), withMemo(withNotes(q, found.map((n) => n.text)), memo)];
     const notes = found.map(({ text, from }) => ({ text, from }));

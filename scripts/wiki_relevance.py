@@ -9,6 +9,7 @@ passed none of law's 50 hand-picked articles ("Eviction", "Security deposit").
     python3 -I scripts/wiki_relevance.py prompts runs/wiki-relevance/prompts.jsonl cooking law ...
     QUANT=q8 activation-profiler yes-no --gpu --model Qwen/Qwen3-8B --prompts runs/wiki-relevance/prompts.jsonl \\
         --out runs/wiki-relevance/checked.jsonl
+    python3 -I scripts/wiki_relevance.py prompts runs/cat-relevance/prompts.jsonl cooking ... --root data/wiki-cat
     python3 -I scripts/wiki_relevance.py keep runs/wiki-relevance/checked.jsonl runs/wiki-clean
         -> runs/wiki-clean/<domain>/: the articles kept, for retrieve-build --docs
 """
@@ -28,15 +29,15 @@ Is this article mainly about one of these: a year or decade, a news event or dis
 campaign, a sports team, season or match, a film, TV show, song or album, a celebrity or politician, or a company?"""
 
 
-def prompts(out, domains):
+def prompts(out, domains, root="data/wiki"):
     rows = []
     for d in domains:
-        folder = os.path.join("data/wiki", d)
+        folder = os.path.join(root, d)
         for name in sorted(os.listdir(folder)):
             text = open(os.path.join(folder, name)).read()
             title, body = (text.split("\n", 1) + [""])[:2]
             opening = " ".join(body.split())[:600]
-            rows.append({"domain": d, "file": name, "title": title.strip(),
+            rows.append({"domain": d, "file": name, "root": root, "title": title.strip(),
                          "prompt": ASK.format(topic=TOPICS[d], title=title.strip(), opening=opening)})
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     with open(out, "w") as f:
@@ -55,7 +56,7 @@ def keep(checked, out):
         os.makedirs(dst)
         kept = [r for r in rs if r["yes"] < 0.5]
         for r in kept:
-            shutil.copy(os.path.join("data/wiki", d, r["file"]), dst)
+            shutil.copy(os.path.join(r.get("root", "data/wiki"), d, r["file"]), dst)
         dropped = sorted((r for r in rs if r["yes"] >= 0.5), key=lambda r: -r["yes"])
         print(f"{d}: kept {len(kept)} of {len(rs)}; left out e.g. " + "; ".join(r["title"] for r in dropped[:8]))
 
@@ -63,7 +64,10 @@ def keep(checked, out):
 if __name__ == "__main__":
     cmd, a = sys.argv[1], sys.argv[2:]
     if cmd == "prompts":
-        prompts(a[0], a[1:])
+        # --root <folder>: articles in <folder>/<domain>/ (default data/wiki)
+        root = a[a.index("--root") + 1] if "--root" in a else "data/wiki"
+        a = [x for i, x in enumerate(a) if x != "--root" and (i == 0 or a[i - 1] != "--root")]
+        prompts(a[0], a[1:], root)
     elif cmd == "keep":
         keep(a[0], a[1])
     else:

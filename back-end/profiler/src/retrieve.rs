@@ -81,6 +81,31 @@ fn words(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
 }
 
+/// Words a question's notes aren't found by: question words, pronouns, auxiliaries and chat filler. Encyclopedia
+/// text rarely has them, so they weigh heavily: "what temperature should chicken be cooked to" found a barbecue
+/// passage by "what", "should" and "be". `front-end/chat/notes.js` has the same list.
+const STOP: &[&str] = &[
+    "a", "an", "the", "and", "or", "but", "if", "so", "of", "to", "in", "on", "at", "by", "for", "from", "with",
+    "about", "into", "over", "under", "as", "is", "are", "was", "were", "be", "been", "being", "am", "do", "does",
+    "did", "doing", "done", "have", "has", "had", "having", "can", "could", "should", "would", "will", "shall",
+    "may", "might", "must", "i", "me", "my", "mine", "we", "us", "our", "you", "your", "yours", "he", "him", "his",
+    "she", "her", "they", "them", "their", "it", "its", "this", "that", "these", "those", "there", "here", "what",
+    "which", "who", "whom", "whose", "when", "where", "why", "how", "whats", "hows", "wheres", "not", "no", "yes",
+    "any", "some", "all", "each", "every", "more", "most", "much", "many", "lot", "lots", "very", "really", "just",
+    "also", "too", "only", "then", "than", "get", "got", "make", "made", "go", "going", "want", "need", "know",
+    "tell", "give", "take", "let", "help", "please", "thanks", "thank", "anyone", "someone", "something",
+    "anything", "way", "ways", "best", "good", "better", "tips", "tip", "idea", "ideas", "thing", "things", "kind",
+    "sort", "like", "im", "ive", "id", "dont", "doesnt", "cant", "isnt", "arent", "wont",
+];
+
+/// A query's distinct words that say something (not in `STOP`).
+fn content_words(text: &str) -> Vec<String> {
+    let mut q: Vec<String> = words(text).into_iter().filter(|w| !STOP.contains(&w.as_str())).collect();
+    q.sort();
+    q.dedup();
+    q
+}
+
 impl Bm25 {
     fn new<'a>(texts: impl Iterator<Item = &'a str>) -> Self {
         let mut docs = Vec::new();
@@ -102,30 +127,36 @@ impl Bm25 {
         Self { docs, idf, avg_len }
     }
 
-    /// How much of `query` passage `i` covers: the summed weight of the query's distinct words it has, over the
-    /// query's (a word no passage has counts at the highest weight). A long post covers little of any passage,
-    /// a short question about something named in one covers most of it.
-    fn cover(&self, query: &str, i: usize) -> f32 {
-        let mut q = words(query);
-        q.sort();
-        q.dedup();
+    /// How much of `query` passage `i` covers: the summed weight of the query's content words it has, over the
+    /// query's (a word no passage has counts at the highest weight), and how many of them it has. A long post covers
+    /// little of any passage, a short question about something named in one covers most of it.
+    fn cover(&self, query: &str, i: usize) -> (f32, usize) {
+        let q = content_words(query);
         let n = self.docs.len() as f32;
         let unseen = (1.0 + (n + 0.5) / 0.5).ln();
-        let (mut has, mut all) = (0.0, 0.0);
+        let (mut has, mut all, mut hits) = (0.0, 0.0, 0);
         for w in &q {
             let idf = self.idf.get(w).copied().unwrap_or(unseen);
             all += idf;
             if self.docs[i].0.contains_key(w) {
                 has += idf;
+                hits += 1;
             }
         }
-        if all > 0.0 { has / all } else { 0.0 }
+        (if all > 0.0 { has / all } else { 0.0 }, hits)
+    }
+
+    /// Whether passage `i` is given as a note for `query` at least cover `min`: it covers that share of the
+    /// query's content words and has at least two of them (all of them, if the query has fewer). With every word
+    /// counted, 47% of short typed questions got notes and a fifth of those helped.
+    fn passes(&self, query: &str, i: usize, min: f32) -> bool {
+        let n = content_words(query).len();
+        let (cover, hits) = self.cover(query, i);
+        n > 0 && cover >= min && hits >= n.min(2)
     }
 
     fn scores(&self, query: &str) -> Vec<f32> {
-        let mut q = words(query);
-        q.sort();
-        q.dedup();
+        let q = content_words(query);
         self.docs.iter().map(|(tf, len)| {
             q.iter().filter_map(|w| Some((tf.get(w)?, self.idf.get(w)?))).map(|(&f, &idf)| idf * f * 2.2 / (f + 1.2 * (0.25 + 0.75 * len / self.avg_len))).sum()
         }).collect()
@@ -334,7 +365,7 @@ impl Store {
         let mut out = match search {
             Search::Embed => ranked(cosines()).into_iter().filter(|&(_, s)| s >= min).collect(),
             Search::Words => {
-                let found = ranked(self.words.scores(query)).into_iter().filter(|&(i, s)| s > 0.0 && (min <= 0.0 || self.words.cover(query, i) >= min));
+                let found = ranked(self.words.scores(query)).into_iter().filter(|&(i, s)| s > 0.0 && (min <= 0.0 || self.words.passes(query, i, min)));
                 match self.embedder.as_ref().filter(|_| self.min_cos > 0.0) {
                     Some(e) => {
                         let q = e.embed(query);
@@ -435,8 +466,13 @@ mod tests {
         let b = Bm25::new(["grapes are toxic to dogs", "dogs like to walk", "cats like to sleep"].into_iter());
         let s = b.scores("Can dogs eat grapes?");
         assert!(s[0] > s[1] && s[1] > 0.0 && s[2] == 0.0);
-        // "can" and "eat" are in no passage, so count at the highest weight.
-        assert!(b.cover("dogs grapes", 0) == 1.0 && b.cover("dogs grapes", 1) < 0.5 && b.cover("Can dogs eat grapes?", 0) < 1.0);
+        // "eat" is in no passage, so counts at the highest weight; "can" is a stopword and doesn't count at all.
+        assert!(b.cover("dogs grapes", 0).0 == 1.0 && b.cover("dogs grapes", 1).0 < 0.5 && b.cover("Can dogs eat grapes?", 0).0 < 1.0);
+        assert_eq!(b.cover("Can dogs eat grapes?", 0).1, 2);
+        // A note needs two of the question's content words: "dogs like to walk" shares only "dogs".
+        assert!(b.passes("are grapes toxic for dogs", 0, 0.5) && !b.passes("are grapes toxic for dogs", 1, 0.1));
+        // Function words alone find nothing.
+        assert_eq!(b.scores("what should it be"), vec![0.0; 3]);
     }
 
     #[test]

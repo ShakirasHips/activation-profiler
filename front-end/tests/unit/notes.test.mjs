@@ -31,6 +31,12 @@ test('with a least cover, only passages holding most of the question\'s rare wor
   assert.equal(n.search(post)[0].text, 'grapes are toxic to dogs');
 });
 
+test('question words, pronouns and filler find nothing, and a note needs two of the question\'s content words', () => {
+  const n = notes(['grapes are toxic to dogs', 'dogs like to walk', 'cats like to sleep'].map((text) => ({ text, source: 'x' })));
+  assert.deepEqual(n.search('what should it be like'), []);
+  assert.deepEqual(n.search('are grapes toxic for dogs', 2, 0.1).map((x) => x.text), ['grapes are toxic to dogs']);
+});
+
 test('notes go after the question, as retrieve.rs gives them, and none leave it alone', () => {
   assert.equal(withNotes('Why?', []), 'Why?');
   assert.equal(withNotes('Can my dog eat grapes?', ['Grapes are\ntoxic to dogs.', 'Raisins too.']), 'Can my dog eat grapes?\n\nUse this text to answer:\n"Grapes are toxic to dogs. Raisins too."');

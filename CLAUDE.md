@@ -147,15 +147,14 @@ file's "Current state" if that changes.
   travel, writing), each rank 2 (0.72 MB at 4 bits), trained against the 4-bit base on Llama-3.1-8B-Instruct's
   answers with format instructions, then DPO on pairs of their own judged answers (and format-instruction pairs):
   the judge's mean 6.87 → 7.43. On 2026-11-01 the ten forum domains were retrained once more (DPO on their judged
-  pairs, notes pairs twice and fact-check pairs) and ship with notes: a store of their Wikipedia articles (hand-picked,
-  plus those of the ~300 their training questions found that are on topic, `scripts/wiki_relevance.py`; 2–5 MB a
-  package), given by the chat when a passage covers half of the question (`NOTE_MIN`). Judged +0.12 against the packages before, false claims an answer 1.36 → 1.12,
-  fact questions about the articles 7% → 34% right. The WW2 fact book is held back, so the ww2 domain gets the base
-  model. `docs/packages.md`, `docs/maker.md`.
+  pairs, notes pairs twice and fact-check pairs): judged +0.12 against the packages before, false claims an answer
+  1.36 → 1.28 (17.3% → 15.9% of claims). They were released with Wikipedia notes, but notes made answers to short typed questions worse (judged
+  −0.59 where given), so the chat gives none (`GIVE_NOTES` in `notes.js`) and the packages ship without them. The WW2
+  fact book is held back, so the ww2 domain gets the base model. `docs/packages.md`, `docs/maker.md`.
 - **Quality of information** (2026-11-01): measured by the fact check (`scripts/fact_check.py`, Qwen3-8B on each claim
-  alone): the base alone makes 24.4% false claims, the packages before notes 17.3%, now 15.0% (the 8B teacher 9.3%).
-  Notes for tech (articles fetched, not trained) and the smaller levers left (a notes cover between 0.3 and 0.5,
-  teaching the teacher to say when it's unsure) are next. `docs/maker.md`.
+  alone): the base alone makes 24.4% false claims, the packages before 17.3%, now 15.9% (the 8B teacher 9.3%). Notes
+  (retrieval) help only when the passage holds the answer, and no gate tried picks those (`docs/maker.md`). Under way:
+  hedging, packages taught to say they aren't sure rather than guess (DPO; told to, they made 21% fewer false claims).
 - **The router:** 16 domains (13 with packages; chitchat and general answered by the base; ww2 above), potion-base-8M
   at 4 bits with words weighted by domain, 16 centroids a domain, cut-off 0.41, and a clear winner (0.37 or more and
   0.11 ahead) picked under it. 45 of the 48 must-route conversations go where they must. `docs/router.md`.

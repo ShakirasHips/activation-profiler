@@ -162,3 +162,31 @@ this and shipping the clean stores.
 A store of all of a domain's articles, junk included, was 15–20 MB of text (`notes.jsonl` with each passage's source); the deploy
 uploads it brotli-compressed (cooking 20.1 → 4.3 MB), since CloudFront compresses neither octet-streams nor files
 over 10 MB. On device, which keeps every package in the browser, then fetches about 50 MB and keeps about 200 MB.
+
+**Notes for typed questions make answers worse; the chat gives none since 2026-11-01** (`runs/logs/gate-eval.sh`,
+`store-screen.sh`, `store-eval.sh`, `s1-short.sh`). The tests above were forum posts (long, so few clear the gate)
+and fact questions written from the stores' own passages. People type short questions. The 8B wrote 991 of 3–9
+words (`runs/build/short-questions.jsonl`), and Qwen3-8B judged, for each note a gate gives, whether the passage
+helps answer the question (`yes-no`). Gates (`runs/build/gate-variants.mjs`): V0 as the chat had it (cover over all
+words); V1 with question words, pronouns, auxiliaries and filler left out (`STOP` in `retrieve.rs` and `notes.js`);
+V2 that, and two of the question's content words in the passage (all, if fewer); V3 every content word. Stores: S1
+the live clean Wikipedia; S2 plus Stack Exchange's best-voted answers (finance: FiQA) keyed by their questions; S3
+plus each domain's Wikipedia categories (`fetch_wiki.py categories`, texts from the 20231101 dump,
+`scripts/wiki_dump.py`, junk-checked, 473–629 a domain) and public guides (`scripts/fetch_guides.py`: NHS, gov.uk,
+NCSC under the OGL, EPA; many US sites refuse scripts, and that isn't got round). At cover 0.5:
+
+| | short (991): given / a note helps / notes that help | long typed (550) | forum (440) |
+|---|---|---|---|
+| S1, V0 (live until now) | 476 / 130 / 20% | 11 / 3 / 31% | 8 / 3 / 23% |
+| S1, V2 | 683 / 185 / 19% | 73 / 20 / 22% | 14 / 7 / 38% |
+| S2, V2 | 945 / 367 / 25% | 420 / 169 / 25% | 34 / 17 / 40% |
+| S3, V2 | 958 / 378 / 25% | 434 / 165 / 24% | 34 / 17 / 41% |
+| S3, V3 | 683 / 289 / 27% | 50 / 21 / 29% | 1 / 1 / 100% |
+
+Stack Exchange answers double the short questions with a helpful note and give most typed ones a note, but three
+notes in four don't help, and the 360M follows them. Judged against the same packages without notes (DRY on, as the
+chat): S3 with V2, short questions given notes −0.54 [−0.62, −0.46] (958), long −0.40 [−0.50, −0.31] (434), forum
+−0.34 [−0.68, −0.05] (34); the live S1 with V2, short questions given notes −0.59 [−0.70, −0.50] (615 of 894). So
+`notes.js`'s `GIVE_NOTES` is false: the chat gives no notes, and the packages ship without them. The retrained
+packages stay, being judged better without notes too. A note helps when it holds the answer (the fact questions);
+the gate would need to tell those apart, which words alone don't (V3's precision is 27–31%).
