@@ -49,6 +49,31 @@ test('thinking past its budget is closed for it, and the answer follows', async 
   assert.equal(reply, 'Answer.');
 });
 
+test('thinking in a nearly full context is cut short so the answer still comes, and never runs past the context', async () => {
+  // It would think for ever (3 after 3); the context holds 30 positions, the prompt takes 2 and the closing 4, so
+  // thinking gets 12 of the 24 left and the answer the rest. Until 2026-11-02 thinking took them all: no answer.
+  const m = stub({ 9: 3, 3: 3, 12: 3, 5: 6, 6: 7, 7: 2 });
+  m.context = 30;
+  const forward = m.forward;
+  m.forward = (s, tokens) => {
+    assert.ok(s.len + tokens.length <= m.context, `position ${s.len + tokens.length} is past the context`);
+    return forward(s, tokens);
+  };
+  const thoughts = [];
+  const reply = await new ChatSession(m).reply(['q'], base, { temperature: 0, maxTokens: 50, thinking: true, onThinking: (t) => thoughts.push(t) });
+  assert.equal(reply, 'Answer.');
+  assert.equal(thoughts.at(-1), 'think'.repeat(12) + ' Time up');
+  // An answer that never ends stops at the context's last position instead of running past it.
+  const long = stub({ 9: 3, 3: 3, 12: 3, 5: 6, 6: 6 });
+  long.context = 30;
+  long.forward = (s, tokens) => {
+    assert.ok(s.len + tokens.length <= long.context, `position ${s.len + tokens.length} is past the context`);
+    return stub({ 9: 3, 3: 3, 12: 3, 5: 6, 6: 6 }).forward(s, tokens);
+  };
+  const r = await new ChatSession(long).reply(['q'], base, { temperature: 0, maxTokens: 50, thinking: true });
+  assert.ok(r.startsWith('Answer') && r.length > 'Answer'.length, 'the answer gets the room left');
+});
+
 test('without thinking, the reply is what it wrote, as before', async () => {
   const m = stub({ 8: 6, 6: 7, 7: 2 });
   const thoughts = [];

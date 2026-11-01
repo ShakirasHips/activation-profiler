@@ -596,8 +596,9 @@ export class ChatSession {
    * next-token distributions of `mix` ([{ key, lora (or null for the base), weight }]) averaged by weight.
    * `onText(text so far)` after every token; `shouldStop()` is checked between tokens. `dry` (dry.js's settings, or
    * null) keeps the reply from repeating itself. With `thinking` (a model that `thinks`), the reply thinks first:
-   * `onThinking(thoughts so far)` as it does, at most `thinkTokens` tokens (then its thinking is closed for it), and
-   * `maxTokens` counts the answer after. Resolves to the reply (without its thinking, which earlier turns don't keep).
+   * `onThinking(thoughts so far)` as it does, at most `thinkTokens` tokens (then its thinking is closed for it; fewer
+   * when the context is nearly full, so the answer keeps at least half of what is left), and `maxTokens` counts the
+   * answer after. Resolves to the reply (without its thinking, which earlier turns don't keep).
    */
   async reply(chat, mix, { temperature = 0.7, maxTokens = 300, onText = () => {}, shouldStop = () => false, rand = Math.random, dry = null, thinking = false, onThinking = () => {}, thinkTokens = THINK_TOKENS } = {}) {
     const m = this.model;
@@ -612,7 +613,14 @@ export class ChatSession {
     const out = [], thought = [];
     const end = m.chat.think?.[1];
     let inThought = thinking, closing = null;
-    for (let n = 0; n < maxTokens && ids.length + thought.length + out.length < m.context; ) {
+    // Thinking and the answer share what the context has left, and the answer keeps at least half of it (or all of
+    // `maxTokens`, if less): thinking alone could otherwise fill the context and leave no answer, as it did in longer
+    // conversations. `written` counts every position taken after the prompt, </think> and the blank line included.
+    const closeLen = thinking ? m.encode(THINK_CLOSE).length + 1 + m.encode('\n\n').length : 0;
+    const free = m.context - ids.length - closeLen;
+    const thinkBudget = thinking ? Math.max(0, Math.min(thinkTokens, free - Math.min(maxTokens, free >> 1))) : 0;
+    let written = 0;
+    for (let n = 0; n < maxTokens && ids.length + written < m.context; ) {
       if (shouldStop()) break;
       let probs = null;
       for (const [i, x] of parts.entries()) {
@@ -629,7 +637,7 @@ export class ChatSession {
         }
         t = pick(probs, temperature, rand);
         // Thought long enough: the closing words, </think> and its blank line are written for it.
-        if (inThought && t !== end && thought.length >= thinkTokens) {
+        if (inThought && t !== end && thought.length >= thinkBudget) {
           closing = [...m.encode(THINK_CLOSE), end, ...m.encode('\n\n')];
           t = closing.shift();
         }
@@ -650,6 +658,7 @@ export class ChatSession {
         n++;
         if (out.length) onText(m.decode(out));
       }
+      written++;
       next = parts.map(() => [t]);
       await tick();
     }
