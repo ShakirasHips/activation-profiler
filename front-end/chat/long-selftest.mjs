@@ -77,9 +77,11 @@ const same = (a, b) => a.length === b.length && a.every((x, i) => Object.is(x, b
 // 3: a fact at the start, asked about at the end.
 {
   const code = '4417';
-  // As many notes as fill `positions` tokens, from how many tokens ten of them take.
-  const words = Math.floor(positions / (m.encode(filler(10)).length / 10));
-  const chat = [`Remember this: the secret code is ${code}. Now read my notes. ${filler(words)}`, 'Got it, I have read your notes.', 'What is the secret code I told you at the start?'];
+  // As many notes as fill `positions` tokens (later notes take more tokens: their numbers are longer).
+  const ask = (k) => [`Remember this: the secret code is ${code}. Now read my notes. ${filler(k)}`, 'Got it, I have read your notes.', 'What is the secret code I told you at the start?'];
+  let words = Math.floor(positions / (m.encode(filler(10)).length / 10));
+  while (m.prompt(ask(words)).length > Math.min(positions, m.context - 64)) words = Math.floor(words * 0.97);
+  const chat = ask(words);
   const n = m.prompt(chat).length;
   const s = new ChatSession(m);
   const t0 = performance.now();

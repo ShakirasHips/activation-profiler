@@ -345,7 +345,11 @@ export class Ranges {
         return at;
       }
       const old = this.size;
-      this.size = this.grow(Math.max(2 * old, old + n));
+      // The gap at the end, if there is one, joins the new room: only what it lacks has to be added. `grow` gets
+      // twice the old size (or that much more) to aim for, and the least that will do.
+      const last = this.gaps.at(-1);
+      const need = old + n - (last && last[0] + last[1] === old ? last[1] : 0);
+      this.size = this.grow(Math.max(2 * old, need), need);
       this.free(old, this.size - old);
     }
   }

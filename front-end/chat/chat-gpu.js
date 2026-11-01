@@ -443,7 +443,7 @@ export class ChatGpu {
     this.paramSlots = 0;
     this.kv = null;
     this.bindGroup = null;
-    this.pool = new Ranges(0, (n) => this.growPool(n));
+    this.pool = new Ranges(0, (n, need) => this.growPool(n, need));
     this.pool.alloc(1);
 
     // The shared kernels' one-pass attention keeps a score per position in workgroup memory (`maxPos` of them); a
@@ -465,12 +465,13 @@ export class ChatGpu {
     }));
   }
 
-  /** A pool of at least `n` floats (room for one sequence to start with, at its first size: ChatModel's FIRST_CAP),
-   *  keeping what the old one held. */
-  growPool(n) {
-    const size = Math.max(n, 2 * this.runs * Math.min(this.window, 2048) * this.kvDim + (this.stateLen ?? 0) + (1 << 22));
+  /** A pool of `n` floats where the GPU allows it, else of at least `need` (and room for one sequence to start with,
+   *  at its first size: ChatModel's FIRST_CAP), keeping what the old one held. */
+  growPool(n, need = n) {
+    const most = Math.floor(this.most / 4);
+    const size = Math.max(need, Math.min(n, most), 2 * this.runs * Math.min(this.window, 2048) * this.kvDim + (this.stateLen ?? 0) + (1 << 22));
     // Past the GPU's limit WebGPU would make an unusable buffer without a word, and the replies would be garbage.
-    if (4 * size > this.most) throw new Error(`the conversations need ${(4 * size / 2 ** 20).toFixed(0)} MB of GPU memory in one buffer, more than this GPU allows: a shorter context fits`);
+    if (size > most) throw new Error(`the conversations need ${(4 * size / 2 ** 20).toFixed(0)} MB of GPU memory in one buffer, more than this GPU allows: a shorter context fits`);
     const kv = this.device.createBuffer({ size: 4 * size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
     if (this.kv) {
       const e = this.device.createCommandEncoder();
@@ -497,18 +498,34 @@ export class ChatGpu {
   }
 
   /** Room for `cap` positions in `s`, keeping its first `used` positions' keys and values and its DeltaNet state
-   *  (the states it saved are apart, and stay where they are). */
+   *  (the states it saved are apart, and stay where they are). They go through a buffer of their own: copied out,
+   *  the old room freed, and the new room (which may take it) laid out from the copy, so the pool never has to hold
+   *  both, which near the GPU's limit it couldn't (a 32K sequence growing to 62K needed 2.3 GB of a 2 GB limit). */
   growSeq(s, cap, used) {
     if (cap <= s.cap) return;
-    const kv = 2 * this.runs * cap * this.kvDim, size = kv + (this.stateLen ?? 0);
-    const base = this.pool.alloc(size);
-    const [oldV, newV] = [this.runs * s.cap * this.kvDim, this.runs * cap * this.kvDim];
-    for (let l = 0; l < this.runs; l++) {
-      this.poolOp(s.base + l * s.cap * this.kvDim, base + l * cap * this.kvDim, used * this.kvDim);
-      this.poolOp(s.base + oldV + l * s.cap * this.kvDim, base + newV + l * cap * this.kvDim, used * this.kvDim);
+    const d = this.kvDim, runs = this.runs, st = this.hybrid ? this.stateLen : 0;
+    const half = (c) => runs * c * d; // keys of `c` positions in every layer; the values follow them
+    const n = 2 * half(used) + st;
+    const temp = this.device.createBuffer({ size: 4 * Math.max(n, 1), usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+    const out = this.device.createCommandEncoder();
+    for (let l = 0; l < runs && used; l++) {
+      out.copyBufferToBuffer(this.kv, 4 * (s.base + l * s.cap * d), temp, 4 * l * used * d, 4 * used * d);
+      out.copyBufferToBuffer(this.kv, 4 * (s.base + half(s.cap) + l * s.cap * d), temp, 4 * (half(used) + l * used * d), 4 * used * d);
     }
-    if (this.hybrid) this.poolOp(s.state, base + kv, this.stateLen);
+    if (st) out.copyBufferToBuffer(this.kv, 4 * s.state, temp, 4 * 2 * half(used), 4 * st);
+    this.device.queue.submit([out.finish()]);
     this.pool.free(s.base, s.size);
+    const kv = 2 * half(cap), size = kv + st;
+    // May make the pool again (growPool copies the old one over first, after the copy above).
+    const base = this.pool.alloc(size);
+    const back = this.device.createCommandEncoder();
+    for (let l = 0; l < runs && used; l++) {
+      back.copyBufferToBuffer(temp, 4 * l * used * d, this.kv, 4 * (base + l * cap * d), 4 * used * d);
+      back.copyBufferToBuffer(temp, 4 * (half(used) + l * used * d), this.kv, 4 * (base + half(cap) + l * cap * d), 4 * used * d);
+    }
+    if (st) back.copyBufferToBuffer(temp, 4 * 2 * half(used), this.kv, 4 * (base + kv), 4 * st);
+    this.device.queue.submit([back.finish()]);
+    this.device.queue.onSubmittedWorkDone().then(() => temp.destroy());
     Object.assign(s, { base, size, cap, state: this.hybrid ? base + kv : s.state });
   }
 

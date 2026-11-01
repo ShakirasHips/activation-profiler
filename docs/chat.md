@@ -32,7 +32,8 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   twice), builds the chat template's tokens as `pack::chat_prompt` does, reads published packages, and
   `ChatSession` keeps one sequence per part of the mix (the base, or a package), runs only what is new since the
   last turn, and mixes the parts' next-token distributions by weight, sampling as `pack::reply` does. Each sequence
-  holds the page's context (84 MB of keys and values per 1,024 positions); those not in the current mix are freed.
+  starts with room for 2,048 positions and grows with the conversation up to the page's context (keys and values:
+  80 KB a position for SmolLM2-360M, 24 KB for Qwen3.5-0.8B); those not in the current mix are freed.
 - **Threads** (2026-10-31): the CPU model's matrix products are shared between threads. `sh
   front-end/guesser/build-wasm.sh` also builds `guesser-wasm-mt.js` with nightly Rust (atomics and a shared memory,
   the standard library rebuilt with them: `rustup toolchain install nightly --component rust-src --target
@@ -59,14 +60,33 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   saved chat, which threw (reopening takes the starter questions' box, and its More button, off the page before the
   button's handler was set); every question then failed with "can't access property path, P is null" (`base`), since
   the worker never learned where the model is. A saved chat that can't be shown is set aside instead.
-- **Context** (the page's menu, remembered in the browser): 1K, 2K (the default; 1K on phones, whose tabs have far less
-  memory, from 2026-10-31) or 4K tokens. Changing it makes
-  the sequences again at the new size (the next reply reads the conversation again; packages stay loaded). A reply
-  can be up to 1,000 tokens, and the conversation keeps room for one (or for half the context, if less). The rotary tables and the GPU's kernels are built for the most the file
-  allows: `chat-export --context` (default 4096; the model reads 8,192) records it as `max_position_embeddings`,
-  and files exported before 2026-10-28 say 2048, so 4K stays greyed out until the model is exported again. On
-  the GPU, attention keeps a score per position in workgroup memory, so a context over 4,032 asks for more than
-  WebGPU's 16 KB least (the RTX 4090 allows 48 KB); where the adapter has less, the GPU's context is what fits.
+- **Context** (the page's menu, remembered in the browser; 2026-11-02): 1K to 64K tokens, 16K by default (4K on
+  phones, whose tabs have far less memory to spare; until 2026-11-02 2K, 1K on phones, and at most 4K). Qwen3.5 keeps
+  keys and values in only 6 of its 24 layers (24 KB a position, against SmolLM2-360M's 80 KB), and a conversation's
+  memory grows with it: a sequence starts with room for 2,048 positions and doubles as it fills (`ChatModel.grow`;
+  guesser-wasm's `seq_grow` and `ChatGpu.growSeq` keep its keys and values, its DeltaNet state and the states it
+  saved), so a long context costs nothing until a conversation is long. What a device holds (`limit`; larger sizes
+  are greyed out): on the CPU what fits beside the model in the module's 2 GB, with room for a sequence growing
+  (39,936 positions for Qwen3.5; 64K there would need the module's memory at 4 GB, past which the page's pointers
+  aren't safe yet, or keys and values at half precision); on the GPU 80% of the largest buffer it allows, the
+  key/value pool's limit (65,536 on a desktop GPU that binds 2 GB; past it the pool throws rather than letting
+  WebGPU make an unusable buffer without a word). SmolLM2's one-pass attention keeps a score per position in
+  workgroup memory, so its GPU context still stops where that runs out (4,032 positions in WebGPU's least 16 KB; the
+  RTX 4090 allows 48 KB); a hybrid model's attention runs in parts of 128 positions and has no such cap (its copy of
+  the one-pass kernel is made tiny), but its working memory for those parts is sized by the most it holds (258 MB
+  for 64K). The rotary tables are built for the most the model reads: the file's `max_position_embeddings`, or
+  base.json's `context` where that says more (`ChatModel.load`'s `maxContext`): Qwen3.5's file was exported for
+  4,096 positions (`chat-export --context`) and a new file would mean downloading it again, so base.json says
+  262,144. Changing the size makes the sequences again (the next reply reads the conversation again; packages stay
+  loaded). A reply can be up to 1,000 tokens, and the conversation keeps room for one (or for half the context, if
+  less); thinking first shares what is left with the answer (`ChatSession.reply`). `node front-end/chat/long-selftest.mjs
+  [model] [positions] [--gpu <node_modules>]` checks that a growing sequence gives exactly the logits of one with room
+  from the start, that going back to a state saved before it grew does too, and that a code said at the start of a
+  long conversation is recalled at its end: every step identical on the CPU and the GPU (2,048 -> 4,096 -> 8,192);
+  the code recalled from the start of a 58,464-token conversation on the GPU (RTX 4090, shared with another job:
+  read in 462 s, then 22 tokens/s) and of a 13,185-token one on one CPU thread in Node (read in 1,194 s, then 4.1
+  tokens/s; the page's threads are several times faster, and a conversation is read a turn at a time, all at once
+  only when the context or the device changes).
   A 3,841-token prompt (Node, RTX 4090): 17.6 s on the GPU, 137 s on one CPU thread, the same greedy reply.
 - **Auto compact** (`front-end/chat/compact.js`): past the context, the oldest exchanges aren't dropped but summarised
   by the base model (greedy, up to 200 tokens, in the third person, a few seconds on the GPU and about 20 on one CPU

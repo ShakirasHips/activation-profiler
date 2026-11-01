@@ -227,6 +227,7 @@ $B pack-judge --gpu --model Qwen/Qwen3-8B --dir runs/tests/law   # rubric and he
 # The browser chat's model file, and the page's model against Rust's (docs/chat.md)
 $B chat-export --packs runs/site/packs/law-r2-<hash> --eval data/domains/law/eval.jsonl   # -> runs/site/models/
 node front-end/chat/chat-selftest.mjs                                     # the page's model against Rust's, and its speed
+node front-end/chat/long-selftest.mjs [model] [positions] [--gpu <node_modules>]   # long conversations: growing sequences, recall
 # Qwen3.5-0.8B instead (PyTorch, from the voice venv, checks it, since Rust doesn't run its DeltaNet layers)
 P=runs/tts-venv312/bin/python
 $P -I scripts/qwen35_reference.py gptq Qwen/Qwen3.5-0.8B runs/build/qwen35-gptq.safetensors     # its 4-bit rounding
