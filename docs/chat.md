@@ -303,8 +303,12 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       and its messages ignored; once the turn is over (`commit`) the question is shown, the ask's messages so far are
       replayed (`adopt`) and the reply plays at once if ready. The worker runs asks one at a time in order and
       skips one stopped before it starts; `prepare` runs only when nothing is asked.
-    - *When a turn is over* is set from its words (`voice-turns.js` `finished`, `waitFor`): 0.42 s of quiet after a
-      question, 0.52 s after a sentence, 1.4 s after one left on "and", "the", "because", a comma or a dash.
+    - *When a turn is over* is set from its words (`voice-turns.js` `finished`, `waitFor`): 0.7 s of quiet after a
+      question, 0.9 s after a sentence, 1.6 s after one left on "and", "the", "because", a comma or a dash, and 1 s
+      if the pause's words aren't in yet. At first it was 0.42 s, 0.52 s and 1.4 s, and it cut people off at a pause
+      mid-thought: the recogniser ends nearly everything it hears with a full stop or a question mark, so half a
+      sentence sounds finished. It is never sooner than the 0.7 s of before, and the wait costs nothing: a reply
+      asked ahead at the first pause is ready by then (see below).
     - *Thinking sounds*: if nothing of the reply is ready 0.45 s after the turn ends, a short "Hmm,", "Let me see."
       (after a question) or "Okay.", "Right." (after anything else) covers the wait, and "Just a moment." if it goes
       on 2.6 s more; made once when voice mode opens, not kept in the conversation.
@@ -314,19 +318,29 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       words, stop it and are the next question. Talking again before the reply has said 1.5 s of itself carries the
       question on: the question and its reply are taken back (`retract`) and the two parts asked as one ("How do I
       stop my sourdough being so dense? It is made with rye flour.").
-    - *One voice*: each piece of a reply is made with the end of the one before in front (its last few words, up to
-      24 phonemes), and only its own part kept, cut where its first phoneme starts (`student-voice-worker.js`); its
-      rhythm and pitch then go on from the last piece instead of starting afresh. Every piece is trimmed of the
-      silence the model leaves around it (0.35 to 0.5 s before each, the opening token's duration, and the full stop's
-      pause after), faded in and out over a few milliseconds, and scheduled on the audio clock after the one before,
-      with 0.24 s after a sentence, 0.1 s after a comma and 0.16 s after a thinking sound. Both ways the recogniser
-      hears a three-piece reply word for word.
+    - *One voice*: each piece of a reply is made on its own (`student-voice-worker.js`), cut where its first phoneme
+      starts and trimmed of the silence the model leaves around it (0.35 to 0.5 s before each, the opening token's
+      duration, and the full stop's pause after, keeping 60 ms after the sound), faded in and out over a few
+      milliseconds, and scheduled on the audio clock after the one before, with 0.45 s after a sentence, 0.15 s
+      after a comma and 0.3 s after a thinking sound. On three replies the quiet between sentences is 0.51-0.52 s:
+      before, it was 0.73-0.9 s (the untrimmed silence), and the voice reading a whole reply in one go leaves
+      0.35-0.58 s. The first version made each piece after the end of the one before (its last few words in front,
+      only the new part kept), for its pitch to carry on, and left 0.24 s between sentences; it sounded worse: rushed
+      (0.28 s between sentences, the same three replies 15-32% shorter), its pieces' starts cut out of running
+      speech, and the pitch a little flatter (0.1-0.4 semitones less spread), so pieces are made on their own again,
+      exactly as before apart from the trimming.
     - Measured with the same recording, the model already loaded: the first question's reply started 1.0 s after
       its last word (it was asked ahead 0.3 s into the pause, and its package and conversation were ready); the
       second, said over the reply, stopped it and was answered after a "Hmm," at 1.1 s, the reply itself at 3.6 s (2
       notes from the cooking articles to read, about 2 s on the CPU). The old code didn't hear that second question
       at all. With the model not yet loaded, the first question can't be asked ahead: a "Hmm," at 1.2 s, the reply at
       2.2 s.
+    - With the longer waits and the pieces made on their own, the same recording on four of the desktop's cores
+      (`taskset`; the reply's first words, from the last word): the first question 1.86 s → 1.07 s (before, a
+      "Hmm," started at 0.86 s and the reply, ready soon after, waited for it; now the reply is ready as the turn
+      ends, so there is none), the second, said over the reply, 3.25 s → 2.14 s (its "Hmm," 0.87 s → 1.34 s). Neither
+      lost a microphone frame or underran the audio (`playoutStats`), so the voice and the microphone don't starve
+      for CPU while the chat model reads ahead.
     - The browser can suspend the page's audio on its own (an output device changing or failing; headless Chromium
       does it under load, which leaves a browser test now and then with no microphone at all): voice mode resumes it.
   - *Kept for good* (2026-11-01): the voice's files (`stt.bin`, `vad.bin`, `voice.bin`, `lexicon.txt.gz`, 44.9 MB)

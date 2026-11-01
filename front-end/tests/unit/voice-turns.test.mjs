@@ -53,7 +53,7 @@ test('carrying on after a pause resumes the same turn, and the wait set from its
   assert.deepEqual(types(events), ['resume', 'pause']);
   // A question: answered after a short quiet.
   t.wait(waitFor('How do I bake bread?'));
-  events = feed(t, quiet(ms(420) - DEFAULTS.pauseFrames));
+  events = feed(t, quiet(ms(700) - DEFAULTS.pauseFrames));
   assert.deepEqual(types(events), ['end']);
 });
 

@@ -17,7 +17,7 @@ export const DEFAULTS = {
   startFrames: ms(96),
   stop: 0.35, // below this counts as quiet
   pauseFrames: ms(250), // quiet that is a pause: what was said so far is read
-  stopFrames: ms(700), // quiet that ends the turn, until wait() says otherwise
+  stopFrames: ms(1000), // quiet that ends the turn if the words of its pause aren't in yet (wait() sets it from them)
   over: 0.7, // while the voice is speaking
   overFrames: ms(160),
   longFrames: ms(600), // speech over the voice that is more than a "yeah"
@@ -124,11 +124,14 @@ export function finished(text) {
   return !TRAILING.has(last);
 }
 
-/** How long a quiet ends a turn whose words so far are `text`, in frames: soon after a question, a little longer
- *  after a statement, and much longer after words that go on. */
+/** How long a quiet ends a turn whose words so far are `text`, in frames: soonest after a question, longer after a
+ *  statement (often what a question goes on from), and much longer after words that go on. Never under the 0.7 s
+ *  turns ended after before (2026-11-01: at 0.42 s and 0.52 s people were cut off at a pause mid-thought, since the
+ *  recogniser ends most of what it hears with a full stop or a question mark); a reply asked ahead at the first
+ *  pause is ready by then anyway. */
 export function waitFor(text) {
-  if (!finished(text)) return ms(1400);
-  return /\?["'”’)]*$/.test(text.trim()) ? ms(420) : ms(520);
+  if (!finished(text)) return ms(1600);
+  return /\?["'”’)]*$/.test(text.trim()) ? ms(700) : ms(900);
 }
 
 const norm = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}' -]+/gu, ' ').replace(/\s+/g, ' ').trim();

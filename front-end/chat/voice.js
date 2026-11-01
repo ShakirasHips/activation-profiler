@@ -5,13 +5,14 @@
 //    (`prepare`), which routes them and loads the package and its notes and reads the conversation ahead.
 //  - At a pause (a quarter second of quiet) the words are read again, and if they sound finished the question is
 //    asked ahead (`guess`): its reply is written and made into speech but held back. How long the quiet must last
-//    for the turn to be over is set from the words: a question about 0.4 s, a sentence 0.5 s, one left hanging on
-//    "and…" 1.4 s. If they carry on, what was asked ahead is dropped; once the turn is over it is `commit`ted, and
+//    for the turn to be over is set from the words: a question 0.7 s, a sentence 0.9 s, one left hanging on "and…"
+//    1.6 s (never sooner than before the reply was asked ahead, as people pause mid-thought and the recogniser puts
+//    a full stop on most things). If they carry on, what was asked ahead is dropped; once the turn is over it is `commit`ted, and
 //    said at once if it is ready. If nothing is ready a moment later, a short "Hmm," or "Okay." covers the wait (and
 //    "Let me see." if it goes on), as a person would.
-//  - The reply is said a sentence at a time as it is written (speech-text.js), each piece made with the end of the
-//    one before (student-voice-worker.js) and played on the audio clock with a short pause after each, so it runs on
-//    as one voice. The voice is the student distilled from Kokoro (student-voice-worker.js) where the server has it,
+//  - The reply is said a sentence at a time as it is written (speech-text.js), each piece made on its own
+//    (student-voice-worker.js), trimmed of the silence the voice puts around it, and played on the audio clock with
+//    the pause a person would leave after it. The voice is the student distilled from Kokoro (student-voice-worker.js) where the server has it,
 //    else the device's own voices (speechSynthesis, on-device ones only; ?voice=device), or Kokoro itself
 //    (voice-worker.js, ?voice=kokoro), which is too slow on most CPUs.
 //  - Talking over it fades it down at once, and nothing new starts while the user talks. A "yeah" or "mm-hmm" lets it
@@ -35,8 +36,10 @@ const MERGE_SAID = 1500; // ms: a reply that has said less than this is taken ba
 const FILLER_AFTER = 450; // ms after the turn ends with nothing ready to say
 const FILLER_AGAIN = 2600; // ms after that, if still nothing
 const DUCK = 0.25; // the voice's level while the user talks over it
-// Seconds of quiet after a sentence, after a piece that ends at a comma, and after a "Hmm,".
-const PAUSE = { sentence: 0.24, piece: 0.1, filler: 0.16 };
+// Seconds of quiet after a sentence, after a piece that ends at a comma, and after a "Hmm," (with the 60 ms each
+// piece keeps after its sound, a sentence is followed by about half a second, as the voice paces a paragraph read in
+// one go; 0.24 s sounded rushed).
+const PAUSE = { sentence: 0.45, piece: 0.15, filler: 0.3 };
 
 // What it says to cover a wait: after a question, after anything else, and if the wait goes on.
 const FILLERS = {
@@ -165,19 +168,18 @@ class WorkerSpeaker {
     return this.name;
   }
 
-  /** The audio for `text` (or null if cancelled first), without playing it; `reply` names the reply it belongs to,
-   *  whose last piece it is made after. */
-  make(text, { reply = null, speed = 1 } = {}) {
+  /** The audio for `text` (or null if cancelled first), without playing it. */
+  make(text, { speed = 1 } = {}) {
     const seq = this.seq++;
     const made = new Promise((r) => this.made.set(seq, r));
-    this.worker.postMessage({ type: 'say', id: seq, seq, text, voice: this.voice, reply, speed });
+    this.worker.postMessage({ type: 'say', id: seq, seq, text, voice: this.voice, speed });
     return made.finally(() => this.made.delete(seq));
   }
 
   /** Says `text` after everything before it; `started()` when its sound starts, and resolves once it has been said
    *  (or dropped). `kind`: 'sentence' or 'piece' (it ends at a comma), for the pause after it. */
-  say(text, started, { kind = 'sentence', reply = null } = {}) {
-    return this.enqueue(this.make(text, { reply }), started, kind);
+  say(text, started, { kind = 'sentence' } = {}) {
+    return this.enqueue(this.make(text), started, kind);
   }
 
   /** Plays audio already made (a "Hmm,"), after what is queued. */
@@ -817,7 +819,7 @@ export class Voice {
         this.hooks.saying?.(s);
         this.updateState();
       };
-      this.speaker.say(s, started, { kind: /,$/.test(s) ? 'piece' : 'sentence', reply: r.greeting ? null : r.id }).then(() => {
+      this.speaker.say(s, started, { kind: /,$/.test(s) ? 'piece' : 'sentence' }).then(() => {
         r.pending--;
         this.finish(r);
       });
