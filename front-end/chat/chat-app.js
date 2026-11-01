@@ -96,6 +96,17 @@ const chat = []; // user and assistant turns, alternating
 // The latest auto compaction (compact.js): a summary of chat's turns before `upTo` and what the user wrote in them
 // (the worker reads the rest after it).
 let memo = null;
+// What models/base.json says of the model: its size in the heading's line, and, for a model the published packages
+// aren't for (`packages: false`, as chat-export writes for Qwen3.5; they are SmolLM2's), a lede without them and no
+// package switches.
+function describeModel(b) {
+  const size = b.model.split('/').pop().match(/(\d+(?:\.\d+)?)([MB])\b/i);
+  if (size) document.querySelector('.kicker').textContent = `${size[1]}${size[2].toUpperCase()} parameters \u00b7 in your browser`;
+  if (b.packages !== false) return;
+  document.querySelector('.lede').textContent = 'A small chat model running on your device: every word of every reply is worked out here, on your phone or computer.';
+  for (const id of ['packages', 'private']) $(id).closest('label').hidden = true;
+}
+
 // The package the user chose for this conversation (a domain, or 'base' for the base model alone), or null for the
 // router's pick: kept with the conversation.
 let chosen = null;
@@ -881,6 +892,7 @@ function onWorker({ data: m }) {
   if (ahead && m.id === ahead.id) return holdAhead(m);
   if (m.type === 'base') {
     base = m;
+    describeModel(m);
     if (m.cached) startLoad();
     else setModel(`${m.model.split('/').pop()}, ${mb(m.bytes)} to download once, then kept by your browser.`, { button: 'Download' });
   } else if (m.type === 'progress') {

@@ -64,9 +64,9 @@
     the model itself is downloaded once and kept by your browser, then every word of every reply is worked out on your
     phone or computer, with WebAssembly or your graphics card (WebGPU).</p>
     <div class="parts cells">
-      <div><span class="label">Chat</span><a href="/">SmolLM2-360M</a>, a 360-million-parameter model stored at 4 bits:
+      <div id="about-chat"><span class="label">Chat</span><a href="/">SmolLM2-360M</a>, a 360-million-parameter model stored at 4 bits:
         226 MB, downloaded once.</div>
-      <div><span class="label">Packages</span><a href="/packages/index.html">Add-ons</a> of 0.72 MB for ten subjects,
+      <div id="about-packs"><span class="label">Packages</span><a href="/packages/index.html">Add-ons</a> of 0.72 MB for ten subjects,
         from law to parenting, pulled in when a question needs one.</div>
     </div>
   </section>
@@ -142,6 +142,18 @@
 <script type="module">
   import { headDuck } from '/guesser/head-duck.js';
   headDuck();
+  // The chat's model as models/base.json names it: another than SmolLM2-360M (chat-export's `packages: false`, for
+  // Qwen3.5) is named here, and the packages, made for SmolLM2, aren't pulled in.
+  fetch('/models/base.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).then((b) => {
+    if (!b || b.packages !== false) return;
+    const name = b.model.split('/').pop();
+    const chat = document.getElementById('about-chat');
+    chat.replaceChildren(Object.assign(document.createElement('span'), { className: 'label', textContent: 'Chat' }),
+      Object.assign(document.createElement('a'), { href: '/', textContent: name }),
+      `, stored at 4 bits: ${Math.round(b.bytes / 1e6)} MB, downloaded once.`);
+    const packs = document.getElementById('about-packs');
+    packs.lastChild.textContent = ' of 0.72 MB for ten subjects, made for the smaller SmolLM2-360M; the chat answers without them for now.';
+  }).catch(() => {});
 </script>
 <script type="module" src="/site.js"></script>
 </body>

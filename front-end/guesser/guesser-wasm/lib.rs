@@ -511,7 +511,81 @@ fn softmax(p: &mut [f32]) {
     }
 }
 
+/// Rotary tables [position, rot / 2] for rotating `rot` dimensions of a head, as guesser.js computes them: the
+/// frequency in f32, the angle rounded to f32, its cosine in f64.
+fn rope_tables(rot: usize, theta: f32, max_pos: usize) -> (Vec<f32>, Vec<f32>) {
+    let half = rot / 2;
+    let (mut cos, mut sin) = (vec![0.0; max_pos * half], vec![0.0; max_pos * half]);
+    for i in 0..half {
+        let f = (1.0 / (theta as f64).powf((2 * i) as f64 / rot as f64)) as f32;
+        for p in 0..max_pos {
+            let a = (p as f32 * f) as f64;
+            cos[p * half + i] = a.cos() as f32;
+            sin[p * half + i] = a.sin() as f32;
+        }
+    }
+    (cos, sin)
+}
+
+/// RMS norm of `y` in place, with weights `w`.
+fn norm_in_place(y: &mut [f32], w: &[f32], eps: f32) {
+    let inv = 1.0 / (unsafe { dot(y.as_ptr(), y.as_ptr(), y.len()) } / y.len() as f32 + eps).sqrt();
+    for (y, w) in y.iter_mut().zip(w) {
+        *y *= inv * w;
+    }
+}
+
+/// `y` scaled to length `to` (as the DeltaNet's l2norm: ε 1e-6 added to the squares' sum).
+fn l2_norm(y: &mut [f32], to: f32) {
+    let s = to / (unsafe { dot(y.as_ptr(), y.as_ptr(), y.len()) } + 1e-6).sqrt();
+    unsafe { scale_by(s, y.as_mut_ptr(), y.len()) };
+}
+
+/// `x *= p` over `n` values.
+#[inline(always)]
+unsafe fn scale_by(p: f32, x: *mut f32, n: usize) {
+    unsafe {
+        let pv = f32x4_splat(p);
+        let body = n - n % 4;
+        for c in (0..body).step_by(4) {
+            let o = x.add(c) as *mut v128;
+            v128_store(o, f32x4_mul(v128_load(o), pv));
+        }
+        for c in body..n {
+            *x.add(c) *= p;
+        }
+    }
+}
+
+/// One head's attention for one row (`attend_head`, for the head sizes it has registers for; otherwise position by
+/// position).
+#[inline(always)]
+unsafe fn attend(hd: usize, q: *const f32, at: impl Fn(usize) -> (*const f32, *const f32), scale: f32, p: &mut [f32], out: *mut f32) {
+    unsafe {
+        match hd {
+            32 => attend_head::<8>(q, at, scale, p, out),
+            64 => attend_head::<16>(q, at, scale, p, out),
+            128 => attend_head::<32>(q, at, scale, p, out),
+            256 => attend_head::<64>(q, at, scale, p, out),
+            _ => {
+                for (j, pj) in p.iter_mut().enumerate() {
+                    *pj = dot(q, at(j).0, hd) * scale;
+                }
+                softmax(p);
+                core::slice::from_raw_parts_mut(out, hd).fill(0.0);
+                for (j, &pj) in p.iter().enumerate() {
+                    axpy(pj, at(j).1, out, hd);
+                }
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------------------------------------------- model
+
+/// `init_hybrid`'s description: words before the first layer's, and each layer's.
+const HYBRID_HEADER: usize = 26;
+const HYBRID_LAYER: usize = 47;
 
 #[derive(Clone, Copy)]
 struct Layer {
@@ -527,12 +601,16 @@ struct Layer {
 }
 
 /// One sequence's keys and values, [run, position − its start, kv_dim] each, and the update its rows use (null:
-/// none).
+/// none). For a hybrid model (`Hybrid`): keys and values of its attention layers only, and its DeltaNet layers'
+/// state as of the sequence's last position (`delta`: each layer's memory [head, dk, dv], then each layer's last
+/// kernel − 1 convolution inputs [kernel − 1, conv_dim], oldest first), with copies of it saved by `seq_save`.
 pub struct Seq {
     cap: usize,
     k: Vec<f32>,
     v: Vec<f32>,
     lora: *const Lora,
+    delta: Vec<f32>,
+    saved: Vec<Vec<f32>>,
 }
 
 /// A LoRA update of every layer's q, k, v, o, gate, up and down: per matrix, A [rank, in] and B [out, rank] (f32,
@@ -605,11 +683,95 @@ unsafe fn lora_rows(args: &[u32], l: usize, m: usize, x: &[f32], d: usize, out: 
     }
 }
 
+/// A Gated DeltaNet layer's mixer (Qwen3.5's linear attention): the projections of the convolution's input
+/// (queries, keys and values of every head, `conv_dim` wide), of the output gate z, of b (→ β, how much a token
+/// writes) and a (→ the memory's decay), and of the output; the depthwise causal convolution's weights
+/// [conv_dim, kernel]; and per head dt_bias, −exp(A_log) and the output norm's weights [dv].
+#[derive(Clone, Copy)]
+struct Delta {
+    qkv: Mat,
+    z: Mat,
+    b: Mat,
+    a: Mat,
+    out: Mat,
+    conv: *const f32,
+    dt_bias: *const f32,
+    neg_a: *const f32,
+    norm: *const f32,
+}
+
+/// A gated attention layer's mixer: queries, their output gate, keys, values and output, and the per-head norms
+/// of queries and keys.
+#[derive(Clone, Copy)]
+struct GatedAttn {
+    q: Mat,
+    g: Mat,
+    k: Mat,
+    v: Mat,
+    o: Mat,
+    q_norm: *const f32,
+    k_norm: *const f32,
+}
+
+#[derive(Clone, Copy)]
+enum Mixer {
+    Delta(Delta),
+    Attn(GatedAttn),
+}
+
+#[derive(Clone, Copy)]
+struct HybridLayer {
+    ln1: *const f32,
+    ln2: *const f32,
+    mixer: Mixer,
+    gate: Mat,
+    up: Mat,
+    down: Mat,
+}
+
+/// A model whose layers mix tokens either with gated attention or with a Gated DeltaNet (Qwen3.5, `init_hybrid`):
+/// every layer's FFN and norms as Llama's, attention with a norm on each head's queries and keys, rotation of only
+/// their first `Model::rot` dimensions and its output times sigmoid(gate); a DeltaNet layer keeps a memory per head
+/// [dk, dv] in its sequence instead of keys and values. No packages, fact books or parent sequences.
+struct Hybrid {
+    layers: Vec<HybridLayer>,
+    /// DeltaNet heads (as many for keys as for values) and their key and value sizes, and its convolution's width.
+    heads: usize,
+    dk: usize,
+    dv: usize,
+    kernel: usize,
+    n_attn: usize,
+    n_delta: usize,
+    // Working memory.
+    qkv: Vec<f32>,
+    z: Vec<f32>,
+    b: Vec<f32>,
+    a: Vec<f32>,
+    gate: Vec<f32>,
+    conv: Vec<f32>,
+    core: Vec<f32>,
+    mem: Vec<f32>,
+}
+
+impl Hybrid {
+    fn conv_dim(&self) -> usize {
+        self.heads * (2 * self.dk + self.dv)
+    }
+
+    /// A sequence's DeltaNet state: every layer's memory, then every layer's convolution inputs.
+    fn state_len(&self) -> usize {
+        self.n_delta * (self.heads * self.dk * self.dv + (self.kernel - 1) * self.conv_dim())
+    }
+}
+
 struct Model {
     h: usize,
     nh: usize,
     nkv: usize,
     hd: usize,
+    /// Dimensions of each head the rotation turns (hd, or fewer for a hybrid model's partial rotation).
+    rot: usize,
+    hybrid: Option<Hybrid>,
     kv: usize,
     inter: usize,
     vocab: usize,
@@ -668,22 +830,14 @@ impl Model {
             };
             layers.extend(std::iter::repeat_n(ly, repeat.max(1)));
         }
-        // As guesser.js computes them: the frequency in f32, the angle rounded to f32, its cosine in f64.
-        let half = hd / 2;
-        let (mut cos, mut sin) = (vec![0.0; max_pos * half], vec![0.0; max_pos * half]);
-        for i in 0..half {
-            let f = (1.0 / (theta as f64).powf((2 * i) as f64 / hd as f64)) as f32;
-            for p in 0..max_pos {
-                let a = (p as f32 * f) as f64;
-                cos[p * half + i] = a.cos() as f32;
-                sin[p * half + i] = a.sin() as f32;
-            }
-        }
+        let (cos, sin) = rope_tables(hd, theta, max_pos);
         Model {
             h,
             nh,
             nkv,
             hd,
+            rot: hd,
+            hybrid: None,
             kv: nkv * hd,
             inter,
             vocab,
@@ -712,7 +866,7 @@ impl Model {
     }
 
     fn rope(&self, y: &mut [f32], pos: usize) {
-        let half = self.hd / 2;
+        let half = self.rot / 2;
         let (cos, sin) = (&self.cos[pos * half..(pos + 1) * half], &self.sin[pos * half..(pos + 1) * half]);
         for i in 0..half {
             let (a, b) = (y[i], y[half + i]);
@@ -725,6 +879,9 @@ impl Model {
     /// start, position; six words a row) and adds their keys and values. Returns the logits of the rows in `want`,
     /// [want, vocab]. With `rec_row` ≥ 0, fills in `rec` for that row.
     unsafe fn forward(&mut self, args: &[u32], want: &[u32], rec_row: i32) -> &[f32] {
+        if self.hybrid.is_some() {
+            return unsafe { self.forward_hybrid(args, want) };
+        }
         let (h, nh, hd, kv, inter) = (self.h, self.nh, self.hd, self.kv, self.inter);
         let rows = args.len() / 6;
         let (rep, scale) = (nh / self.nkv, 1.0 / (hd as f32).sqrt());
@@ -866,7 +1023,12 @@ impl Model {
                 self.rec[to..to + h].copy_from_slice(&self.x[r * h..(r + 1) * h]);
             }
         }
-        // The output layer for all wanted rows at once.
+        self.head_rows(want)
+    }
+
+    /// The output layer for all wanted rows of the residual stream at once, through the final norm.
+    fn head_rows(&mut self, want: &[u32]) -> &[f32] {
+        let h = self.h;
         self.rows.resize(want.len() * h, 0.0);
         for (i, &r) in want.iter().enumerate() {
             let r = r as usize;
@@ -875,6 +1037,254 @@ impl Model {
         self.logits.resize(want.len() * self.vocab, 0.0);
         matvec(&self.head, &self.rows, want.len(), &mut self.logits);
         &self.logits
+    }
+
+    /// A hybrid model from the description `init_hybrid` documents.
+    fn new_hybrid(w: &[u32]) -> Model {
+        let at = |i: usize| w[i] as usize;
+        let mat = |i: usize| Mat { bits: w[i], q: w[i + 1] as *const u8, s: w[i + 2] as *const u8, n: at(i + 3), d: at(i + 4) };
+        let (h, nh, nkv, hd, inter, vocab, n, rot, max_pos) = (at(0), at(1), at(2), at(3), at(4), at(5), at(6), at(7), at(8));
+        let (eps, theta) = (f32::from_bits(w[9]), f32::from_bits(w[10]));
+        let (mut layers, mut n_attn, mut n_delta) = (Vec::new(), 0, 0);
+        for l in 0..n {
+            let b = HYBRID_HEADER + HYBRID_LAYER * l;
+            let ptr = |i: usize| w[b + i] as *const f32;
+            let m = |i: usize| mat(b + 18 + 5 * i);
+            let mixer = if w[b] == 0 {
+                n_attn += 1;
+                Mixer::Attn(GatedAttn { q: m(0), g: m(1), k: m(2), v: m(3), o: m(4), q_norm: ptr(43), k_norm: ptr(44) })
+            } else {
+                n_delta += 1;
+                Mixer::Delta(Delta { qkv: m(0), z: m(1), b: m(2), a: m(3), out: m(4), conv: ptr(43), dt_bias: ptr(44), neg_a: ptr(45), norm: ptr(46) })
+            };
+            layers.push(HybridLayer { ln1: ptr(1), ln2: ptr(2), mixer, gate: mat(b + 3), up: mat(b + 8), down: mat(b + 13) });
+        }
+        let (cos, sin) = rope_tables(rot, theta, max_pos);
+        let hybrid = Hybrid {
+            layers,
+            heads: at(22),
+            dk: at(23),
+            dv: at(24),
+            kernel: at(25),
+            n_attn,
+            n_delta,
+            qkv: Vec::new(),
+            z: Vec::new(),
+            b: Vec::new(),
+            a: Vec::new(),
+            gate: Vec::new(),
+            conv: Vec::new(),
+            core: Vec::new(),
+            mem: Vec::new(),
+        };
+        Model {
+            h,
+            nh,
+            nkv,
+            hd,
+            rot,
+            hybrid: Some(hybrid),
+            kv: nkv * hd,
+            inter,
+            vocab,
+            max_pos,
+            eps,
+            embed: mat(12),
+            head: mat(17),
+            norm: w[11] as *const f32,
+            layers: Vec::new(),
+            cos,
+            sin,
+            x: Vec::new(),
+            xn: Vec::new(),
+            q: Vec::new(),
+            k: Vec::new(),
+            v: Vec::new(),
+            att: Vec::new(),
+            o: Vec::new(),
+            g: Vec::new(),
+            u: Vec::new(),
+            p: Vec::new(),
+            rows: Vec::new(),
+            logits: Vec::new(),
+            rec: Vec::new(),
+        }
+    }
+
+    /// `forward` for a hybrid model: one token per row as there (a sequence's rows in order of position, from its
+    /// start; no parent sequences, packages or records).
+    unsafe fn forward_hybrid(&mut self, args: &[u32], want: &[u32]) -> &[f32] {
+        let mut hy = self.hybrid.take().expect("a hybrid model");
+        let (h, nh, hd, kv, inter, eps) = (self.h, self.nh, self.hd, self.kv, self.inter, self.eps);
+        let (heads, dk, dv, kernel, cd) = (hy.heads, hy.dk, hy.dv, hy.kernel, hy.conv_dim());
+        let rows = args.len() / 6;
+        let row = |r: usize| (args[6 * r] as usize, args[6 * r + 1] as *mut Seq, args[6 * r + 5] as usize);
+        let (rep, scale) = (nh / self.nkv, 1.0 / (hd as f32).sqrt());
+        for (buf, n) in [
+            (&mut self.x, h),
+            (&mut self.xn, h),
+            (&mut self.q, nh * hd),
+            (&mut self.k, kv),
+            (&mut self.v, kv),
+            (&mut self.att, nh * hd),
+            (&mut self.o, h),
+            (&mut self.g, inter),
+            (&mut self.u, inter),
+            (&mut hy.qkv, cd),
+            (&mut hy.z, heads * dv),
+            (&mut hy.b, heads),
+            (&mut hy.a, heads),
+            (&mut hy.gate, nh * hd),
+            (&mut hy.core, heads * dv),
+        ] {
+            buf.resize(rows * n, 0.0);
+        }
+        hy.conv.resize(cd, 0.0);
+        hy.mem.resize(dv, 0.0);
+        self.p.resize(nh * self.max_pos, 0.0);
+        for r in 0..rows {
+            mat_row(&self.embed, row(r).0, &mut self.x[r * h..(r + 1) * h]);
+        }
+        let mem_len = heads * dk * dv;
+        let one = f32x4_splat(1.0);
+        let silu = |x: v128| f32x4_div(x, f32x4_add(one, exp4(f32x4_neg(x))));
+        let (mut ai, mut di) = (0, 0);
+        for l in 0..hy.layers.len() {
+            let ly = hy.layers[l];
+            rms_norm(&self.x, rows, h, slice(ly.ln1, h), eps, &mut self.xn);
+            match ly.mixer {
+                Mixer::Attn(a) => {
+                    matvec(&a.q, &self.xn, rows, &mut self.q);
+                    matvec(&a.g, &self.xn, rows, &mut hy.gate);
+                    matvec(&a.k, &self.xn, rows, &mut self.k);
+                    matvec(&a.v, &self.xn, rows, &mut self.v);
+                    let (qn, kn) = (slice(a.q_norm, hd), slice(a.k_norm, hd));
+                    // Each head's queries and keys normed, then rotated; every row's key and value stored before
+                    // any row attends (rows of one sequence read each other's).
+                    for r in 0..rows {
+                        let (_, s, pos) = row(r);
+                        let mut q = std::mem::take(&mut self.q);
+                        for y in q[r * nh * hd..(r + 1) * nh * hd].chunks_exact_mut(hd) {
+                            norm_in_place(y, qn, eps);
+                            self.rope(y, pos);
+                        }
+                        self.q = q;
+                        let mut k = std::mem::take(&mut self.k);
+                        for y in k[r * kv..(r + 1) * kv].chunks_exact_mut(hd) {
+                            norm_in_place(y, kn, eps);
+                            self.rope(y, pos);
+                        }
+                        self.k = k;
+                        let s = unsafe { &mut *s };
+                        let at = (ai * s.cap + pos) * kv;
+                        s.k[at..at + kv].copy_from_slice(&self.k[r * kv..(r + 1) * kv]);
+                        s.v[at..at + kv].copy_from_slice(&self.v[r * kv..(r + 1) * kv]);
+                    }
+                    for r in 0..rows {
+                        let (_, s, pos) = row(r);
+                        let (n, s) = (pos + 1, unsafe { &*s });
+                        let (ks, vs) = (s.k[ai * s.cap * kv..].as_ptr(), s.v[ai * s.cap * kv..].as_ptr());
+                        let q = self.q[r * nh * hd..].as_ptr();
+                        let out = self.att[r * nh * hd..(r + 1) * nh * hd].as_mut_ptr();
+                        for hh in 0..nh {
+                            let kvh = (hh / rep) * hd;
+                            let at = |j: usize| unsafe { (ks.add(j * kv + kvh), vs.add(j * kv + kvh)) };
+                            unsafe { attend(hd, q.add(hh * hd), at, scale, &mut self.p[hh * n..(hh + 1) * n], out.add(hh * hd)) };
+                        }
+                    }
+                    // The heads' output times sigmoid(gate).
+                    map4(&mut hy.gate, |g| f32x4_div(one, f32x4_add(one, exp4(f32x4_neg(g)))));
+                    for (x, g) in self.att.iter_mut().zip(&hy.gate) {
+                        *x *= g;
+                    }
+                    matvec(&a.o, &self.att, rows, &mut self.o);
+                    ai += 1;
+                }
+                Mixer::Delta(d) => {
+                    matvec(&d.qkv, &self.xn, rows, &mut hy.qkv);
+                    matvec(&d.z, &self.xn, rows, &mut hy.z);
+                    matvec(&d.b, &self.xn, rows, &mut hy.b);
+                    matvec(&d.a, &self.xn, rows, &mut hy.a);
+                    map4(&mut hy.z, silu);
+                    let (conv_w, dt_bias, neg_a, norm) = (slice(d.conv, cd * kernel), slice(d.dt_bias, heads), slice(d.neg_a, heads), slice(d.norm, dv));
+                    for r in 0..rows {
+                        let s = unsafe { &mut *row(r).1 };
+                        let (mems, convs) = s.delta.split_at_mut(hy.n_delta * mem_len);
+                        let past = &mut convs[di * (kernel - 1) * cd..(di + 1) * (kernel - 1) * cd];
+                        let x = &mut hy.qkv[r * cd..(r + 1) * cd];
+                        // The depthwise causal convolution over the last kernel − 1 inputs and this one, then SiLU;
+                        // this input joins the past ones.
+                        for (c, y) in hy.conv.iter_mut().enumerate() {
+                            let w = &conv_w[c * kernel..(c + 1) * kernel];
+                            let mut t = w[kernel - 1] * x[c];
+                            for j in 0..kernel - 1 {
+                                t += w[j] * past[j * cd + c];
+                            }
+                            *y = t;
+                        }
+                        past.copy_within(cd.., 0);
+                        past[(kernel - 2) * cd..].copy_from_slice(x);
+                        map4(&mut hy.conv, silu);
+                        let (qs, rest) = hy.conv.split_at_mut(heads * dk);
+                        let (ks, vs) = rest.split_at_mut(heads * dk);
+                        for i in 0..heads {
+                            let (q, k, v) = (&mut qs[i * dk..(i + 1) * dk], &mut ks[i * dk..(i + 1) * dk], &vs[i * dv..(i + 1) * dv]);
+                            l2_norm(q, 1.0 / (dk as f32).sqrt());
+                            l2_norm(k, 1.0);
+                            let beta = 1.0 / (1.0 + (-hy.b[r * heads + i]).exp());
+                            let x = hy.a[r * heads + i] + dt_bias[i];
+                            let decay = (neg_a[i] * if x > 20.0 { x } else { x.exp().ln_1p() }).exp();
+                            let mem = &mut mems[(di * heads + i) * dk * dv..][..dk * dv];
+                            // The memory decays; what it holds for k: Σ k[j] · M[j].
+                            let read = &mut hy.mem;
+                            read.fill(0.0);
+                            for (j, m) in mem.chunks_exact_mut(dv).enumerate() {
+                                unsafe {
+                                    scale_by(decay, m.as_mut_ptr(), dv);
+                                    axpy(k[j], m.as_ptr(), read.as_mut_ptr(), dv);
+                                }
+                            }
+                            // It moves toward v by β: δ = β (v − held), M[j] += k[j] δ; the output is Σ q[j] · M[j].
+                            for (d, &vc) in read.iter_mut().zip(v) {
+                                *d = (vc - *d) * beta;
+                            }
+                            let out = &mut hy.core[(r * heads + i) * dv..(r * heads + i + 1) * dv];
+                            out.fill(0.0);
+                            for (j, m) in mem.chunks_exact_mut(dv).enumerate() {
+                                unsafe {
+                                    axpy(k[j], read.as_ptr(), m.as_mut_ptr(), dv);
+                                    axpy(q[j], m.as_ptr(), out.as_mut_ptr(), dv);
+                                }
+                            }
+                            // Normed (RMS, the norm's weights), times SiLU(z).
+                            let z = &hy.z[(r * heads + i) * dv..(r * heads + i + 1) * dv];
+                            let inv = 1.0 / (unsafe { dot(out.as_ptr(), out.as_ptr(), dv) } / dv as f32 + eps).sqrt();
+                            for c in 0..dv {
+                                out[c] = out[c] * inv * norm[c] * z[c];
+                            }
+                        }
+                    }
+                    matvec(&d.out, &hy.core, rows, &mut self.o);
+                    di += 1;
+                }
+            }
+            for (x, o) in self.x.iter_mut().zip(&self.o) {
+                *x += o;
+            }
+            rms_norm(&self.x, rows, h, slice(ly.ln2, h), eps, &mut self.xn);
+            matvec(&ly.gate, &self.xn, rows, &mut self.g);
+            matvec(&ly.up, &self.xn, rows, &mut self.u);
+            map4(&mut self.g, silu);
+            for (g, u) in self.g.iter_mut().zip(&self.u) {
+                *g *= u;
+            }
+            matvec(&ly.down, &self.g, rows, &mut self.o);
+            for (x, o) in self.x.iter_mut().zip(&self.o) {
+                *x += o;
+            }
+        }
+        self.hybrid = Some(hy);
+        self.head_rows(want)
     }
 }
 
@@ -922,24 +1332,68 @@ pub extern "C" fn init() {
     st.model = Some(Model::new(&st.input));
 }
 
-/// A sequence with room for `cap` positions of its own, in every layer.
+/// Sets up a hybrid model (`Hybrid`, Qwen3.5) from the `input` buffer: hidden size, attention heads, KV heads, head
+/// size, FFN size, vocabulary, layers, rotated dimensions per head, positions, RMSNorm ε (f32 bits), rotary θ (f32
+/// bits), the final norm's weights, the embedding and output matrices, DeltaNet heads, their key and value sizes and
+/// the convolution's width; then for each layer (`HYBRID_LAYER` words) its kind (0 attention, 1 DeltaNet), its two
+/// norms' weights, its FFN's gate, up and down matrices, five matrices and four vectors: for attention q, gate, k,
+/// v, o, the query and key norms' weights and two unused; for a DeltaNet qkv, z, b, a, out, the convolution's
+/// weights, dt_bias, −exp(A_log) and the output norm's weights. Matrices and addresses as `init`.
+#[unsafe(no_mangle)]
+pub extern "C" fn init_hybrid() {
+    let st = state();
+    st.model = Some(Model::new_hybrid(&st.input));
+}
+
+/// A sequence with room for `cap` positions of its own, in every layer (a hybrid model's: every attention layer,
+/// and its DeltaNet state from position 0).
 #[unsafe(no_mangle)]
 pub extern "C" fn seq_new(cap: usize) -> *mut Seq {
     let m = model();
-    let n = m.layers.len() * cap * m.kv;
-    Box::into_raw(Box::new(Seq { cap, k: vec![0.0; n], v: vec![0.0; n], lora: core::ptr::null() }))
+    let (runs, delta) = m.hybrid.as_ref().map_or((m.layers.len(), 0), |hy| (hy.n_attn, hy.state_len()));
+    let n = runs * cap * m.kv;
+    Box::into_raw(Box::new(Seq { cap, k: vec![0.0; n], v: vec![0.0; n], lora: core::ptr::null(), delta: vec![0.0; delta], saved: Vec::new() }))
 }
 
-/// Copies the first `used` positions of `src` into `dst`.
+/// Copies the first `used` positions of `src` into `dst` (for a hybrid model, with `src`'s DeltaNet state, which is
+/// as of its last position: `used` should be all it has run).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seq_copy(dst: *mut Seq, src: *const Seq, used: usize) {
-    let kv = model().kv;
+    let m = model();
+    let kv = m.kv;
     let (dst, src) = unsafe { (&mut *dst, &*src) };
-    for l in 0..model().layers.len() {
+    let runs = m.hybrid.as_ref().map_or(m.layers.len(), |hy| hy.n_attn);
+    for l in 0..runs {
         let (a, b) = (l * dst.cap * kv, l * src.cap * kv);
         dst.k[a..a + used * kv].copy_from_slice(&src.k[b..b + used * kv]);
         dst.v[a..a + used * kv].copy_from_slice(&src.v[b..b + used * kv]);
     }
+    dst.delta.copy_from_slice(&src.delta);
+}
+
+/// Keeps a copy of a hybrid model's sequence's DeltaNet state (as of its last position) in its `slot`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seq_save(s: *mut Seq, slot: usize) {
+    let Seq { delta, saved, .. } = unsafe { &mut *s };
+    if saved.len() <= slot {
+        saved.resize_with(slot + 1, Vec::new);
+    }
+    saved[slot].clear();
+    saved[slot].extend_from_slice(delta);
+}
+
+/// The DeltaNet state saved in `slot` back (the sequence then goes on from where it was saved; its keys and values
+/// up to there must not have been written over since).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seq_load(s: *mut Seq, slot: usize) {
+    let Seq { delta, saved, .. } = unsafe { &mut *s };
+    delta.copy_from_slice(&saved[slot]);
+}
+
+/// The DeltaNet state of position 0 (nothing read yet).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seq_clear(s: *mut Seq) {
+    unsafe { (*s).delta.fill(0.0) };
 }
 
 #[unsafe(no_mangle)]

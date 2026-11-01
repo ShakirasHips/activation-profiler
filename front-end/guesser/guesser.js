@@ -132,23 +132,37 @@ function withTable(buffer) {
 
 // GPT-2's pre-tokenizer: contractions, words, numbers, other symbols, and runs of space.
 const PIECES = /'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+/gu;
+// A pair of token ids as one number (ids are below 2^20).
+const PAIR = 1 << 20;
 
-/** The teacher's byte-level BPE tokenizer, giving student ids (0 for tokens the student doesn't keep). */
+/**
+ * The teacher's byte-level BPE tokenizer, giving student ids (0 for tokens the student doesn't keep). Its tables
+ * are 16-bit, or 32-bit for a vocabulary of more than 65,535 (Qwen's, with 0xffffffff for a missing byte).
+ * `options` (a model file's `meta.tokenizer`): its split `pattern` (a regular expression's source, used with
+ * `gu`; GPT-2's by default), whether every digit is first split off (`split_digits`, true by default), and
+ * `normalize` ('NFC' or none).
+ */
 export class Tokenizer {
-  constructor(blobs, teacherVocab) {
+  constructor(blobs, teacherVocab, options = {}) {
     this.byteIds = blobs['tok.byte_ids'];
+    this.missing = this.byteIds instanceof Uint32Array ? 0xffffffff : MISSING;
     const m = blobs['tok.merges'];
+    const Ids = m instanceof Uint32Array ? Uint32Array : Uint16Array;
     // (left, right) → rank, and each rank's merged token.
     this.ranks = new Map();
-    this.merged = new Uint16Array(m.length / 3);
+    this.merged = new Ids(m.length / 3);
     for (let r = 0; r < m.length / 3; r++) {
-      const key = m[3 * r] * 65536 + m[3 * r + 1];
+      const key = m[3 * r] * PAIR + m[3 * r + 1];
       if (!this.ranks.has(key)) this.ranks.set(key, r);
       this.merged[r] = m[3 * r + 2];
     }
     const teacherIds = blobs['tok.teacher_ids'];
-    this.toStudent = new Uint16Array(teacherVocab);
-    for (let i = 1; i < teacherIds.length; i++) if (teacherIds[i] !== MISSING) this.toStudent[teacherIds[i]] = i;
+    const missing = teacherIds instanceof Uint32Array ? 0xffffffff : MISSING;
+    this.toStudent = new (teacherIds instanceof Uint32Array ? Uint32Array : Uint16Array)(teacherVocab);
+    for (let i = 1; i < teacherIds.length; i++) if (teacherIds[i] !== missing) this.toStudent[teacherIds[i]] = i;
+    this.pieces = options.pattern ? new RegExp(options.pattern, 'gu') : PIECES;
+    this.splitDigits = options.split_digits ?? true;
+    this.nfc = options.normalize === 'NFC';
     this.utf8 = new TextEncoder();
     this.cache = new Map();
   }
@@ -156,10 +170,11 @@ export class Tokenizer {
   /** Teacher token ids for `text`, as the Hugging Face tokenizer gives them. */
   teacherIds(text) {
     const out = [];
-    // Every digit is a piece of its own, then GPT-2's pieces within the rest.
-    for (const part of text.split(/(\p{N})/u)) {
+    if (this.nfc) text = text.normalize('NFC');
+    // Every digit a piece of its own (SmolLM2's tokenizer), then the pattern's pieces within the rest.
+    for (const part of this.splitDigits ? text.split(/(\p{N})/u) : [text]) {
       if (!part) continue;
-      for (const [piece] of part.matchAll(PIECES)) {
+      for (const [piece] of part.matchAll(this.pieces)) {
         let ids = this.cache.get(piece);
         if (!ids) {
           ids = this.bpe(piece);
@@ -175,11 +190,11 @@ export class Tokenizer {
   /** Merges the bytes of one piece, lowest-ranked pair first (the leftmost of equals). */
   bpe(piece) {
     const ids = [];
-    for (const b of this.utf8.encode(piece)) if (this.byteIds[b] !== MISSING) ids.push(this.byteIds[b]);
+    for (const b of this.utf8.encode(piece)) if (this.byteIds[b] !== this.missing) ids.push(this.byteIds[b]);
     for (;;) {
       let best = -1, rank = Infinity;
       for (let i = 0; i + 1 < ids.length; i++) {
-        const r = this.ranks.get(ids[i] * 65536 + ids[i + 1]);
+        const r = this.ranks.get(ids[i] * PAIR + ids[i + 1]);
         if (r !== undefined && r < rank) [best, rank] = [i, r];
       }
       if (best < 0) return ids;

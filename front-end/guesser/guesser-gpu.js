@@ -168,14 +168,16 @@ fn rms_norm(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_inde
   for (var c = t; c < d; c += 64u) { work[out + c] = work[x + c] * inv * bitcast<f32>(file[prm(3u) + c]); }
 }
 
-// Rotates each row's queries and keys (rotary tables at work[cos], work[sin]), and stores its key and value at its
-// position in its sequence. Params: q, k, v, heads, kv heads, head size, run, runs, cos, sin.
+// Rotates each row's queries and keys (rotary tables at work[cos], work[sin]; the first "rotated" dimensions of each
+// head, or all of them if 0), and stores its key and value at its position in its sequence. Params: q, k, v, heads,
+// kv heads, head size, run, runs, cos, sin, rotated.
 @compute @workgroup_size(64)
 fn rope_store(@builtin(global_invocation_id) id: vec3<u32>) {
   let nh = prm(3u);
   let nkv = prm(4u);
   let hd = prm(5u);
-  let half = hd / 2u;
+  let rot = select(prm(10u), hd, prm(10u) == 0u);
+  let half = rot / 2u;
   let kvd = nkv * hd;
   let r = id.y;
   let pos = rows[r * ${ROW}u + 5u];
@@ -205,6 +207,11 @@ fn rope_store(@builtin(global_invocation_id) id: vec3<u32>) {
   } else if (t < (nh + nkv) * half + kvd) {
     let c = t - (nh + nkv) * half;
     kv[keys + prm(7u) * cap * kvd + slot * kvd + c] = work[prm(2u) + r * kvd + c];
+  } else if (t < (nh + nkv) * half + kvd + nkv * (hd - rot)) {
+    // A key's dimensions past the rotated ones, stored as they are.
+    let u = t - (nh + nkv) * half - kvd;
+    let at = (u / (hd - rot)) * hd + rot + u % (hd - rot);
+    kv[keys + slot * kvd + at] = work[prm(1u) + r * kvd + at];
   }
 }
 
@@ -260,6 +267,15 @@ fn attention(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_ind
     if (rec) { work[prm(10u) + (l * nh + h) * n + j] = p[j]; }
   }
   workgroupBarrier();
+  if (hd > 64u) {
+    // Heads wider than the workgroup: each thread sums every 64th value over all positions.
+    for (var c = t; c < hd; c += 64u) {
+      var acc = 0.0;
+      for (var j = 0u; j < n; j++) { acc += p[j] * kv[key_at(r, j, l, kvd, runs, true) + kvh + c]; }
+      work[prm(1u) + (r * nh + h) * hd + c] = acc;
+    }
+    return;
+  }
   // The weighted sum of values: 64 / hd threads per value, each over every (64 / hd)-th position.
   let parts = 64u / hd;
   let c = t % hd;

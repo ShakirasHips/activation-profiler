@@ -143,6 +143,11 @@ file's "Current state" if that changes.
   longer after words that go on, covers a wait with a "Hmm,", and can be talked over (a "yeah" lets it go on). Replies are sampled with a repetition guard (DRY;
   what it costs on the judge and IFEval is still to measure, #41). Packages can be picked on the device (On device),
   and the chat installs as an app and works offline once its files are kept. `docs/chat.md`.
+- **Qwen3.5-0.8B in the chat** (2026-11-01, built locally in `runs/site-q35`, not released): its DeltaNet and gated
+  attention layers run in the page's WebAssembly (`Hybrid` in guesser-wasm) and with WebGPU, checked against
+  PyTorch (`scripts/qwen35_reference.py`); 379 MB (rounded by GPTQ, its vocabulary cut to the 91,683 tokens English
+  uses), 50–58 tokens/s in Chromium on the desktop CPU and 138–141 on the GPU, no packages (they are SmolLM2's).
+  `docs/chat.md`.
 - **Packages:** 13 published (cars, cooking, diy, finance, fitness, gardening, law, parenting, pets, smalltalk, tech,
   travel, writing), each rank 2 (0.72 MB at 4 bits), trained against the 4-bit base on Llama-3.1-8B-Instruct's
   answers with format instructions, then DPO on pairs of their own judged answers (and format-instruction pairs):
@@ -214,6 +219,15 @@ $B pack-judge --gpu --model Qwen/Qwen3-8B --dir runs/tests/law   # rubric and he
 # The browser chat's model file, and the page's model against Rust's (docs/chat.md)
 $B chat-export --packs runs/site/packs/law-r2-<hash> --eval data/domains/law/eval.jsonl   # -> runs/site/models/
 node front-end/chat/chat-selftest.mjs                                     # the page's model against Rust's, and its speed
+# Qwen3.5-0.8B instead (PyTorch, from the voice venv, checks it, since Rust doesn't run its DeltaNet layers)
+P=runs/tts-venv312/bin/python
+$P -I scripts/qwen35_reference.py gptq Qwen/Qwen3.5-0.8B runs/build/qwen35-gptq.safetensors     # its 4-bit rounding
+$P -I scripts/qwen35_reference.py stats Qwen/Qwen3.5-0.8B runs/build/qwen35-stats.safetensors
+$P -I scripts/qwen35_reference.py vocab Qwen/Qwen3.5-0.8B runs/build/qwen35-vocab.json         # the tokens English uses
+$B chat-export --model Qwen/Qwen3.5-0.8B --out runs/site-q35 --rounded runs/build/qwen35-gptq.safetensors \
+    --input-stats runs/build/qwen35-stats.safetensors --keep-tokens runs/build/qwen35-vocab.json
+$P -I scripts/qwen35_reference.py Qwen/Qwen3.5-0.8B runs/site-q35/models/qwen3.5-0.8b-<hash>.bin front-end/chat/chat-selftest-qwen3.5-0.8b.json
+node front-end/chat/chat-selftest.mjs front-end/chat/chat-selftest-qwen3.5-0.8b.json runs/site-q35
 ```
 
 Others, explained in their area's file: `pack-distill`, `pack-answer`, `judge`, `pack-dpo`, `pack-eval`,

@@ -343,6 +343,8 @@ function mixOf(picks) {
 async function prepare({ chat, memo = null, packages = true, onDevice = false, pin = null }) {
   await quiet();
   if (!model) return;
+  // The published packages are for another base model (ChatModel.takesPackages): it answers alone.
+  if (!model.takesPackages) packages = false;
   maxReply = 300;
   const from = memo?.upTo ?? 0;
   const kept = asSpoken(chat.slice(from), chat.length);
@@ -367,6 +369,7 @@ async function ask({ id, chat, memo = null, temperature, maxTokens, packages = t
   // Asked to stop before it got here (voice mode gave up on it): stopped from the start.
   stop = stopIds.has(id);
   await load();
+  if (!model.takesPackages) packages = false;
   maxReply = maxTokens;
   const room = replyRoom();
   const fits = fitsWith(room);

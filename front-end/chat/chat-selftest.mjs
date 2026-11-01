@@ -4,6 +4,10 @@
 //
 //   node front-end/chat/chat-selftest.mjs [front-end/chat/chat-selftest.json] [runs/site] [--gpu <node_modules>]
 //
+// For Qwen3.5, which Rust doesn't run, the cases' logits come from PyTorch (scripts/qwen35_reference.py):
+//
+//   node front-end/chat/chat-selftest.mjs front-end/chat/chat-selftest-qwen3.5-0.8b.json runs/site-q35
+//
 // With --gpu, the model runs on the GPU (chat-gpu.js) with WebGPU from Dawn's Node package, installed there with
 // `npm install --prefix <dir> webgpu`.
 import { readFileSync } from 'node:fs';
@@ -89,6 +93,29 @@ for (const [i, c] of test.cases.entries()) {
   }
 }
 if (worst > 1e-2) fail(`largest logit difference ${worst}`);
+
+// A hybrid model (Qwen3.5) goes back by loading a state it saved: what it gives then must be exactly what a fresh
+// sequence gives.
+if (m.hybrid) {
+  const ids = test.cases.at(-2).ids;
+  const fresh = m.newSeq();
+  const want = await m.forward(fresh, ids);
+  m.freeSeq(fresh);
+  const s = m.newSeq();
+  await m.forward(s, ids.slice(0, 10));
+  m.checkpoint(s);
+  await m.forward(s, ids.slice(10, 30));
+  m.checkpoint(s);
+  await m.forward(s, [5, 6, 7, 8, 9]);
+  for (const n of [33, 5]) {
+    const at = m.rewind(s, n);
+    const got = await m.forward(s, ids.slice(at));
+    // On the CPU exactly; the GPU's sums may group the rows of a step differently.
+    if (maxDiff(got, want) > (m.gpu ? 1e-4 : 0)) fail(`going back to ${n} (a state saved at ${at}) changed the logits by ${maxDiff(got, want)}`);
+    else console.log(`back to ${n} (from the state at ${at}): logits as a fresh sequence's (largest difference ${maxDiff(got, want).toExponential(1)})`);
+  }
+  m.freeSeq(s);
+}
 
 // Speed of a whole reply, and that a second turn reuses the first's keys and values.
 const chat = new ChatSession(m);

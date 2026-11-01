@@ -91,7 +91,201 @@ fn silu_mul(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 `;
 
-const KERNELS = ['embed', 'matvec', 'gate_up', 'rms_norm', 'rope_store', 'attention', 'lora_a', 'lora_b', 'silu_mul', 'fact_gate', 'fact_add'];
+// A hybrid model's (Qwen3.5): its gated attention's output gate, and its Gated DeltaNet layers, as guesser-wasm's
+// `Hybrid` runs them.
+const hybridKernels = /* wgsl */ `
+// x[r, i] *= sigmoid(g[r, i]). Params: x, g, n.
+@compute @workgroup_size(64)
+fn sigmoid_mul(@builtin(global_invocation_id) id: vec3<u32>) {
+  let n = prm(2u);
+  if (id.x >= n) { return; }
+  let i = id.y * n + id.x;
+  work[prm(0u) + i] *= 1.0 / (1.0 + exp(-work[prm(1u) + i]));
+}
+
+// Zeroes n values of the pool. Params: at, n.
+@compute @workgroup_size(64)
+fn zero(@builtin(global_invocation_id) id: vec3<u32>) {
+  if (id.x < prm(1u)) { kv[prm(0u) + id.x] = 0.0; }
+}
+
+// A DeltaNet layer's depthwise causal convolution for every (channel, row), then SiLU: over the kernel − 1 inputs
+// before the row (the step's earlier rows, else those the sequence saved) and its own. Params: x (the rows' qkv
+// projections), out, conv_dim, kernel, weights (file: [conv_dim, kernel] f32), past (pool: [kernel − 1, conv_dim],
+// oldest first).
+@compute @workgroup_size(64)
+fn delta_conv(@builtin(global_invocation_id) id: vec3<u32>) {
+  let cd = prm(2u);
+  let c = id.x;
+  let r = id.y;
+  if (c >= cd) { return; }
+  let kk = prm(3u);
+  let w = prm(4u) + c * kk;
+  var y = bitcast<f32>(file[w + kk - 1u]) * work[prm(0u) + r * cd + c];
+  for (var j = 0u; j + 1u < kk; j++) {
+    let back = kk - 1u - j;
+    var v = 0.0;
+    if (r >= back) { v = work[prm(0u) + (r - back) * cd + c]; } else { v = kv[prm(5u) + (kk - 1u - (back - r)) * cd + c]; }
+    y += bitcast<f32>(file[w + j]) * v;
+  }
+  work[prm(1u) + r * cd + c] = y / (1.0 + exp(-y));
+}
+
+// After delta_conv: the sequence's saved inputs become its last kernel − 1 (of the step's rows, or saved before).
+// Params: x, rows, conv_dim, kernel, past.
+@compute @workgroup_size(64)
+fn delta_conv_keep(@builtin(global_invocation_id) id: vec3<u32>) {
+  let cd = prm(2u);
+  let c = id.x;
+  if (c >= cd) { return; }
+  let n = prm(1u);
+  let kk = prm(3u);
+  let past = prm(4u);
+  for (var j = 0u; j + 1u < kk; j++) {
+    let back = kk - 1u - j;
+    if (n >= back) { kv[past + j * cd + c] = work[prm(0u) + (n - back) * cd + c]; } else { kv[past + j * cd + c] = kv[past + (j + n) * cd + c]; }
+  }
+}
+
+var<workgroup> pp: array<f32, 128>;
+
+// Attention in parts (wide heads, long conversations): one workgroup per (head, row, CHUNK positions), each the
+// scores of its positions, their largest, the sum of e^(score − largest) and the values weighted by those, into
+// part [row, head, chunk, head size + 2]; attn_join puts the parts together. So a token's work per workgroup stays
+// the same however long the conversation, and more workgroups share it. Params: q, part, heads, query heads per kv
+// head, head size, kv_dim, run, runs, scale, unused, chunks.
+@compute @workgroup_size(64)
+fn attn_part(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
+  let h = wg.x;
+  let r = wg.y;
+  let nh = prm(2u);
+  let hd = prm(4u);
+  let kvd = prm(5u);
+  let l = prm(6u);
+  let runs = prm(7u);
+  let n = rows[r * ${ROW}u + 5u] + 1u;
+  let j0 = wg.z * 128u;
+  let kvh = (h / prm(3u)) * hd;
+  let q = prm(0u) + (r * nh + h) * hd;
+  let out = prm(1u) + ((r * nh + h) * prm(10u) + wg.z) * (hd + 2u);
+  var m = -3.0e38;
+  for (var k = t; k < 128u; k += 64u) {
+    var sc = -3.0e38;
+    if (j0 + k < n) {
+      let key = key_at(r, j0 + k, l, kvd, runs, false) + kvh;
+      var a = 0.0;
+      for (var c = 0u; c < hd; c++) { a += work[q + c] * kv[key + c]; }
+      sc = a * prmf(8u);
+    }
+    pp[k] = sc;
+    m = max(m, sc);
+  }
+  m = reduce(t, m, true);
+  var sum = 0.0;
+  for (var k = t; k < 128u; k += 64u) {
+    let e = select(0.0, exp(pp[k] - m), j0 + k < n);
+    pp[k] = e;
+    sum += e;
+  }
+  sum = reduce(t, sum, false);
+  let cnt = select(0u, min(128u, n - j0), n > j0);
+  for (var c = t; c < hd; c += 64u) {
+    var acc = 0.0;
+    for (var k = 0u; k < cnt; k++) { acc += pp[k] * kv[key_at(r, j0 + k, l, kvd, runs, true) + kvh + c]; }
+    work[out + c] = acc;
+  }
+  if (t == 0u) {
+    work[out + hd] = m;
+    work[out + hd + 1u] = sum;
+  }
+}
+
+// attn_part's parts of each (head, row) put together into out [row, head, head size]. Params: part, out, heads,
+// head size, chunks.
+@compute @workgroup_size(64)
+fn attn_join(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
+  let h = wg.x;
+  let r = wg.y;
+  let nh = prm(2u);
+  let hd = prm(3u);
+  let chunks = prm(4u);
+  let base = prm(0u) + (r * nh + h) * chunks * (hd + 2u);
+  var mx = -3.0e38;
+  for (var s = 0u; s < chunks; s++) { mx = max(mx, work[base + s * (hd + 2u) + hd]); }
+  var total = 0.0;
+  for (var s = 0u; s < chunks; s++) { total += exp(work[base + s * (hd + 2u) + hd] - mx) * work[base + s * (hd + 2u) + hd + 1u]; }
+  for (var c = t; c < hd; c += 64u) {
+    var acc = 0.0;
+    for (var s = 0u; s < chunks; s++) {
+      let at = base + s * (hd + 2u);
+      acc += exp(work[at + hd] - mx) * work[at + c];
+    }
+    work[prm(1u) + (r * nh + h) * hd + c] = acc / total;
+  }
+}
+
+var<workgroup> dq: array<f32, 128>;
+var<workgroup> dkey: array<f32, 128>;
+var<workgroup> red128: array<f32, 128>;
+
+fn reduce128(t: u32, v: f32) -> f32 {
+  red128[t] = v;
+  workgroupBarrier();
+  for (var s = 64u; s > 0u; s >>= 1u) {
+    if (t < s) { red128[t] += red128[t + s]; }
+    workgroupBarrier();
+  }
+  let r = red128[0];
+  workgroupBarrier();
+  return r;
+}
+
+// One DeltaNet head per workgroup, a thread per value dimension (128 of each), over the step's rows in order: the
+// query and key to unit length (the query then over √dk); the memory M [dk, dv] (pool) decays by
+// exp(−exp(A_log) · softplus(a + dt_bias)) and moves toward v by β = sigmoid(b) (δ = β (v − Mᵀk), M += k δᵀ); the
+// output Mᵀq is normed (RMS, the norm's weights) and times SiLU(z). Params: conv out (each head's q, then k, then v),
+// z, b, a, out, memory (pool: this layer's [head, dk, dv]), dt_bias, −exp(A_log), norm (file), heads, rows, eps.
+@compute @workgroup_size(128)
+fn delta_rule(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
+  const D = 128u;
+  let i = wg.x;
+  let heads = prm(9u);
+  let cd = heads * 3u * D;
+  let mem = prm(5u) + i * D * D;
+  for (var r = 0u; r < prm(10u); r++) {
+    let x = prm(0u) + r * cd;
+    let qt = work[x + i * D + t];
+    let kt = work[x + heads * D + i * D + t];
+    let sq = reduce128(t, qt * qt);
+    let sk = reduce128(t, kt * kt);
+    dq[t] = qt * inverseSqrt(sq + 1e-6) / sqrt(f32(D));
+    dkey[t] = kt * inverseSqrt(sk + 1e-6);
+    workgroupBarrier();
+    let beta = 1.0 / (1.0 + exp(-work[prm(2u) + r * heads + i]));
+    let ax = work[prm(3u) + r * heads + i] + bitcast<f32>(file[prm(6u) + i]);
+    let decay = exp(bitcast<f32>(file[prm(7u) + i]) * select(log(1.0 + exp(ax)), ax, ax > 20.0));
+    var held = 0.0;
+    for (var j = 0u; j < D; j++) { held += dkey[j] * kv[mem + j * D + t]; }
+    let delta = (work[x + 2u * heads * D + i * D + t] - held * decay) * beta;
+    var o = 0.0;
+    for (var j = 0u; j < D; j++) {
+      let m = kv[mem + j * D + t] * decay + dkey[j] * delta;
+      kv[mem + j * D + t] = m;
+      o += dq[j] * m;
+    }
+    let ss = reduce128(t, o * o);
+    let z = work[prm(1u) + (r * heads + i) * D + t];
+    work[prm(4u) + (r * heads + i) * D + t] = o * inverseSqrt(ss / f32(D) + prmf(11u)) * bitcast<f32>(file[prm(8u) + t]) * z / (1.0 + exp(-z));
+    workgroupBarrier();
+  }
+}
+`;
+
+const KERNELS = ['embed', 'matvec', 'gate_up', 'rms_norm', 'rope_store', 'attention', 'lora_a', 'lora_b', 'silu_mul', 'fact_gate', 'fact_add', 'copy', 'zero', 'sigmoid_mul', 'delta_conv', 'delta_conv_keep', 'delta_rule', 'attn_part', 'attn_join'];
+// Positions per attn_part workgroup.
+const CHUNK = 128;
+// The most workgroups one dispatch may have along x (WebGPU's least limit): longer copies go in pieces.
+const MAX_GROUPS = 65535;
 
 export class ChatGpu {
   /**
@@ -145,7 +339,22 @@ export class ChatGpu {
     this.context = context;
     // The positions a conversation holds (ChatModel.setContext), which the pool's first size is made for.
     this.window = context;
-    if (64 % this.hd) throw new Error("the GPU kernels can't run this model's shape");
+    if (this.hd > 64 ? this.hd % 64 : 64 % this.hd) throw new Error("the GPU kernels can't run this model's shape");
+    // A hybrid model (Qwen3.5): attention layers rotate only part of each head, and DeltaNet layers keep a state
+    // in the sequence (each layer's memory [head, dk, dv], then each layer's last kernel − 1 convolution inputs).
+    this.hybrid = !!c.layer_types;
+    this.rot = this.hybrid ? c.rotary_dim : this.hd;
+    this.runs = this.layers;
+    if (this.hybrid) {
+      this.dh = c.linear_num_heads;
+      this.kernel = c.linear_conv_kernel_dim;
+      if (c.linear_key_head_dim !== 128 || c.linear_value_head_dim !== 128) throw new Error("the GPU kernels run DeltaNet heads of 128 only");
+      this.cd = 3 * this.dh * 128;
+      this.memLen = this.dh * 128 * 128;
+      this.runs = c.layer_types.filter((t) => t === 'full_attention').length;
+      this.nDelta = this.layers - this.runs;
+      this.stateLen = this.nDelta * (this.memLen + (this.kernel - 1) * this.cd);
+    }
 
     const word = (blob) => {
       const at = blob.byteOffset - file;
@@ -166,12 +375,20 @@ export class ChatGpu {
     this.norm = vec('model.norm.weight');
     this.mats = Array.from({ length: this.layers }, (_, l) => {
       const p = `model.layers.${l}.`;
-      return {
+      const L = {
         ln1: vec(`${p}input_layernorm.weight`), ln2: vec(`${p}post_attention_layernorm.weight`),
-        q: mat(`${p}self_attn.q_proj.weight`), k: mat(`${p}self_attn.k_proj.weight`), v: mat(`${p}self_attn.v_proj.weight`),
-        o: mat(`${p}self_attn.o_proj.weight`), gate: mat(`${p}mlp.gate_proj.weight`), up: mat(`${p}mlp.up_proj.weight`),
-        down: mat(`${p}mlp.down_proj.weight`),
+        gate: mat(`${p}mlp.gate_proj.weight`), up: mat(`${p}mlp.up_proj.weight`), down: mat(`${p}mlp.down_proj.weight`),
       };
+      if (this.hybrid && c.layer_types[l] !== 'full_attention') {
+        const a = `${p}linear_attn.`;
+        return Object.assign(L, {
+          delta: true, qkv: mat(`${a}qkv_proj.weight`), z: mat(`${a}z_proj.weight`), b: mat(`${a}in_b.weight`), a: mat(`${a}in_a.weight`),
+          out: mat(`${a}out_proj.weight`), conv: vec(`${a}conv1d.weight`), dt: vec(`${a}dt_bias`), na: vec(`${a}neg_a`), norm: vec(`${a}norm.weight`),
+        });
+      }
+      Object.assign(L, { q: mat(`${p}self_attn.q_proj.weight`), k: mat(`${p}self_attn.k_proj.weight`), v: mat(`${p}self_attn.v_proj.weight`), o: mat(`${p}self_attn.o_proj.weight`) });
+      if (this.hybrid) Object.assign(L, { g: mat(`${p}self_attn.gate_proj.weight`), qn: vec(`${p}self_attn.q_norm.weight`), kn: vec(`${p}self_attn.k_norm.weight`) });
+      return L;
     });
 
     const S = GPUBufferUsage.STORAGE, D = GPUBufferUsage.COPY_DST, SRC = GPUBufferUsage.COPY_SRC;
@@ -186,18 +403,21 @@ export class ChatGpu {
       device.queue.writeBuffer(this.file, bytes - (bytes % 4), tail);
     }
 
-    const M = context, h = this.h, half = this.hd / 2;
+    const M = context, h = this.h, half = this.rot / 2, hy = this.hybrid;
     let at = 0;
     const take = (n) => ((at += n), at - n);
     this.at = {
       cos: take(M * half), sin: take(M * half), x: take(ROWS * h), xn: take(ROWS * h), q: take(ROWS * this.nh * this.hd),
       k: take(ROWS * this.kvDim), v: take(ROWS * this.kvDim), att: take(ROWS * this.nh * this.hd), g: take(ROWS * this.inter),
       u: take(ROWS * this.inter), t: take(ROWS * MAX_RANK), rows: take(h), logits: take(this.vocab), rec: take(1),
+      gate: take(hy ? ROWS * this.nh * this.hd : 0), qkv: take(hy ? ROWS * this.cd : 0), cv: take(hy ? ROWS * this.cd : 0),
+      z: take(hy ? ROWS * this.dh * 128 : 0), b: take(hy ? ROWS * this.dh : 0), a: take(hy ? ROWS * this.dh : 0), core: take(hy ? ROWS * this.dh * 128 : 0),
+      part: take(hy ? ROWS * this.nh * Math.ceil(M / CHUNK) * (this.hd + 2) : 0),
     };
     this.work = device.createBuffer({ size: 4 * at, usage: S | D | SRC });
     const cos = new Float32Array(M * half), sin = new Float32Array(M * half);
     for (let i = 0; i < half; i++) {
-      const f = Math.fround(1 / Math.pow(c.rope_theta, (2 * i) / this.hd));
+      const f = Math.fround(1 / Math.pow(c.rope_theta, (2 * i) / this.rot));
       for (let p = 0; p < M; p++) {
         const a = Math.fround(p * f);
         cos[p * half + i] = Math.cos(a);
@@ -215,7 +435,7 @@ export class ChatGpu {
     this.pool = new Ranges(0, (n) => this.growPool(n));
     this.pool.alloc(1);
 
-    const module = device.createShaderModule({ code: shader(M) + loraKernels });
+    const module = device.createShaderModule({ code: shader(M) + loraKernels + hybridKernels });
     this.layout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
@@ -234,7 +454,7 @@ export class ChatGpu {
 
   /** A pool of at least `n` floats (room for one sequence to start with), keeping what the old one held. */
   growPool(n) {
-    const size = Math.max(n, 2 * this.layers * this.window * this.kvDim + (1 << 22));
+    const size = Math.max(n, 2 * this.runs * this.window * this.kvDim + (this.stateLen ?? 0) + (1 << 22));
     const kv = this.device.createBuffer({ size: 4 * size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
     if (this.kv) {
       const e = this.device.createCommandEncoder();
@@ -248,15 +468,47 @@ export class ChatGpu {
     return size;
   }
 
-  /** A sequence's keys and values: [k | v], each [layer, position, kv_dim]. */
+  /** A sequence's keys and values: [k | v], each [layer, position, kv_dim]; a hybrid model's, of its attention
+   *  layers, then its DeltaNet state (`state`, zeroed), with copies of it saved by `saveState` (`saved`, by slot). */
   newSeq(cap) {
-    const size = 2 * this.layers * cap * this.kvDim;
-    return { base: this.pool.alloc(size), size, cap, len: 0, lora: null };
+    const kv = 2 * this.runs * cap * this.kvDim, size = kv + (this.stateLen ?? 0);
+    const s = { base: this.pool.alloc(size), size, cap, len: 0, lora: null, state: 0, saved: [] };
+    if (this.hybrid) {
+      s.state = s.base + kv;
+      this.clearState(s);
+    }
+    return s;
   }
 
   freeSeq(s) {
     if (s.size) this.pool.free(s.base, s.size);
+    for (const at of s.saved ?? []) if (at !== undefined) this.pool.free(at, this.stateLen);
     s.size = 0;
+    s.saved = [];
+  }
+
+  /** Copies (or with `from` null, zeroes) `n` values of the pool, on the queue after what came before. */
+  poolOp(from, to, n) {
+    const steps = [];
+    for (let at = 0; at < n; at += 64 * MAX_GROUPS) {
+      const k = Math.min(64 * MAX_GROUPS, n - at);
+      steps.push(from === null ? ['zero', [to + at, k], Math.ceil(k / 64), 1] : ['copy', [from + at, to + at, k], Math.ceil(k / 64), 1]);
+    }
+    this.run(steps);
+  }
+
+  /** A hybrid model's sequence: its DeltaNet state kept in `slot`, put back from it, or that of position 0. */
+  saveState(s, slot) {
+    s.saved[slot] ??= this.pool.alloc(this.stateLen);
+    this.poolOp(s.state, s.saved[slot], this.stateLen);
+  }
+
+  loadState(s, slot) {
+    this.poolOp(s.saved[slot], s.state, this.stateLen);
+  }
+
+  clearState(s) {
+    this.poolOp(null, s.state, this.stateLen);
   }
 
   /**
@@ -309,7 +561,8 @@ export class ChatGpu {
       steps.push(['lora_b', [f.b[0], lora.rank, n, A.t, out, f32(lora.scale)], wg(n), R]);
     };
     steps.push(['embed', [...this.embed, A.x], wg(h), R]);
-    this.mats.forEach((L, l) => {
+    if (this.hybrid) this.hybridLayers(s, R, steps);
+    else this.mats.forEach((L, l) => {
       steps.push(['rms_norm', [A.x, A.xn, h, L.ln1, eps, NONE], R, 1]);
       for (const [m, W, out] of [[0, L.q, A.q], [1, L.k, A.k], [2, L.v, A.v]]) {
         steps.push(['matvec', [...W, A.xn, out, 0, NONE, 0], quads(W[3]), R]);
@@ -339,7 +592,53 @@ export class ChatGpu {
     });
     steps.push(['rms_norm', [A.x, A.rows, h, this.norm, eps, ROW * R], 1, 1]);
     steps.push(['matvec', [...this.head, A.rows, A.logits, 0, NONE, 0], quads(vocab), 1]);
+    this.run(steps, info);
+    s.len += R;
+    await this.staging.mapAsync(GPUMapMode.READ);
+    const logits = new Float32Array(this.staging.getMappedRange().slice(0));
+    this.staging.unmap();
+    return logits;
+  }
 
+  /** A hybrid model's layers for a step of `R` rows of `s`, into `steps`. */
+  hybridLayers(s, R, steps) {
+    const A = this.at, { h, nh, nkv, hd, inter, kvDim, cd, dh, kernel, memLen, nDelta, runs, rot } = this;
+    const f32 = (v) => new Uint32Array(Float32Array.of(v).buffer)[0];
+    const eps = f32(this.eps), wg = (x) => Math.ceil(x / 64), quads = (x) => Math.ceil(x / 4);
+    // The attention's parts: CHUNK positions each, as many as the step's last row reads.
+    const chunks = Math.ceil((s.len + R) / CHUNK);
+    let ai = 0, di = 0;
+    for (const L of this.mats) {
+      steps.push(['rms_norm', [A.x, A.xn, h, L.ln1, eps, NONE], R, 1]);
+      if (L.delta) {
+        for (const [W, out] of [[L.qkv, A.qkv], [L.z, A.z], [L.b, A.b], [L.a, A.a]]) steps.push(['matvec', [...W, A.xn, out, 0, NONE, 0], quads(W[3]), R]);
+        const past = s.state + nDelta * memLen + di * (kernel - 1) * cd;
+        steps.push(['delta_conv', [A.qkv, A.cv, cd, kernel, L.conv, past], wg(cd), R]);
+        steps.push(['delta_conv_keep', [A.qkv, R, cd, kernel, past], wg(cd), 1]);
+        steps.push(['delta_rule', [A.cv, A.z, A.b, A.a, A.core, s.state + di * memLen, L.dt, L.na, L.norm, dh, R, eps], dh, 1]);
+        steps.push(['matvec', [...L.out, A.core, A.x, 1, NONE, 0], quads(h), R]);
+        di++;
+      } else {
+        for (const [W, out] of [[L.q, A.q], [L.g, A.gate], [L.k, A.k], [L.v, A.v]]) steps.push(['matvec', [...W, A.xn, out, 0, NONE, 0], quads(W[3]), R]);
+        // Each head's queries and keys normed in place (rows of hd), then rotated and stored.
+        steps.push(['rms_norm', [A.q, A.q, hd, L.qn, eps, NONE], R * nh, 1]);
+        steps.push(['rms_norm', [A.k, A.k, hd, L.kn, eps, NONE], R * nkv, 1]);
+        steps.push(['rope_store', [A.q, A.k, A.v, nh, nkv, hd, ai, runs, A.cos, A.sin, rot], wg((nh + nkv) * (rot / 2) + kvDim + nkv * (hd - rot)), R]);
+        steps.push(['attn_part', [A.q, A.part, nh, nh / nkv, hd, kvDim, ai, runs, f32(1 / Math.sqrt(hd)), NONE, chunks], nh, R, chunks]);
+        steps.push(['attn_join', [A.part, A.att, nh, hd, chunks], nh, R]);
+        steps.push(['sigmoid_mul', [A.att, A.gate, nh * hd], wg(nh * hd), R]);
+        steps.push(['matvec', [...L.o, A.att, A.x, 1, NONE, 0], quads(h), R]);
+        ai++;
+      }
+      steps.push(['rms_norm', [A.x, A.xn, h, L.ln2, eps, NONE], R, 1]);
+      steps.push(['gate_up', [L.gate[0], L.gate[1], L.gate[2], L.up[1], L.up[2], inter, h, A.xn, A.g, NONE, A.rec], quads(inter), R]);
+      steps.push(['matvec', [...L.down, A.g, A.x, 1, NONE, 0], quads(h), R]);
+    }
+  }
+
+  /** Encodes and submits `steps` ([kernel, params, x, y]); with `info` (a forward step's rows), also its rows and the
+   *  copy of the logits out. */
+  run(steps, info = null) {
     const device = this.device;
     if (steps.length > this.paramSlots) {
       this.paramSlots = Math.max(steps.length, 2 * this.paramSlots);
@@ -355,21 +654,16 @@ export class ChatGpu {
     const params = new Uint32Array((SLOT / 4) * steps.length);
     steps.forEach(([, p], i) => params.set(p, (SLOT / 4) * i));
     device.queue.writeBuffer(this.params, 0, params);
-    device.queue.writeBuffer(this.rowsBuf, 0, info);
+    if (info) device.queue.writeBuffer(this.rowsBuf, 0, info);
     const enc = device.createCommandEncoder();
     const pass = enc.beginComputePass();
-    steps.forEach(([kernel, , x, y], i) => {
+    steps.forEach(([kernel, , x, y, z = 1], i) => {
       pass.setPipeline(this.pipelines[kernel]);
       pass.setBindGroup(0, this.bindGroup, [SLOT * i]);
-      pass.dispatchWorkgroups(x, y);
+      pass.dispatchWorkgroups(x, y, z);
     });
     pass.end();
-    enc.copyBufferToBuffer(this.work, 4 * A.logits, this.staging, 0, 4 * vocab);
+    if (info) enc.copyBufferToBuffer(this.work, 4 * this.at.logits, this.staging, 0, 4 * this.vocab);
     device.queue.submit([enc.finish()]);
-    s.len += R;
-    await this.staging.mapAsync(GPUMapMode.READ);
-    const logits = new Float32Array(this.staging.getMappedRange().slice(0));
-    this.staging.unmap();
-    return logits;
   }
 }

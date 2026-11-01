@@ -75,6 +75,73 @@ fn quantize4(w: &[f32]) -> (Vec<u8>, Vec<half::f16>) {
     (packed, scales)
 }
 
+/// `quantize4` with each group's scale chosen among absmax · α / 7 (α from 1 down to 0.5 by 0.025) by the squared
+/// error it leaves, each weight's error weighted by `col` (the mean square of the input it multiplies, per column,
+/// from calibration text) when given: the same format, so the page reads it as any 4-bit matrix. Rows of `cols`.
+pub(crate) fn quantize4_search(w: &[f32], cols: usize, col: Option<&[f32]>) -> (Vec<u8>, Vec<half::f16>) {
+    const G: usize = tiny::Q4_GROUP;
+    let groups = w.len() / G;
+    let (mut packed, mut scales) = (vec![0u8; w.len() / 2], vec![half::f16::ZERO; groups]);
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let per = groups.div_ceil(threads).max(1);
+    std::thread::scope(|sc| {
+        for (t, (pk, ss)) in packed.chunks_mut(per * G / 2).zip(scales.chunks_mut(per)).enumerate() {
+            sc.spawn(move || {
+                for (j, (p, s)) in pk.chunks_mut(G / 2).zip(ss.iter_mut()).enumerate() {
+                    let g = t * per + j;
+                    let x = &w[g * G..(g + 1) * G];
+                    let c0 = (g * G) % cols;
+                    let amax = x.iter().fold(0f32, |m, v| m.max(v.abs()));
+                    let mut best = (f32::INFINITY, half::f16::ZERO);
+                    for i in 0..=20 {
+                        let sh = half::f16::from_f32(amax * (1.0 - 0.025 * i as f32) / 7.0);
+                        let sf = sh.to_f32().max(1e-30);
+                        let e: f32 = x
+                            .iter()
+                            .enumerate()
+                            .map(|(k, &v)| {
+                                let d = (v / sf).round().clamp(-7.0, 7.0) * sf - v;
+                                d * d * col.map_or(1.0, |c| c[c0 + k])
+                            })
+                            .sum();
+                        if e < best.0 {
+                            best = (e, sh);
+                        }
+                    }
+                    let sf = best.1.to_f32().max(1e-30);
+                    let nib = |v: f32| ((v / sf).round().clamp(-7.0, 7.0) as i32 + 8) as u8;
+                    for k in 0..G / 2 {
+                        p[k] = nib(x[k]) | nib(x[k + G / 2]) << 4;
+                    }
+                    *s = best.1;
+                }
+            });
+        }
+    });
+    (packed, scales)
+}
+
+/// Rows already rounded to 4 bits (each value a whole multiple, −7 to 7, of its group's scale) packed as
+/// `quantize4` packs them, with those scales.
+pub(crate) fn pack4(w: &[f32], scales: &[half::f16]) -> Result<Vec<u8>> {
+    const G: usize = tiny::Q4_GROUP;
+    let mut packed = Vec::with_capacity(w.len() / 2);
+    for (g, s) in w.chunks(G).zip(scales) {
+        let sf = s.to_f32().max(1e-30);
+        let nib = |x: f32| -> Result<u8> {
+            let q = x / sf;
+            if (q - q.round()).abs() > 1e-3 || q.round().abs() > 7.0 {
+                bail!("{x} isn't a whole multiple of its scale {sf} between −7 and 7");
+            }
+            Ok((q.round() as i32 + 8) as u8)
+        };
+        for j in 0..G / 2 {
+            packed.push(nib(g[j])? | nib(g[j + G / 2])? << 4);
+        }
+    }
+    Ok(packed)
+}
+
 pub(crate) fn quantize(weights: &HashMap<String, Tensor>, bits4: bool) -> Result<Quantized> {
     let mut names: Vec<&String> = weights.keys().collect();
     names.sort();
@@ -191,6 +258,17 @@ pub fn byte_chars() -> Vec<char> {
 
 /// The teacher's byte ids and merges (left, right, merged) in rank order, from its `tokenizer.json`.
 pub(crate) fn bpe_tables(tokenizer_json: &Value) -> Result<(Vec<u16>, Vec<[u16; 3]>)> {
+    let (bytes, merges) = bpe_tables_wide(tokenizer_json)?;
+    if merges.iter().flatten().chain(bytes.iter().filter(|&&b| b != u32::MAX)).any(|&i| i >= u16::MAX as u32) {
+        bail!("the teacher's vocabulary has more tokens than fit in 16 bits");
+    }
+    let narrow = |i: u32| if i == u32::MAX { u16::MAX } else { i as u16 };
+    Ok((bytes.into_iter().map(narrow).collect(), merges.into_iter().map(|m| m.map(narrow)).collect()))
+}
+
+/// `bpe_tables` with 32-bit ids (`u32::MAX` for a byte the vocabulary leaves out), for vocabularies of more than
+/// 65,535 tokens (Qwen's).
+pub(crate) fn bpe_tables_wide(tokenizer_json: &Value) -> Result<(Vec<u32>, Vec<[u32; 3]>)> {
     let model = &tokenizer_json["model"];
     if model["type"] != "BPE" {
         bail!("the teacher's tokenizer is {}, not byte-level BPE; only BPE tokenizers run in the browser", model["type"]);
@@ -200,12 +278,9 @@ pub(crate) fn bpe_tables(tokenizer_json: &Value) -> Result<(Vec<u16>, Vec<[u16; 
         bail!("the teacher's tokenizer isn't byte-level ({pre}); only GPT-2-style tokenizers run in the browser");
     }
     let vocab: HashMap<String, u32> = serde_json::from_value(model["vocab"].clone()).context("reading the vocabulary")?;
-    if vocab.len() > u16::MAX as usize {
-        bail!("the teacher's vocabulary has {} tokens, more than fit in 16 bits", vocab.len());
-    }
-    let id = |s: &str| vocab.get(s).map(|&i| i as u16).with_context(|| format!("{s:?} isn't in the vocabulary"));
+    let id = |s: &str| vocab.get(s).copied().with_context(|| format!("{s:?} isn't in the vocabulary"));
     // Some tokenizers leave rare control bytes out; they're dropped from the text, as the tokenizer does.
-    let bytes = byte_chars().iter().map(|c| vocab.get(&c.to_string()).map_or(u16::MAX, |&i| i as u16)).collect();
+    let bytes = byte_chars().iter().map(|c| vocab.get(&c.to_string()).copied().unwrap_or(u32::MAX)).collect();
     let merges = model["merges"].as_array().context("no merges")?;
     let merges = merges
         .iter()

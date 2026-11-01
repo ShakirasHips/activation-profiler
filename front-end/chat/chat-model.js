@@ -21,6 +21,9 @@ const CHUNK = 64;
 // what the GPU's workgroup memory holds); each conversation holds `context` of them, which `setContext` changes.
 export const MAX_CONTEXT = 4096;
 export const DEFAULT_CONTEXT = 2048;
+// States a hybrid model's sequence keeps to go back to (`checkpoint`): where the latest turns began, which is where a
+// next turn, follow-up questions or voice mode's reading ahead go back to.
+const CHECKPOINTS = 3;
 
 function instantiate() {
   const bytes = Uint8Array.from(atob(GUESSER_WASM), (c) => c.charCodeAt(0));
@@ -29,10 +32,13 @@ function instantiate() {
 }
 
 // Helper threads for the CPU model: one per core beyond two (one runs the model, one is left for the page and voice
-// mode), at most three, where the page is cross-origin isolated (shared memory needs it). 0 where not.
+// mode), at most three; with many cores, up to seven, leaving four for the page and voice mode (Qwen3.5-0.8B in
+// Chromium on 32 cores wrote 40–46 tokens/s with 3, 50–58 with 7, 52–61 with 12). Only where the page is
+// cross-origin isolated (shared memory needs it); 0 where not.
 export function helpersWanted() {
   const ok = globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined' && typeof Worker !== 'undefined';
-  return ok ? Math.max(0, Math.min(3, (globalThis.navigator?.hardwareConcurrency ?? 1) - 2)) : 0;
+  const cores = globalThis.navigator?.hardwareConcurrency ?? 1;
+  return ok ? Math.max(0, Math.min(3, cores - 2), Math.min(7, cores - 4)) : 0;
 }
 
 /**
@@ -199,11 +205,16 @@ export class ChatModel {
       b.shape = blobs[name].shape;
       return b;
     };
-    this.tokenizer = new Tokenizer({ 'tok.byte_ids': copy('tok.byte_ids'), 'tok.merges': copy('tok.merges'), 'tok.teacher_ids': copy('tok.teacher_ids') }, this.vocab);
+    this.tokenizer = new Tokenizer({ 'tok.byte_ids': copy('tok.byte_ids'), 'tok.merges': copy('tok.merges'), 'tok.teacher_ids': copy('tok.teacher_ids') }, this.vocab, meta.tokenizer);
     this.bytes = copy('tok.bytes');
     this.ends = copy('tok.bytes_ends');
     const hd = c.head_dim ?? c.hidden_size / c.num_attention_heads;
     this.desc = { h: c.hidden_size, inter: c.intermediate_size, kv: (c.num_key_value_heads ?? c.num_attention_heads) * hd, q: c.num_attention_heads * hd };
+    // Qwen3.5: attention and Gated DeltaNet layers (guesser-wasm's `Hybrid`, chat-gpu.js's hybridLayers). Its DeltaNet layers
+    // keep a state as of a sequence's last position instead of keys and values for each, so going back means
+    // loading a state saved earlier (`rewind`, `checkpoint`); and the published packages are for SmolLM2.
+    this.hybrid = !!c.layer_types;
+    this.takesPackages = !this.hybrid;
     if (this.wasm) this.initCpu();
   }
 
@@ -216,12 +227,37 @@ export class ChatModel {
   initCpu() {
     const c = this.config;
     const { blobs } = this.read();
-    const vec = (name) => blobs[name].byteOffset;
+    const vec = (name) => {
+      if (!blobs[name]) throw new Error(`the model file has no ${name}`);
+      return blobs[name].byteOffset;
+    };
     const mat = (name) => {
       const q = blobs[name], s = blobs[`${name}.scale`];
+      if (!q || !s) throw new Error(`the model file has no ${name}`);
       return s instanceof Uint16Array ? [4, q.byteOffset, s.byteOffset, q.shape[0], q.shape[1]] : [8, q.byteOffset, s.byteOffset, s.length, q.length / s.length];
     };
     const f32 = (v) => new Uint32Array(Float32Array.of(v).buffer)[0];
+    if (this.hybrid) {
+      // As guesser-wasm's `init_hybrid` reads it.
+      const desc = [c.hidden_size, c.num_attention_heads, c.num_key_value_heads, c.head_dim, c.intermediate_size, this.vocab, this.layers, c.rotary_dim, this.maxContext, f32(c.rms_norm_eps), f32(c.rope_theta)];
+      desc.push(vec('model.norm.weight'), ...mat('model.embed_tokens.weight'), ...mat('model.embed_tokens.weight'));
+      desc.push(c.linear_num_heads, c.linear_key_head_dim, c.linear_value_head_dim, c.linear_conv_kernel_dim);
+      for (let l = 0; l < this.layers; l++) {
+        const p = `model.layers.${l}.`, attn = c.layer_types[l] === 'full_attention';
+        desc.push(attn ? 0 : 1, vec(`${p}input_layernorm.weight`), vec(`${p}post_attention_layernorm.weight`));
+        for (const m of ['gate_proj', 'up_proj', 'down_proj']) desc.push(...mat(`${p}mlp.${m}.weight`));
+        if (attn) {
+          for (const m of ['q_proj', 'gate_proj', 'k_proj', 'v_proj', 'o_proj']) desc.push(...mat(`${p}self_attn.${m}.weight`));
+          desc.push(vec(`${p}self_attn.q_norm.weight`), vec(`${p}self_attn.k_norm.weight`), 0, 0);
+        } else {
+          for (const m of ['qkv_proj', 'z_proj', 'in_b', 'in_a', 'out_proj']) desc.push(...mat(`${p}linear_attn.${m}.weight`));
+          for (const v of ['conv1d.weight', 'dt_bias', 'neg_a', 'norm.weight']) desc.push(vec(`${p}linear_attn.${v}`));
+        }
+      }
+      this.put(Uint32Array.from(desc));
+      this.wasm.init_hybrid();
+      return;
+    }
     const hd = c.head_dim ?? c.hidden_size / c.num_attention_heads;
     const desc = [c.hidden_size, c.num_attention_heads, c.num_key_value_heads ?? c.num_attention_heads, hd, c.intermediate_size, this.vocab, this.layers, 1, this.maxContext, f32(c.rms_norm_eps), f32(c.rope_theta)];
     desc.push(vec('model.norm.weight'), ...mat('model.embed_tokens.weight'), ...mat(c.tie_word_embeddings ? 'model.embed_tokens.weight' : 'lm_head.weight'));
@@ -290,10 +326,13 @@ export class ChatModel {
   /** The conversation (user and assistant turns alternating, user first) as the chat template writes it, ready
    *  for the assistant's reply: the tokens `pack::chat_prompt` gives. */
   prompt(chat) {
-    const { im_start: s, im_end: e, system } = this.chat;
-    const ids = [s, ...this.encode(`system\n${system}`), e, ...this.encode('\n')];
-    chat.forEach((t, i) => ids.push(s, ...this.encode(`${i % 2 ? 'assistant' : 'user'}\n${t}`), e, ...this.encode('\n')));
-    ids.push(s, ...this.encode('assistant\n'));
+    const { im_start: s, im_end: e, system, think } = this.chat;
+    const ids = system ? [s, ...this.encode(`system\n${system}`), e, ...this.encode('\n')] : [];
+    // Qwen's replies (`think`: its <think> and </think>) start after an empty thinking block, in earlier turns too
+    // (pack::Template's reply_start).
+    const reply = (t) => (think ? [s, ...this.encode('assistant\n'), think[0], ...this.encode('\n\n'), think[1], ...this.encode(`\n\n${t}`)] : [s, ...this.encode(`assistant\n${t}`)]);
+    chat.forEach((t, i) => ids.push(...(i % 2 ? reply(t) : [s, ...this.encode(`user\n${t}`)]), e, ...this.encode('\n')));
+    ids.push(...reply(''));
     return ids;
   }
 
@@ -322,8 +361,47 @@ export class ChatModel {
   }
 
   newSeq(cap = this.context) {
-    if (this.gpu) return { gpu: this.gpu.newSeq(cap), len: 0, cap, lora: null };
-    return { ptr: this.wasm.seq_new(cap), len: 0, cap, lora: null };
+    if (this.gpu) return { gpu: this.gpu.newSeq(cap), len: 0, cap, lora: null, saved: [] };
+    return { ptr: this.wasm.seq_new(cap), len: 0, cap, lora: null, saved: [] };
+  }
+
+  /**
+   * Takes `s` back to position `n` (at most its length) and returns the position it is at: `n`, or for a hybrid
+   * model the latest saved state at or before `n` (`checkpoint`; position 0 needs none), from which the caller
+   * runs the tokens up to `n` again. States saved after it go, since their keys and values will be written over.
+   */
+  rewind(s, n) {
+    n = Math.min(n, s.len);
+    if (!this.hybrid || n === s.len) return (s.len = n);
+    s.saved = s.saved.filter((x) => x.at <= n);
+    const best = s.saved.reduce((b, x) => (!b || x.at > b.at ? x : b), null);
+    if (s.gpu) {
+      if (best) this.gpu.loadState(s.gpu, best.slot);
+      else this.gpu.clearState(s.gpu);
+    } else if (best) this.wasm.seq_load(s.ptr, best.slot);
+    else this.wasm.seq_clear(s.ptr);
+    return (s.len = best ? best.at : 0);
+  }
+
+  /** For a hybrid model, saves `s`'s DeltaNet state at its position so `rewind` can come back to it. At most
+   *  CHECKPOINTS are kept (each about 20 MB for Qwen3.5-0.8B): when full, the one closest before another goes, so
+   *  voice mode's many states while a question is said don't push out the one where the turn began. */
+  checkpoint(s) {
+    if (!this.hybrid || s.len === 0 || s.saved.some((x) => x.at === s.len)) return;
+    let slot;
+    if (s.saved.length >= CHECKPOINTS) {
+      const at = [...s.saved.map((x) => x.at), s.len].sort((a, b) => a - b);
+      const gap = (x) => at[at.indexOf(x.at) + 1] - x.at;
+      const drop = s.saved.reduce((b, x) => (gap(x) < gap(b) ? x : b));
+      slot = drop.slot;
+      s.saved = s.saved.filter((x) => x !== drop);
+    } else {
+      const used = new Set(s.saved.map((x) => x.slot));
+      for (slot = 0; used.has(slot); slot++);
+    }
+    if (s.gpu) this.gpu.saveState(s.gpu, slot);
+    else this.wasm.seq_save(s.ptr, slot);
+    s.saved.push({ at: s.len, slot });
   }
 
   freeSeq(s) {
@@ -368,6 +446,7 @@ export class ChatModel {
 
   /** A published package (its pack.json text and pack.q4.safetensors), ready for `setLora`. */
   loadPackage(json, safetensors) {
+    if (!this.takesPackages) throw new Error(`the packages are made for another base model, not ${this.meta.model}`);
     const info = typeof json === 'string' ? JSON.parse(json) : json;
     if (info.layers !== this.layers) throw new Error(`package for ${info.layers} layers, model has ${this.layers}`);
     if (info.memory) throw new Error("the page doesn't run memory layers");
@@ -465,9 +544,18 @@ export class ChatSession {
     }
     let same = 0;
     while (same < p.ids.length && same < ids.length - 1 && p.ids[same] === ids[same]) same++;
-    p.seq.len = same;
-    p.ids = ids.slice(0, same);
+    // A hybrid model may go back further, to a state it saved, and read the rest again. (After `reset`, p.ids is
+    // empty while the sequence still holds the old conversation: going back to 0 forgets it.)
+    p.ids = ids.slice(0, this.model.rewind(p.seq, same));
     return p;
+  }
+
+  /** Runs `tokens` on part `p` from where it is, saving the state first if they are prompt text (more than one). */
+  async feed(p, tokens) {
+    if (tokens.length > 1) this.model.checkpoint(p.seq);
+    const logits = await this.model.forward(p.seq, tokens);
+    p.ids.push(...tokens);
+    return logits;
   }
 
   /**
@@ -489,8 +577,7 @@ export class ChatSession {
       if (shouldStop()) break;
       let probs = null;
       for (const [i, x] of parts.entries()) {
-        const p = softmax(await m.forward(x.p.seq, next[i]));
-        x.p.ids.push(...next[i]);
+        const p = softmax(await this.feed(x.p, next[i]));
         if (!probs) probs = new Float32Array(p.length);
         for (let j = 0; j < p.length; j++) probs[j] += (p[j] * x.weight) / total;
       }
@@ -526,12 +613,14 @@ export class ChatSession {
     const ids = m.prompt(chat);
     if (ids.length + 8 > m.context) return;
     this.keepOnly(mix);
+    // Where the question's words end: a hybrid model saves its state there (`feed`), so the question asked with more
+    // words after these goes back only to here.
+    const end = ids.lastIndexOf(m.chat.im_end);
     for (const x of mix) {
       const p = this.part(x.key, x.lora, ids);
+      if (p.ids.length < end) await this.feed(p, ids.slice(p.ids.length, end));
       const next = ids.slice(p.ids.length, -1);
-      if (!next.length) continue;
-      await m.forward(p.seq, next);
-      p.ids.push(...next);
+      if (next.length) await this.feed(p, next);
     }
   }
 

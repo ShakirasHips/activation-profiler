@@ -47,6 +47,9 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   headers on every response (COOP same-origin, COEP require-corp, CORP same-origin): CloudFront's FolderIndex function
   adds them on responses (`deploy/packs.yaml`), `serve` and the tests' server too. A page with them may only start
   workers whose scripts have them as well, so the tests' stand-in workers get them (`ISOLATED` in helpers.mjs).
+  Since 2026-11-01, a device with many cores gets up to seven helpers, leaving four cores for the page and voice
+  mode (`helpersWanted`: 3 at most up to 7 cores, 4 with 8, 7 with 11 or more): Qwen3.5-0.8B in Chromium on 32 cores
+  wrote 40–46 tokens/s with 3, 50–58 with 7 and 52–61 with 12.
 - **Slow replies** (chat-app.js `speed`): the writing speed of each reply (first word to last, so reading a long
   conversation first doesn't count) is kept for the last three; when their median is under 8 tokens a second (about
   reading speed, and only just ahead of the voice), the reply's stats line and the talk screen suggest the other
@@ -111,6 +114,88 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   tokens/s against 43 on one CPU thread, a 15-token reply in 175 ms (first token after 41 ms), and a second turn of
   20 tokens in 195 ms against 1,419 ms. The largest logit difference from Rust is 3.4e-5, and every greedy reply is
   identical. A browser's timing hasn't been measured.
+- **Qwen3.5-0.8B** (2026-11-01; built locally, not released): the page can run Qwen/Qwen3.5-0.8B's text model in
+  place of SmolLM2. Of its 24 layers, 18 are Gated DeltaNet (linear attention: a causal convolution of width 4 over
+  each head's query, key and value, then a memory per head [128, 128] that decays and moves toward each value,
+  read by the query, normed and gated by SiLU(z)) and 6 gated attention (8 query heads and 2 KV heads of 256, a
+  norm on each head's queries and keys, rotation of their first 64 dimensions only, the output times
+  sigmoid(gate)); zero-centred norms (1 + w), a 248,070-token vocabulary, tied embeddings.
+  - *Export*: `chat-export --model Qwen/Qwen3.5-0.8B --out runs/site-q35 --rounded runs/build/qwen35-gptq.safetensors
+    --input-stats runs/build/qwen35-stats.safetensors --keep-tokens runs/build/qwen35-vocab.json` (`chat_web.rs`'s
+    `export_hybrid`) writes the text model only (no vision tower or multi-token head) as the page
+    reads it: norms as 1 + w, each attention q_proj split into queries (`q_proj`) and gate (`gate_proj`),
+    −exp(A_log), and the tokenizer's tables at 32 bits with its split pattern and NFC (`meta.tokenizer`). 379 MB
+    (225.6 MB for the 360M): the layers at 4 bits are 280 MB and the int8 embedding, cut to 91,683 tokens, 94 MB.
+  - *A vocabulary for English* (`--keep-tokens`): Qwen's 248,070 tokens cover every language, and with all of them
+    the embedding was 254 MB of a 544 MB file. 74.3M tokens of the project's English text (teacher and domain
+    conversations, data/*.txt, the Wikipedia articles) use 85,199 of them; `qwen35_reference.py vocab` keeps those,
+    every token without letters (emoji, symbols, digits; 4,721), every single character and special token, and the
+    two parts of every kept token's merge, 91,683 in all. The export renumbers them in order, keeps only the merges
+    that make kept tokens (`trim_tokenizer`; a text that used only kept tokens is tokenized exactly as before, any
+    other is split into smaller kept pieces) and the embedding rows of kept tokens, and stores each token's
+    original id (`tok.original_ids`, for the tools). The page needs no change. Nothing measurable is lost: on the
+    held-out teacher answers KL 0.0599 → 0.0598 and 0.0707 → 0.0706, the original putting 0.03–0.04% of its
+    chance on the tokens left out; of English the count never read, typed questions use none of them and public
+    guides 0.07% (their Spanish, Polish, Russian and Chinese bits, and code words). Other scripts are now read as
+    small pieces, so it is an English model, as the 360M is. Smaller and faster: 544 → 379 MB, the output layer
+    11.2 → 4.1 ms a token, writing 20.1 → 23.5 tokens/s on one thread. The embedding at 4 bits as well
+    (`--embed-bits 4`) would save 42 MB more, but the 4-bit output layer is slower on the CPU (17.6 ms against
+    10.5 ms a token with every token) and loses more (KL +0.026 rounded alone).
+  - *Rounding* (the same file format either way): the layer matrices are rounded by GPTQ (`scripts/qwen35_reference.py
+    gptq`, a few minutes on the CPU: column by column, each column's rounding error spread over the columns not
+    yet rounded through the inverse of its inputs' second moments, on 80 teacher conversations from the training
+    halves; each group's scale the one of largest / 7 · α, α from 1 to 0.5, that leaves the least error), and
+    `--rounded` stores them as given (`web::pack4`). Without it, each group's scale is chosen by its error weighted
+    by the inputs' mean square per column (`qwen35_reference.py stats`, `--input-stats`; `web::quantize4_search`).
+    On 30 held-out teacher conversations of the domains calibrated on (`qwen35_reference.py eval`), against the
+    original weights: weighted scales KL 0.133, the same likeliest token 81.6%, perplexity of the answers 4.72 →
+    5.02; GPTQ KL 0.060, 87.8%, 4.72 → 4.92 (+4%; the 360M's, rounded by the largest weight, on law answers 4.17 →
+    4.85, +16%). On writing, tech and smalltalk, which neither read: weighted 0.130 and 81.9%, GPTQ 0.071 and
+    86.4%. An earlier study on 24 conversations: KL 0.158 with the largest weight / 7, 0.140 by error, 0.122 by
+    weighted error; rounded alone, the FFNs lose most (0.069), the DeltaNet's output projection next (0.033),
+    attention's queries least (0.003). SmolLM2 is still rounded by the largest weight, as its packages were trained
+    against.
+  - *The page's model*: guesser-wasm's `Hybrid` (`init_hybrid`) on the CPU, `ChatGpu.hybridLayers` with WebGPU
+    (kernels `delta_conv`, `delta_conv_keep`, `delta_rule` — a workgroup per head, a thread per value dimension,
+    the step's rows in order — `attn_part` and `attn_join` below, and `sigmoid_mul`; `rope_store` rotates only the first `rotated` dimensions and
+    stores the rest of a key as it is, and `attention` sums heads wider than 64, both unchanged for SmolLM2 and
+    the guesser, which give bit for bit what they gave before). A sequence keeps its attention
+    layers' keys and values and its DeltaNet state as of its last position (20 MB: every layer's memory and last
+    three convolution inputs), so going back (a reply's text read back differently, follow-up questions, voice
+    mode's reading ahead, a retry) can't just move the position: `ChatModel.checkpoint` saves the state where new
+    prompt text starts (three kept; when full, the one closest before another goes), and `rewind` loads the latest
+    at or before where the conversation still matches and reads the rest again. Voice mode's `prefill` also saves
+    it where the question's words end. Every turn of a session gives exactly the replies a fresh session gives.
+    The packages are for SmolLM2, so it answers alone (`ChatModel.takesPackages`; the worker turns routing off).
+    The prompt has no system turn, and each reply starts after an empty thinking block (non-thinking mode, as
+    `pack::Template` writes Qwen's).
+  - *Checked against PyTorch* (Rust doesn't run DeltaNet layers): `chat-export` writes the cases' prompts and ids,
+    `scripts/qwen35_reference.py` (the voice venv's transformers 5) adds the logits and greedy tokens of
+    `Qwen3_5ForCausalLM` on exactly the page's matrices, and `chat-selftest.mjs front-end/chat/chat-selftest-qwen3.5-0.8b.json
+    runs/site-q35` compares: the tokenizer on 12 pieces (contractions in capitals, combining accents, other
+    scripts' digits), the prompts, logits within 1.8e-3, greedy text identical, and going back to a saved state
+    giving the same logits as a fresh sequence. SmolLM2 gives bit for bit what it gave before (tokens, prompts,
+    logits, two-turn replies), and the guesser's self-test is unchanged.
+  - *Speed*: in Node on one thread, the prompt at 45 tokens/s and writing at 23.5 tokens/s (42.5 ms a token, 4.1 of
+    it the output layer; the 360M 39 tokens/s). In headless Chromium, cross-origin isolated with 3 helper threads,
+    a law question and two follow-ups written at 32–34 tokens/s, the first token after 0.29–0.43 s; a voice
+    question read ahead while said, its first token 0.6 s after it was asked. On the GPU (RTX 4090): with Dawn's
+    Node package the logits within 2.3e-5 of PyTorch, prompts at 500–790 tokens/s, going back exact. The heads'
+    attention (256 wide, one workgroup per head and row) slowed as a conversation grew: in headless Chromium the
+    same three questions were written at 128, 90 and 72 tokens/s (337, 661 and 897 positions). `attn_part` splits
+    it into workgroups of 128 positions each (their scores' largest, the sum of e^(score − largest) and the
+    weighted values), and `attn_join` puts them together, so a token takes 5–6 ms on the GPU whether the
+    conversation is 64 or 3,584 positions long (Dawn in Node), and Chromium writes the three at 138–141 tokens/s
+    (the first token after 36–51 ms).
+  - *The pages* follow `models/base.json`: chat-export writes `packages: false` for Qwen3.5, and then the chat's
+    heading line gives its size from the model's name ("0.8B parameters"), its lede leaves the packages out and its
+    Packages and On device switches are hidden, and the About page names the model and its download and says the
+    packages are made for SmolLM2-360M. The tests' base.json names SmolLM2, so their pages and screenshots stay as
+    they were.
+  - *Trying it*: `activation-profiler serve --site runs/site-q35` and http://localhost:8787 (its `models/base.json`
+    names the Qwen file; `runs/site` is left as it is). The page then says "Qwen3.5-0.8B, 379 MB to download once",
+    and each answer "Packages off: the base model alone". Releasing it would mean changing
+    `runs/site/models/base.json` and the packages being off for everyone, which is a separate decision.
 - **The page** (`chat.html`, `chat-app.js`) shows the model's download, the packages loaded, and under each question
   what the router picked and whether the package was downloaded or already there. `chat-worker.js` runs the model
   off the page's thread and keeps the model and packages in the Cache API (every file is named by its contents but

@@ -282,6 +282,22 @@ struct ChatExportArgs {
     gpu: bool,
     #[arg(long, default_value = "front-end/chat/chat-selftest.json")]
     selftest: PathBuf,
+    /// Bits of the embedding (and the output layer, tied to it) for a Qwen3.5 model: 8, or 4 (smaller, but slower
+    /// on the CPU).
+    #[arg(long, default_value_t = 8)]
+    embed_bits: u32,
+    /// For a Qwen3.5 model: each layer matrix's input statistics (scripts/qwen35_reference.py stats), which its
+    /// 4-bit scales are chosen by.
+    #[arg(long)]
+    input_stats: Option<PathBuf>,
+    /// For a Qwen3.5 model: layer matrices already rounded to 4 bits (scripts/qwen35_reference.py gptq), stored as
+    /// they are; the rest get scales chosen as with --input-stats.
+    #[arg(long)]
+    rounded: Option<PathBuf>,
+    /// For a Qwen3.5 model: the tokens to keep (scripts/qwen35_reference.py vocab); the rest of the vocabulary, its
+    /// embedding rows and the merges that make it are left out.
+    #[arg(long)]
+    keep_tokens: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -1948,7 +1964,7 @@ fn main() -> Result<()> {
             sources.extend(parse(&a.eval, false)?);
             distill_chat::run(&distill_chat::Settings { common: a.common, sources, system: a.system, out: a.out, batch: a.batch, max_tokens: a.max_tokens, temperature: a.temperature, max_prompt: a.max_prompt, samples: a.samples })
         }
-        Cmd::ChatExport(a) => chat_web::export(&chat_web::ExportSettings { model: a.model, out: a.out, context: a.context, packs: a.packs, eval: a.eval, gpu: a.gpu, selftest: a.selftest }),
+        Cmd::ChatExport(a) => chat_web::export(&chat_web::ExportSettings { model: a.model, out: a.out, context: a.context, packs: a.packs, eval: a.eval, gpu: a.gpu, selftest: a.selftest, embed_bits: a.embed_bits, input_stats: a.input_stats, rounded: a.rounded, keep_tokens: a.keep_tokens }),
         Cmd::PackPublish(a) => {
             let evals = judge::CatalogSources { answers_base: a.answers_base, answers_packs: a.answers_packs, mmlu: a.mmlu, ifeval: a.ifeval, truthfulqa: a.truthfulqa };
             router::publish(&a.packs, &a.out, &evals, a.allow_worse, &mut |m| eprintln!("{m}"))
