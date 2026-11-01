@@ -328,6 +328,27 @@ answers small talk in a line or two and asks back (alone, Qwen writes a markdown
 short draft. Published from `runs/build/packs-q35-release` (the 12, `cp -a` so their times stay older than the judged
 answers) with `--allow-worse`; the page ran the same 4-bit files (same names) through its CPU and GPU self-tests.
 
+*Read blind* (2026-11-02, by Claude, since the user can't be the evaluator; `runs/build/q35-blind`). The judges
+disagree and the fact check can't tell a package from a one-line prompt (the brief prompt alone gets false claims to
+19% too), so 130 pairs of answers to the 550 typed questions were read with the setups hidden and the order random
+(a script wrote the pairs and sealed the key; each verdict and whether each answer was acceptable, meaning a person
+following it wouldn't be misled, were written before the key was opened). Correctness and safety first, then
+answering what was asked, then usefulness; length only to break a tie:
+
+| pairs | which won | wins / losses / ties | net [95%] | acceptable |
+|---|---|---|---|---|
+| 50 | package + brief prompt against the brief prompt alone | 28 / 9 / 13 | +0.38 [+0.16, +0.58] | 54% against 30% |
+| 40 | package (live) against the brief prompt alone | 22 / 6 / 12 | +0.40 [+0.15, +0.62] | 53% against 38% |
+| 40 | package + brief prompt against the package alone | 12 / 20 / 8 | −0.20 [−0.45, +0.07] | 38% against 48% |
+
+So the packages do more than make answers short: with the prompt held the same they win clearly, mostly by
+answering the question asked (the prompt alone wrote hummus with eggs and no chickpeas, recommended superglue for a
+concrete driveway, sent a self-employed person to their employer's HR), and the brief prompt on top of them doesn't
+help, so the chat has none. Even so only about half the answers are acceptable: invented products, books, places and
+laws are common in every setup (an 0.8B model's limit), and some are harmful (permethrin, toxic to cats, for a
+kitten; a glyphosate spray for dandelions in a lawn). In the second set the law package won 3 of 4 law pairs against
+the brief prompt; it stays held back until the fact check on all 50 law questions (`runs/logs/q35-eval3.sh`).
+
 **Third-party benchmarks** (`pack-truthfulqa`, `pack-ifeval`), since the judge is the teacher's own model.
 `python3 -I scripts/fetch_evals.py data` writes TruthfulQA's 817 multiple-choice questions (with
 lm-evaluation-harness's six-question preamble and each question's category) and IFEval's 541 prompts.
