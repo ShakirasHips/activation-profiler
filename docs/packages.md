@@ -451,3 +451,16 @@ model) unless all of these hold (`judge::rejection`):
 
 A result that is missing, or older than the package, counts as a rejection. `--allow-worse` publishes it
 anyway. The shipped packages passed the earlier gate (perplexity, judge, MMLU); they fail the IFEval test.
+
+**Hedging: told to say they aren't sure, then trained to** (`runs/logs/hedge-probe.sh`, `hedge-dpo.sh`,
+`hedge-test2.sh`, 2026-11-01). Asked after a question "If you aren't sure of a specific fact (a number, name, date,
+law or rule), say so in a few words rather than guess, and say what to check", the live packages made 0.30 fewer
+false claims an answer on 3,000 training questions (1.44 → 1.14 [−0.38, −0.22] by the fact check) but wrote less (174
+→ 133 words, 8.3 → 7.3 claims) and were judged 0.12 lower [−0.15, −0.10]; their hedges were mostly "check with your
+local tax authorities" or "consult your vet". Hedge pairs (the instructed reply chosen for the plain question when it
+had fewer false claims, was judged no more than 0.5 lower and made no fewer true claims than one less: 455, 33–60 a
+domain, 2.3 false claims fewer) twice, with the live recipe's pairs, DPO from the packages before (`runs/packs-hedge`;
+held-out pairs favoured 74–79%). Every one passes the gate (IFEval 28.5–34.8%, base 29.9%), but on 991 held-out
+questions against the live packages: false claims an answer 1.23 → 1.19 (−0.04 [−0.18, +0.10]), judged 7.58 → 7.53
+(−0.05 [−0.09, −0.01]). On 400, −0.12 [−0.32, +0.08] had looked better. So they weren't released: the instruction's
+gain was mostly saying less, and what DPO kept of it is within noise.

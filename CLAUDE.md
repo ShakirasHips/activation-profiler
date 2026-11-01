@@ -153,8 +153,9 @@ file's "Current state" if that changes.
   fact book is held back, so the ww2 domain gets the base model. `docs/packages.md`, `docs/maker.md`.
 - **Quality of information** (2026-11-01): measured by the fact check (`scripts/fact_check.py`, Qwen3-8B on each claim
   alone): the base alone makes 24.4% false claims, the packages before 17.3%, now 15.9% (the 8B teacher 9.3%). Notes
-  (retrieval) help only when the passage holds the answer, and no gate tried picks those (`docs/maker.md`). Under way:
-  hedging, packages taught to say they aren't sure rather than guess (DPO; told to, they made 21% fewer false claims).
+  (retrieval) help only when the passage holds the answer, and no gate tried picks those (`docs/maker.md`). Hedging
+  (packages taught to say they aren't sure rather than guess) gave nothing measurable on 991 questions and wasn't
+  released (`docs/packages.md`).
 - **The router:** 16 domains (13 with packages; chitchat and general answered by the base; ww2 above), potion-base-8M
   at 4 bits with words weighted by domain, 16 centroids a domain, cut-off 0.41, and a clear winner (0.37 or more and
   0.11 ahead) picked under it. 45 of the 48 must-route conversations go where they must. `docs/router.md`.
