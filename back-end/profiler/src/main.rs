@@ -32,6 +32,7 @@ mod maker;
 mod retrieve;
 mod dpo;
 mod dry;
+mod hybrid;
 
 use std::path::{Path, PathBuf};
 
@@ -298,6 +299,10 @@ struct ChatExportArgs {
     /// embedding rows and the merges that make it are left out.
     #[arg(long)]
     keep_tokens: Option<PathBuf>,
+    /// For a Qwen3.5 model: also write it as the page stores it, as a model folder the Rust tools load (pack-train
+    /// --model <folder>).
+    #[arg(long)]
+    rust_model: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -613,6 +618,13 @@ struct PackAnswerArgs {
     /// Write as the chat page does, with its repetition guard (front-end/chat/dry.js, src/dry.rs).
     #[arg(long)]
     dry: bool,
+    /// A system prompt instead of the model's own (Qwen3.5 has none).
+    #[arg(long)]
+    system: Option<String>,
+    /// Think first (Qwen's thinking blocks), at most 1,024 tokens as the chat page does; the answer is what follows.
+    /// --max-tokens counts both.
+    #[arg(long)]
+    think: bool,
     #[arg(long)]
     out: PathBuf,
 }
@@ -1734,6 +1746,8 @@ fn main() -> Result<()> {
             train_split: a.train_split,
             samples: a.samples,
             dry: a.dry,
+            system: a.system,
+            think: a.think,
             out: a.out,
         }),
         Cmd::Judge(a) => judge::judge(&a.common, &a.files, a.batch),
@@ -1964,7 +1978,7 @@ fn main() -> Result<()> {
             sources.extend(parse(&a.eval, false)?);
             distill_chat::run(&distill_chat::Settings { common: a.common, sources, system: a.system, out: a.out, batch: a.batch, max_tokens: a.max_tokens, temperature: a.temperature, max_prompt: a.max_prompt, samples: a.samples })
         }
-        Cmd::ChatExport(a) => chat_web::export(&chat_web::ExportSettings { model: a.model, out: a.out, context: a.context, packs: a.packs, eval: a.eval, gpu: a.gpu, selftest: a.selftest, embed_bits: a.embed_bits, input_stats: a.input_stats, rounded: a.rounded, keep_tokens: a.keep_tokens }),
+        Cmd::ChatExport(a) => chat_web::export(&chat_web::ExportSettings { model: a.model, out: a.out, context: a.context, packs: a.packs, eval: a.eval, gpu: a.gpu, selftest: a.selftest, embed_bits: a.embed_bits, input_stats: a.input_stats, rounded: a.rounded, keep_tokens: a.keep_tokens, rust_model: a.rust_model }),
         Cmd::PackPublish(a) => {
             let evals = judge::CatalogSources { answers_base: a.answers_base, answers_packs: a.answers_packs, mmlu: a.mmlu, ifeval: a.ifeval, truthfulqa: a.truthfulqa };
             router::publish(&a.packs, &a.out, &evals, a.allow_worse, &mut |m| eprintln!("{m}"))
@@ -2267,6 +2281,17 @@ fn load_config(model: &str) -> Result<Config> {
     let raw = std::fs::read(model_file(model, "config.json")?)?;
     let json: serde_json::Value = serde_json::from_slice(&raw)?;
     let kind = json["model_type"].as_str().unwrap_or("unknown");
+    if kind == "qwen3_5_text" {
+        // Qwen3.5 as the chat page stores it (`chat-export --rust-model`): this tool's own config.
+        let cfg: Config = serde_json::from_value(json)?;
+        if cfg.hybrid.is_none() {
+            bail!("{model} is a qwen3_5_text model without its layers' description (write it with chat-export --rust-model)");
+        }
+        return Ok(cfg);
+    }
+    if kind == "qwen3_5" {
+        bail!("{model} is Qwen3.5 as Hugging Face stores it: write it as the chat page stores it first, with chat-export --model {model} --rust-model <folder>, and give that folder");
+    }
     if kind != "llama" && kind != "qwen3" {
         bail!("{model} is a {kind:?} model; only Llama-architecture models (model_type \"llama\" or \"qwen3\") are supported");
     }
@@ -2296,7 +2321,10 @@ fn load_as(common: &Common, dtype: Option<DType>) -> Result<(Model, Tokenizer)> 
     let dtype = dtype.unwrap_or(if dev.is_cuda() { DType::BF16 } else { DType::F32 });
     // BASE_BITS=4: every layer's matrices rounded as the chat page stores them (`tiny::round4`), so any command
     // measures the base, and packages on it, as the page runs them.
-    if let Some(bits) = std::env::var_os("BASE_BITS") {
+    if cfg.hybrid.is_some() && std::env::var_os("BASE_BITS").is_some() {
+        eprintln!("BASE_BITS=4: {model} holds the chat page's 4-bit weights already");
+    }
+    if let Some(bits) = std::env::var_os("BASE_BITS").filter(|_| cfg.hybrid.is_none()) {
         if bits != "4" {
             bail!("BASE_BITS={}: only 4 is supported", bits.to_string_lossy());
         }
@@ -3243,6 +3271,63 @@ mod hf_tests {
             let diff = ours.iter().zip(&theirs).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
             println!("{key}: largest logit difference {diff:e}");
             assert!(diff < 1e-2, "{key}: {diff}");
+        }
+    }
+
+    /// Qwen3.5 as the page stores it (`chat-export --rust-model`, default runs/models/qwen35-page) against PyTorch on
+    /// the same weights (`front-end/chat/chat-selftest-qwen3.5-0.8b.json`, `scripts/qwen35_reference.py`): the
+    /// tokenizer, the last position's logits read in one go (the DeltaNet in chunks), the greedy reply written token by
+    /// token from a cache (one position at a time), and a left-padded batch giving each row what it gives alone. Run
+    /// with `cargo test --release qwen35_matches_pytorch -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn qwen35_matches_pytorch() {
+        use crate::model::KvCache;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let folder = std::env::var("Q35_MODEL").map(PathBuf::from).unwrap_or(root.join("runs/models/qwen35-page"));
+        let cases: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("front-end/chat/chat-selftest-qwen3.5-0.8b.json")).unwrap()).unwrap();
+        let common = Common { model: folder.display().to_string(), seq_len: 256, max_windows: None, gpu: false };
+        let (model, tok) = load_as(&common, Some(DType::F32)).unwrap();
+        let none = Masks::none(model.cfg.num_hidden_layers);
+        let dev = model.device.clone();
+        let mut lasts = Vec::new();
+        for case in cases["cases"].as_array().unwrap() {
+            let ids: Vec<u32> = case["ids"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u32).collect();
+            assert_eq!(tok.encode(case["prompt"].as_str().unwrap(), false).unwrap().get_ids(), ids.as_slice(), "the tokenizer");
+            let input = Tensor::new(ids.as_slice(), &dev).unwrap().unsqueeze(0).unwrap();
+            let logits = model.forward(&input, &none, None).unwrap().squeeze(0).unwrap();
+            let ours = logits.get(ids.len() - 1).unwrap().to_vec1::<f32>().unwrap();
+            let theirs: Vec<f32> = case["logits"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
+            let diff = ours.iter().zip(&theirs).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+            println!("{} tokens: largest logit difference {diff:e}", ids.len());
+            assert!(diff < 5e-3, "{diff}");
+            // Greedy from a cache: the prompt in two pieces, then a token at a time.
+            let greedy: Vec<u32> = case["greedy"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u32).collect();
+            let mut cache = KvCache::new();
+            let cut = ids.len() / 2;
+            model.forward_cached(&Tensor::new(&ids[..cut], &dev).unwrap().unsqueeze(0).unwrap(), &none, &mut cache).unwrap();
+            let mut last = model.forward_cached_last(&Tensor::new(&ids[cut..], &dev).unwrap().unsqueeze(0).unwrap(), &none, &mut cache).unwrap();
+            let mut wrote = Vec::new();
+            for _ in 0..greedy.len() {
+                let t = last.argmax(candle_core::D::Minus1).unwrap().to_vec1::<u32>().unwrap()[0];
+                wrote.push(t);
+                last = model.forward_cached_last(&Tensor::new(&[t], &dev).unwrap().unsqueeze(0).unwrap(), &none, &mut cache).unwrap();
+            }
+            assert_eq!(wrote, greedy, "greedy reply");
+            lasts.push((ids, ours));
+        }
+        // The first two prompts left-padded into one batch.
+        let (a, b) = (&lasts[0], &lasts[1]);
+        let len = a.0.len().max(b.0.len());
+        let pads = [len - a.0.len(), len - b.0.len()];
+        let flat: Vec<u32> = [&a.0, &b.0].iter().zip(pads).flat_map(|(ids, p)| std::iter::repeat_n(0, p).chain(ids.iter().copied())).collect();
+        let mut cache = KvCache::padded(&pads, len, DType::F32, &dev).unwrap();
+        cache.reserve(model.cfg.num_hidden_layers, 2, &model.cfg, len, DType::F32, &dev).unwrap();
+        let rows = model.forward_cached_last(&Tensor::from_vec(flat, (2, len), &dev).unwrap(), &none, &mut cache).unwrap().to_vec2::<f32>().unwrap();
+        for (row, (_, alone)) in rows.iter().zip([a, b]) {
+            let diff = row.iter().zip(alone).map(|(x, y)| (x - y).abs()).fold(0f32, f32::max);
+            println!("left-padded row: largest difference from alone {diff:e}");
+            assert!(diff < 1e-3, "{diff}");
         }
     }
 }

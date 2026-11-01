@@ -262,6 +262,58 @@ writes 1,651 characters with markdown headings or bold in 119 of 120 answers, wi
 the teacher (told to stay under 200 words) does. The judge, like LLM judges generally, rewards length and
 formatting, and it rated made-up law well (both cite an invented Oregon "companion dog" act).
 
+**Qwen3.5-0.8B as the base** (2026-11-01/02; the chat's model since 2026-11-01, `docs/chat.md`). Packages for all 13
+domains, trained on the page's own weights (`runs/models/qwen35-page`, which `chat-export --rust-model` writes, 4-bit
+already) as the shipped ones were but for 2,000 steps (law 4,000, its best step 1,000) and without DPO: rank 2 on
+every matrix of both kinds of layer (1,290,240 numbers, 0.73 MB at 4 bits), `data/teacher-if/<domain>`, about 10
+minutes a domain (`runs/logs/q35-packs.sh`, into `runs/packs-q35`). Test perplexity of the teacher's answers (the two
+tokenizers differ, so across the columns it compares only roughly; SmolLM2's packages also had DPO):
+
+| | SmolLM2-360M → its package | Qwen3.5-0.8B → its package |
+|---|---|---|
+| law | 4.93 → 3.80 (−23.0%) | 5.46 → 3.89 (−28.8%) |
+| cooking | 4.15 → 3.40 (−18.0%) | 4.87 → 3.27 (−32.8%) |
+| finance | 3.71 → 3.02 (−18.7%) | 4.25 → 3.04 (−28.6%) |
+| gardening | 4.31 → 3.36 (−22.0%) | 5.28 → 3.28 (−37.8%) |
+| pets | 4.57 → 3.76 (−17.7%) | 5.56 → 3.89 (−30.1%) |
+| travel | 4.81 → 3.88 (−19.3%) | 5.50 → 3.78 (−31.3%) |
+| cars | 4.41 → 3.43 (−22.4%) | 4.96 → 3.19 (−35.8%) |
+| diy | 4.67 → 3.77 (−19.3%) | 5.30 → 3.41 (−35.7%) |
+| fitness | 4.00 → 3.22 (−19.4%) | 4.88 → 3.17 (−35.0%) |
+| parenting | 4.20 → 3.42 (−18.6%) | 5.32 → 3.74 (−29.6%) |
+| tech | 4.01 → 2.64 (−34.2%) | 3.96 → 2.45 (−38.1%) |
+| writing | 4.14 → 2.53 (−38.9%) | 5.07 → 2.67 (−47.4%) |
+| smalltalk | 6.98 → 3.43 (−50.9%) | 10.09 → 3.93 (−61.1%) |
+
+Qwen3.5 alone is further from the teacher (it writes long markdown) and its packages end about level with SmolLM2's.
+On the 550 long typed questions (`data/improve/screen/long`, 50 from each of eleven topics; `pack-answer` on the GPU
+at temperature 0.7 with the repetition guard, up to 1,000 tokens; `runs/answers/q35`), rated by two judges, and the
+first 10 of each topic (110) through the fact check (`scripts/fact_check.py`, Qwen3-8B; `runs/facts/q35-all`):
+
+| | Qwen3-8B judge | Llama-3.1-8B judge | words (median) | false claims a reply | false share |
+|---|---|---|---|---|---|
+| SmolLM2-360M + packages (the chat until 2026-11-01) | 6.00 | 7.68 | 184 | 1.46 | 19.3% |
+| Qwen3.5-0.8B alone (the chat now) | 5.67 | **7.92** | 598 | 3.56 | 43.2% |
+| Qwen3.5 + its packages | **6.12** | 7.49 | 156 | 1.50 | 21.7% |
+| Qwen3.5 + packages, brief system prompt | 5.98 | 7.13 | 86 | 1.25 | 19.2% |
+| Qwen3.5, brief system prompt | 5.85 | 6.90 | 55 | **1.14** | 19.3% |
+| Qwen3.5, "Answer in two to four sentences." | 5.80 | 7.24 | 106 | 1.53 | 28.0% |
+| Qwen3.5 thinking (`--think`) | 5.87 | 7.63 | 344 | 1.98 | 23.3% |
+
+Against Qwen3.5 alone on the same questions, its packages are +0.45 [+0.34, +0.57] with Qwen3-8B and −0.43 [−0.51,
+−0.34] with Llama, and make 2.06 [1.33, 2.80] fewer false claims a reply (−21.5% of claims). Every change from Qwen3.5
+alone cuts its false claims a reply by 44–68%; Llama, the teacher, rates Qwen's long markdown answers highest and the
+shortest lowest, as the judge did for Qwen3 above. The brief prompt is "You are a helpful assistant. Answer plainly
+and briefly: a few sentences, or a short list when there are steps. No headings. If you are not sure of a fact, say
+so instead of guessing." The 39 questions of the chat's side-by-side page answered every way are in
+`runs/build/compare` (`docs/chat.md`, *Compared*).
+
+`pack-answer` with a Qwen3.5 package first ran out of GPU memory after six tokens (2026-11-02): a package loads as
+trainable `Var`s, everything computed from one keeps its autograd graph, and the DeltaNet state carried from token to
+token kept every earlier token's activations alive (1.5 GB more a token for 25 rows; SmolLM2 carries nothing between
+tokens but keys and values copied into the cache). `pack::load_masks` now detaches a package's factors (test
+`loaded_package_keeps_no_graph`): 50 answers then peak at 4.5 GB.
+
 **Third-party benchmarks** (`pack-truthfulqa`, `pack-ifeval`), since the judge is the teacher's own model.
 `python3 -I scripts/fetch_evals.py data` writes TruthfulQA's 817 multiple-choice questions (with
 lm-evaluation-harness's six-question preamble and each question's category) and IFEval's 541 prompts.

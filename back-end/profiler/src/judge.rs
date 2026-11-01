@@ -84,6 +84,11 @@ pub struct AnswerSettings {
     pub samples: usize,
     /// The chat page's repetition guard (`crate::dry`).
     pub dry: bool,
+    /// A system prompt instead of the model's template's.
+    pub system: Option<String>,
+    /// Think first (a model with thinking blocks, Qwen's), at most 1,024 tokens as the chat page does
+    /// (`distill_chat::ThinkBudget::page`): the answer is what follows `</think>`.
+    pub think: bool,
     pub out: PathBuf,
 }
 
@@ -112,6 +117,8 @@ pub fn answer(s: &AnswerSettings) -> Result<()> {
     let (model, tok) = if s.common.gpu { pack::load_base(&s.common)? } else { load_as(&s.common, Some(DType::F32))? };
     let stop: Vec<u32> = ["<|im_end|>", "<|endoftext|>"].iter().filter_map(|t| tok.token_to_id(t)).collect();
     let dry = s.dry.then(|| crate::dry::Dry::new(&tok));
+    // Thinking first, as the chat page does it: at most 1,024 tokens, then closed for it.
+    let think = if s.think { Some(distill_chat::ThinkBudget::page(&tok)?) } else { None };
     let mut file = std::io::BufWriter::new(std::fs::File::create(&s.out)?);
     for d in &s.data {
         let domain = d.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
@@ -131,16 +138,21 @@ pub fn answer(s: &AnswerSettings) -> Result<()> {
         }
         let ids: Vec<Vec<u32>> = asked
             .iter()
-            .map(|q| Ok(tok.encode(pack::chat_prompt(&tok, std::slice::from_ref(q)).as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec()))
+            .map(|q| Ok(tok.encode(pack::chat_prompt_as(&tok, std::slice::from_ref(q), s.system.as_deref(), s.think).as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec()))
             .collect::<Result<_>>()?;
         let mut kept = 0;
         for ((qs, ids), asked) in qs.chunks(25).zip(ids.chunks(25)).zip(asked.chunks(25)) {
-            let replies = distill_chat::generate_dry(&model, &masks, ids.iter().map(Vec::as_slice).collect(), &stop, s.max_tokens, s.temperature, dry.as_ref())?;
+            let replies = distill_chat::generate_dry(&model, &masks, ids.iter().map(Vec::as_slice).collect(), &stop, s.max_tokens, s.temperature, dry.as_ref(), think.as_ref())?;
             for ((q, r), asked) in qs.iter().zip(replies).zip(asked) {
                 // A reply that didn't end is kept as it is: running on is part of what's judged. (Until 2026-10-26
                 // these were written empty, which the judge rated about 6.6.)
                 let r = r.0;
-                let text = tok.decode(&r, true).map_err(anyhow::Error::msg)?.trim().to_string();
+                let text = match tok.token_to_id("</think>").filter(|_| s.think) {
+                    // What follows the thinking (special tokens kept until it is cut there).
+                    Some(end) => r.iter().position(|&t| t == end).map_or(Ok(String::new()), |at| tok.decode(&r[at + 1..], true))
+                        .map_err(anyhow::Error::msg)?.trim().to_string(),
+                    None => tok.decode(&r, true).map_err(anyhow::Error::msg)?.trim().to_string(),
+                };
                 let asked = (asked != q).then(|| asked.clone());
                 let a = Answer { domain: domain.clone(), question: q.clone(), answer: text, package: package.as_ref().map(|p| p.display().to_string()), score: None, asked };
                 writeln!(file, "{}", serde_json::to_string(&a)?)?;
@@ -168,6 +180,8 @@ pub fn judge(common: &Common, files: &[PathBuf], batch: usize) -> Result<()> {
     // bf16 on the GPU; the CPU has no bf16 matrix products.
     let (model, tok) = load_as(common, Some(if common.gpu { DType::BF16 } else { DType::F32 }))?;
     let (prompt, _) = distill_chat::template(&tok, JUDGE_SYSTEM, &common.model)?;
+    // A Qwen3 judge rates without thinking first (its reply starts after an empty thinking block); Llama 3 has none.
+    let reply_start = if tok.token_to_id("<|start_header_id|>").is_some() { "" } else { pack::Template::of(&tok).reply_start };
     // Ratings whose number is one token: 1 to 10 for Llama 3; tokenizers that split "10" rate 1 to 9.
     let ratings: Vec<(u32, f32)> = (1..=10).filter_map(|k| tok.token_to_id(&k.to_string()).map(|t| (t, k as f32))).collect();
     if ratings.len() < 9 {
@@ -186,7 +200,7 @@ pub fn judge(common: &Common, files: &[PathBuf], batch: usize) -> Result<()> {
         }
         let ids: Vec<Vec<u32>> = answers
             .iter()
-            .map(|a| Ok(tok.encode(prompt(&judge_prompt(&a.question, &a.answer)).as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec()))
+            .map(|a| Ok(tok.encode((prompt(&judge_prompt(&a.question, &a.answer)) + reply_start).as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec()))
             .collect::<Result<_>>()?;
         let mut order: Vec<usize> = (0..answers.len()).collect();
         order.sort_by_key(|&i| ids[i].len());
@@ -548,7 +562,7 @@ pub fn ifeval(s: &IfEvalSettings) -> Result<()> {
             let mut order: Vec<usize> = (0..prompts.len()).filter(|&i| picks[i] == g).collect();
             order.sort_by_key(|&i| ids[i].len());
             for chunk in order.chunks(s.batch) {
-                let out = distill_chat::generate_dry(&model, &masks, chunk.iter().map(|&i| ids[i].as_slice()).collect(), &stop, s.max_tokens, 0.0, dry.as_ref())?;
+                let out = distill_chat::generate_dry(&model, &masks, chunk.iter().map(|&i| ids[i].as_slice()).collect(), &stop, s.max_tokens, 0.0, dry.as_ref(), None)?;
                 for (&i, (r, ended)) in chunk.iter().zip(out) {
                     unended += !ended as usize;
                     replies[i] = tok.decode(&r, true).map_err(anyhow::Error::msg)?.trim().to_string();

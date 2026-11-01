@@ -51,7 +51,9 @@ impl Template {
 /// The frozen model runs in bf16 (half the memory of f32, so 512-token windows fit a 24 GB GPU while training);
 /// the packages' own factors stay f32 and are rounded to it on the way in, as QLoRA trains.
 const COMPUTE: DType = DType::BF16;
-const MATRICES: [&str; 7] = ["q", "k", "v", "o", "gate", "up", "down"];
+/// The matrices a package can update, in the order its files list them: a Llama layer's seven, then a Qwen3.5
+/// DeltaNet's query-key-value, z and output projections and an attention layer's output gate (`Model::lora_shapes`).
+const MATRICES: [&str; 11] = ["q", "k", "v", "o", "gate", "up", "down", "qkv", "z", "out", "g"];
 
 #[derive(Deserialize)]
 struct Message {
@@ -132,6 +134,8 @@ pub struct Package {
     pub scale: f64,
     /// `factors[layer][matrix]` = (a `[rank, in]`, b `[out, rank]`).
     pub factors: Vec<Vec<(Var, Var)>>,
+    /// Which matrix each of `factors[layer]` updates (in `MATRICES`' order).
+    pub names: Vec<Vec<&'static str>>,
     pub memory_info: Option<MemoryInfo>,
     /// One per layer in `memory_info.layers`, in that order.
     pub memory: Vec<MemoryVars>,
@@ -143,20 +147,20 @@ impl Package {
     /// A new package for `model`: `a` random, `b` zero, so it starts as no change at all. Rank 0 has no LoRA
     /// factors (a package of memory layers only).
     pub fn new(model: &Model, rank: usize, dev: &Device) -> Result<Self> {
-        let mut factors = Vec::new();
+        let (mut factors, mut names) = (Vec::new(), Vec::new());
         for l in (0..model.cfg.num_hidden_layers).filter(|_| rank > 0) {
-            let w = model.layer_weights(l);
-            let mut layer = Vec::new();
-            for m in [&w.q, &w.k, &w.v, &w.o, &w.gate, &w.up, &w.down] {
-                let (out, inp) = m.dims2()?;
+            let (mut layer, mut named) = (Vec::new(), Vec::new());
+            for (name, (out, inp)) in model.lora_shapes(l)? {
                 let a = Var::from_tensor(&(Tensor::randn(0f32, 1.0, (rank, inp), dev)? / (inp as f64).sqrt())?)?;
                 let b = Var::from_tensor(&Tensor::zeros((out, rank), DType::F32, dev)?)?;
                 layer.push((a, b));
+                named.push(name);
             }
             factors.push(layer);
+            names.push(named);
         }
         // LoRA's alpha / rank with alpha = 2·rank.
-        Ok(Self { scale: 2.0, factors, memory_info: None, memory: Vec::new(), facts: None })
+        Ok(Self { scale: 2.0, factors, names, memory_info: None, memory: Vec::new(), facts: None })
     }
 
     /// Adds a new memory (values zero, so still no change) at each of `info.layers`.
@@ -204,12 +208,12 @@ impl Package {
         if let Some(f) = &self.facts {
             masks.facts[f.layer] = Some(f.book(false)?);
         }
-        for (l, layer) in self.factors.iter().enumerate() {
-            let u = |j: usize| -> Result<Option<Lora>> {
-                let (a, b) = &layer[j];
-                Ok(Some(Lora { a: a.as_tensor().to_dtype(dtype)?, b: b.as_tensor().to_dtype(dtype)?, scale: self.scale }))
-            };
-            masks.lora[l] = Some(LayerLora { q: u(0)?, k: u(1)?, v: u(2)?, o: u(3)?, gate: u(4)?, up: u(5)?, down: u(6)? });
+        for (l, (layer, names)) in self.factors.iter().zip(&self.names).enumerate() {
+            let mut lora = LayerLora::default();
+            for (name, (a, b)) in names.iter().zip(layer) {
+                *lora.slot_mut(name).context("a matrix packages don't update")? = Some(Lora { a: a.as_tensor().to_dtype(dtype)?, b: b.as_tensor().to_dtype(dtype)?, scale: self.scale });
+            }
+            masks.lora[l] = Some(lora);
         }
         Ok(masks)
     }
@@ -218,7 +222,7 @@ impl Package {
         std::fs::create_dir_all(dir)?;
         let mut t = HashMap::new();
         for (l, layer) in self.factors.iter().enumerate() {
-            for (m, (a, b)) in MATRICES.iter().zip(layer) {
+            for (m, (a, b)) in self.names[l].iter().zip(layer) {
                 t.insert(format!("layers.{l}.{m}.a"), a.as_tensor().copy()?);
                 t.insert(format!("layers.{l}.{m}.b"), b.as_tensor().copy()?);
             }
@@ -241,7 +245,7 @@ impl Package {
         let mut t = HashMap::new();
         let mut named = Vec::new();
         for (l, layer) in self.factors.iter().enumerate() {
-            for (m, (a, b)) in MATRICES.iter().zip(layer) {
+            for (m, (a, b)) in self.names[l].iter().zip(layer) {
                 named.extend([(format!("layers.{l}.{m}.a"), a), (format!("layers.{l}.{m}.b"), b)]);
             }
         }
@@ -281,9 +285,12 @@ impl Package {
             };
             Ok(Var::from_tensor(&x)?)
         };
-        let factors = (0..info.layers)
-            .filter(|_| info.rank > 0)
-            .map(|l| MATRICES.iter().map(|m| Ok((get(format!("layers.{l}.{m}.a"))?, get(format!("layers.{l}.{m}.b"))?))).collect::<Result<Vec<_>>>())
+        // Each layer's matrices are the ones its file has (a Llama layer's seven; a Qwen3.5 layer's by its kind).
+        let names: Vec<Vec<&'static str>> = (0..info.layers).filter(|_| info.rank > 0).map(|l| MATRICES.iter().copied().filter(|m| t.contains_key(&format!("layers.{l}.{m}.a"))).collect()).collect();
+        let factors = names
+            .iter()
+            .enumerate()
+            .map(|(l, ms)| ms.iter().map(|m| Ok((get(format!("layers.{l}.{m}.a"))?, get(format!("layers.{l}.{m}.b"))?))).collect::<Result<Vec<_>>>())
             .collect::<Result<Vec<_>>>()?;
         let mut memory = Vec::new();
         for &l in info.memory.iter().flat_map(|m| &m.layers) {
@@ -306,7 +313,7 @@ impl Package {
             }
             None => None,
         };
-        Ok((Self { scale: info.scale, factors, memory_info: info.memory.clone(), memory, facts }, info))
+        Ok((Self { scale: info.scale, factors, names, memory_info: info.memory.clone(), memory, facts }, info))
     }
 
     /// The fact book's tensors with their names in the package's files (none while it is empty).
@@ -478,6 +485,10 @@ pub fn rounded_base(model: &Model) -> Result<Masks> {
     use crate::model::{AttnWeights, MlpWeights};
     let n = model.cfg.num_hidden_layers;
     let mut m = Masks::none(n);
+    if model.is_hybrid() {
+        // A Qwen3.5 folder holds the page's 4-bit weights already (`chat-export --rust-model`).
+        return Ok(m);
+    }
     let r = |w: &Tensor| -> Result<Tensor> { Ok(crate::tiny::round4(w)?.to_dtype(w.dtype())?) };
     for i in 0..n {
         let w = model.layer_weights(i);
@@ -604,40 +615,50 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
             .collect();
         let ids = Tensor::new(pick.iter().map(|w| w.ids.clone()).collect::<Vec<_>>(), &dev)?;
         let scored = Tensor::new(pick.iter().map(|w| w.scored.iter().map(|&x| x as u8 as f32).collect::<Vec<_>>()).collect::<Vec<_>>(), &dev)?;
-        let masks = on_base(pack.masks_traced(nl, COMPUTE, !pack.memory.is_empty(), false)?);
-        model.grad = true;
-        let logits = model.forward(&ids, &masks, None)?;
-        model.grad = false;
-        let (nll, n) = masked_nll(&logits, &ids, &scored)?;
-        let loss = match &teacher {
-            Some(t) => {
-                let kl = masked_kl(&logits, &t.forward(&ids, &Masks::none(t.cfg.num_hidden_layers), None)?.detach(), &scored)?;
-                ((kl * s.kd)? + ((nll / n)? * (1.0 - s.kd))?)?
-            }
-            None => (nll / n)?,
-        };
-        let grads = loss.backward()?;
-        opt.step(&grads)?;
-        if let Some(ms) = &s.memory {
-            // Reads up to each window's last scored token: later ones (padding) change no loss.
-            let keep: Vec<bool> = pick.iter().flat_map(|w| {
-                let last = w.scored.iter().rposition(|&x| x).unwrap_or(0);
-                (0..w.ids.len()).map(move |p| p < last)
-            }).collect();
-            for ((m, o), b) in pack.memory.iter().zip(&mut sparse).zip(&bg) {
-                let rows = b.pick(&m.take_trace(Some(&keep))?, ms.train_slots);
-                o.lr = ms.lr * lr / s.lr;
-                if let Some(g) = grads.get(&m.values) {
-                    o.step(&m.values, g, &rows)?;
+        // The step's graph and gradients are let go at the end of this block, before any check below runs (for
+        // Qwen3.5 at 512 tokens they take most of a 24 GB GPU).
+        let l = {
+            let masks = on_base(pack.masks_traced(nl, COMPUTE, !pack.memory.is_empty(), false)?);
+            model.grad = true;
+            let logits = model.forward(&ids, &masks, None)?;
+            model.grad = false;
+            let (nll, n) = masked_nll(&logits, &ids, &scored)?;
+            let loss = match &teacher {
+                Some(t) => {
+                    let kl = masked_kl(&logits, &t.forward(&ids, &Masks::none(t.cfg.num_hidden_layers), None)?.detach(), &scored)?;
+                    ((kl * s.kd)? + ((nll / n)? * (1.0 - s.kd))?)?
+                }
+                None => (nll / n)?,
+            };
+            let grads = loss.backward()?;
+            opt.step(&grads)?;
+            if let Some(ms) = &s.memory {
+                // Reads up to each window's last scored token: later ones (padding) change no loss.
+                let keep: Vec<bool> = pick.iter().flat_map(|w| {
+                    let last = w.scored.iter().rposition(|&x| x).unwrap_or(0);
+                    (0..w.ids.len()).map(move |p| p < last)
+                }).collect();
+                for ((m, o), b) in pack.memory.iter().zip(&mut sparse).zip(&bg) {
+                    let rows = b.pick(&m.take_trace(Some(&keep))?, ms.train_slots);
+                    o.lr = ms.lr * lr / s.lr;
+                    if let Some(g) = grads.get(&m.values) {
+                        o.step(&m.values, g, &rows)?;
+                    }
                 }
             }
-        }
-        // Without waiting for the GPU here, the memory pool doesn't reuse the step's freed blocks but reserves
-        // new ones: at 1,024 tokens a step uses 11.8 GB, yet the pool grew by 0.5–1.7 GB a step until it ran out.
-        dev.synchronize()?;
-        let l = loss.to_scalar::<f32>()? as f64;
+            // Without waiting for the GPU here, the memory pool doesn't reuse the step's freed blocks but reserves
+            // new ones: at 1,024 tokens a step uses 11.8 GB, yet the pool grew by 0.5–1.7 GB a step until it ran out.
+            dev.synchronize()?;
+            loss.to_scalar::<f32>()? as f64
+        };
         avg = Some(avg.map_or(l, |a| 0.95 * a + 0.05 * l));
         steps_run = step;
+        // The pool keeps every block freed; the steps' shapes repeat, yet what it holds grew until Qwen3.5 (whose
+        // step takes 21 of a 24 GB GPU) ran out after about a thousand steps. Handing it all back now and then
+        // keeps it from growing.
+        if step % 50 == 0 {
+            crate::trim_gpu_pool(&dev);
+        }
         if step % 20 == 0 {
             ev(Event::Step { step, loss: avg.unwrap() as f32 });
             let mem = crate::gpu_pool_usage(&dev).map_or(String::new(), |(u, r)| format!(", GPU pool {:.1} / {:.1} GB", u as f64 / 1e9, r as f64 / 1e9));
@@ -741,18 +762,36 @@ pub fn load_masks(model: &Model, dir: &Path) -> Result<Masks> {
     if info.layers != model.cfg.num_hidden_layers {
         bail!("{} was trained on {}, with {} layers", dir.display(), info.base, info.layers);
     }
-    pack.masks(model.cfg.num_hidden_layers, model.dtype())
+    let mut masks = pack.masks(model.cfg.num_hidden_layers, model.dtype())?;
+    // A package loads as trainable `Var`s, and whatever is computed from one keeps its autograd graph, inputs and
+    // all. Here it is only read: with Qwen3.5's DeltaNet state carried from token to token, that graph held every
+    // earlier token's activations (1.5 GB more a token for 25 rows, out of GPU memory after six tokens).
+    for lora in masks.lora.iter_mut().flatten() {
+        for name in MATRICES {
+            if let Some(Some(u)) = lora.slot_mut(name) {
+                (u.a, u.b) = (u.a.detach(), u.b.detach());
+            }
+        }
+    }
+    Ok(masks)
 }
 
 /// `chat` (user and assistant turns alternating, user first) with the chat template, ready for the assistant's
 /// next reply.
 pub fn chat_prompt(tok: &Tokenizer, chat: &[String]) -> String {
+    chat_prompt_as(tok, chat, None, false)
+}
+
+/// `chat_prompt` with `system` instead of the template's system prompt (if given), and with `think` (a model with
+/// thinking blocks) the reply starting to think: its `<think>` left open, as Qwen's template does with thinking on.
+pub fn chat_prompt_as(tok: &Tokenizer, chat: &[String], system: Option<&str>, think: bool) -> String {
     let tpl = Template::of(tok);
-    let mut prompt = tpl.system.map_or(String::new(), |s| format!("<|im_start|>system\n{s}<|im_end|>\n"));
+    let mut prompt = system.or(tpl.system).map_or(String::new(), |s| format!("<|im_start|>system\n{s}<|im_end|>\n"));
     for (i, t) in chat.iter().enumerate() {
         prompt += &if i % 2 == 0 { format!("<|im_start|>user\n{t}<|im_end|>\n") } else { format!("<|im_start|>assistant\n{}{t}<|im_end|>\n", tpl.reply_start) };
     }
-    prompt + "<|im_start|>assistant\n" + tpl.reply_start
+    let start = if think && tpl.reply_start.starts_with("<think>") { "<think>\n" } else { tpl.reply_start };
+    prompt + "<|im_start|>assistant\n" + start
 }
 
 /// Writes the assistant's next reply in `chat` (the turns so far, user first and alternating, ending with the
@@ -859,16 +898,12 @@ pub fn summed(masks: &[&Masks], weight: f64) -> Result<Masks> {
         if layers.is_empty() {
             continue;
         }
-        let pick = |f: fn(&LayerLora) -> Option<&Lora>| layers.iter().filter_map(|x| f(x)).collect::<Vec<_>>();
-        out.lora[l] = Some(LayerLora {
-            q: both(pick(|x| x.q.as_ref()))?,
-            k: both(pick(|x| x.k.as_ref()))?,
-            v: both(pick(|x| x.v.as_ref()))?,
-            o: both(pick(|x| x.o.as_ref()))?,
-            gate: both(pick(|x| x.gate.as_ref()))?,
-            up: both(pick(|x| x.up.as_ref()))?,
-            down: both(pick(|x| x.down.as_ref()))?,
-        });
+        let mut sum = LayerLora::default();
+        for (j, (name, _)) in LayerLora::default().named().into_iter().enumerate() {
+            let us: Vec<&Lora> = layers.iter().filter_map(|x| x.named()[j].1.as_ref()).collect();
+            *sum.slot_mut(name).expect("a named update") = both(us)?;
+        }
+        out.lora[l] = Some(sum);
     }
     Ok(out)
 }
@@ -967,6 +1002,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A package loaded to answer with gives the same output as its training masks, from factors that keep no
+    /// autograd graph: a Qwen3.5 DeltaNet state carried between tokens would otherwise hold every token's activations.
+    #[test]
+    fn loaded_package_keeps_no_graph() {
+        let model = tiny_model();
+        let dev = Device::Cpu;
+        let nl = model.cfg.num_hidden_layers;
+        let ids = Tensor::new(&[[3u32, 7, 1, 20, 4, 9]], &dev).unwrap();
+        let pack = Package::new(&model, 2, &dev).unwrap();
+        for layer in &pack.factors {
+            for (_, b) in layer {
+                b.set(&Tensor::randn(0f32, 0.5, b.dims(), &dev).unwrap()).unwrap();
+            }
+        }
+        let info = PackInfo { domain: "t".into(), base: "t".into(), layers: nl, rank: 2, scale: pack.scale, params: pack.params(), bytes_4bit: 0, train_tokens: 0, steps: 0, base_ppl: 0.0, ppl: 0.0, base_bits: None, teacher: None, text: None, memory: None, facts: None };
+        let dir = std::env::temp_dir().join(format!("graph-pack-{}", std::process::id()));
+        pack.save(&dir, &info).unwrap();
+        let loaded = load_masks(&model, &dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let mut n = 0;
+        for lora in loaded.lora.iter().flatten() {
+            for (_, u) in lora.named() {
+                if let Some(u) = u {
+                    assert!(!u.a.track_op() && !u.b.track_op(), "a loaded package's factors keep a graph");
+                    n += 1;
+                }
+            }
+        }
+        assert_eq!(n, nl * 7);
+        let want = model.forward(&ids, &pack.masks(nl, DType::F32).unwrap(), None).unwrap();
+        let got = model.forward(&ids, &loaded, None).unwrap();
+        assert!(!got.track_op());
+        assert!(max_diff(&want, &got) == 0.0);
     }
 
     fn small_memory() -> MemoryInfo {

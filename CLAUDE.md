@@ -228,6 +228,12 @@ $B chat-export --model Qwen/Qwen3.5-0.8B --out runs/site-q35 --rounded runs/buil
     --input-stats runs/build/qwen35-stats.safetensors --keep-tokens runs/build/qwen35-vocab.json
 $P -I scripts/qwen35_reference.py Qwen/Qwen3.5-0.8B runs/site-q35/models/qwen3.5-0.8b-<hash>.bin front-end/chat/chat-selftest-qwen3.5-0.8b.json
 node front-end/chat/chat-selftest.mjs front-end/chat/chat-selftest-qwen3.5-0.8b.json runs/site-q35
+# Qwen3.5 in Rust: chat-export's --rust-model writes the page's weights as a model folder every command loads
+# (add it to the export above), checked against PyTorch; then packages for it, as for SmolLM2 (docs/packages.md)
+cargo test --release qwen35_matches_pytorch -- --ignored --nocapture
+$B pack-train --gpu --model runs/models/qwen35-page --data data/teacher-if/law --rank 2 --steps 4000 --batch 1 \
+    --seq-len 512 --base-bits 4 --eval-every 500 --out runs/packs-q35/law-r2        # about 20 minutes a domain
+$B pack-answer --gpu --model runs/models/qwen35-page --packs runs/packs-q35 --data <folders> --system "..." --think ...
 ```
 
 Others, explained in their area's file: `pack-distill`, `pack-answer`, `judge`, `pack-dpo`, `pack-eval`,

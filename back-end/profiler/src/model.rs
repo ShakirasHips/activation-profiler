@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 /// A projection `x·Wᵀ (+ b)`: its weight as stored, or at 8 bits on the GPU (`QUANT=q8`, see [`proj`]).
 #[derive(Clone, Debug)]
-enum Linear {
+pub(crate) enum Linear {
     Dense(candle_nn::Linear),
     Q8(QMatMul),
 }
@@ -21,7 +21,7 @@ impl Linear {
         Self::Dense(candle_nn::Linear::new(w, b))
     }
 
-    fn weight(&self) -> &Tensor {
+    pub(crate) fn weight(&self) -> &Tensor {
         match self {
             Self::Dense(l) => l.weight(),
             Self::Q8(_) => panic!("a model loaded with QUANT=q8 keeps its layers' matrices at 8 bits and can only be run forward"),
@@ -52,7 +52,7 @@ pub fn quant_q8() -> bool {
 /// kept as Q8_0 (blocks of 32 weights at 8 bits with an f16 scale, 8.5 bits a weight) and multiplied by candle's
 /// quantized kernels (llama.cpp's MMVQ and MMQ, which read bf16 input): an 8B model's layers take 7.4 GB instead
 /// of 13.9, for the commands that only run a model forward, such as the teacher and the judges.
-fn proj(i: usize, o: usize, vb: VarBuilder) -> Result<Linear> {
+pub(crate) fn proj(i: usize, o: usize, vb: VarBuilder) -> Result<Linear> {
     if !quant_q8() || !vb.device().is_cuda() || i % GgmlDType::Q8_0.block_size() != 0 {
         return linear_no_bias(i, o, vb);
     }
@@ -106,6 +106,24 @@ pub struct Config {
     /// dimensions) before the rotation, as in Qwen3. Set when a Qwen3 config is loaded.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub qk_norm: bool,
+    /// Qwen3.5's layers: Gated DeltaNet ones and gated attention ones (see `HybridConfig`). Missing for the rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hybrid: Option<HybridConfig>,
+}
+
+/// A Qwen3.5 text model as the chat page stores it (`chat-export --rust-model`): each layer's mixer is a Gated DeltaNet
+/// (`crate::hybrid`) or gated attention (each head's output times a sigmoid gate of its own, `gate_proj`, rotation of
+/// the first `rotary_dim` dimensions only); norms stored as the page applies them.
+#[derive(Deserialize, Serialize, Clone, Debug)]
+pub struct HybridConfig {
+    /// "linear_attention" (a DeltaNet) or "full_attention", per layer.
+    pub layer_types: Vec<String>,
+    pub rotary_dim: usize,
+    /// DeltaNet heads (as many for keys as for values), their key and value sizes, and the convolution's width.
+    pub linear_num_heads: usize,
+    pub linear_key_head_dim: usize,
+    pub linear_value_head_dim: usize,
+    pub linear_conv_kernel_dim: usize,
 }
 
 /// `rope_scaling` from a Hugging Face config: "linear" divides every frequency by `factor`; "llama3" divides
@@ -170,6 +188,22 @@ impl Config {
     pub fn stream_params(&self) -> usize {
         let (s, h, n) = (self.slots(), self.hidden_size, 2 * self.num_hidden_layers);
         if s < 2 { 0 } else { (s - 1) * h + (2 * n + 1) * (h + s) }
+    }
+
+    /// Whether layer `l` is a Gated DeltaNet (Qwen3.5).
+    pub fn is_delta(&self, l: usize) -> bool {
+        self.hybrid.as_ref().is_some_and(|h| h.layer_types.get(l).is_some_and(|t| t == "linear_attention"))
+    }
+
+    /// Dimensions of each head the rotation turns (all of them but in Qwen3.5).
+    pub fn rotary(&self) -> usize {
+        self.hybrid.as_ref().map_or(self.head_dim(), |h| h.rotary_dim)
+    }
+
+    /// A DeltaNet's (heads, key size, value size, convolution width).
+    pub fn delta_dims(&self) -> (usize, usize, usize, usize) {
+        let h = self.hybrid.as_ref().expect("a Qwen3.5 config");
+        (h.linear_num_heads, h.linear_key_head_dim, h.linear_value_head_dim, h.linear_conv_kernel_dim)
     }
 
     pub fn n_kv_heads(&self) -> usize {
@@ -261,10 +295,53 @@ pub struct LayerLora {
     pub gate: Option<Lora>,
     pub up: Option<Lora>,
     pub down: Option<Lora>,
+    /// A Qwen3.5 DeltaNet's query-key-value, z and output projections.
+    pub qkv: Option<Lora>,
+    pub z: Option<Lora>,
+    pub out: Option<Lora>,
+    /// A Qwen3.5 attention layer's output gate (`gate_proj`).
+    pub g: Option<Lora>,
+}
+
+impl LayerLora {
+    /// The update of the matrix a package calls `name` (see `pack`), or None for a name it doesn't use.
+    pub fn slot_mut(&mut self, name: &str) -> Option<&mut Option<Lora>> {
+        Some(match name {
+            "q" => &mut self.q,
+            "k" => &mut self.k,
+            "v" => &mut self.v,
+            "o" => &mut self.o,
+            "gate" => &mut self.gate,
+            "up" => &mut self.up,
+            "down" => &mut self.down,
+            "qkv" => &mut self.qkv,
+            "z" => &mut self.z,
+            "out" => &mut self.out,
+            "g" => &mut self.g,
+            _ => return None,
+        })
+    }
+
+    /// Every update, with its name.
+    pub fn named(&self) -> [(&'static str, &Option<Lora>); 11] {
+        [
+            ("q", &self.q),
+            ("k", &self.k),
+            ("v", &self.v),
+            ("o", &self.o),
+            ("gate", &self.gate),
+            ("up", &self.up),
+            ("down", &self.down),
+            ("qkv", &self.qkv),
+            ("z", &self.z),
+            ("out", &self.out),
+            ("g", &self.g),
+        ]
+    }
 }
 
 /// `l` applied to `x`, with `lora`'s update if there is one.
-fn lin(l: &Linear, x: &Tensor, lora: Option<&Lora>) -> Result<Tensor> {
+pub(crate) fn lin(l: &Linear, x: &Tensor, lora: Option<&Lora>) -> Result<Tensor> {
     let y = l.forward(x)?;
     match lora {
         Some(u) => u.add(x, y),
@@ -476,6 +553,10 @@ struct Attention {
     g: Option<Linear>,
     /// Per-head query and key norms (`Config::qk_norm`).
     qk_norm: Option<(RmsNorm, RmsNorm)>,
+    /// Qwen3.5's output gate: each head's output times sigmoid of its own rows `[heads · head_dim, hidden]`.
+    out_gate: Option<Linear>,
+    /// Dimensions of each head the rotation turns (the first ones; the rest pass as they are).
+    rotary: usize,
     eps: f64,
     n_heads: usize,
     n_kv: usize,
@@ -496,6 +577,8 @@ impl Attention {
             } else {
                 None
             },
+            out_gate: if cfg.hybrid.is_some() { Some(proj(h, nh * hd, vb.pp("gate_proj"))?) } else { None },
+            rotary: cfg.rotary(),
             eps: cfg.rms_norm_eps,
             n_heads: nh,
             n_kv: nkv,
@@ -529,9 +612,19 @@ impl Attention {
         if let Some((qn, kn)) = &self.qk_norm {
             (q, k) = (norm(qn, &q, self.eps, grad)?, norm(kn, &k, self.eps, grad)?);
         }
-        let (q, k) = (rope(&q, cos, sin, grad)?, rope(&k, cos, sin, grad)?);
+        let turn = |y: &Tensor| -> Result<Tensor> {
+            if self.rotary == self.hd {
+                return rope(y, cos, sin, grad);
+            }
+            let r = rope(&y.narrow(3, 0, self.rotary)?.contiguous()?, cos, sin, grad)?;
+            Tensor::cat(&[&r, &y.narrow(3, self.rotary, self.hd - self.rotary)?], 3)?.contiguous()
+        };
+        let (q, k) = (turn(&q)?, turn(&k)?);
         let v = split(lin(v_proj, x, up(|l| &l.v))?, self.n_kv)?;
         let mut y = attend(&q, k, v, None, mask, cache, grad)?;
+        if let Some(g) = &self.out_gate {
+            y = (y * candle_nn::ops::sigmoid(&split(lin(g, x, up(|l| &l.g))?, self.n_heads)?)?)?;
+        }
         if let Some(g) = &self.g {
             // [b, t, heads] -> [b, heads, t, 1]
             let gate = candle_nn::ops::sigmoid(&g.forward(x)?)?.transpose(1, 2)?.unsqueeze(3)?;
@@ -593,6 +686,8 @@ pub struct KvCache {
     /// For a batch of left-padded prompts: `[b, 1, 1, prompt length]`, a large negative number at each row's
     /// padding and 0 elsewhere, in the model's dtype (see [`KvCache::padded`]). Positions after it are never padding.
     pub pad: Option<Tensor>,
+    /// A Qwen3.5 model's DeltaNet states, by layer (attention layers' stay empty).
+    delta: Vec<Option<crate::hybrid::DeltaState>>,
 }
 
 impl KvCache {
@@ -614,10 +709,19 @@ impl KvCache {
     /// nearly twice the final cache.
     pub fn reserve(&mut self, slots: usize, b: usize, cfg: &Config, capacity: usize, dtype: DType, device: &Device) -> Result<()> {
         let shape = (b, cfg.n_kv_heads(), capacity, cfg.head_dim());
-        for i in 0..slots {
+        // A DeltaNet layer keeps no keys and values.
+        for i in (0..slots).filter(|&i| !cfg.is_delta(i)) {
             *self.slot(i) = Some(KvBuf { k: Tensor::zeros(shape, dtype, device)?, v: Tensor::zeros(shape, dtype, device)?, len: 0 });
         }
         Ok(())
+    }
+
+    /// Layer `l`'s DeltaNet state.
+    fn delta_slot(&mut self, l: usize) -> &mut Option<crate::hybrid::DeltaState> {
+        if self.delta.len() <= l {
+            self.delta.resize(l + 1, None);
+        }
+        &mut self.delta[l]
     }
 
     /// Slot `i`, counting layers in the order they run (inserted layers included).
@@ -851,6 +955,8 @@ impl Layer {
                 o: Linear::new(w.o, None),
                 g: w.g.map(|g| Linear::new(g, None)),
                 qk_norm: w.qk_norm.map(|(q, k)| (RmsNorm::new(q, cfg.rms_norm_eps), RmsNorm::new(k, cfg.rms_norm_eps))),
+                out_gate: None,
+                rotary: cfg.rotary(),
                 eps: cfg.rms_norm_eps,
                 n_heads: cfg.num_attention_heads,
                 n_kv: cfg.n_kv_heads(),
@@ -1118,13 +1224,44 @@ pub struct Model {
     pub stream: Option<Stream>,
     /// Hashed n-gram input embeddings `[ngram_buckets, hidden]` (see `ngram_embed`).
     ngram: Option<Tensor>,
+    /// A Qwen3.5 model's layers (then `layers` is empty).
+    hybrid: Vec<HybridLayer>,
+}
+
+/// What mixes a Qwen3.5 layer's positions: gated attention, or a Gated DeltaNet.
+enum Mixer {
+    Attn(Attention),
+    Delta(crate::hybrid::DeltaNet),
+}
+
+struct HybridLayer {
+    mixer: Mixer,
+    mlp: Mlp,
+    ln1: RmsNorm,
+    ln2: RmsNorm,
 }
 
 impl Model {
     pub fn load(cfg: &Config, vb: VarBuilder) -> Result<Self> {
         let device = vb.device().clone();
         let embed = embedding(cfg.vocab_size, cfg.hidden_size, vb.pp("model.embed_tokens"))?;
+        let hybrid = match &cfg.hybrid {
+            None => Vec::new(),
+            Some(_) => (0..cfg.num_hidden_layers)
+                .map(|i| {
+                    let vb = vb.pp(format!("model.layers.{i}"));
+                    let mixer = if cfg.is_delta(i) { Mixer::Delta(crate::hybrid::DeltaNet::load(cfg, vb.pp("linear_attn"))?) } else { Mixer::Attn(Attention::load(cfg, vb.pp("self_attn"))?) };
+                    Ok(HybridLayer {
+                        mixer,
+                        mlp: Mlp::load(cfg, vb.pp("mlp"))?,
+                        ln1: rms_norm(cfg.hidden_size, cfg.rms_norm_eps, vb.pp("input_layernorm"))?,
+                        ln2: rms_norm(cfg.hidden_size, cfg.rms_norm_eps, vb.pp("post_attention_layernorm"))?,
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?,
+        };
         let layers = (0..cfg.num_hidden_layers)
+            .filter(|_| cfg.hybrid.is_none())
             .map(|i| {
                 let vb = vb.pp(format!("model.layers.{i}"));
                 Ok(Layer {
@@ -1160,7 +1297,64 @@ impl Model {
             vocab_map: None,
             stream,
             ngram,
+            hybrid,
         })
+    }
+
+    /// Whether this is a Qwen3.5 model (DeltaNet and gated attention layers), which runs forward, with a cache, and
+    /// with packages, but not with the masks and replacements of the compression commands.
+    pub fn is_hybrid(&self) -> bool {
+        !self.hybrid.is_empty()
+    }
+
+    /// The matrices of layer `l` a package's LoRA updates, `(name, [out, in])`, in the package's order (`pack`).
+    pub fn lora_shapes(&self, l: usize) -> Result<Vec<(&'static str, (usize, usize))>> {
+        let Some(hl) = self.hybrid.get(l) else {
+            let w = self.layer_weights(l);
+            return [("q", &w.q), ("k", &w.k), ("v", &w.v), ("o", &w.o), ("gate", &w.gate), ("up", &w.up), ("down", &w.down)].into_iter().map(|(n, t)| Ok((n, t.dims2()?))).collect();
+        };
+        let mut v = Vec::new();
+        if let Mixer::Attn(a) = &hl.mixer {
+            v.extend([("q", a.q.weight().dims2()?), ("k", a.k.weight().dims2()?), ("v", a.v.weight().dims2()?), ("o", a.o.weight().dims2()?)]);
+        }
+        v.extend([("gate", hl.mlp.gate.weight().dims2()?), ("up", hl.mlp.up.weight().dims2()?), ("down", hl.mlp.down.weight().dims2()?)]);
+        match &hl.mixer {
+            Mixer::Delta(d) => v.extend(d.lora_shapes()?),
+            Mixer::Attn(a) => v.extend(a.out_gate.as_ref().map(|g| g.weight().dims2()).transpose()?.map(|s| ("g", s))),
+        }
+        Ok(v)
+    }
+
+    /// The Qwen3.5 layers on `h` (the embeddings), with `masks`' LoRA updates, from `offset` (positions in `cache`).
+    #[allow(clippy::too_many_arguments)]
+    fn forward_hybrid(&self, mut h: Tensor, masks: &Masks, mut cache: Option<&mut KvCache>, offset: usize, cos: &Tensor, sin: &Tensor, mask: Option<&Tensor>) -> Result<Tensor> {
+        let (b, t, _) = h.dims3()?;
+        // Which positions of a left-padded batch are padding (only prompt positions can be): 0 there, else 1.
+        let mut valid = None;
+        if let Some(p) = cache.as_ref().and_then(|c| c.pad.as_ref()) {
+            let n = p.dim(3)?;
+            if offset < n {
+                let k = (n - offset).min(t);
+                let v = p.narrow(3, offset, k)?.reshape((b, k))?.to_dtype(DType::F32)?.ge(-1.0)?.to_dtype(DType::F32)?;
+                let v = if k < t { Tensor::cat(&[&v, &Tensor::ones((b, t - k), DType::F32, &self.device)?], 1)? } else { v };
+                if v.min_all()?.to_scalar::<f32>()? < 0.5 {
+                    valid = Some(v);
+                }
+            }
+        }
+        let eps = self.cfg.rms_norm_eps;
+        for (i, layer) in self.hybrid.iter().enumerate() {
+            let lora = masks.lora.get(i).and_then(Option::as_ref);
+            let x = norm(&layer.ln1, &h, eps, self.grad)?;
+            let a = match &layer.mixer {
+                Mixer::Attn(at) => at.forward(&x, cos, sin, mask, None, None, lora, cache.as_deref_mut().map(|c| c.slot(i)), self.grad)?.0,
+                Mixer::Delta(d) => d.forward(&x, lora, cache.as_deref_mut().map(|c| c.delta_slot(i)), valid.as_ref())?,
+            };
+            let h1 = (&h + a)?;
+            let (m, _) = layer.mlp.forward(&norm(&layer.ln2, &h1, eps, self.grad)?, None, None, lora)?;
+            h = (h1 + m)?;
+        }
+        Ok(h)
     }
 
     /// Full-sequence forward pass returning logits `[b, t, vocab]`.
@@ -1226,6 +1420,16 @@ impl Model {
             });
         }
         let mask = mask.as_ref();
+        if self.is_hybrid() {
+            if rec.is_some() || !self.added.is_empty() || masks.skip.iter().any(|&x| x) || masks.attn.iter().any(Option::is_some) || masks.mlp.iter().any(Option::is_some) || masks.ffn_linear.iter().any(Option::is_some)
+                || masks.memory.iter().any(Option::is_some) || masks.facts.iter().any(Option::is_some) || masks.ffn.iter().any(Option::is_some) || masks.heads.iter().any(Option::is_some)
+            {
+                candle_core::bail!("a Qwen3.5 model runs with packages' LoRA updates only: not profiled, masked, given added layers, memory layers or fact books, or with layers replaced");
+            }
+            let h = self.forward_hybrid(h, masks, cache, offset, &cos, &sin, mask)?;
+            let h = norm(&self.norm, &h, self.cfg.rms_norm_eps, self.grad)?;
+            return if head { self.head(&h) } else { Ok(h) };
+        }
         // Cache slots count layers in the order they run, repeats and inserted ones included.
         let mut s = 0;
         if let Some(st) = &self.stream {
@@ -1563,9 +1767,9 @@ impl Model {
     }
 }
 
-/// `cos` and `sin` tables `[max_position_embeddings, head_dim / 2]` for rotary embeddings.
+/// `cos` and `sin` tables `[max_position_embeddings, rotated dimensions / 2]` for rotary embeddings.
 pub fn rope_tables(cfg: &Config, dtype: DType, device: &Device) -> Result<(Tensor, Tensor)> {
-    let hd = cfg.head_dim();
+    let hd = cfg.rotary();
     let inv_freq: Vec<f32> = (0..hd)
         .step_by(2)
         .map(|i| {
@@ -1616,6 +1820,7 @@ pub mod tests {
             attn_gate: false,
             ngram_buckets: None,
             qk_norm: false,
+            hybrid: None,
         }
     }
 

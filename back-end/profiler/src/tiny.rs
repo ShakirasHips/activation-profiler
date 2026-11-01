@@ -1130,6 +1130,7 @@ pub fn student_config(s: &Settings, vocab: usize) -> Config {
         attn_gate: false,
         ngram_buckets: None,
         qk_norm: false,
+        hybrid: None,
     }
 }
 
@@ -2233,6 +2234,7 @@ mod tests {
             attn_gate: false,
             ngram_buckets: None,
             qk_norm: false,
+            hybrid: None,
         };
         let dev = Device::Cpu;
         let mut model = Model::random(&cfg, DType::F32, &dev).unwrap();

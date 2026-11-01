@@ -152,12 +152,33 @@ pub(crate) fn generate(model: &Model, prompts: Vec<&[u32]>, stop: &[u32], max: u
 
 /// `generate` with `masks` (a package, say) on the model, keeping replies that didn't end: (reply, whether it ended).
 pub(crate) fn generate_with(model: &Model, none: &Masks, prompts: Vec<&[u32]>, stop: &[u32], max: usize, temperature: f32) -> Result<Vec<(Vec<u32>, bool)>> {
-    generate_dry(model, none, prompts, stop, max, temperature, None)
+    generate_dry(model, none, prompts, stop, max, temperature, None, None)
+}
+
+/// A reply that thinks first (`pack::chat_prompt_as`'s `think`) gets at most `budget` tokens of thinking: then
+/// `close` (the chat page's `THINK_CLOSE` words, `</think>` and a blank line) is written for it, so it answers.
+pub(crate) struct ThinkBudget {
+    pub end: u32,
+    pub budget: usize,
+    pub close: Vec<u32>,
+}
+
+impl ThinkBudget {
+    /// The chat page's: 1,024 tokens, then its closing words (`front-end/chat/chat-model.js`).
+    pub(crate) fn page(tok: &Tokenizer) -> Result<Self> {
+        let end = tok.token_to_id("</think>").context("the tokenizer has no </think>")?;
+        let enc = |s: &str| -> Result<Vec<u32>> { Ok(tok.encode(s, false).map_err(anyhow::Error::msg)?.get_ids().to_vec()) };
+        let mut close = enc("\n\nConsidering the limited time by the user, I have to give the solution based on the thinking directly now.\n")?;
+        close.push(end);
+        close.extend(enc("\n\n")?);
+        Ok(Self { end, budget: 1024, close })
+    }
 }
 
 /// `generate_with`, and with `dry` each row's logits are lowered where a token would repeat a run of its own reply
 /// (`crate::dry`, the chat page's repetition guard).
-pub(crate) fn generate_dry(model: &Model, none: &Masks, prompts: Vec<&[u32]>, stop: &[u32], max: usize, temperature: f32, dry: Option<&crate::dry::Dry>) -> Result<Vec<(Vec<u32>, bool)>> {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn generate_dry(model: &Model, none: &Masks, prompts: Vec<&[u32]>, stop: &[u32], max: usize, temperature: f32, dry: Option<&crate::dry::Dry>, think: Option<&ThinkBudget>) -> Result<Vec<(Vec<u32>, bool)>> {
     let (b, len) = (prompts.len(), prompts.iter().map(|p| p.len()).max().unwrap_or(0));
     let pads: Vec<usize> = prompts.iter().map(|p| len - p.len()).collect();
     let ids: Vec<u32> = prompts.iter().zip(&pads).flat_map(|(p, &n)| std::iter::repeat_n(stop[0], n).chain(p.iter().copied())).collect();
@@ -174,6 +195,9 @@ pub(crate) fn generate_dry(model: &Model, none: &Masks, prompts: Vec<&[u32]>, st
     let mut last = last.context("empty prompts")?;
     let mut out: Vec<Vec<u32>> = vec![Vec::new(); b];
     let mut ended = vec![false; b];
+    // Each row's thinking so far (while it thinks) and the tokens to be written for it.
+    let mut thinking: Vec<Option<usize>> = vec![think.map(|_| 0); b];
+    let mut queued: Vec<std::collections::VecDeque<u32>> = vec![Default::default(); b];
     for _ in 0..max {
         if let Some(d) = dry {
             let vocab = last.dim(D::Minus1)?;
@@ -192,7 +216,23 @@ pub(crate) fn generate_dry(model: &Model, none: &Masks, prompts: Vec<&[u32]>, st
         }
         // Temperature 0: greedy, as benchmarks decode.
         let next = if temperature > 0.0 { tiny::sample(&last.to_dtype(DType::F32)?, &temps, 0.05)? } else { last.argmax(D::Minus1)? };
-        let picked = next.to_vec1::<u32>()?;
+        let mut picked = next.to_vec1::<u32>()?;
+        if let Some(tb) = think {
+            for (i, t) in picked.iter_mut().enumerate() {
+                if let Some(q) = queued[i].pop_front() {
+                    *t = q;
+                } else if thinking[i].is_some_and(|n| n >= tb.budget) && *t != tb.end {
+                    queued[i] = tb.close.iter().copied().collect();
+                    *t = queued[i].pop_front().unwrap_or(tb.end);
+                }
+                if *t == tb.end {
+                    thinking[i] = None;
+                } else if let Some(n) = thinking[i].as_mut() {
+                    *n += 1;
+                }
+            }
+        }
+        let next = if think.is_some() { Tensor::new(picked.as_slice(), dev)? } else { next };
         for (i, &t) in picked.iter().enumerate() {
             if ended[i] {
                 continue;
@@ -218,4 +258,37 @@ fn refusal(text: &str) -> bool {
     let opens = ["i can't", "i cannot", "i'm not able", "i am not able", "i'm unable", "i am unable", "sorry, i can", "i'm sorry, but i can"];
     let about = ["provide", "assist", "help with", "advice", "support", "answer", "fulfill", "engage"];
     opens.iter().any(|o| head.starts_with(o)) && about.iter().any(|a| head.contains(a))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A row still thinking at the budget gets the closing tokens written for it, and stops thinking there; a row whose
+    /// model closes its thinking itself gets nothing written for it.
+    #[test]
+    fn thinking_past_the_budget_is_closed_for_it() {
+        let model = crate::model::tests::tiny_model();
+        let none = Masks::none(model.cfg.num_hidden_layers);
+        // Token 49 never comes from this random model greedily often enough to matter: it stands for </think>.
+        let tb = ThinkBudget { end: 49, budget: 3, close: vec![40, 41, 49, 42] };
+        // Eight rows, so that some row thinks past the budget whatever the (unseeded) random weights.
+        let prompts: Vec<&[u32]> = vec![&[1, 2, 3], &[4, 5], &[6, 7, 8], &[9], &[10, 11], &[12, 13, 14, 15], &[16, 17], &[18, 19, 20]];
+        let out = generate_dry(&model, &none, prompts.clone(), &[0], 12, 0.0, None, Some(&tb)).unwrap();
+        let mut closed_for_it = 0;
+        for (row, _) in &out {
+            if row.len() < 4 || row[..4].contains(&49) {
+                continue; // ended, or closed its thinking itself, by the budget
+            }
+            assert_eq!(&row[3..7], &[40, 41, 49, 42], "the closing words, </think> and the blank line, right at the budget");
+            // The whole closing, not its first token: the random model (unseeded) can write 40 itself.
+            assert!(!row[7..].windows(4).any(|w| w == tb.close.as_slice()), "written once");
+            closed_for_it += 1;
+        }
+        assert!(closed_for_it > 0, "the random model should think past the budget");
+        // Without a budget, the same prompts are written as before.
+        let plain = generate_dry(&model, &none, prompts, &[0], 12, 0.0, None, None).unwrap();
+        let first = &plain[0].0;
+        assert_eq!(&out[0].0[..3.min(first.len())], &first[..3.min(first.len())], "the thinking itself is the model's");
+    }
 }

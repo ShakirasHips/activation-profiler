@@ -42,6 +42,9 @@ pub struct ExportSettings {
     /// For a hybrid model: the tokens to keep (`{"keep": [original ids]}`, `scripts/qwen35_reference.py vocab`); the
     /// rest, their embedding rows and the merges that make them are left out.
     pub keep_tokens: Option<PathBuf>,
+    /// For a hybrid model: also write it as the page stores it (every weight as the page computes with it, the
+    /// vocabulary as cut) to this folder, as a model the Rust tools load (`pack-train --model <folder>`).
+    pub rust_model: Option<PathBuf>,
 }
 
 const CHATS: [&[&str]; 4] = [
@@ -254,9 +257,10 @@ fn trim_tokenizer(tj: &Value, keep: &std::collections::BTreeSet<u32>) -> Result<
 /// guesser-wasm). As the page reads them: the zero-centred norms (applied as 1 + w) stored as 1 + w, each attention
 /// layer's q_proj split into its queries (`q_proj`) and its output gate (`gate_proj`), the DeltaNet's
 /// in_proj_qkv and in_proj_z as `qkv_proj` and `z_proj`, A_log as −exp(A_log) (`neg_a`), the DeltaNet's small b and a projections at int8 (`in_b`, `in_a`), its convolution in f32, and the
-/// embedding cut to the tokenizer's vocabulary (the rest is padding). Rust doesn't run this model, so the test
-/// cases are written without logits: `scripts/qwen35_reference.py` adds them from PyTorch, on the weights as the
-/// page stores them.
+/// embedding cut to the tokenizer's vocabulary (the rest is padding). The test cases' logits are Rust's, on the
+/// weights as the page stores them (`model.rs`'s Qwen3.5, within 4e-5 of PyTorch: `cargo test qwen35_matches_pytorch`),
+/// alone and with each package in `--packs`; `scripts/qwen35_reference.py` can write PyTorch's for the base instead.
+/// `--rust-model` also writes those weights as a model folder the Rust tools load (`pack-train --model <folder>`).
 fn export_hybrid(s: &ExportSettings, raw: &Value) -> Result<()> {
     let c = &raw["text_config"];
     let num = |k: &str| c[k].as_u64().map(|v| v as usize).with_context(|| format!("{} has no text_config.{k}", s.model));
@@ -420,7 +424,7 @@ fn export_hybrid(s: &ExportSettings, raw: &Value) -> Result<()> {
         "max_position_embeddings": s.context.min(num("max_position_embeddings")?),
         "tie_word_embeddings": true,
         "weight_bits": 4,
-        "layer_types": types,
+        "layer_types": types.clone(),
         "linear_num_heads": lv,
         "linear_key_head_dim": dk,
         "linear_value_head_dim": dv,
@@ -436,18 +440,68 @@ fn export_hybrid(s: &ExportSettings, raw: &Value) -> Result<()> {
     let file = p.finish(meta);
     let slug = s.model.rsplit('/').next().unwrap_or(&s.model).to_lowercase();
     let path = format!("models/{slug}-{:08x}.bin", fnv64(&file) as u32);
-    std::fs::create_dir_all(s.out.join("models"))?;
-    std::fs::write(s.out.join(&path), &file)?;
-    // `packages: false`: the published packages are for SmolLM2, so the pages say the chat answers without them.
-    std::fs::write(s.out.join("models/base.json"), serde_json::to_string_pretty(&json!({ "model": s.model, "path": path, "bytes": file.len(), "packages": false }))?)?;
-    eprintln!("Wrote {} ({:.1} MB)", s.out.join(&path).display(), file.len() as f64 / 1e6);
-
+    // `model::Config` with Qwen3.5's layers (`HybridConfig`): norms as stored (1 + w), each attention layer's queries
+    // and gate apart, so the Rust model runs the weights as the page does.
+    let rust_cfg = json!({
+        "model_type": "qwen3_5_text",
+        "source": s.model,
+        "page_file": path,
+        "hidden_size": h,
+        "intermediate_size": num("intermediate_size")?,
+        "num_hidden_layers": layers,
+        "num_attention_heads": nh,
+        "num_key_value_heads": nkv,
+        "head_dim": hd,
+        "vocab_size": vocab,
+        "rms_norm_eps": c["rms_norm_eps"],
+        "rope_theta": theta,
+        "max_position_embeddings": num("max_position_embeddings")?.min(32768),
+        "tie_word_embeddings": true,
+        "qk_norm": true,
+        "hybrid": { "layer_types": types, "rotary_dim": rotary, "linear_num_heads": lv, "linear_key_head_dim": dk, "linear_value_head_dim": dv, "linear_conv_kernel_dim": conv },
+    });
+    if let Some(dir) = &s.rust_model {
+        std::fs::create_dir_all(dir)?;
+        std::fs::write(dir.join("config.json"), serde_json::to_string_pretty(&rust_cfg)?)?;
+        std::fs::write(dir.join("tokenizer.json"), tj.to_string())?;
+        candle_core::safetensors::save(&q.dequantized(&Device::Cpu)?, dir.join("model.safetensors"))?;
+        eprintln!("Wrote {} (the page's weights, f32, for the Rust tools)", dir.display());
+    }
+    // The page's weights in Rust (`model.rs`'s Qwen3.5, which `cargo test qwen35_matches_pytorch` checks against
+    // PyTorch), and what they give, alone and with each package.
+    let dev = if s.gpu { crate::device(true)? } else { Device::Cpu };
+    let cfg: crate::model::Config = serde_json::from_value(rust_cfg)?;
+    let page = Model::load(&cfg, candle_nn::VarBuilder::from_tensors(q.dequantized(&dev)?, DType::F32, &dev))?;
+    let nl = cfg.num_hidden_layers;
+    let packs = s.packs.iter().map(|d| Ok((d.clone(), pack::Package::load(d, &dev)?.0.masks(nl, DType::F32)?))).collect::<Result<Vec<_>>>()?;
+    let none = Masks::none(nl);
+    let last_logits = |m: &Masks, ids: &[u32]| -> Result<Vec<f32>> {
+        let l = page.forward(&Tensor::new(ids, &dev)?.unsqueeze(0)?, m, None)?.squeeze(0)?;
+        Ok(l.get(ids.len() - 1)?.to_vec1::<f32>()?)
+    };
+    let greedy = |m: &Masks, ids: &[u32], n: usize| -> Result<Vec<u32>> {
+        let mut cache = KvCache::new();
+        let (mut out, mut next) = (Vec::new(), ids.to_vec());
+        for _ in 0..n {
+            let l = page.forward_cached_last(&Tensor::new(next.as_slice(), &dev)?.unsqueeze(0)?, m, &mut cache)?.squeeze(0)?.to_vec1::<f32>()?;
+            let t = l.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0 as u32;
+            out.push(t);
+            next = vec![t];
+        }
+        Ok(out)
+    };
+    let site = |d: &Path| d.strip_prefix(&s.out).unwrap_or(d).display().to_string();
     let mut cases = Vec::new();
-    for turns in CHATS {
+    for (i, turns) in CHATS.iter().enumerate() {
         let chat: Vec<String> = turns.iter().enumerate().flat_map(|(j, t)| if j + 1 < turns.len() { vec![t.to_string(), "OK.".into()] } else { vec![t.to_string()] }).collect();
         let prompt = pack::chat_prompt(&tok, &chat);
         let ids = tok.encode(prompt.as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec();
-        cases.push(json!({ "chat": chat, "prompt": prompt, "ids": ids, "logits": null, "greedy": null, "packs": [] }));
+        let mut with = Vec::new();
+        for (d, m) in &packs {
+            with.push(json!({ "pack": site(d), "logits": last_logits(m, &ids)?, "greedy": if i == 1 || i == 3 { json!(greedy(m, &ids, 12)?) } else { json!(null) } }));
+        }
+        cases.push(json!({ "chat": chat, "prompt": prompt, "ids": ids, "logits": last_logits(&none, &ids)?, "greedy": greedy(&none, &ids, 12)?, "packs": with }));
+        eprintln!("Case {}: {} prompt tokens", i + 1, ids.len());
     }
     let pieces = [
         "Hello, world!", " naïve café — “quotes” …", "I'm   here\n\nok", "It's 2024: $1,234.56", "emoji 🙂 日本語", "tabs\tand\r\nlines",
@@ -457,6 +511,6 @@ fn export_hybrid(s: &ExportSettings, raw: &Value) -> Result<()> {
     let stem = s.selftest.file_stem().map_or("chat-selftest".into(), |x| x.to_string_lossy().to_string());
     let selftest = s.selftest.with_file_name(format!("{stem}-{slug}.json"));
     std::fs::write(&selftest, serde_json::to_string(&json!({ "model": path, "cases": cases, "tokenizer": tokenizer }))?)?;
-    eprintln!("Wrote {} without logits: add them with\n  runs/tts-venv312/bin/python -I scripts/qwen35_reference.py {} {} {}", selftest.display(), s.model, s.out.join(&path).display(), selftest.display());
+    eprintln!("Wrote {} (PyTorch's logits for the base instead: runs/tts-venv312/bin/python -I scripts/qwen35_reference.py {} {} {})", selftest.display(), s.model, s.out.join(&path).display(), selftest.display());
     Ok(())
 }
