@@ -618,3 +618,61 @@ test.describe('voice mode', () => {
     await expect(page.locator('#talk')).toHaveAttribute('aria-pressed', 'false');
   });
 });
+
+test('a browser that offers less room than the model is told so before it downloads', async ({ page }) => {
+  await openChat(page, '/', { base: { room: 1e8 } });
+  await expect(page.locator('#model-text')).toContainText('This browser offers only 100 MB of room, so it may not keep it');
+  await expect(page.locator('#load')).toBeVisible();
+});
+
+test.describe('the first visit', () => {
+  test.use({ reducedMotion: 'no-preference' });
+
+  // Each frame: how much of the title is typed (null when it isn't being typed), whether a cursor shows, and where
+  // the title, the line under it and the question box are laid out.
+  const record = (page) => page.addInitScript(() => {
+    window.frames_ = [];
+    const f = () => {
+      const h1 = document.querySelector('h1'), lede = document.querySelector('.lede'), form = document.getElementById('form');
+      if (h1 && form) {
+        window.frames_.push({ typed: h1.querySelector('.intro-rest') ? h1.firstChild.data.length : null, cur: !!document.querySelector('.intro-noise:not(:empty)'),
+          h1: h1.offsetTop, lede: lede.offsetHeight, form: form.offsetTop });
+      }
+      requestAnimationFrame(f);
+    };
+    requestAnimationFrame(f);
+  });
+
+  test('decodes the heading out of noise a little at a time, moving nothing, and only the once', async ({ page }) => {
+    await record(page);
+    await openChat(page);
+    await expect(page.locator('html')).toHaveClass(/\bintro\b/);
+    await expect(page.locator('html')).not.toHaveClass(/\bintro\b/, { timeout: 15000 });
+    const frames = await page.evaluate(() => window.frames_);
+    const typing = frames.filter((f) => f.typed !== null);
+    expect(new Set(typing.map((f) => f.typed)).size).toBeGreaterThan(5);
+    expect(frames.some((f) => f.cur)).toBe(true);
+    const from = frames.findIndex((f) => f.cur);
+    for (const k of ['h1', 'lede', 'form']) expect(new Set(frames.slice(from).map((f) => f[k])).size, k).toBe(1);
+    await expect(page.locator('h1')).toHaveText('tiny-ai chat');
+    await expect(page.locator('.intro-rest, .intro-noise')).toHaveCount(0);
+    await expect(page.locator('#form')).toHaveCSS('opacity', '1');
+    expect(await page.evaluate(() => localStorage.getItem('chat-intro'))).toBe('1');
+    // Opened again: no intro.
+    await page.reload();
+    await expect(page.locator('#model-text')).toContainText('226 MB to download once');
+    await page.waitForTimeout(300);
+    expect((await page.evaluate(() => window.frames_)).every((f) => f.typed === null && !f.cur)).toBe(true);
+  });
+
+  test('a key shows it all at once', async ({ page }) => {
+    // Played at four times the length, so there is time to press.
+    await openChat(page, '/?intro=4');
+    await expect(page.locator('.intro-noise:not(:empty)').first()).toBeAttached();
+    await page.keyboard.press('Shift');
+    await expect(page.locator('.intro-rest, .intro-noise')).toHaveCount(0);
+    await expect(page.locator('html')).not.toHaveClass(/\bintro\b/);
+    await expect(page.locator('h1')).toHaveText('tiny-ai chat');
+    await expect(page.locator('#form')).toHaveCSS('opacity', '1');
+  });
+});

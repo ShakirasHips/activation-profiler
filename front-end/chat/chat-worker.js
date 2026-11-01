@@ -1,6 +1,7 @@
 // The chat page's model, off the page's thread: downloads the base model when asked (kept in the browser's cache
 // after), embeds the conversation here and sends only the vectors to the server's router (`chat-route.js`), which
-// answers which packages each question needs, downloads those not loaded yet, and writes the reply token by token. Messages in: init, load, ask, prepare, stop, reset, device, context, private; out: base, progress, ready, route,
+// answers which packages each question needs, downloads those not loaded yet, and writes the reply token by token. Messages in: init, load, ask, prepare, stop, reset, device, context, private; out: base (with the
+// browser's `room`), progress, ready, kept (whether a fresh download stayed in the cache), route,
 // thinking, text, done, followups, device, context, private, error (see chat-app.js). An ask with `thinking` has a
 // model that can (Qwen's) think first, its thoughts sent as `thinking`. `private` keeps the router and every
 // published package in the browser's cache, and an `ask` with `onDevice` then picks packages here (route-local.js), so
@@ -27,6 +28,7 @@ import { DRY } from './dry.js';
 import { FOLLOW_UP_PROMPT, parseFollowUps } from './followups.js';
 import { SUMMARY_TOKENS, compactFrom, summaryRequest, transcript, userQuotes, withMemo, withMemoLast } from './compact.js';
 import { GIVE_NOTES, NOTE_K, NOTE_MIN, Notes, withNotes } from './notes.js';
+import { resumable } from './resume.js';
 
 const CACHE = 'tiny-ai-chat-v1';
 // `base` is models/base.json, and `baseReady` settles once it is read: it exists from the start, so a message that
@@ -66,23 +68,53 @@ const replyRoom = () => Math.min(maxReply, model.context >> 1);
 const post = (m) => self.postMessage(m);
 const url = (path) => `${server}/${path}`;
 
+// Each fresh download's copy going into the cache (by path), settled once it is kept or isn't.
+const storing = new Map();
+
 /** `path` from the browser's cache, or from the server (and then kept): every file but base.json is named by its
- *  contents, so a cached one is never stale. */
+ *  contents, so a cached one is never stale. A download picks up where it stopped if the connection drops
+ *  (resume.js). */
 async function cached(path) {
   try {
     const c = await caches.open(CACHE);
     const hit = await c.match(url(path));
     if (hit) return { res: hit, fresh: false };
-    const res = await fetch(url(path));
+    const res = resumable(url(path), await fetch(url(path)));
     if (!res.ok) throw new Error(`${path}: ${res.status}`);
     // The cache's copy fills as the download is read, so progress follows the network.
-    c.put(url(path), res.clone()).catch(() => {});
+    const put = c.put(url(path), res.clone());
+    put.catch(() => {}); // asked about (kept()) for the model only
+    storing.set(path, put);
     return { res, fresh: true };
   } catch (e) {
     if (e.message?.startsWith(path)) throw e;
-    const res = await fetch(url(path));
+    const res = resumable(url(path), await fetch(url(path)));
     if (!res.ok) throw new Error(`${path}: ${res.status}`);
+    // No cache to keep it in (a private window may refuse it): it won't be kept.
+    const none = Promise.reject(e);
+    none.catch(() => {});
+    storing.set(path, none);
     return { res, fresh: true };
+  }
+}
+
+/** Whether the browser kept a fresh download of `path`: a private window may take the file and drop it (Chromium's
+ *  in-memory storage put the 379 MB model's 268 MB and never finished), or refuse the cache altogether. Null while
+ *  it can't be told (a minute after the download, still writing). */
+async function kept(path) {
+  const put = storing.get(path);
+  if (!put) return null;
+  const ok = await Promise.race([put.then(() => true, () => false), new Promise((r) => setTimeout(() => r(null), 60000))]);
+  return ok === true ? isCached(path) : ok;
+}
+
+/** The room the browser gives this site, in bytes (quota less what is used), or null if it won't say. */
+async function room() {
+  try {
+    const { quota, usage } = await navigator.storage.estimate();
+    return quota ? quota - (usage ?? 0) : null;
+  } catch {
+    return null;
   }
 }
 
@@ -98,7 +130,7 @@ function load(gpu = false, context = null) {
   loading ??= (async () => {
     const t = performance.now();
     await baseReady;
-    const { res } = await cached(base.path);
+    const { res, fresh } = await cached(base.path);
     // For the GPU, the file isn't kept in the CPU model's memory as well (ChatModel.load's `plain`); reload() reads
     // the browser's cache again if the CPU is needed later.
     let first = res;
@@ -115,7 +147,9 @@ function load(gpu = false, context = null) {
     const gpuError = gpu ? await tryGpu() : null;
     if (!model.gpu) await model.useCpu();
     session = new ChatSession(model);
-    post({ type: 'ready', ms: performance.now() - t, context: model.context, maxContext: model.limit, gpu: !!model.gpu, gpuError, thinks: model.thinks });
+    post({ type: 'ready', ms: performance.now() - t, context: model.context, maxContext: model.limit, gpu: !!model.gpu, gpuError, thinks: model.thinks, fresh });
+    // Downloaded now: whether the browser kept it, so the page can say when it will download again next time.
+    if (fresh) kept(base.path).then((ok) => ok !== null && post({ type: 'kept', ok }));
   })().catch((e) => {
     loading = null;
     throw e;
@@ -495,7 +529,7 @@ self.onmessage = async ({ data: m }) => {
         base = await res.json();
       })().then(gotBase.resolve, gotBase.reject);
       await baseReady;
-      post({ type: 'base', ...base, cached: await isCached(base.path) });
+      post({ type: 'base', ...base, cached: await isCached(base.path), room: await room() });
     } else if (m.type === 'load') {
       await load(m.gpu, m.context);
     } else if (m.type === 'device') {

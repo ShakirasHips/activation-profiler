@@ -3,6 +3,7 @@
 // `?server=` in the address.
 import { headDuck } from '../guesser/head-duck.js';
 import { pickScene } from './duck.js';
+import { intro } from './intro.js';
 import { render } from './md.js';
 import { Meter, meterElement } from './meter.js';
 import { TalkScreen } from './talk-screen.js';
@@ -106,7 +107,9 @@ let alone = document.documentElement.hasAttribute('data-alone');
 function describeModel(b) {
   const size = b.model.split('/').pop().match(/(\d+(?:\.\d+)?)([MB])\b/i);
   const kicker = size ? `${size[1]}${size[2].toUpperCase()} parameters \u00b7 in your browser` : null;
-  if (kicker) document.querySelector('.kicker').textContent = kicker;
+  // Only if it differs (from what it says, while the first visit's intro is decoding it out of noise).
+  const k = document.querySelector('.kicker');
+  if (kicker && (k.dataset.text ?? k.textContent) !== kicker) k.textContent = kicker;
   alone = b.packages === false;
   document.documentElement.toggleAttribute('data-alone', alone);
   remember({ kicker, alone });
@@ -401,6 +404,8 @@ function typeFrame(now) {
 
 // A duck scene plays under the reply while it is written: a different one each reply (duck.js).
 const head = headDuck();
+// The first visit's intro: the heading decodes out of noise (intro.js).
+intro({ happy: () => head.done() });
 
 function startDuck(after) {
   const el = document.createElement('pre');
@@ -992,7 +997,10 @@ function onWorker({ data: m }) {
     base = m;
     describeModel(m);
     if (m.cached) startLoad();
-    else setModel(`${m.model.split('/').pop()}, ${mb(m.bytes)} to download once, then kept by your browser.`, { button: 'Download' });
+    // A browser that offers less room than the model (a private window, a full disk) is told so before it downloads.
+    else if (m.room !== null && m.room !== undefined && m.room < m.bytes * 1.05) {
+      setModel(`${m.model.split('/').pop()}, ${mb(m.bytes)} to download. This browser offers only ${mb(Math.max(0, m.room))} of room, so it may not keep it, and would download it again next time.`, { button: 'Download' });
+    } else setModel(`${m.model.split('/').pop()}, ${mb(m.bytes)} to download once, then kept by your browser.`, { button: 'Download' });
   } else if (m.type === 'progress') {
     // The status rows are scrolled away once a question is asked, so its reply shows the download too.
     loadProgress(m.got, m.total);
@@ -1010,6 +1018,13 @@ function onWorker({ data: m }) {
     $('think-l').hidden = !m.thinks;
     document.documentElement.toggleAttribute('data-thinks', !!m.thinks);
     remember({ thinks: !!m.thinks });
+    // Downloaded now: the browser is asked to keep it even when space runs short (Chromium decides by itself; Firefox
+    // asks the user, once).
+    if (m.fresh) navigator.storage?.persisted?.().then((p) => p || navigator.storage.persist()).catch(() => {});
+  } else if (m.type === 'kept' && !m.ok) {
+    // The browser took the download but didn't keep it: said under the model, so the next visit's download isn't a surprise.
+    const t = $('model-text').textContent;
+    setModel(`${t} This browser didn't keep it (a private window?), so it will download again next time.`);
   } else if (m.type === 'device') {
     speed.device(m);
     showContext(m);

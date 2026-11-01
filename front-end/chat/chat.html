@@ -29,8 +29,9 @@
 <link rel="stylesheet" href="/site.css">
 <!-- The theme, and what the last visit learnt of the model (chat-app.js's remember()): one the packages aren't for
      (data-alone) or that can think first (data-thinks) is drawn that way from the start, so nothing moves when
-     models/base.json says so again. -->
-<script>try{var d=document.documentElement,t=localStorage.getItem('theme'),m=JSON.parse(localStorage.getItem('chat-model'));if(t)d.dataset.theme=t;if(m&&m.alone)d.dataset.alone='';if(m&&m.thinks)d.dataset.thinks=''}catch(e){}</script>
+     models/base.json says so again. A first visit (nothing of the chat's kept yet, motion not reduced; or ?intro)
+     gets the intro (data-intro, intro.js). -->
+<script>try{var d=document.documentElement,t=localStorage.getItem('theme'),m=JSON.parse(localStorage.getItem('chat-model')),s=false;if(t)d.dataset.theme=t;if(m&&m.alone)d.dataset.alone='';if(m&&m.thinks)d.dataset.thinks='';for(var i=0;i<localStorage.length;i++)if(/^chat-/.test(localStorage.key(i)))s=true;if(/[?&]intro(=|&|$)/.test(location.search)||(!s&&!matchMedia('(prefers-reduced-motion: reduce)').matches))d.dataset.intro=''}catch(e){}</script>
 <style>
   /* The page keeps its place itself (chat-app.js); the browser's scroll anchoring would move it as well. */
   html, body { overflow-anchor: none; }
@@ -79,6 +80,21 @@
   :root[data-alone] .lede .alone { display: inline; }
   :root[data-alone] .status .packs, :root[data-alone] #packages-l, :root[data-alone] #private-l { display: none; }
   .route:empty { display: none; }
+  /* The first visit (data-intro, set in the head; intro.js): the heading decodes out of noise, the dotted rule is
+     drawn and the rest of the page comes up. Until the script takes over, what it will decode and bring up is
+     hidden, and shown anyway 3 s after the page opened should the script never come. What the noise hasn't reached
+     is laid out but transparent, so nothing moves. */
+  :root[data-intro] header > *, :root[data-intro] header::after { visibility: hidden; animation: intro-show 0s 3s forwards; }
+  :root[data-intro] :is(main > .status, #log, #form, main > .foot) { opacity: 0; animation: intro-show 0s 3s forwards; }
+  @keyframes intro-show { to { visibility: visible; opacity: 1; } }
+  :root.intro header::after { clip-path: inset(0 100% 0 0); }
+  :root.intro header.ruled::after { clip-path: inset(0); transition: clip-path 0.9s ease-out; }
+  .intro-rest { color: transparent; }
+  .intro-wait::before { visibility: hidden; }
+  .intro-noise { color: var(--accent); opacity: 0.75; }
+  .duck .intro-noise { color: var(--muted); }
+  :root.intro :is(main > .status, #log, #form, main > .foot) { transition: opacity 0.6s ease, transform 0.6s ease; }
+  :root.intro :is(main > .status, #log, #form, main > .foot):not(.intro-up) { opacity: 0; transform: translateY(8px); }
   /* Think, for a model that could last time, shows before this one has loaded and said so. */
   :root[data-thinks] #think-l { display: flex; }
   /* Once a conversation starts the heading is the duck and the title: the line about the page has been read. */
@@ -215,7 +231,7 @@
  ( ._&gt; /
   `---'</pre>
     <div>
-      <p class="kicker">360M parameters &middot; in your browser</p>
+      <p class="kicker">0.8B parameters &middot; in your browser</p>
       <h1>tiny-ai chat</h1>
       <p class="lede"><span class="with">A small chat model running on your device. Ask about law, money, cooking, travel,
         gardening, DIY, fitness, pets, cars or parenting and it pulls in a small package trained on that subject.</span><span

@@ -263,6 +263,29 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   0.2 s CSS transition, which restarted before it could begin: in a 10 s download (the 379 MB file at 40 MB/s, headless
   Chromium) the meter stood still in 568 of 581 frames and moved in 12 jumps of up to 44 px; now it moves in 579 of
   581, and the status text changes 41 times instead of 386.
+- **Downloads that carry on, and are kept** (2026-11-02): a download whose connection drops, ends short or brings
+  nothing for 20 s asks the server for the rest (`chat/resume.js`: an HTTP Range request from the byte it got to, after
+  1, 2, 4 … up to 15 s, six times in a row at most), so a phone that loses its signal 300 MB in doesn't start again;
+  a server that can't send the range ends it as before. Checked with the real model in headless Chromium against a
+  server that cut the connection at 150 MB: the rest came from byte 150,011,904 a second later, the cache held all
+  379,234,156 bytes, and the model answered. After a fresh download the page asks the browser to keep the site's
+  storage (`navigator.storage.persist()`: Chromium decides by itself, Firefox asks once), and the worker checks the
+  model really went into the cache (`kept`): a private window takes the download and drops it (Chromium put 268 MB of
+  it in memory and never finished), and the status row then says it will download again next time. A browser that
+  offers less room than the model (`navigator.storage.estimate()`, sent with `base`) is told so before downloading
+  (Chromium's private windows still report gigabytes, so only the check after catches those).
+- **The first visit** (2026-11-02, `chat/intro.js`): with nothing of the chat's in localStorage and motion not
+  reduced (or `?intro` in the address; `?intro=1.5` plays it at 1.5 times the length), the head sets `data-intro`, and
+  the heading decodes out of noise: a band of flickering characters sweeps along the duck, the heading line, the
+  title and the line about the page, each starting just after the one before, and leaves every character as it is;
+  the dotted rule is drawn and the rest of the page comes up meanwhile, and the duck is pleased at the end. About
+  2 s (1.3 s, tried first, was a little quick); on a computer it ends in the question box, and a key, tap or scroll shows it all at once. Nothing moves
+  (tested frame by frame): the font is monospaced, spaces stay spaces so lines wrap where they will, the noise has
+  no characters a line may break after, and what the band hasn't reached is there but transparent. Typing it out
+  instead was tried first: at 3 s it was too quick to read as anything, at 5.5 s too slow to stand in front of the
+  chat. It is shown anyway 3 s after the page opened should the script never come, and `chat-intro` keeps it from
+  showing again once seen or skipped. The static heading line says "0.8B parameters" (base.json's model replaces it
+  for another).
 - **Asking again** (2026-10-31): the last reply's line has **Retry** (the same question answered again, with the same
   packages unless another is chosen; the keys and values up to the question are kept, so only the reply is written)
   and **Edit** (the question goes back into the box and its exchange goes; a chat left empty is taken off Chats). A
