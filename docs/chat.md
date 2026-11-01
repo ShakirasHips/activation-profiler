@@ -114,8 +114,8 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   tokens/s against 43 on one CPU thread, a 15-token reply in 175 ms (first token after 41 ms), and a second turn of
   20 tokens in 195 ms against 1,419 ms. The largest logit difference from Rust is 3.4e-5, and every greedy reply is
   identical. A browser's timing hasn't been measured.
-- **Qwen3.5-0.8B** (2026-11-01; built locally, not released): the page can run Qwen/Qwen3.5-0.8B's text model in
-  place of SmolLM2. Of its 24 layers, 18 are Gated DeltaNet (linear attention: a causal convolution of width 4 over
+- **Qwen3.5-0.8B** (2026-11-01; live since then, release `site-20261101-0716`, the front end first, as the pages before
+  it couldn't run it): the page runs Qwen/Qwen3.5-0.8B's text model in place of SmolLM2. Of its 24 layers, 18 are Gated DeltaNet (linear attention: a causal convolution of width 4 over
   each head's query, key and value, then a memory per head [128, 128] that decays and moves toward each value,
   read by the query, normed and gated by SiLU(z)) and 6 gated attention (8 query heads and 2 KV heads of 256, a
   norm on each head's queries and keys, rotation of their first 64 dimensions only, the output times
@@ -192,10 +192,11 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     Packages and On device switches are hidden, and the About page names the model and its download and says the
     packages are made for SmolLM2-360M. The tests' base.json names SmolLM2, so their pages and screenshots stay as
     they were.
-  - *Trying it*: `activation-profiler serve --site runs/site-q35` and http://localhost:8787 (its `models/base.json`
-    names the Qwen file; `runs/site` is left as it is). The page then says "Qwen3.5-0.8B, 379 MB to download once",
-    and each answer "Packages off: the base model alone". Releasing it would mean changing
-    `runs/site/models/base.json` and the packages being off for everyone, which is a separate decision.
+  - *Released*: `runs/site/models` holds it beside SmolLM2's file, and base.json names it; checked live in headless
+    Chromium, on the CPU and with WebGPU: "Qwen3.5-0.8B, 379 MB to download once", "0.8B parameters", each answer
+    "Packages off: the base model alone". Going back: `runs/build/base-smollm2.json` as `runs/site/models/base.json`,
+    `PUBLISH=0 sh deploy/bundle-site.sh`, Release back-end. `runs/site-q35` (`serve --site runs/site-q35`) is the
+    same site for trying exports locally.
 - **The page** (`chat.html`, `chat-app.js`) shows the model's download, the packages loaded, and under each question
   what the router picked and whether the package was downloaded or already there. `chat-worker.js` runs the model
   off the page's thread and keeps the model and packages in the Cache API (every file is named by its contents but

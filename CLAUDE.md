@@ -136,18 +136,18 @@ file's "Current state" if that changes.
 
 - **Live** at tiny-ai.duckii.dev: the chat at `/`, the packages page at `/packages/` and an About page at `/about/`.
   The guesser's page was taken down on 2026-10-28 (its address goes to the chat).
-- **The chat** runs SmolLM2-360M-Instruct at 4 bits in the browser (225.6 MB, downloaded once), in WebAssembly (on
-  several threads where the page is cross-origin isolated) or with WebGPU, with voice mode (Silero VAD and Moonshine
-  tiny in our own WebAssembly, and a voice distilled from Kokoro, its files kept in the browser's cache). Voice mode
-  is a conversation, not turns (2026-11-01): it reads the question while it is said and answers it ahead, waits
-  longer after words that go on, covers a wait with a "Hmm,", and can be talked over (a "yeah" lets it go on). Replies are sampled with a repetition guard (DRY;
-  what it costs on the judge and IFEval is still to measure, #41). Packages can be picked on the device (On device),
-  and the chat installs as an app and works offline once its files are kept. `docs/chat.md`.
-- **Qwen3.5-0.8B in the chat** (2026-11-01, built locally in `runs/site-q35`, not released): its DeltaNet and gated
-  attention layers run in the page's WebAssembly (`Hybrid` in guesser-wasm) and with WebGPU, checked against
-  PyTorch (`scripts/qwen35_reference.py`); 379 MB (rounded by GPTQ, its vocabulary cut to the 91,683 tokens English
-  uses), 50–58 tokens/s in Chromium on the desktop CPU and 138–141 on the GPU, no packages (they are SmolLM2's).
-  `docs/chat.md`.
+- **The chat** runs Qwen3.5-0.8B at 4 bits in the browser since 2026-11-01 (release `site-20261101-0716`; until then
+  SmolLM2-360M-Instruct): its DeltaNet and gated attention layers in our WebAssembly (`Hybrid` in guesser-wasm; on
+  several threads where the page is cross-origin isolated) or with WebGPU, checked against PyTorch
+  (`scripts/qwen35_reference.py`); 379 MB (rounded by GPTQ, its vocabulary cut to the 91,683 tokens English uses),
+  50–58 tokens/s in Chromium on the desktop CPU and 138–141 on the GPU. It answers without packages, which are
+  SmolLM2's (`base.json`'s `packages: false`: routing off, the pages say so). SmolLM2's file is still in
+  `runs/site`, so going back is its base.json (`runs/build/base-smollm2.json`), a bundle and Release back-end. Voice
+  mode (Silero VAD and Moonshine tiny in our own WebAssembly, and a voice distilled from Kokoro, its files kept in
+  the browser's cache) is a conversation, not turns (2026-11-01): it reads the question while it is said and
+  answers it ahead, waits longer after words that go on, covers a wait with a "Hmm,", and can be talked over (a
+  "yeah" lets it go on). Replies are sampled with a repetition guard (DRY; what it costs on the judge and IFEval is
+  still to measure, #41). The chat installs as an app and works offline once its files are kept. `docs/chat.md`.
 - **Packages:** 13 published (cars, cooking, diy, finance, fitness, gardening, law, parenting, pets, smalltalk, tech,
   travel, writing), each rank 2 (0.72 MB at 4 bits), trained against the 4-bit base on Llama-3.1-8B-Instruct's
   answers with format instructions, then DPO on pairs of their own judged answers (and format-instruction pairs):
