@@ -40,6 +40,9 @@
   ul.plain { list-style: none; padding: 0; margin: 10px 0 0; font-size: 0.86rem; }
   ul.plain li { padding-left: 2ch; text-indent: -2ch; margin: 6px 0; }
   ul.plain li::before { content: "- "; color: var(--accent); }
+  /* How well it works: its cells wrap (site.css keeps a table's on one line, which pushed the results off the page). */
+  .table td { white-space: normal; }
+  .table td:first-child { padding-right: 16px; }
 </style>
 </head>
 <body>
@@ -65,7 +68,7 @@
     phone or computer, with WebAssembly or your graphics card (WebGPU).</p>
     <div class="parts cells">
       <div id="about-chat"><span class="label">Chat</span><a href="/">Qwen3.5-0.8B</a>, stored at 4 bits: 379 MB, downloaded once.</div>
-      <div id="about-packs"><span class="label">Packages</span><a href="/packages/index.html">Add-ons</a> of 0.8 MB for twelve subjects,
+      <div id="about-packs"><span class="label">Packages</span><a href="/packages/index.html">Add-ons</a> of 0.8 MB for thirteen subjects,
         from cars to writing, pulled in when a question needs one.</div>
     </div>
   </section>
@@ -116,11 +119,14 @@
     <div class="table"><table>
       <thead><tr><th>Measure</th><th>Result</th></tr></thead>
       <tbody>
-        <tr><td>Answers rated by a bigger model, 1 to 10</td><td>6.72 alone, 7.05 with packages</td></tr>
+        <tr><td>The better answer, with packages or without</td><td>with 33, without 1, 6&nbsp;ties</td></tr>
+        <tr><td>Answers that wouldn't mislead someone following them</td><td>with 25 of 40, without 1&nbsp;of&nbsp;40</td></tr>
         <tr><td>Questions sent to the right subject</td><td>89&ndash;95%</td></tr>
         <tr><td>Off-topic questions given no package</td><td>92%</td></tr>
       </tbody>
     </table></div>
+    <p class="muted small">The first two judged by Claude, blind: each of 40 typed questions answered both ways, labels
+    hidden, order random.</p>
     <p class="muted small">It is still a small model, and it can be confidently wrong, about law and money too.
     Packages mostly teach it how to answer a subject, not new facts: on exam questions they move its score by about a
     point. Check anything that matters.</p>

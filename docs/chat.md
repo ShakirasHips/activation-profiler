@@ -299,9 +299,10 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   question. The question box has a network light on its top border (`net`): the worker reports each request for the
   chat's data from its resource timing (the router, a package, the model; not its own code), the light comes on with
   each and through a download, and its title says what the last one was; it stays dark otherwise. While a model
-  thinks, the fold says for how long so far; each code block of a reply has its own Copy. The lede and the About page
-  no longer offer law (held back: answered by the model alone), and the About page names Qwen3.5 and its twelve
-  0.8 MB packages from the start.
+  thinks, the fold says for how long so far; each code block of a reply has its own Copy. The About page names Qwen3.5
+  and its thirteen 0.8 MB packages from the start (law, held back at first, went out after Claude's blind reading),
+  and its table gives Claude's blind verdicts on 40 typed questions (the package answer better in 33, Qwen alone in
+  1, 6 ties; 25 of 40 acceptable with packages, 1 of 40 alone) in place of SmolLM2's judge scores.
 - **Asking again** (2026-10-31): the last reply's line has **Retry** (the same question answered again, with the same
   packages unless another is chosen; the keys and values up to the question are kept, so only the reply is written)
   and **Edit** (the question goes back into the box and its exchange goes; a chat left empty is taken off Chats). A
