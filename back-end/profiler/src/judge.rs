@@ -632,7 +632,9 @@ pub fn catalog(
         let dir = dirs.get(d);
         let info: Option<pack::PackInfo> = dir.and_then(|p| serde_json::from_slice(&std::fs::read(p.join("pack.json")).ok()?).ok());
         if let Some(i) = &info {
-            model.get_or_insert(i.base.clone());
+            // A local model folder (`chat-export --rust-model`) is named by the model it was written from.
+            let source = std::fs::read(Path::new(&i.base).join("config.json")).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).and_then(|c| c["source"].as_str().map(String::from));
+            model.get_or_insert(source.unwrap_or_else(|| i.base.clone()));
         }
         // Results from before the package was last trained rated another one.
         let trained = dir.and_then(|p| mtime(&p.join("pack.json")));
