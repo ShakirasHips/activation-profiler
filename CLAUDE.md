@@ -132,7 +132,7 @@ How each method works, and every result so far, is in `docs/`, one file per area
 A change that alters how something works, or adds a result, updates its area's file in the same change, and this
 file's "Current state" if that changes.
 
-## Current state (2026-11-01)
+## Current state (2026-11-02)
 
 - **Live** at tiny-ai.duckii.dev: the chat at `/`, the packages page at `/packages/` and an About page at `/about/`.
   The guesser's page was taken down on 2026-10-28 (its address goes to the chat).
@@ -140,15 +140,23 @@ file's "Current state" if that changes.
   SmolLM2-360M-Instruct): its DeltaNet and gated attention layers in our WebAssembly (`Hybrid` in guesser-wasm; on
   several threads where the page is cross-origin isolated) or with WebGPU, checked against PyTorch
   (`scripts/qwen35_reference.py`); 379 MB (rounded by GPTQ, its vocabulary cut to the 91,683 tokens English uses),
-  50–58 tokens/s in Chromium on the desktop CPU and 138–141 on the GPU. It answers without packages, which are
-  SmolLM2's (`base.json`'s `packages: false`: routing off, the pages say so). SmolLM2's file is still in
-  `runs/site`, so going back is its base.json (`runs/build/base-smollm2.json`), a bundle and Release back-end. Voice
+  50–58 tokens/s in Chromium on the desktop CPU and 138–141 on the GPU. Since 2026-11-02 (release
+  `site-20261101-2157`) it answers with its own packages (below), and Think (settings, off by default) has it think
+  first. SmolLM2's file is still in `runs/site`, so going back is its base.json (`runs/build/base-smollm2.json`),
+  `pack-publish` from `runs/packs` (SmolLM2's packages), `PUBLISH=0` bundle and Release back-end. Rust runs Qwen3.5
+  too (`runs/models/qwen35-page`, the page's exact weights), so every command works on it. Voice
   mode (Silero VAD and Moonshine tiny in our own WebAssembly, and a voice distilled from Kokoro, its files kept in
   the browser's cache) is a conversation, not turns (2026-11-01): it reads the question while it is said and
   answers it ahead, waits longer after words that go on, covers a wait with a "Hmm,", and can be talked over (a
   "yeah" lets it go on). Replies are sampled with a repetition guard (DRY; what it costs on the judge and IFEval is
   still to measure, #41). The chat installs as an app and works offline once its files are kept. `docs/chat.md`.
-- **Packages:** 13 published (cars, cooking, diy, finance, fitness, gardening, law, parenting, pets, smalltalk, tech,
+- **Packages:** Qwen3.5's own since 2026-11-02: 12 published (all but law, held back after reading its answers and
+  the fact check: law questions get the base alone), rank 2 on every matrix (0.80 MB at 4 bits), 2,000 steps on the
+  teacher's answers with format instructions, no DPO yet (`runs/packs-q35`). On 550 typed questions they cut Qwen's
+  false claims 3.56 → 1.50 an answer (43% → 22% of claims); Qwen3-8B rates them above Qwen alone (6.12 against 5.67),
+  Llama-3.1-8B below (7.49 against 7.92; it rewards long markdown), so they went out on Claude's call, not the gate's
+  (below; `docs/packages.md`, *Qwen3.5-0.8B as the base*). SmolLM2's 13 (`runs/packs`), live until then: (cars,
+  cooking, diy, finance, fitness, gardening, law, parenting, pets, smalltalk, tech,
   travel, writing), each rank 2 (0.72 MB at 4 bits), trained against the 4-bit base on Llama-3.1-8B-Instruct's
   answers with format instructions, then DPO on pairs of their own judged answers (and format-instruction pairs):
   the judge's mean 6.87 → 7.43. On 2026-11-01 the ten forum domains were retrained once more (DPO on their judged
@@ -161,7 +169,7 @@ file's "Current state" if that changes.
   (retrieval) help only when the passage holds the answer, and no gate tried picks those (`docs/maker.md`). Hedging
   (packages taught to say they aren't sure rather than guess) gave nothing measurable on 991 questions and wasn't
   released (`docs/packages.md`).
-- **The router:** 15 domains (13 with packages; general answered by the base; ww2 above), potion-base-8M at 4 bits
+- **The router:** 15 domains (12 with packages; general, law and ww2 answered by the base), potion-base-8M at 4 bits
   with words weighted by domain, 16 centroids a domain, cut-off 0.41, and a clear winner (0.32 or more and 0.10
   ahead) picked under it. Chit-chat was left out on 2026-11-01 (`route-build --leave-out`): small talk goes to the
   smalltalk package, a talk domain (`--talk`), not to the base alone. 50 of the 53 must-route conversations go where
@@ -273,7 +281,9 @@ As of 2026-10-30 (`B=runs/logs/ap-improve-bin` has `pack-dpo`):
 
 `pack-publish` holds a package back (its domain then gets the base model) unless it beats the base on test perplexity
 and with the judge, and isn't clearly worse on IFEval, TruthfulQA MC1 or MMLU ("Publishing only what helps" in
-`docs/packages.md`).
+`docs/packages.md`). Since 2026-11-02 that verdict is evidence, not the decision (the user's request): Claude reads
+answers side by side and the fact check with it, decides each domain, says why, and publishes with `--allow-worse`
+what it lets through (to leave a package out, publish from a folder without it, as `runs/build/packs-q35-release`).
 
 ## Working conventions
 

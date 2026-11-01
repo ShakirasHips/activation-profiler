@@ -314,6 +314,20 @@ token kept every earlier token's activations alive (1.5 GB more a token for 25 r
 tokens but keys and values copied into the cache). `pack::load_masks` now detaches a package's factors (test
 `loaded_package_keeps_no_graph`): 50 answers then peak at 4.5 GB.
 
+*Released* (2026-11-02, `site-20261101-2157`), 12 of the 13, on Claude's call rather than the gate's (the user's
+request: the gate's verdict is evidence now, "Publishing only what helps" below). The gate's judge (Llama-3.1-8B,
+the teacher, on 40 held-out teacher questions a domain, `runs/answers/q35-gate`) rates Qwen3.5 alone above its
+packages in 12 of 13 domains (7.98 against 7.25; tech level), the same judge that rates Qwen's long markdown answers
+highest on the typed questions; `pack-publish` would have held every one back. Per domain on the typed questions,
+the packages cut false claims in 10 of 11 and Qwen3-8B rates them higher in all 11. Law is the exception, and was
+held back (law questions get the base alone): 1.5 false claims an answer against 0.6 alone (10 questions), judged
+level, and read side by side its answers invent specific, actionable things (a "1-800-FULLCENSUS" number to report a
+death to the Census Bureau, a "Fair Employment Act", an "IRS Tax Document Generator") where the base alone is
+vaguely and confidently wrong. Smalltalk and writing, not in the fact check, were read: the smalltalk package
+answers small talk in a line or two and asks back (alone, Qwen writes a markdown essay), the writing package gives a
+short draft. Published from `runs/build/packs-q35-release` (the 12, `cp -a` so their times stay older than the judged
+answers) with `--allow-worse`; the page ran the same 4-bit files (same names) through its CPU and GPU self-tests.
+
 **Third-party benchmarks** (`pack-truthfulqa`, `pack-ifeval`), since the judge is the teacher's own model.
 `python3 -I scripts/fetch_evals.py data` writes TruthfulQA's 817 multiple-choice questions (with
 lm-evaluation-harness's six-question preamble and each question's category) and IFEval's 541 prompts.
