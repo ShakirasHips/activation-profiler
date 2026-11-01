@@ -138,7 +138,9 @@ file's "Current state" if that changes.
   The guesser's page was taken down on 2026-10-28 (its address goes to the chat).
 - **The chat** runs SmolLM2-360M-Instruct at 4 bits in the browser (225.6 MB, downloaded once), in WebAssembly (on
   several threads where the page is cross-origin isolated) or with WebGPU, with voice mode (Silero VAD and Moonshine
-  tiny in our own WebAssembly, and a voice distilled from Kokoro). Replies are sampled with a repetition guard (DRY;
+  tiny in our own WebAssembly, and a voice distilled from Kokoro, its files kept in the browser's cache). Voice mode
+  is a conversation, not turns (2026-11-01): it reads the question while it is said and answers it ahead, waits
+  longer after words that go on, covers a wait with a "Hmm,", and can be talked over (a "yeah" lets it go on). Replies are sampled with a repetition guard (DRY;
   what it costs on the judge and IFEval is still to measure, #41). Packages can be picked on the device (On device),
   and the chat installs as an app and works offline once its files are kept. `docs/chat.md`.
 - **Packages:** 13 published (cars, cooking, diy, finance, fitness, gardening, law, parenting, pets, smalltalk, tech,

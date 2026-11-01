@@ -1,9 +1,15 @@
 // The chat page's model, off the page's thread: downloads the base model when asked (kept in the browser's cache
 // after), embeds the conversation here and sends only the vectors to the server's router (`chat-route.js`), which
-// answers which packages each question needs, downloads those not loaded yet, and writes the reply token by token. Messages in: init, load, ask, stop, reset, device, context, private; out: base, progress, ready, route,
+// answers which packages each question needs, downloads those not loaded yet, and writes the reply token by token. Messages in: init, load, ask, prepare, stop, reset, device, context, private; out: base, progress, ready, route,
 // text, done, followups, device, context, private, error (see chat-app.js). `private` keeps the router and every
 // published package in the browser's cache, and an `ask` with `onDevice` then picks packages here (route-local.js), so
 // nothing about the question leaves the device; without the network, packages are picked here too, from what is kept.
+// Asks run one at a time, in the order they came; `stop` with an ask's `id` stops that one (or skips it, if it hasn't
+// started: its `done` then comes at once, empty), and without one whatever is being written. Voice mode asks ahead
+// (a question heard before the user is known to have finished) and gives up on what it asked when they carry on.
+// `prepare` (voice mode, while the question is still being said) routes the words so far, loads the packages they
+// pick and reads the conversation into their keys and values, so the question has only its own words left to read;
+// it is dropped if anything is being asked, and posts nothing.
 // An `ask` with `pin` (a domain, or 'base') skips the router: the user chose what answers. After a reply asked with `followUps`, the same model and packages write
 // a few follow-up questions (followups.js), dropped as soon as anything else is asked of the worker. `load` with `gpu` runs the model with WebGPU where it can, and `device` moves the
 // loaded model between the GPU and the CPU (answered by `device`). `load` and `context` set how many tokens a
@@ -39,6 +45,10 @@ let suggesting = null, dropSuggest = false;
 let early = null, dropEarly = false;
 // Counts the messages that use the model, so a compaction ahead doesn't start once another has come.
 let asked = 0;
+// Asks (and preparing) one at a time: the last one queued, how many are queued or running, the one running, and
+// the ids asked to stop.
+let queue = Promise.resolve(), queued = 0, running = null;
+const stopIds = new Set();
 // The tokens kept free for the next question when compacting ahead of it.
 const NEXT_QUESTION = 160;
 // Added to a question asked in voice mode (only in what the model reads; the conversation keeps the question).
@@ -311,12 +321,51 @@ async function earlyMemo(chat, memo) {
   return job.memo && job.from === from && job.prior === (memo?.summary ?? null) && same && chat.length > job.memo.upTo ? job.memo : null;
 }
 
+// Earlier questions asked by voice read as they did when asked, instruction and all, so the session's keys and values
+// from then still match and only the new turn is read (without it, a voice turn read the last exchange again: 2.5 s
+// before the first word on a desktop CPU). `kept`: the end of a conversation `length` turns long.
+function asSpoken(kept, length) {
+  const at0 = length - kept.length;
+  return kept.map((t, j) => (j % 2 === 0 && j < kept.length - 1 && spokenTurns.get(at0 + j) === t ? `${t}${SPOKEN}` : t));
+}
+
+// The parts of the model a reply is written with: the base and each package picked (two domains answered by the
+// base are one part).
+function mixOf(picks) {
+  const mix = picks.length ? picks.map((p) => ({ key: p.lora ? p.name : 'base', lora: p.lora, weight: 1 })) : [{ key: 'base', lora: null, weight: 1 }];
+  const seen = new Set();
+  return mix.filter((x) => !seen.has(x.key) && seen.add(x.key));
+}
+
+// Voice mode, while the question is still being said: the words so far routed, the packages they pick loaded (with
+// their notes) and the conversation read into their keys and values, as ask() would read it, so that when the
+// question comes only its own words are new. Nothing is posted, and anything that fails is left to the ask.
+async function prepare({ chat, memo = null, packages = true, onDevice = false, pin = null }) {
+  await quiet();
+  if (!model) return;
+  maxReply = 300;
+  const from = memo?.upTo ?? 0;
+  const kept = asSpoken(chat.slice(from), chat.length);
+  // A conversation that must be summarised first is the ask's to do.
+  if (!fitsWith(replyRoom())(withMemoLast(kept, memo))) return;
+  const picks = [];
+  if (packages) {
+    if (onDevice && !local) return;
+    await loadRouter();
+    const users = chat.slice(from).filter((_, i) => i % 2 === 0);
+    const r = pin ? { picked: packageList().filter((x) => x.domain === pin) } : await routeTurns(users, onDevice);
+    for (const p of r.picked) picks.push(p.path ? { ...p, ...(await pack(p)) } : { ...p, lora: null });
+  }
+  await session.prefill(withMemoLast(kept, memo), mixOf(picks));
+}
+
 async function ask({ id, chat, memo = null, temperature, maxTokens, packages = true, followUps = false, spoken = false, onDevice = false, pin = null, dry = true }) {
   const m0 = memo;
   // Still summarising ahead of this question: say so while it finishes.
   if (early && !early.memo) post({ type: 'compacting', id });
   await quiet();
-  stop = false;
+  // Asked to stop before it got here (voice mode gave up on it): stopped from the start.
+  stop = stopIds.has(id);
   await load();
   maxReply = maxTokens;
   const room = replyRoom();
@@ -345,12 +394,8 @@ async function ask({ id, chat, memo = null, temperature, maxTokens, packages = t
   while (kept.length > 1 && !fits(withMemoLast(kept, memo))) kept = kept.slice(2);
   // Routed by what the user wrote, without the notes.
   const users = kept.filter((_, i) => i % 2 === 0);
-  // Earlier questions asked by voice read as they did when asked, instruction and all, so the session's keys and
-  // values from then still match and only the new turn is read (without it, a voice turn read the last exchange
-  // again: 2.5 s before the first word on a desktop CPU).
   if (spoken) spokenTurns.set(chat.length - 1, chat.at(-1));
-  const at0 = chat.length - kept.length;
-  kept = kept.map((t, j) => (j % 2 === 0 && j < kept.length - 1 && spokenTurns.get(at0 + j) === t ? `${t}${SPOKEN}` : t));
+  kept = asSpoken(kept, chat.length);
   let turns = withMemoLast(kept, memo);
   const picks = [];
   if (packages) {
@@ -395,9 +440,7 @@ async function ask({ id, chat, memo = null, temperature, maxTokens, packages = t
     // Off: no router call and no downloads; the base model answers alone.
     post({ type: 'route', id, off: true });
   }
-  const mix = picks.length ? picks.map((p) => ({ key: p.lora ? p.name : 'base', lora: p.lora, weight: 1 })) : [{ key: 'base', lora: null, weight: 1 }];
-  // Two domains answered by the base are one part.
-  const seen = new Set(), unique = mix.filter((x) => !seen.has(x.key) && seen.add(x.key));
+  const unique = mixOf(picks);
   // Voice mode: the reply will be heard, not read.
   if (spoken) turns = [...turns.slice(0, -1), `${turns.at(-1)}${SPOKEN}`];
   const start = performance.now();
@@ -452,13 +495,37 @@ self.onmessage = async ({ data: m }) => {
       await quiet();
       await setContext(m.context);
     } else if (m.type === 'ask') {
-      await ask(m);
+      queued++;
+      const run = queue.then(async () => {
+        try {
+          // Given up on before it started: done at once, empty.
+          if (stopIds.has(m.id)) return post({ type: 'done', id: m.id, text: '', tokens: 0, ms: 0, used: 0, context: model?.context ?? 0 });
+          running = m.id;
+          await ask(m);
+        } finally {
+          running = null;
+          stopIds.delete(m.id);
+          queued--;
+        }
+      });
+      queue = run.catch(() => {});
+      await run;
+    } else if (m.type === 'prepare') {
+      // Only with nothing asked: it is worth having only if it's done before the question comes.
+      if (queued || !model) return;
+      queued++;
+      const run = queue.then(() => prepare(m)).finally(() => queued--);
+      queue = run.catch(() => {});
+      await run.catch(() => {});
     } else if (m.type === 'private') {
       // Says how it goes itself (`private` messages).
       if (m.on) keepAll().catch(() => {});
     } else if (m.type === 'stop') {
-      stop = true;
-      dropSuggest = true;
+      if (m.id !== undefined) stopIds.add(m.id);
+      if (m.id === undefined || m.id === running) {
+        stop = true;
+        dropSuggest = true;
+      }
     } else if (m.type === 'reset') {
       spokenTurns.clear();
       dropEarly = true;

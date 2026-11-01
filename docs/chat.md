@@ -157,16 +157,15 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   penalised, so it isn't used. `pack-answer --dry` and
   `pack-ifeval --dry` write as the page does (`back-end/profiler/src/dry.rs`), so the judge and IFEval can check
   what it costs: `runs/logs/dry-eval.sh` (not run yet, since the GPU was busy).
-- **Voice mode** (the **Talk** button, issue #19; `voice.js`): talk instead of typing, hear the reply, talk over it to
-  stop it, all on the device. The microphone (`mic-worklet.js`, brought down to 16 kHz) feeds Silero VAD
-  (`hear-worker.js`, 2.2 MB) frame by frame; `voice-turns.js` starts a turn after ~0.1 s of speech, ends it after 0.7 s
-  of quiet, keeps 0.3 s from before the start and drops turns under 0.25 s of speech. A finished turn goes to
-  Moonshine tiny at 8 bits (`voice-worker.js`, 32 MB) and its words are asked as if typed. The reply is said a
-  sentence at a time as it is written (`speech-text.js`: Markdown dropped, a code block said to be on screen, long
-  sentences split at commas), and the model is asked for one to three short sentences; it is stopped after three.
-  While the reply is written or said, held, clear speech (0.8 for 0.25 s, against the echo of its own voice)
-  interrupts it: the voice stops, writing stops, and the conversation keeps only the sentences that had started
-  being said (marked "interrupted"). The models are the site's own (`python3 -I scripts/fetch_voice.py` → `models/`,
+- **Voice mode** (the **Talk** button, issue #19; `voice.js`): talk instead of typing, hear the reply, talk over it,
+  all on the device. The microphone (`mic-worklet.js`, brought down to 16 kHz) feeds Silero VAD
+  (`hear-worker.js`, 2.2 MB) frame by frame; `voice-turns.js` starts a turn after ~0.1 s of speech, keeps 0.3 s from
+  before the start and drops turns under 0.25 s of speech. A turn's words go to Moonshine tiny at 8 bits and are
+  asked as if typed (how a turn ends, and what talking over the reply does, are under "A conversation, not turns"
+  below). The reply is said a sentence at a time as it is written (`speech-text.js`: Markdown dropped, a code block
+  said to be on screen, long sentences split at commas), and the model is asked for one to three short sentences;
+  it is stopped after three. When the user talks over it, the conversation keeps only the sentences that had
+  started being said (marked "interrupted"). The models are the site's own (`python3 -I scripts/fetch_voice.py` → `models/`,
   named by their contents, and `models/voice.json`, checked on every load), on transformers.js 3.8.1 and its ONNX
   runtime (21.6 MB of WebAssembly, served brotli-compressed at 2.9 MB), loaded only when voice is turned on.
   Measured in headless Chromium on a Ryzen desktop: Moonshine hears 7 s of speech in 0.26–0.39 s (word-perfect but
@@ -227,9 +226,11 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     voice speaks instead.
   - *The talk screen* (`front-end/chat/talk-screen.js`): Talk opens it over the chat. The site's duck, big, in rings
     that swell with the microphone while you talk and with the voice's loudness (an AnalyserNode on what it plays)
-    while it speaks, its beak opening with it; wide eyes while hearing, a squint while thinking. Under it the state,
-    the last thing heard and the sentence being said, and End (or Escape). Tapping the duck while it speaks stops the
-    reply as talking over it would (`Voice.interrupt`).
+    while it speaks, its beak opening with it; wide eyes while hearing, a squint while thinking. Under it what is
+    loading or what went wrong (whose turn it is isn't written: the duck shows it, and screen readers alone hear
+    the states, `#talk-sr`), the user's words as they are heard and the sentence being said, "Just talk, any time.
+    Tap the duck to stop it.", and End (or Escape). Tapping the duck while it speaks stops the reply as talking over
+    it would (`Voice.interrupt`).
   - *Memory* (Chromium, each worker on its own): the voice detector 148 MB on the ONNX runtime, the speech recogniser
     344 MB, the student voice 104 MB. Most of it is the runtime: each worker compiles its own copy of its WebAssembly
     (21.6 MB with WebGPU; the CPU-only build, 11 MB, saved 33 MB), and its memory options (no arena, no pattern
@@ -284,5 +285,53 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     microphone (against the loudest it played over the last quarter second, since the echo arrives late), and while
     it plays a frame counts as speech only if the microphone is 2.5 times louder than that echo explains. Simulated
     with the student voice's samples as the echo and a recorded question talked over it: echo alone gets through at
-    most 2 frames in a row at 40% coupling and 4 at 150% (no echo cancellation; interrupting needs 8), and talking
-    over it still interrupts. A margin of 2.0 let the 150% echo reach 8.
+    most 2 frames in a row at 40% coupling and 4 at 150% (no echo cancellation; interrupting needed 8), and talking
+    over it still interrupts. A margin of 2.0 let the 150% echo reach 8. It learns nothing while a turn is on: it
+    would otherwise take a long interruption for a louder echo and shut the user out after about 0.6 s.
+  - *A conversation, not turns* (2026-11-01). It used to work like a walkie-talkie: 0.7 s of quiet ended a turn,
+    then the words were read, routed (the first question's package and notes loaded then, about 1 s), the
+    conversation read and the reply written, so 2.5 s of silence passed between the user's last word and the
+    reply's first sound (a recorded question in headless Chromium on the desktop CPU); a pause mid-thought sent half
+    a question; talking over the reply did nothing until 0.25 s of clear speech, then stopped it for good, a cough
+    included. Now:
+    - *Reading ahead*: while the user talks, their words so far are read every 1.2 s (in turns under 10 s), shown
+      on the talk screen and sent to the worker as `prepare`, which routes them, loads the packages picked (with
+      their notes) and reads the conversation into their keys and values (`ChatSession.prefill`), so the question
+      has only its own words left to read. At a pause (0.25 s of quiet, `pause`) the words are read again; if they
+      sound finished they are asked ahead (`guess`, an `ask` the page doesn't show): its reply is written and made
+      into speech but held back (`hold('ahead')`). If the user carries on (`resume`), that ask is stopped by its id
+      and its messages ignored; once the turn is over (`commit`) the question is shown, the ask's messages so far are
+      replayed (`adopt`) and the reply plays at once if ready. The worker runs asks one at a time in order and
+      skips one stopped before it starts; `prepare` runs only when nothing is asked.
+    - *When a turn is over* is set from its words (`voice-turns.js` `finished`, `waitFor`): 0.42 s of quiet after a
+      question, 0.52 s after a sentence, 1.4 s after one left on "and", "the", "because", a comma or a dash.
+    - *Thinking sounds*: if nothing of the reply is ready 0.45 s after the turn ends, a short "Hmm,", "Let me see."
+      (after a question) or "Okay.", "Right." (after anything else) covers the wait, and "Just a moment." if it goes
+      on 2.6 s more; made once when voice mode opens, not kept in the conversation.
+    - *Talking over it*: it is turned down to a quarter at once (a gain on everything it plays), and no new sentence
+      starts while the user talks (`hold('user')`). Listening noises ("mm-hmm", "yeah", "right"; `backchannel`) let
+      it carry on; "stop", "wait", "hold on" (`stopWord`) stop it and ask nothing; 0.6 s of speech (`long`), or other
+      words, stop it and are the next question. Talking again before the reply has said 1.5 s of itself carries the
+      question on: the question and its reply are taken back (`retract`) and the two parts asked as one ("How do I
+      stop my sourdough being so dense? It is made with rye flour.").
+    - *One voice*: each piece of a reply is made with the end of the one before in front (its last few words, up to
+      24 phonemes), and only its own part kept, cut where its first phoneme starts (`student-voice-worker.js`); its
+      rhythm and pitch then go on from the last piece instead of starting afresh. Every piece is trimmed of the
+      silence the model leaves around it (0.35 to 0.5 s before each, the opening token's duration, and the full stop's
+      pause after), faded in and out over a few milliseconds, and scheduled on the audio clock after the one before,
+      with 0.24 s after a sentence, 0.1 s after a comma and 0.16 s after a thinking sound. Both ways the recogniser
+      hears a three-piece reply word for word.
+    - Measured with the same recording, the model already loaded: the first question's reply started 1.0 s after
+      its last word (it was asked ahead 0.3 s into the pause, and its package and conversation were ready); the
+      second, said over the reply, stopped it and was answered after a "Hmm," at 1.1 s, the reply itself at 3.6 s (2
+      notes from the cooking articles to read, about 2 s on the CPU). The old code didn't hear that second question
+      at all. With the model not yet loaded, the first question can't be asked ahead: a "Hmm," at 1.2 s, the reply at
+      2.2 s.
+    - The browser can suspend the page's audio on its own (an output device changing or failing; headless Chromium
+      does it under load, which leaves a browser test now and then with no microphone at all): voice mode resumes it.
+  - *Kept for good* (2026-11-01): the voice's files (`stt.bin`, `vad.bin`, `voice.bin`, `lexicon.txt.gz`, 44.9 MB)
+    were fetched with no cache of the page's own, so they lasted only as long as the browser's HTTP cache kept them
+    (Firefox doesn't keep a file over 50 MB, phones drop big ones soon) and voice mode couldn't start offline. They
+    now go in the cache storage as the model does (`voice-files.js`, `tiny-ai-voice-v1`), named by their folder's
+    contents; those `voice.json` no longer names are deleted when voice mode opens, and "Downloading" shows only
+    when something is.

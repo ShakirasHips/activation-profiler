@@ -2,7 +2,9 @@
 // listens, its rings swell with the microphone while you talk, its eyes widen as it hears you, it squints while it
 // thinks, and its beak moves with the loudness of its own voice while it speaks (voice.levels()). Under it, what
 // it is doing, the last thing it heard and the sentence it is saying; tapping the duck while it speaks stops it,
-// and End (or Escape) ends voice mode. The conversation goes on in the chat underneath.
+// and End (or Escape) ends voice mode. The conversation goes on in the chat underneath. It doesn't label whose turn
+// it is (the duck shows that): the line under it says only what is loading or what went wrong, and the turns are
+// read out to screen readers alone.
 const STYLE = `
   .talk { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center;
     justify-content: center; gap: 22px; padding: 24px 16px calc(24px + env(safe-area-inset-bottom)); background: var(--bg);
@@ -31,6 +33,8 @@ const STYLE = `
   .talk-captions .you:not(:empty)::before { content: "you: "; color: var(--faint); }
   .talk-captions .bot { color: var(--text); }
   .talk-end { min-width: 9rem; }
+  .talk-hint { margin: 0; font-size: 0.75rem; color: var(--faint); text-align: center; }
+  .talk-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .talk-notice { margin: 0; font-size: 0.8rem; color: var(--muted); text-align: center; display: flex; gap: 8px;
     align-items: center; justify-content: center; flex-wrap: wrap; }
   .talk-notice[hidden] { display: none; }
@@ -41,6 +45,8 @@ const STYLE = `
 const HEAD = ['  __', '<(o )___', ' ( ._> /', "  `---'"];
 const EYES = { listening: 'o', hearing: 'O', thinking: '-', speaking: 'o', loading: '.', error: 'x' };
 const LABELS = { listening: 'Listening', hearing: 'Hearing you', thinking: 'Thinking', speaking: 'Speaking · tap the duck to stop' };
+// The conversation's own states, which aren't written under the duck.
+const QUIET = new Set(Object.keys(LABELS));
 
 export class TalkScreen {
   /** `voice`: voice.js's Voice; `end()` when the user ends voice mode; `stop()` when they tap the duck while it speaks. */
@@ -57,8 +63,10 @@ export class TalkScreen {
     el.innerHTML = `<div class="talk-stage" title="Tap to stop it speaking"><div class="talk-ring"></div><div class="talk-ring"></div>
       <div class="talk-ring"></div><pre class="talk-duck" aria-hidden="true"></pre></div>
       <p class="talk-state" id="talk-state" aria-live="polite"></p>
+      <p class="talk-sr" id="talk-sr" aria-live="polite"></p>
       <div class="talk-captions"><p class="you"></p><p class="bot"></p></div>
       <p class="talk-notice" id="talk-notice" hidden></p>
+      <p class="talk-hint">Just talk, any time. Tap the duck to stop it.</p>
       <button id="talk-end" class="talk-end" type="button">End</button>`;
     document.body.append(el);
     this.duck = el.querySelector('.talk-duck');
@@ -98,7 +106,8 @@ export class TalkScreen {
   state(s, text) {
     this.s = s;
     this.el.dataset.state = s;
-    this.el.querySelector('#talk-state').textContent = text || LABELS[s] || '';
+    this.el.querySelector('#talk-state').textContent = QUIET.has(s) ? '' : text || '';
+    this.el.querySelector('#talk-sr').textContent = LABELS[s] ?? '';
   }
 
   /** A note under the captions with a button (`label`, `act`), or none (`text` null). */

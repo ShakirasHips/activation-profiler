@@ -19,6 +19,13 @@ const VOICE_STATES = { loading: '', listening: 'Listening', hearing: 'Hearing yo
 // Words heard while a reply was still being stopped, asked once it has.
 let heardWhileBusy = null;
 let lastMeta = null;
+// Voice mode asks ahead: words heard before the user is known to have finished are asked in the worker without being
+// shown (`ahead`: its id, the words, and the worker's messages for it so far). The reply's words go to the voice as
+// they come, which makes them into speech but holds it back; once the user has finished, the question is shown and
+// the messages replayed as if they had just come (adopt), or, if they carried on, it is dropped and its later
+// messages ignored (`dropped`).
+let ahead = null;
+const dropped = new Set();
 const voice = new Voice(server, {
   state(s, detail) {
     const el = document.getElementById('voice-state');
@@ -32,11 +39,33 @@ const voice = new Voice(server, {
   saying(sentence) {
     talk?.caption('bot', sentence);
   },
-  heard(text) {
+  caption(text) {
+    talk?.caption('you', text);
+  },
+  // The words so far, while the user is still talking: the worker routes them and gets the packages and the
+  // conversation ready, if it has nothing else to do.
+  prepare(text) {
+    if (ready && !busy && !ahead) send({ type: 'prepare', chat: [...chat, text], memo, packages: $('packages').checked, onDevice: $('private').checked, pin: chosen });
+  },
+  guess(text) {
+    guess(text);
+  },
+  unguess() {
+    dropAhead();
+  },
+  commit(text) {
     talk?.caption('you', text);
     talk?.caption('bot', '');
+    if (ahead && ahead.text === text && !busy) return adopt();
+    if (ahead) {
+      dropAhead();
+      voice.cancel();
+    }
     if (busy) heardWhileBusy = text;
     else ask(text);
+  },
+  retract() {
+    retract();
   },
   interrupt(said) {
     if (busy && current) {
@@ -685,10 +714,12 @@ function showFollowUps() {
   if (atEnd) toEnd();
 }
 
-// Asks `text`; with `again`, the conversation already ends with it (Retry), and its reply is written again.
-function ask(text, { again = false } = {}) {
+// Asks `text`; with `again`, the conversation already ends with it (Retry), and its reply is written again. With
+// `id`, it was asked ahead in voice mode (guess): it is shown, and its messages so far are replayed by adopt().
+function ask(text, { again = false, id: given = null, enough = false } = {}) {
   text = text.trim();
   if (!text || busy) return;
+  if (given === null) dropAhead();
   if (!again) chat.push(text);
   lastPond?.remove();
   lastPond = null;
@@ -704,11 +735,11 @@ function ask(text, { again = false } = {}) {
   put(route);
   const reply = bubble('bot waiting', '');
   waiting(reply, ready ? '' : `${base?.cached ? 'Loading' : 'Downloading'} the model first`);
-  const id = nextId++;
+  const id = given ?? nextId++;
   // In voice mode the reply is said as it is written: short, spoken, and without follow-up questions.
-  const spoken = voice.on;
-  current = { id, reply, route, stopDuck: startDuck(reply), spoken, cut: null };
-  if (spoken) voice.begin();
+  const spoken = voice.on || given !== null;
+  current = { id, reply, route, stopDuck: startDuck(reply), spoken, cut: null, enough };
+  if (spoken && given === null) voice.begin({ question: text });
   // The heading shrinks to the duck and the title in the same frame, before the question is scrolled to.
   document.body.classList.add('chatting');
   $('log').append(spacer);
@@ -718,8 +749,116 @@ function ask(text, { again = false } = {}) {
   setBusy(true);
   head.asked();
   if (!ready) startLoad();
-  send({ type: 'ask', id, chat: [...chat], memo, temperature: Number($('temp').value), maxTokens: spoken ? 300 : 1000, packages: $('packages').checked,
-    followUps: $('followups').checked && !spoken, spoken, onDevice: $('private').checked, pin: chosen });
+  if (given === null) send(askMessage(id, [...chat], spoken));
+}
+
+const askMessage = (id, chat, spoken) => ({ type: 'ask', id, chat, memo, temperature: Number($('temp').value), maxTokens: spoken ? 300 : 1000,
+  packages: $('packages').checked, followUps: $('followups').checked && !spoken, spoken, onDevice: $('private').checked, pin: chosen });
+
+// Voice mode: `text` asked ahead, as the user pauses, without showing it (see `ahead`). Not while a reply is being
+// written (or stopped), whose end the conversation doesn't hold yet; the question is then asked when it comes.
+function guess(text) {
+  if (ahead?.text === text) return;
+  dropAhead();
+  if (busy || !ready || !text) return;
+  ahead = { id: nextId++, text, msgs: [], done: false, enough: false };
+  voice.begin({ question: text, ahead: true });
+  send(askMessage(ahead.id, [...chat, text], true));
+}
+
+// The question asked ahead given up on: the worker stops it, and what comes of it is ignored, but for a summary of
+// the conversation before it, which is still true.
+function dropAhead() {
+  if (!ahead) return;
+  const a = ahead;
+  ahead = null;
+  if (!a.done) {
+    dropped.add(a.id);
+    send({ type: 'stop', id: a.id });
+  }
+  const c = a.msgs.findLast((m) => m.type === 'compacted');
+  if (c) {
+    memo = c.memo;
+    save();
+  }
+}
+
+// A message for the question asked ahead, kept for adopt(). Its words go to the voice now, which makes them into
+// speech, held back: so the reply is ready to be said the moment the question is.
+function holdAhead(m) {
+  const a = ahead;
+  if (m.type === 'text' && voice.text(m.text) >= 3 && !a.enough) {
+    // Spoken replies end after three sentences.
+    a.enough = true;
+    send({ type: 'stop', id: a.id });
+  } else if (m.type === 'done') {
+    a.done = true;
+    if (a.enough) m = { ...m, text: m.text.slice(0, voice.stopAt ?? m.text.length).trimEnd() };
+    voice.end(m.text);
+  } else if (m.type === 'error') a.done = true;
+  a.msgs.push(m);
+}
+
+// The question asked ahead is the user's question after all: shown, with what the worker has said of it so far.
+function adopt() {
+  const a = ahead;
+  ahead = null;
+  ask(a.text, { id: a.id, enough: a.enough });
+  for (const m of a.msgs) onWorker({ data: m });
+}
+
+// Voice mode: the user carried on with the question just asked, so it and its reply go (once the worker has stopped
+// writing it), and what they said is asked as one question.
+function retract() {
+  dropAhead();
+  if (current?.spoken) {
+    current.retract = true;
+    send({ type: 'stop', id: current.id });
+  } else if (chat.length >= 2 && chat.length % 2 === 0) {
+    dropLast(true);
+    keepAfterTakingBack();
+  }
+}
+
+// After a question is taken back: the conversation saved as it now is, or, if nothing is left, not kept (clearChat()
+// would forget a question waiting to be asked, so it is kept aside).
+function keepAfterTakingBack() {
+  const waiting = heardWhileBusy;
+  if (chat.length) save();
+  else if (chatId) deleteChat(chatId);
+  heardWhileBusy = waiting;
+  againButtons();
+}
+
+// The question being answered taken back (retract): it and the reply begun off the page and out of the conversation.
+function takeBack() {
+  if (typing.el === current.reply) finishTyping(true);
+  current.stopDuck();
+  const q = lastQuestion();
+  for (let el = q?.nextElementSibling; el && el !== spacer;) {
+    const next = el.nextElementSibling;
+    el.remove();
+    el = next;
+  }
+  q?.remove();
+  chat.pop();
+  current = null;
+  setBusy(false);
+  head.done();
+  keepAfterTakingBack();
+  afterReply();
+}
+
+// After a reply: what was said over it, now that it has stopped, else back to the box.
+function afterReply() {
+  if (heardWhileBusy) {
+    const q = heardWhileBusy;
+    heardWhileBusy = null;
+    ask(q);
+  }
+  // Back to the text box for the next question, but not on a touch screen, where that opens the keyboard
+  // over the reply, nor in voice mode.
+  else if (matchMedia('(pointer: fine)').matches && !voice.on) $('input').focus();
 }
 
 function startLoad() {
@@ -729,7 +868,17 @@ function startLoad() {
   send({ type: 'load', gpu: $('gpu').checked, context: Number($('context').value) });
 }
 
-worker.onmessage = ({ data: m }) => {
+worker.onmessage = onWorker;
+function onWorker({ data: m }) {
+  if (m.id !== undefined && dropped.has(m.id)) {
+    if (m.type === 'compacted') {
+      memo = m.memo;
+      save();
+    }
+    if (m.type === 'done' || m.type === 'error') dropped.delete(m.id);
+    return;
+  }
+  if (ahead && m.id === ahead.id) return holdAhead(m);
   if (m.type === 'base') {
     base = m;
     if (m.cached) startLoad();
@@ -814,6 +963,8 @@ worker.onmessage = ({ data: m }) => {
       current.enough = true;
       send({ type: 'stop' });
     }
+  } else if (m.type === 'done' && current?.id === m.id && current.retract) {
+    takeBack();
   } else if (m.type === 'done' && current?.id === m.id) {
     const reply = current.reply;
     // Talked over: the conversation keeps what was said of the reply, and the page shows where it stopped.
@@ -850,15 +1001,7 @@ worker.onmessage = ({ data: m }) => {
     save();
     current = null;
     setBusy(false);
-    // What was said over the reply, now that it has stopped.
-    if (heardWhileBusy) {
-      const q = heardWhileBusy;
-      heardWhileBusy = null;
-      ask(q);
-    }
-    // Back to the text box for the next question, but not on a touch screen, where that opens the keyboard
-    // over the reply, nor in voice mode.
-    else if (matchMedia('(pointer: fine)').matches && !voice.on) $('input').focus();
+    afterReply();
   } else if (m.type === 'private') {
     keepState = m;
     showPackages();
@@ -896,7 +1039,7 @@ worker.onmessage = ({ data: m }) => {
     setBusy(false);
     if (!ready) setModel(`Couldn't load the model: ${m.message}`, { button: base ? 'Try again' : null });
   }
-};
+}
 
 $('load').onclick = startLoad;
 $('form').onsubmit = (e) => {

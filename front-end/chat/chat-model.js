@@ -481,13 +481,7 @@ export class ChatSession {
     const ids = m.prompt(chat);
     if (ids.length + 8 > m.context) throw new Error('the conversation is too long');
     const total = mix.reduce((s, x) => s + x.weight, 0) || 1;
-    // A sequence holds every layer's keys and values for the whole context, so only those of this mix are kept.
-    for (const [key, p] of this.parts) {
-      if (!mix.some((x) => x.key === key)) {
-        m.freeSeq(p.seq);
-        this.parts.delete(key);
-      }
-    }
+    this.keepOnly(mix);
     const parts = mix.map((x) => ({ ...x, p: this.part(x.key, x.lora, ids) }));
     let next = parts.map((x) => ids.slice(x.p.ids.length));
     const out = [];
@@ -512,6 +506,33 @@ export class ChatSession {
       await tick();
     }
     return m.decode(out);
+  }
+
+  // A sequence holds every layer's keys and values for the whole context, so only those of this mix are kept.
+  keepOnly(mix) {
+    for (const [key, p] of this.parts) {
+      if (!mix.some((x) => x.key === key)) {
+        this.model.freeSeq(p.seq);
+        this.parts.delete(key);
+      }
+    }
+  }
+
+  /** Reads `chat` (all but its last token, as reply() would) into each part of `mix` ahead of a reply, so a reply to
+   *  a conversation that starts the same way reads only what is new: voice mode reads the conversation while the
+   *  question is still being asked (chat-worker.js's `prepare`). */
+  async prefill(chat, mix) {
+    const m = this.model;
+    const ids = m.prompt(chat);
+    if (ids.length + 8 > m.context) return;
+    this.keepOnly(mix);
+    for (const x of mix) {
+      const p = this.part(x.key, x.lora, ids);
+      const next = ids.slice(p.ids.length, -1);
+      if (!next.length) continue;
+      await m.forward(p.seq, next);
+      p.ids.push(...next);
+    }
   }
 
   /** Forgets every part's keys and values (a new conversation keeps the sequences). */
