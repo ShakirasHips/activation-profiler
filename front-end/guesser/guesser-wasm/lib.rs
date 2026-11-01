@@ -1403,6 +1403,34 @@ pub unsafe extern "C" fn seq_copy(dst: *mut Seq, src: *const Seq, used: usize) {
     dst.delta.copy_from_slice(&src.delta);
 }
 
+/// Gives `s` room for `cap` positions, keeping its first `used` positions' keys and values, its DeltaNet state and
+/// the states it saved: a sequence starts small and grows as its conversation does, so a long context costs memory
+/// only once a conversation is long.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seq_grow(s: *mut Seq, cap: usize, used: usize) {
+    let m = model();
+    let kv = m.kv;
+    let s = unsafe { &mut *s };
+    if cap <= s.cap {
+        return;
+    }
+    let runs = m.hybrid.as_ref().map_or(m.layers.len(), |hy| hy.n_attn);
+    let (old_cap, used) = (s.cap, used.min(s.cap));
+    // Keys, then values: the old keys are freed before the new values are made, so at most one old and one new
+    // array more than the sequence held are alive at once.
+    let grow = |old: &mut Vec<f32>| {
+        let mut new = vec![0.0; runs * cap * kv];
+        for l in 0..runs {
+            let (a, b) = (l * cap * kv, l * old_cap * kv);
+            new[a..a + used * kv].copy_from_slice(&old[b..b + used * kv]);
+        }
+        *old = new;
+    };
+    grow(&mut s.k);
+    grow(&mut s.v);
+    s.cap = cap;
+}
+
 /// Keeps a copy of a hybrid model's sequence's DeltaNet state (as of its last position) in its `slot`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seq_save(s: *mut Seq, slot: usize) {

@@ -149,6 +149,8 @@ function load(gpu = false, context = null) {
       fetchFn: async () => first ?? (await cached(base.path)).res,
       onProgress: (got, total) => post({ type: 'progress', got, total: base.bytes || total }),
       plain: gpu,
+      // base.json may say the model reads more positions than its file does.
+      maxContext: base.context,
     });
     first = null;
     // base.json may give the system prompt (a model file is named by its contents, so changing the prompt there would

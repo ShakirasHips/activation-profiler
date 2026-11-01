@@ -121,20 +121,20 @@ test('a model that can\'t think has no Think switch', async ({ page }) => {
   await expect(page.locator('#think-l')).toBeHidden();
 });
 
-test('the context starts at 2K (1K on phones), can be changed once loaded, and is remembered', async ({ page }, info) => {
+test('the context starts at 16K (4K on phones), can be changed once loaded, and is remembered', async ({ page }, info) => {
   await openChat(page);
   const ctx = page.locator('#context');
-  const start = info.project.name === 'desktop' ? '2048' : '1024';
+  const start = info.project.name === 'desktop' ? '16384' : '4096';
   await expect(ctx).toHaveValue(start);
   await page.locator('#input').fill('Hello');
   await page.locator('#input').press('Enter');
   await expect(page.locator('#model-text')).toContainText(`Context ${start} tokens`);
   await expect(page.locator('.msg.bot .meta')).toBeVisible();
   await openSettings(page);
-  await ctx.selectOption('4096');
-  await expect(page.locator('#model-text')).toContainText('Context 4096 tokens');
+  await ctx.selectOption('32768');
+  await expect(page.locator('#model-text')).toContainText('Context 32768 tokens');
   await page.reload();
-  await expect(ctx).toHaveValue('4096');
+  await expect(ctx).toHaveValue('32768');
 });
 
 test('New chat clears the conversation', async ({ page }) => {
@@ -420,9 +420,9 @@ test('slow replies on the CPU bring a suggestion to try the GPU, once', async ({
   await expect(page.locator('#gpu')).toBeChecked();
 });
 
-test('phones start at a 1K context, desktops at 2K', async ({ page }, info) => {
+test('phones start at a 4K context, desktops at 16K', async ({ page }, info) => {
   await openChat(page);
-  await expect(page.locator('#context')).toHaveValue(info.project.name === 'desktop' ? '2048' : '1024');
+  await expect(page.locator('#context')).toHaveValue(info.project.name === 'desktop' ? '16384' : '4096');
 });
 
 test.describe('voice mode', () => {

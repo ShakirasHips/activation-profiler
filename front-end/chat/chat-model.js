@@ -26,10 +26,15 @@ export const THINK_TOKENS = 1024;
 export const THINK_CLOSE = '\n\nConsidering the limited time by the user, I have to give the solution based on the thinking directly now.\n';
 // Prompt tokens run through the model per call: enough rows to use the 4-row kernels, little scratch memory.
 const CHUNK = 64;
-// The rotary tables and the GPU's attention kernels are built for MAX_CONTEXT positions (or the model's own limit, or
-// what the GPU's workgroup memory holds); each conversation holds `context` of them, which `setContext` changes.
-export const MAX_CONTEXT = 4096;
-export const DEFAULT_CONTEXT = 2048;
+// The rotary tables are built for MAX_CONTEXT positions (or the model's own limit); each conversation holds up to
+// `context` of them, which `setContext` changes, and a device may hold fewer (`limit`: the CPU's memory, the GPU's
+// buffers). A conversation's sequence starts with room for FIRST_CAP positions and doubles as it fills, so a long
+// context costs memory only once a conversation is long.
+export const MAX_CONTEXT = 65536;
+export const DEFAULT_CONTEXT = 16384;
+export const FIRST_CAP = 2048;
+// The module's memory on the CPU (guesser-wasm's --max-memory), shared by the model file and every sequence.
+const CPU_MEMORY = 2 ** 31;
 // States a hybrid model's sequence keeps to go back to (`checkpoint`): where the latest turns began, which is where a
 // next turn, follow-up questions or voice mode's reading ahead go back to.
 const CHECKPOINTS = 3;
@@ -142,7 +147,7 @@ export class ChatModel {
    * phone, whose GPU shares its memory, that and voice mode crashed the tab). `reload()` gives the file again (from
    * the browser's cache) should the CPU be needed after all.
    */
-  static async load(url, { onProgress = () => {}, fetchFn = fetch, plain = false, helpers = helpersWanted() } = {}) {
+  static async load(url, { onProgress = () => {}, fetchFn = fetch, plain = false, helpers = helpersWanted(), maxContext } = {}) {
     const res = await fetchFn(url);
     if (!res.ok) throw new Error(`loading ${url}: ${res.status} ${res.statusText}`);
     const total = Number(res.headers.get('content-length')) || 0;
@@ -174,20 +179,21 @@ export class ChatModel {
       }
     }
     const reload = async () => new Uint8Array(await (await fetchFn(url)).arrayBuffer());
-    return plain ? new ChatModel({ plain: new Uint8Array(dest.buffer, 0, got), reload, helpers }) : new ChatModel({ wasm, file: dest.at, bytes: got, reload, helpers });
+    return plain ? new ChatModel({ plain: new Uint8Array(dest.buffer, 0, got), reload, helpers, maxContext }) : new ChatModel({ wasm, file: dest.at, bytes: got, reload, helpers, maxContext });
   }
 
   /** From the file's bytes (Node, tests); `plain` as in load(). */
-  static fromBytes(bytes, { plain = false } = {}) {
+  static fromBytes(bytes, { plain = false, maxContext } = {}) {
     const b = new Uint8Array(bytes.buffer ?? bytes, bytes.byteOffset ?? 0, bytes.byteLength);
-    if (plain) return new ChatModel({ plain: b.slice(), reload: async () => b.slice() });
+    if (plain) return new ChatModel({ plain: b.slice(), reload: async () => b.slice(), maxContext });
     const wasm = instantiate();
     const file = wasm.alloc(b.byteLength);
     new Uint8Array(wasm.memory.buffer, file, b.byteLength).set(b);
-    return new ChatModel({ wasm, file, bytes: b.byteLength });
+    return new ChatModel({ wasm, file, bytes: b.byteLength, maxContext });
   }
 
-  /** `src`: { wasm, file, bytes } (the file in the module's memory), or { plain } (a Uint8Array of it); `reload`. */
+  /** `src`: { wasm, file, bytes } (the file in the module's memory), or { plain } (a Uint8Array of it); `reload`;
+   *  `maxContext`, the positions the model reads if more than its file says (base.json's `context`). */
   constructor(src) {
     this.wasm = src.wasm ?? null;
     this.file = src.file ?? 0;
@@ -205,10 +211,10 @@ export class ChatModel {
     this.chat = meta.chat;
     this.vocab = c.vocab_size;
     this.layers = c.num_hidden_layers;
-    // Each conversation copy holds every layer's keys and values for its whole context (84 MB for the 360M model
-    // at 1,024 positions), so the page keeps less than the model can read.
-    this.maxContext = Math.min(c.max_position_embeddings, MAX_CONTEXT);
-    this.context = Math.min(this.maxContext, DEFAULT_CONTEXT);
+    // The model's own limit, or the page's (`context`, set below once the memory each position takes is known). A
+    // file can say less than its model reads (Qwen3.5's was exported for 4,096 positions: chat-export's --context),
+    // and a new file would mean downloading it again, so base.json's `context` may say more (`src.maxContext`).
+    this.maxContext = Math.min(src.maxContext ?? c.max_position_embeddings, MAX_CONTEXT);
     const copy = (name) => {
       const b = blobs[name].slice();
       b.shape = blobs[name].shape;
@@ -225,6 +231,14 @@ export class ChatModel {
     // page's weights) update its own matrices (`packMatrices`). Whether the published packages are for this model is
     // base.json's to say (`packages: false` where they aren't).
     this.hybrid = !!c.layer_types;
+    // Keys and values a sequence keeps per position (f32): 24 KB for Qwen3.5-0.8B, whose 18 DeltaNet layers keep
+    // none, 80 KB for SmolLM2-360M. On the CPU they share the module's 2 GB with the model: a conversation may take
+    // what is left beside the file and 512 MB of scratch, with room for a sequence growing (its old values alive
+    // next to its new keys: 1.25 times the new size), in steps of 1,024 positions.
+    const runs = this.hybrid ? c.layer_types.filter((t) => t === 'full_attention').length : c.num_hidden_layers;
+    this.posBytes = 2 * runs * this.desc.kv * 4;
+    this.cpuContext = Math.max(1024, Math.floor((CPU_MEMORY - this.fileBytes - 2 ** 29) / (1.25 * this.posBytes) / 1024) * 1024);
+    this.context = Math.min(this.limit, DEFAULT_CONTEXT);
     // A system prompt instead of the file's (`setSystem`; base.json's `system`).
     this.system = this.chat.system ?? null;
     if (this.wasm) this.initCpu();
@@ -323,7 +337,7 @@ export class ChatModel {
 
   /** The most positions a conversation can hold on the device in use. */
   get limit() {
-    return Math.min(this.maxContext, this.gpuContext ?? Infinity);
+    return Math.min(this.maxContext, this.gpu ? this.gpuContext : this.cpuContext);
   }
 
   put(words) {
@@ -384,9 +398,20 @@ export class ChatModel {
     return this._breakers;
   }
 
-  newSeq(cap = this.context) {
-    if (this.gpu) return { gpu: this.gpu.newSeq(cap), len: 0, cap, lora: null, saved: [] };
-    return { ptr: this.wasm.seq_new(cap), len: 0, cap, lora: null, saved: [] };
+  /** A sequence that may hold up to `max` positions: room for FIRST_CAP of them to start with (`grow`). */
+  newSeq(max = this.context) {
+    const cap = Math.min(max, FIRST_CAP);
+    if (this.gpu) return { gpu: this.gpu.newSeq(cap), len: 0, cap, max, lora: null, saved: [] };
+    return { ptr: this.wasm.seq_new(cap), len: 0, cap, max, lora: null, saved: [] };
+  }
+
+  /** Room for `need` positions in `s`: twice what it had, or `need` if more, up to the `max` it was made for. */
+  grow(s, need) {
+    if (need > s.max) throw new Error(`more than ${s.max} positions`);
+    const cap = Math.min(s.max, Math.max(need, 2 * s.cap));
+    if (s.gpu) this.gpu.growSeq(s.gpu, cap, s.len);
+    else this.wasm.seq_grow(s.ptr, cap, s.len);
+    s.cap = cap;
   }
 
   /**
@@ -443,7 +468,7 @@ export class ChatModel {
   /** Runs `tokens` on `s` from its position `s.len`; returns the logits after the last (a copy), or on the GPU a
    *  promise of them. */
   forward(s, tokens) {
-    if (s.len + tokens.length > s.cap) throw new Error(`more than ${s.cap} positions`);
+    if (s.len + tokens.length > s.cap) this.grow(s, s.len + tokens.length);
     if (s.gpu) return this.forwardGpu(s, tokens);
     let logits = null;
     for (let i = 0; i < tokens.length; i += CHUNK) {

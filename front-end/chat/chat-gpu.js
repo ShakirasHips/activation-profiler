@@ -298,15 +298,24 @@ export class ChatGpu {
     const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
     if (!adapter) throw new Error('no GPU available to WebGPU');
     if (adapter.limits.maxStorageBufferBindingSize < bytes) throw new Error(`the GPU can't hold a ${(bytes / 1e6).toFixed(0)} MB buffer`);
-    // Attention keeps a score per position in workgroup memory, next to 64 floats for its sums: 16 KB (every
-    // adapter's least) holds 4,032 positions, so a longer context asks for more where the adapter has it.
+    // Every sequence's keys and values are in one pool, a storage buffer: a conversation may take 80% of the most
+    // one can hold (the rest for other sequences, packages and saved states), in steps of 1,024 positions. Most
+    // desktop GPUs allow 2 GB, so Qwen3.5 (24 KB a position) gets 64K there.
+    const c = meta.config, hybrid = !!c.layer_types;
+    const runs = hybrid ? c.layer_types.filter((t) => t === 'full_attention').length : c.num_hidden_layers;
+    const kvDim = (c.num_key_value_heads ?? c.num_attention_heads) * (c.head_dim ?? c.hidden_size / c.num_attention_heads);
+    const most = Math.min(adapter.limits.maxStorageBufferBindingSize, adapter.limits.maxBufferSize);
+    context = Math.min(context, Math.max(1024, Math.floor((0.8 * most) / (4 * 2 * runs * kvDim) / 1024) * 1024));
+    // SmolLM2's attention keeps a score per position in workgroup memory, next to 64 floats for its sums: 16 KB
+    // (every adapter's least) holds 4,032 positions, so a longer context asks for more where the adapter has it. A
+    // hybrid model's runs in parts of 128 positions (attn_part, attn_join), so its context needs none of it.
     const shared = adapter.limits.maxComputeWorkgroupStorageSize;
-    context = Math.min(context, Math.floor(shared / 4) - 64);
+    if (!hybrid) context = Math.min(context, Math.floor(shared / 4) - 64);
     const device = await adapter.requestDevice({
       requiredLimits: {
         maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
         maxBufferSize: adapter.limits.maxBufferSize,
-        maxComputeWorkgroupStorageSize: Math.max(16384, 4 * (context + 64)),
+        maxComputeWorkgroupStorageSize: hybrid ? 16384 : Math.max(16384, 4 * (context + 64)),
       },
     });
     const m = new ChatGpu(device, memory, file, bytes, meta, blobs, context);
@@ -325,6 +334,8 @@ export class ChatGpu {
   constructor(device, memory, file, bytes, meta, blobs, context) {
     const c = meta.config;
     this.device = device;
+    // The largest buffer the kernels can use (the key/value pool must stay within it).
+    this.most = Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize);
     this.lost = null;
     device.lost.then((info) => { this.lost = info.message || 'the GPU was lost'; });
     this.hd = c.head_dim ?? c.hidden_size / c.num_attention_heads;
@@ -435,7 +446,9 @@ export class ChatGpu {
     this.pool = new Ranges(0, (n) => this.growPool(n));
     this.pool.alloc(1);
 
-    const module = device.createShaderModule({ code: shader(M) + loraKernels + hybridKernels });
+    // The shared kernels' one-pass attention keeps a score per position in workgroup memory (`maxPos` of them); a
+    // hybrid model's attention runs in parts (attn_part, attn_join) instead, so its copy is made tiny.
+    const module = device.createShaderModule({ code: shader(hy ? 64 : M) + loraKernels + hybridKernels });
     this.layout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
@@ -452,9 +465,12 @@ export class ChatGpu {
     }));
   }
 
-  /** A pool of at least `n` floats (room for one sequence to start with), keeping what the old one held. */
+  /** A pool of at least `n` floats (room for one sequence to start with, at its first size: ChatModel's FIRST_CAP),
+   *  keeping what the old one held. */
   growPool(n) {
-    const size = Math.max(n, 2 * this.runs * this.window * this.kvDim + (this.stateLen ?? 0) + (1 << 22));
+    const size = Math.max(n, 2 * this.runs * Math.min(this.window, 2048) * this.kvDim + (this.stateLen ?? 0) + (1 << 22));
+    // Past the GPU's limit WebGPU would make an unusable buffer without a word, and the replies would be garbage.
+    if (4 * size > this.most) throw new Error(`the conversations need ${(4 * size / 2 ** 20).toFixed(0)} MB of GPU memory in one buffer, more than this GPU allows: a shorter context fits`);
     const kv = this.device.createBuffer({ size: 4 * size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
     if (this.kv) {
       const e = this.device.createCommandEncoder();
@@ -478,6 +494,22 @@ export class ChatGpu {
       this.clearState(s);
     }
     return s;
+  }
+
+  /** Room for `cap` positions in `s`, keeping its first `used` positions' keys and values and its DeltaNet state
+   *  (the states it saved are apart, and stay where they are). */
+  growSeq(s, cap, used) {
+    if (cap <= s.cap) return;
+    const kv = 2 * this.runs * cap * this.kvDim, size = kv + (this.stateLen ?? 0);
+    const base = this.pool.alloc(size);
+    const [oldV, newV] = [this.runs * s.cap * this.kvDim, this.runs * cap * this.kvDim];
+    for (let l = 0; l < this.runs; l++) {
+      this.poolOp(s.base + l * s.cap * this.kvDim, base + l * cap * this.kvDim, used * this.kvDim);
+      this.poolOp(s.base + oldV + l * s.cap * this.kvDim, base + newV + l * cap * this.kvDim, used * this.kvDim);
+    }
+    if (this.hybrid) this.poolOp(s.state, base + kv, this.stateLen);
+    this.pool.free(s.base, s.size);
+    Object.assign(s, { base, size, cap, state: this.hybrid ? base + kv : s.state });
   }
 
   freeSeq(s) {

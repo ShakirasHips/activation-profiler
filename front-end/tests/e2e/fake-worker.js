@@ -11,7 +11,7 @@ const AGAIN = 'Second try: let it **rise longer** somewhere warm.';
 const CODE = 'Like this:\n\n```\nprint("hello")\n```\n\nThat prints hello.';
 // The published packages the router knows (its `choices`).
 const CHOICES = ['cooking', 'law', 'parenting'].map((d) => ({ domain: d, name: `${d}-r2` }));
-let loading = null, context = 2048, stopped = false, failed = false;
+let loading = null, context = 16384, stopped = false, failed = false;
 // Whether the model can think first (helpers.mjs's openChat `thinks`): as the real one, it ignores `thinking` if not.
 const THINKS = false;
 // Each question's text and how many times it was asked.
@@ -30,7 +30,7 @@ function load(n) {
     }
     await sleep(140);
     post({ type: 'progress', got: 225561224, total: 225561224 });
-    post({ type: 'ready', ms: 1200, context, maxContext: 4096, gpu: false, thinks: THINKS });
+    post({ type: 'ready', ms: 1200, context, maxContext: 65536, gpu: false, thinks: THINKS });
   })();
   return loading;
 }
@@ -40,7 +40,7 @@ self.onmessage = async ({ data: m }) => {
   else if (m.type === 'load') load(m.context);
   else if (m.type === 'context') {
     context = m.context;
-    post({ type: 'context', context, maxContext: 4096 });
+    post({ type: 'context', context, maxContext: 65536 });
   }
   else if (m.type === 'stop') stopped = true;
   else if (m.type === 'private') {
