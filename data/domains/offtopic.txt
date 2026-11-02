@@ -1,7 +1,6 @@
 How do I reverse a linked list in Python?
 What's the difference between TCP and UDP?
 Why does my Rust code say the borrowed value does not live long enough?
-How do I center a div with CSS?
 Can you explain how a transformer neural network works?
 What is the time complexity of quicksort?
 How do I undo the last git commit?

@@ -86,7 +86,8 @@ earlier one, so it is left out for that package; base-only domains get no "with"
 shows no judge's ratings (Llama-3.1-8B's made every Qwen3.5 package look worse; it rewards long markdown): `--evals`
 (`scripts/evals_summary.py` on the fact check's report, `pack-truthfulqa`'s json and Claude's blind verdicts) adds
 each domain's fact check and TruthfulQA, and the fact check over every question and the blind verdicts to the
-summary. The page also routes a
+summary. A code package (`evals.code`: html, css and js) also shows how many of its held-out questions got code
+that ran in a browser, alone and with it, and Claude's blind verdicts on its answers. The page also routes a
 typed question as the chat does (embedded in the page, vectors only) and draws every domain's score against the
 cut-off.
 

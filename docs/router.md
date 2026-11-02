@@ -167,3 +167,17 @@ the tech package 1: "Can you sing me a song?" (tech 0.46; before tech 0.40, just
 must-route conversation it gets wrong that the old one got right (saved with `--allow-misses`). Still wrong as
 before: the will question (writing) and the Italy packing question (no package). The clear-winner setting moved to
 0.32 and 0.10 ahead.
+
+**HTML, CSS and JavaScript** (2026-11-02). Three domains more (18), with their packages (`docs/packages.md`). Built
+as they were, the router got 3 must-route conversations wrong that the old one got right: "My phone won't charge" went
+to law and writing, "What can you do?" to js, and the sourdough question to nothing (cooking 0.396). The web questions
+mention phones 497 times (the seed situation "that has to work on phones"), tech's 284, so "phone" no longer marked
+tech: the web domains' routing copies (`data/domains/{html,css,js}`, not the packages' training data) leave out
+questions that mention a phone or mobile, and the word floor is 0.4 (0.25 gets 52 of 56, 0.6 and 1 46). With both:
+**54 of 56** right, the two wrong being the will and Italy questions as before; 98.5% of the domains' turns get a
+package, html, css and js questions their own 83–85% of the time (the rest mostly each other's). "How do I center a
+div with CSS?" moved from the off-topic questions to the must-route list (css), with one for html and js. Off-topic
+questions turned away: 82.6% (19 of 23). Two go to html: "How do black holes form?" (0.54, the word "form"; the html
+package answers it about black holes) and "Write a SQL query to find duplicate rows" (0.51; Qwen alone is no better at
+SQL). Sixteen everyday "how do X form" questions as routing lines for general didn't move it, so they were left out.
+

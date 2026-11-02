@@ -51,3 +51,6 @@
 {"turns": ["What can you do?"], "to": ["smalltalk", "base"]}
 {"turns": ["Thanks, that's really helpful."], "to": ["smalltalk", "base"]}
 {"turns": ["Okay, cool."], "to": ["smalltalk", "base"]}
+{"turns": ["How do I center a div with CSS?"], "to": "css"}
+{"turns": ["how do i make a contact form in html"], "to": "html"}
+{"turns": ["my javascript button click doesnt do anything"], "to": "js"}

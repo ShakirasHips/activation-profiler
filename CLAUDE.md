@@ -156,8 +156,12 @@ file's "Current state" if that changes.
 - **The code page** (2026-11-02, `front-end/code/`, `docs/chat.md`): Run under a reply's HTML, CSS and JavaScript (one
   Run per page they make) opens them in a panel that slides in on the chat's right (a new tab on a small screen): the
   code in an editor, coloured, beside the page it makes in a sandboxed frame, with its console; the chat's code
-  blocks are coloured the same way. Every page is 960 px wide, the bar the same on each, and pages cross-fade.
-  HTML, CSS and JS packages are being made (`runs/logs/web-packs.sh`, `scripts/web_check.mjs` runs answers' code).
+  blocks are coloured the same way; a reply writing a page fills the panel as it comes; Fix with tiny-ai sends the
+  page's errors back. Every page is 960 px wide, the bar the same on each, and pages cross-fade.
+- **HTML, CSS and JS packages** (2026-11-02, `docs/packages.md`): Qwen3-8B's answers whose code ran in Chromium
+  (`scripts/web_check.mjs`), 512-token windows (longer ran out of the GPU), in `runs/packs-web`. Answers whose code ran:
+  36 → 150 of 180 held-out questions; Claude's blind reading 35 to 3. The router has 18 domains (word floor 0.4,
+  `docs/router.md`); the 16 packages and it are published from `runs/build/packs-q35-web`.
 - **Packages:** Qwen3.5's own since 2026-11-02: 12 published (all but law, held back after reading its answers and
   the fact check: law questions get the base alone), rank 2 on every matrix (0.80 MB at 4 bits), 2,000 steps on the
   teacher's answers with format instructions, no DPO yet (`runs/packs-q35`). On 550 typed questions they cut Qwen's
@@ -177,11 +181,12 @@ file's "Current state" if that changes.
   (retrieval) help only when the passage holds the answer, and no gate tried picks those (`docs/maker.md`). Hedging
   (packages taught to say they aren't sure rather than guess) gave nothing measurable on 991 questions and wasn't
   released (`docs/packages.md`).
-- **The router:** 15 domains (12 with packages; general, law and ww2 answered by the base), potion-base-8M at 4 bits
-  with words weighted by domain, 16 centroids a domain, cut-off 0.41, and a clear winner (0.32 or more and 0.10
-  ahead) picked under it. Chit-chat was left out on 2026-11-01 (`route-build --leave-out`): small talk goes to the
-  smalltalk package, a talk domain (`--talk`), not to the base alone. 50 of the 53 must-route conversations go where
-  they must. `docs/router.md`.
+- **The router:** 18 domains (16 with packages, html, css and js since 2026-11-02; general and ww2 answered by the
+  base), potion-base-8M at 4 bits with words weighted by domain (word floor 0.4 since the web domains: rebuild with
+  `--word-floor 0.4 --threshold 0.41`), 16 centroids a domain, cut-off 0.41, and a clear winner (0.34 or more and
+  0.08 ahead) picked under it. Chit-chat was left out on 2026-11-01 (`route-build --leave-out`): small talk goes to
+  the smalltalk package, a talk domain (`--talk`), not to the base alone. 54 of the 56 must-route conversations go
+  where they must. `docs/router.md`.
 - **Open work** is on the Feature Tracker (GitHub Project 2): the package maker for everyone (#8), the chat's speed and
   memory (#13), facts through notes (#17), SmolLM2-1.7B in the chat (#18), narrower packages (#20–#34, with #21:
   recording what each package was trained on) and routing near-misses (#35).

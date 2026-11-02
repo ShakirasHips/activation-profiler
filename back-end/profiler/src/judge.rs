@@ -668,9 +668,11 @@ pub fn catalog(
             "judge": { "questions": b.len(), "base": mean(&b), "with": mean(&w) },
             "examples": examples,
             "mmlu": m.map(|m| json!({ "subjects": m["subjects"], "questions": m["questions"], "base": m["base"], "with": m["with"], "general_with": m["general_with"] })),
-            // The fact check and TruthfulQA for the package published (`--evals`).
+            // The fact check and TruthfulQA for the package published (`--evals`), and for a code package, how many
+            // answers' code ran in a browser alone and with it and Claude's blind verdicts on its answers.
             "facts": if packages.contains_key(d) { evals["facts"]["domains"][d.as_str()].clone() } else { serde_json::Value::Null },
             "truthfulqa": if packages.contains_key(d) { evals["truthfulqa"][d.as_str()].clone() } else { serde_json::Value::Null },
+            "code": if packages.contains_key(d) { evals["code"][d.as_str()].clone() } else { serde_json::Value::Null },
         }));
     }
     Ok(json!({

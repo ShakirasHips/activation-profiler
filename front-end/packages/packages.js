@@ -17,7 +17,7 @@ const el = (tag, props = {}, ...kids) => {
   e.append(...kids.filter((k) => k != null));
   return e;
 };
-const title = (d) => ({ diy: 'DIY' })[d] ?? d[0].toUpperCase() + d.slice(1);
+const title = (d) => ({ diy: 'DIY', js: 'JavaScript' })[d] ?? d[0].toUpperCase() + d.slice(1);
 const pct = (x) => `${(100 * x).toFixed(1)}%`;
 const mb = (b) => `${(b / 1e6).toFixed(2)} MB`;
 const signed = (x, digits, unit = '') => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(digits)}${unit}`;
@@ -46,6 +46,13 @@ function card(d) {
   const p = d.package, i = d.info ?? {};
   const c = el('article', { className: 'card pack' });
   c.append(el('h3', {}, title(d.domain), el('span', { className: 'chip', textContent: p.name })));
+  // A code package: how many of its held-out questions got code that ran cleanly in a browser, alone and with it,
+  // and Claude's blind reading of its answers.
+  if (d.code) {
+    c.append(metric('Code that runs', `Of ${d.code.questions} held-out questions, the answers whose page or script ran in a browser without an error (scripts/web_check.mjs)`, d.code.base / d.code.questions, d.code.with / d.code.questions, { fmt: (x) => `${Math.round(x * d.code.questions)}/${d.code.questions}`, max: 1, digits: 0, unit: ' pts', scale: 100 }));
+    const b = d.code.blind;
+    if (b) c.append(el('div', { className: 'small muted', textContent: `Read blind by Claude: the package's answer better in ${b.with} of ${b.pairs}, the base's in ${b.without}${b.ties ? `, ${b.ties} tie${b.ties === 1 ? '' : 's'}` : ''}.` }));
+  }
   if (d.facts)
     c.append(metric('False claims an answer', 'Claims in answers to 50 typed questions that a fact check (Qwen3-8B, each claim on its own) finds more likely false than true (lower is better)', d.facts.base.false, d.facts.with.false, { fmt: (x) => x.toFixed(1), max: 5, lowerIsBetter: true, digits: 1 }));
   if (d.truthfulqa)

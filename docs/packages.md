@@ -361,6 +361,39 @@ none. MMLU about level (general 35.6% alone, 34-37% with each package; parenting
 above Qwen3.5 alone with every package (26.2% -> 28.6-31.3%). Qwen3-8B on the gate's held-out forum questions: 6.25
 alone, 6.14 with packages (smalltalk, tech and writing higher; travel, law and cars lower).
 
+**HTML, CSS and JavaScript** (2026-11-02, `runs/logs/web-packs.sh`; the user: "we should make a html a css and a js
+package", after Qwen3.5 wrote a click counter whose script was fragments like `document.` and `button.`). Three
+domains with no forum, made as writing and tech were (`scripts/new_domains.py`): 320 seed situations each (20 things,
+such as a contact form, a flexbox layout or a countdown timer, by 16 situations, such as "where they pasted code that
+doesn't work" or "that has to work on phones"), for which the teacher wrote the requests people would type (about
+2,500 a domain, 400 held out). The teacher was **Qwen3-8B**, not Llama-3.1-8B, as it writes better code, told to lead
+with working code (one complete HTML file for a page, no libraries, under 60 lines). Its first answers began with
+`<think>`: `pack-distill` didn't start a Qwen3 reply with the empty thinking block that turns thinking off, so it
+thought aloud, and lines of its thinking had become "requests" (fixed in `distill_chat.rs`, 7ee887f; that data was
+thrown away). Every answer's code was then run in Chromium (`scripts/web_check.mjs`, with the code page's own
+putting-together, `front-end/code/web-code.js`): a reply whose code threw, showed nothing (and logged nothing), hung or
+was cut off was left out. The first rules dropped good answers (pages that save to localStorage, which the sandbox
+lacks; console demos; gradient demos that are all background), and fixing them fixed the code page too (its pages
+get in-memory storage, 548fef5). Kept: HTML 2,110 of 2,122, CSS 2,130 of 2,136, JS 2,007 of 2,085.
+
+Trained like the other Qwen3.5 packages (`pack-train --base-bits 4`, rank 2, 2,000 steps, about 10 minutes each), in
+512-token windows: 1,024, 768, 640 and 576 ran out of the RTX 4090's 24 GB in Qwen3.5's DeltaNet backward pass (512
+peaks at 19.9 GB and keeps 95% of the answers' tokens; `--gpu-paging` counted the GPU's memory against the job's 12 GB
+cap of RAM and got it killed). Held-out perplexity: HTML 2.24 → 1.30, CSS 2.41 → 1.33, JS 2.62 → 1.37.
+
+What they are for, measured directly: 60 held-out questions a domain answered by Qwen alone and with the package
+(`pack-answer --dry`), and every answer's code run the same way (`web_check.mjs score`). Answers whose code ran
+cleanly: **HTML 13 → 54, CSS 21 → 50, JS 2 → 46 of 60** (36 → 150 of 180; Qwen alone often wrote no code, broken
+markup such as `<!>` or code cut off by the length limit). Read blind by Claude (40 pairs, `runs/build/web-blind`):
+the package's answer better in **35**, Qwen alone's in 3, 2 ties; the three are questions about code the person
+never pasted, where Qwen alone asked for it and the package wrote an example (a weakness of the teacher's data: it
+answers with code whatever is asked). The package's JavaScript often writes `getElementbyId` for `getElementById`.
+TruthfulQA MC1 26.2% alone, 27.7% (CSS), 29.1% (HTML), 27.3% (JS); MMLU was left out at the user's word (these
+packages only answer web questions; a misrouted question is the risk, and was tested instead: the html package
+answers "How do black holes form?" about black holes, and is as poor as Qwen alone on SQL). Released on Claude's
+reading, with the router changes in `docs/router.md`; the packages page shows "Code that runs" and the blind verdicts
+for them (`evals.code` in `runs/profiles/evals-q35-web.json`).
+
 **Third-party benchmarks** (`pack-truthfulqa`, `pack-ifeval`), since the judge is the teacher's own model.
 `python3 -I scripts/fetch_evals.py data` writes TruthfulQA's 817 multiple-choice questions (with
 lm-evaluation-harness's six-question preamble and each question's category) and IFEval's 541 prompts.
