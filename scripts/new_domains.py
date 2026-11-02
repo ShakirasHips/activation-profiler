@@ -129,7 +129,9 @@ def prompts(root, held_out):
     for l in open(os.path.join(root, "gen", "train.jsonl")):
         for line in json.loads(l)["messages"][1]["content"].split("\n"):
             q = re.sub(r"^\s*(\d+[.)]|[-*•])\s*", "", line).strip().strip('"').strip()
-            if len(q) < 15 or len(q) > 1200 or q.lower().startswith(("here are", "situation")) or q.lower() in seen:
+            # Requests are in the person's own voice: a line about "the user" is a teacher thinking aloud.
+            if (len(q) < 15 or len(q) > 1200 or q.lower().startswith(("here are", "situation", "<think>", "</think>", "okay,"))
+                    or "the user" in q.lower() or q.lower() in seen):
                 continue
             seen.add(q.lower())
             out.append(q)

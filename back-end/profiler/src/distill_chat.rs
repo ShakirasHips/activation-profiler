@@ -62,7 +62,11 @@ fn first_turns(path: &Path, n: usize) -> Result<Vec<String>> {
 
 pub fn run(s: &Settings) -> Result<()> {
     let (model, tok) = load_as(&s.common, Some(DType::BF16))?;
-    let (prompt, stop) = template(&tok, &s.system, &s.common.model)?;
+    let (wrap, stop) = template(&tok, &s.system, &s.common.model)?;
+    // Qwen3 (and Qwen3.5) think first unless the reply starts with an empty thinking block, as their template does
+    // with thinking off: the teacher's reply is what a package learns, so it answers straight away (Llama: no block).
+    let start = crate::pack::Template::of(&tok).reply_start;
+    let prompt = move |u: &str| format!("{}{start}", wrap(u));
     std::fs::create_dir_all(&s.out)?;
     for part in [true, false] {
         let mut prompts = Vec::new();
