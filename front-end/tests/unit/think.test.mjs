@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ChatSession } from '../../chat/chat-model.js';
 
-// A stand-in model whose next token is set by the last one it read (`next`), with Qwen's <think> (100) and </think>
-// (101): a reply that thinks starts after an open <think>, one that doesn't after an empty thinking block (here 8).
+// A stand-in model whose next token is set by the last one it read (`next`; [likeliest, next likeliest] for two),
+// with Qwen's <think> (100) and </think> (101): a reply that thinks starts after an open <think>, one that doesn't
+// after an empty thinking block (here 8).
 const WORDS = { 3: 'think', 4: ' more', 5: '\n\n', 6: 'Answer', 7: '.', 11: ' Time', 12: ' up', 100: '<think>', 101: '</think>' };
 function stub(next) {
   const vocab = 102;
@@ -24,7 +25,7 @@ function stub(next) {
     forward(s, tokens) {
       s.len += tokens.length;
       const l = new Float32Array(vocab).fill(-10);
-      l[next[tokens.at(-1)] ?? 2] = 10;
+      [next[tokens.at(-1)] ?? 2].flat().forEach((t, k) => (l[t] = 10 - 5 * k));
       return l;
     },
   };
@@ -38,6 +39,25 @@ test('a reply that thinks gives its thoughts apart, and the answer without the b
   assert.equal(reply, 'Answer.');
   assert.equal(thoughts.at(-1), 'think more');
   assert.deepEqual(texts, ['Answer', 'Answer.'], 'the answer is shown only once it starts');
+});
+
+test('a reply that ends inside its thinking gets </think> written for it, and answers', async () => {
+  // It ends (2) after "think more" without closing its thinking, as packages did with Think on: they are trained on
+  // answers after an empty thinking block, so they wrote the answer as thoughts and ended. Until 2026-11-02 the
+  // answer was empty and the page said "(no reply)".
+  const m = stub({ 9: 3, 3: 4, 4: 2, 5: 6, 6: 7, 7: 2 });
+  const thoughts = [];
+  const reply = await new ChatSession(m).reply(['q'], base, { temperature: 0, maxTokens: 50, thinking: true, onThinking: (t) => thoughts.push(t) });
+  assert.equal(thoughts.at(-1), 'think more');
+  assert.equal(reply, 'Answer.');
+});
+
+test('the answer after thinking can\'t be empty: it ends only once it has a word', async () => {
+  // After </think> and the blank line it would end at once (2), with "Answer" next likeliest.
+  const m = stub({ 9: 3, 3: 101, 5: [2, 6], 6: 7, 7: 2 });
+  assert.equal(await new ChatSession(m).reply(['q'], base, { temperature: 0, maxTokens: 50, thinking: true }), 'Answer.');
+  // Sampled, too.
+  assert.equal(await new ChatSession(m).reply(['q'], base, { temperature: 0.7, maxTokens: 50, thinking: true, rand: () => 0.5 }), 'Answer.');
 });
 
 test('thinking past its budget is closed for it, and the answer follows', async () => {

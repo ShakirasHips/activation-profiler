@@ -255,7 +255,15 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     cut there without those words, 8 of its 39 answers went on thinking aloud ("Wait, I need to re-read…"), and with
     them none did (median answer 399 → 314 words). On one CPU thread a thinking reply took 114 s (median) against 105
     s for a plain one, which is a long answer; the thinking itself is about 20 s at the page's 50 tokens/s on the
-    desktop CPU and 7 s on its GPU.
+    desktop CPU and 7 s on its GPU. A reply that thinks always answers (2026-11-02): one that would end inside its
+    thinking gets `</think>` and the blank line instead, and after them the stop tokens get no probability until the
+    answer has a word (`ChatSession.reply`; `pack-answer --think` does the same). The packages are trained on answers
+    after an empty thinking block, so with Think on they wrote their answer as thoughts and ended there, and the page
+    said "(no reply)" with the answer in the fold. On 19 typed questions with the page's code on the CPU (two seeds
+    each, temperature 0.7, the repetition guard) 13 of 38 replies with a package were empty, among them the smalltalk
+    package's 8 of 8 and the writing package's email request both times; Qwen alone none of 38 (it thought to the
+    1,024-token cap in 37). With the fix none of the 38 is, but a package writes its answer twice, a draft as thoughts
+    and then the answer, so those replies take about twice as long.
   - *A system prompt* (base.json's `system`, given to the model as `setSystem`; the model file is named by its
     contents, so a prompt there would mean downloading the whole model again). See *Compared* below for the ones
     tried.

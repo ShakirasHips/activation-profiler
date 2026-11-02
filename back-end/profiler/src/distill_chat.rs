@@ -161,10 +161,16 @@ pub(crate) fn generate_with(model: &Model, none: &Masks, prompts: Vec<&[u32]>, s
 
 /// A reply that thinks first (`pack::chat_prompt_as`'s `think`) gets at most `budget` tokens of thinking: then
 /// `close` (the chat page's `THINK_CLOSE` words, `</think>` and a blank line) is written for it, so it answers.
+/// A reply that would end while thinking gets `</think>` and `blank` (a blank line) instead, and after `</think>` it
+/// can't end until it has written a token not in `space` (tokens of white space only), as the chat page does: a
+/// package, trained only on answers after an empty thinking block, wrote its answer inside the thinking and ended
+/// there, which left the answer empty.
 pub(crate) struct ThinkBudget {
     pub end: u32,
     pub budget: usize,
     pub close: Vec<u32>,
+    pub blank: Vec<u32>,
+    pub space: std::collections::HashSet<u32>,
 }
 
 impl ThinkBudget {
@@ -172,10 +178,13 @@ impl ThinkBudget {
     pub(crate) fn page(tok: &Tokenizer) -> Result<Self> {
         let end = tok.token_to_id("</think>").context("the tokenizer has no </think>")?;
         let enc = |s: &str| -> Result<Vec<u32>> { Ok(tok.encode(s, false).map_err(anyhow::Error::msg)?.get_ids().to_vec()) };
+        let blank = enc("\n\n")?;
         let mut close = enc("\n\nConsidering the limited time by the user, I have to give the solution based on the thinking directly now.\n")?;
         close.push(end);
-        close.extend(enc("\n\n")?);
-        Ok(Self { end, budget: 1024, close })
+        close.extend(&blank);
+        // As the page tells them: `decode([t]).trim()` empty, special tokens decoding to nothing.
+        let space = (0..tok.get_vocab_size(true) as u32).filter(|&t| tok.decode(&[t], true).is_ok_and(|s| s.trim().is_empty())).collect();
+        Ok(Self { end, budget: 1024, close, blank, space })
     }
 }
 
@@ -202,7 +211,19 @@ pub(crate) fn generate_dry(model: &Model, none: &Masks, prompts: Vec<&[u32]>, st
     // Each row's thinking so far (while it thinks) and the tokens to be written for it.
     let mut thinking: Vec<Option<usize>> = vec![think.map(|_| 0); b];
     let mut queued: Vec<std::collections::VecDeque<u32>> = vec![Default::default(); b];
+    // Rows past their thinking with nothing but white space after it: they can't end yet.
+    let mut bare = vec![false; b];
     for _ in 0..max {
+        if bare.iter().zip(&ended).any(|(&n, &e)| n && !e) {
+            let vocab = last.dim(D::Minus1)?;
+            let mut down = vec![0f32; b * vocab];
+            for i in (0..b).filter(|&i| bare[i] && !ended[i]) {
+                for &s in stop.iter().filter(|&&s| (s as usize) < vocab) {
+                    down[i * vocab + s as usize] = -1e30;
+                }
+            }
+            last = (last.to_dtype(DType::F32)? + Tensor::from_vec(down, (b, vocab), dev)?)?;
+        }
         if let Some(d) = dry {
             let vocab = last.dim(D::Minus1)?;
             let pens: Vec<Vec<(u32, f32)>> = out.iter().zip(&ended).map(|(o, &e)| if e { Vec::new() } else { d.penalties(o) }).collect();
@@ -225,14 +246,20 @@ pub(crate) fn generate_dry(model: &Model, none: &Masks, prompts: Vec<&[u32]>, st
             for (i, t) in picked.iter_mut().enumerate() {
                 if let Some(q) = queued[i].pop_front() {
                     *t = q;
+                } else if thinking[i].is_some() && stop.contains(t) {
+                    // Ending inside its thinking: closed for it instead, and it answers.
+                    queued[i] = tb.blank.iter().copied().collect();
+                    *t = tb.end;
                 } else if thinking[i].is_some_and(|n| n >= tb.budget) && *t != tb.end {
                     queued[i] = tb.close.iter().copied().collect();
                     *t = queued[i].pop_front().unwrap_or(tb.end);
                 }
                 if *t == tb.end {
-                    thinking[i] = None;
+                    bare[i] |= thinking[i].take().is_some();
                 } else if let Some(n) = thinking[i].as_mut() {
                     *n += 1;
+                } else if !tb.space.contains(t) {
+                    bare[i] = false;
                 }
             }
         }
@@ -275,7 +302,7 @@ mod tests {
         let model = crate::model::tests::tiny_model();
         let none = Masks::none(model.cfg.num_hidden_layers);
         // Token 49 never comes from this random model greedily often enough to matter: it stands for </think>.
-        let tb = ThinkBudget { end: 49, budget: 3, close: vec![40, 41, 49, 42] };
+        let tb = ThinkBudget { end: 49, budget: 3, close: vec![40, 41, 49, 42], blank: vec![42], space: [42].into() };
         // Eight rows, so that some row thinks past the budget whatever the (unseeded) random weights.
         let prompts: Vec<&[u32]> = vec![&[1, 2, 3], &[4, 5], &[6, 7, 8], &[9], &[10, 11], &[12, 13, 14, 15], &[16, 17], &[18, 19, 20]];
         let out = generate_dry(&model, &none, prompts.clone(), &[0], 12, 0.0, None, Some(&tb)).unwrap();
@@ -294,5 +321,27 @@ mod tests {
         let plain = generate_dry(&model, &none, prompts, &[0], 12, 0.0, None, None).unwrap();
         let first = &plain[0].0;
         assert_eq!(&out[0].0[..3.min(first.len())], &first[..3.min(first.len())], "the thinking itself is the model's");
+    }
+
+    /// A row that would end while thinking gets </think> and the blank line instead, and its answer can't end before
+    /// it has a token that isn't white space: until 2026-11-02 such a row ended there, with an empty answer (packages,
+    /// trained on answers after an empty thinking block, wrote their answer inside the thinking and ended).
+    #[test]
+    fn a_reply_never_ends_without_an_answer() {
+        let model = crate::model::tests::tiny_model();
+        let none = Masks::none(model.cfg.num_hidden_layers);
+        let tb = ThinkBudget { end: 49, budget: 100, close: vec![40, 41, 49, 42], blank: vec![42], space: [42].into() };
+        // Nearly every token ends the reply, so the random model (greedy) picks one at once, while thinking and after.
+        let stop: Vec<u32> = (0..50).filter(|t| ![42, 43, 44, 49].contains(t)).collect();
+        let prompts: Vec<&[u32]> = vec![&[1, 2, 3], &[4, 5], &[6, 7, 8], &[9], &[10, 11], &[12, 13, 14, 15], &[16, 17], &[18, 19, 20]];
+        let out = generate_dry(&model, &none, prompts.clone(), &stop, 12, 0.0, None, Some(&tb)).unwrap();
+        for (row, ended) in out.iter().filter(|(_, e)| *e) {
+            let at = row.iter().position(|&t| t == 49).expect("a row that ended closed its thinking first");
+            assert!(row[at + 1..].iter().any(|t| !tb.space.contains(t)), "an answer before it ended: {row:?} {ended}");
+        }
+        assert!(out.iter().any(|(_, e)| *e), "some row should end");
+        // Without thinking the same model ends at once, empty.
+        let plain = generate_dry(&model, &none, prompts, &stop, 12, 0.0, None, None).unwrap();
+        assert!(plain.iter().any(|(r, e)| *e && r.is_empty()), "the random model should pick a stop token at once");
     }
 }

@@ -623,7 +623,10 @@ export class ChatSession {
    * null) keeps the reply from repeating itself. With `thinking` (a model that `thinks`), the reply thinks first:
    * `onThinking(thoughts so far)` as it does, at most `thinkTokens` tokens (then its thinking is closed for it; fewer
    * when the context is nearly full, so the answer keeps at least half of what is left), and `maxTokens` counts the
-   * answer after. Resolves to the reply (without its thinking, which earlier turns don't keep).
+   * answer after. A reply that thinks always answers: one that would end inside its thinking gets </think> and the
+   * blank line instead, and after them it can't end until it has a word. (Packages are trained on answers after an
+   * empty thinking block: with Think on they wrote the answer as thoughts and ended, and the page said "(no reply)".)
+   * Resolves to the reply (without its thinking, which earlier turns don't keep).
    */
   async reply(chat, mix, { temperature = 0.7, maxTokens = 300, onText = () => {}, shouldStop = () => false, rand = Math.random, dry = null, thinking = false, onThinking = () => {}, thinkTokens = THINK_TOKENS } = {}) {
     const m = this.model;
@@ -660,6 +663,8 @@ export class ChatSession {
           const flags = m.breakers;
           applyDry(probs, dryPenalties(inThought ? thought : out, (x) => flags[x] === 1, dry));
         }
+        // After thinking, no ending until the answer has a word.
+        if (thinking && !inThought && !out.length) for (const s of m.chat.stop) probs[s] = 0;
         t = pick(probs, temperature, rand);
         // Thought long enough: the closing words, </think> and its blank line are written for it.
         if (inThought && t !== end && thought.length >= thinkBudget) {
@@ -668,11 +673,12 @@ export class ChatSession {
         }
       }
       if (inThought) {
+        // Ending inside its thinking would leave no answer: its thinking is closed for it instead.
+        if (m.chat.stop.includes(t)) t = end;
         if (t === end) {
           inThought = false;
           closing ??= m.encode('\n\n');
-        } else if (m.chat.stop.includes(t)) break;
-        else {
+        } else {
           thought.push(t);
           onThinking(m.decode(thought).trim());
         }
