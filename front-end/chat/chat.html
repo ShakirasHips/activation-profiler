@@ -119,6 +119,35 @@
     opacity: 0; transition: opacity 0.15s; }
   .md pre:hover .copy-code, .md pre .copy-code:focus-visible { opacity: 1; }
   @media (pointer: coarse) { .md pre .copy-code { opacity: 0.8; } }
+  /* Run under each page a reply's HTML, CSS and JavaScript make: it opens on the code page (code/), beside the chat
+     or in a new tab. */
+  .md pre .run-code { display: block; margin: 8px 0 0 auto; font-size: 0.66rem; padding: 2px 10px; color: var(--accent);
+    border-color: var(--accent-line); background: transparent; }
+  .md pre .run-code:hover { background: var(--accent-dim); }
+  /* The code page in a panel on the right (chat-app.js's sidePanel, on a window SIDE_MIN wide or more), as Claude's
+     artifacts and ChatGPT's canvas: it slides in from the edge while the chat moves over to make room (the body's
+     padding), and back out when closed. The bar reaches back over that room as it grows, in step, so it stays put.
+     The line between chat and panel is dragged to size it (no easing then); reduced motion, no movement. */
+  :root { --side: 560px; --glide: 0.34s cubic-bezier(0.32, 0.72, 0, 1); }
+  body { transition: padding-right var(--glide); }
+  body > .topnav { transition: margin-right var(--glide); }
+  body.side { padding-right: var(--side); }
+  body.side > .topnav { margin-right: calc(-1 * var(--side)); }
+  aside.side { position: fixed; right: 0; bottom: 0; top: 0; width: var(--side); z-index: 5; display: flex;
+    background: var(--bg); border-left: 1px solid var(--line); box-shadow: -18px 0 40px -28px rgb(0 0 0 / 0.6);
+    transform: translateX(100%); visibility: hidden; transition: transform var(--glide), visibility 0s 0.34s; }
+  aside.side.open { transform: none; visibility: visible; transition: transform var(--glide), visibility 0s; }
+  aside.side iframe { flex: 1; min-width: 0; border: 0; }
+  /* The line to drag: wider than it looks, lit on hover, focus and while dragged. */
+  .side-edge { position: absolute; left: -5px; top: 0; bottom: 0; width: 10px; z-index: 1; cursor: col-resize; touch-action: none; }
+  .side-edge::after { content: ""; position: absolute; left: 4px; top: 0; bottom: 0; width: 2px; background: transparent;
+    transition: background 0.15s; }
+  .side-edge:hover::after, .side-edge:focus-visible::after, body.side-resizing .side-edge::after { background: var(--accent); }
+  .side-edge:focus-visible { outline: none; }
+  body.side-resizing, body.side-resizing > .topnav, body.side-resizing aside.side { transition: none; }
+  body.side-resizing { cursor: col-resize; user-select: none; }
+  body.side-resizing aside.side iframe { pointer-events: none; }
+  @media (prefers-reduced-motion: reduce) { body, body > .topnav, aside.side, aside.side.open { transition: none; } }
   /* While the first download runs, what it is, under its meter. */
   .msg.bot .dl-note { margin: 10px 0 0; max-width: 46ch; font-size: 0.78rem; color: var(--faint); white-space: normal; }
   /* Think, for a model that could last time, shows before this one has loaded and said so. */
@@ -232,6 +261,8 @@
   textarea::placeholder { color: var(--faint); }
   .foot { display: flex; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap; color: var(--faint); font-size: 0.72rem; margin-top: 12px; }
   .foot .controls, .foot .actions { display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; }
+  /* On a wide screen the buttons have a row of their own, so a switch shown late (GPU, Think) never moves them. */
+  @media (min-width: 601px) { .foot .actions { flex-basis: 100%; } }
   /* On a phone the switches fold away behind Settings, and New chat stays out. */
   #settings { display: none; }
   @media (max-width: 600px) {
@@ -310,6 +341,7 @@
     </span>
     <span class="actions">
       <button id="install" type="button" hidden title="Install the chat as an app: it opens in its own window and works offline once the model is downloaded">Install</button>
+      <button id="code-b" type="button" title="Open the code page beside the chat (or in a new tab on a small screen): an editor for HTML, CSS and JavaScript, with the page they make. It runs on your device, walled off from the chat">Code</button>
       <button id="chats-b" type="button" aria-haspopup="dialog">Chats</button>
       <button id="settings" type="button" aria-expanded="false" aria-controls="controls">Settings</button>
       <button id="new" type="button" title="Start a new chat (this one stays under Chats)">New chat</button>

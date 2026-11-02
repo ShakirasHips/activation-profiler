@@ -1,12 +1,14 @@
 // A small, safe Markdown renderer for the model's replies: paragraphs and line breaks, headings, numbered and
-// bulleted lists (nested by indent), code blocks, inline code, bold and italics. The text is escaped first and
-// nothing else becomes HTML. A reply is rendered as a list of blocks, each one element's HTML, so the page only
-// rebuilds the blocks that changed while it is written.
+// bulleted lists (nested by indent), code blocks (with their language; HTML, CSS and JavaScript coloured), inline
+// code, bold and italics. The text is escaped first and nothing else becomes HTML. A reply is rendered as a list of blocks, each one element's HTML, so
+// the page only rebuilds the blocks that changed while it is written.
 //
 // While a reply is still being written (`partial`), a half-written marker at the end (a lone *, a list number
 // with nothing after it yet, the start of a code fence) is held back, so it never shows for a frame as a stray
 // character; an unclosed ** or ` runs to the end. `ghost` is text laid out after the end in invisible type (the
 // rest of the word being revealed), so a word lands on the line it will end up on.
+
+import { highlight, kindOf } from '../code/web-code.js';
 
 const MARK = '';
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -75,10 +77,14 @@ function blocks(src) {
     if (!line.trim()) {
       i++;
     } else if (FENCE.test(line)) {
+      // The fence's language (```html) goes on the block, for the code view (chat-app.js's codeButtons).
+      const lang = /^[ \t]*```[ \t]*([\w+#.-]*)/.exec(line)[1];
       const body = [];
       for (i++; i < lines.length && !FENCE.test(lines[i]); i++) body.push(lines[i]);
       i++;
-      out.push(`<pre><code>${esc(body.join('\n'))}</code></pre>`);
+      // HTML, CSS and JavaScript (and JSON) coloured as the code page colours them; anything else plain.
+      const code = body.join('\n'), kind = /^json$/i.test(lang) ? 'js' : kindOf(lang, code);
+      out.push(`<pre${lang ? ` data-lang="${esc(lang)}"` : ''}><code>${kind ? highlight(code, kind) : esc(code)}</code></pre>`);
     } else if (HEADING.test(line)) {
       out.push(`<p class="h">${inline(HEADING.exec(line)[1])}</p>`);
       i++;

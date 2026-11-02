@@ -1,6 +1,7 @@
 // The chat page (chat.html): the conversation, what the router picked for each question, and the model's
 // download. The model runs in chat-worker.js. The server (router, packages, model) is this page's own origin, or
 // `?server=` in the address.
+import { groupsOf, handOver } from '../code/web-code.js';
 import { headDuck } from '../guesser/head-duck.js';
 import { pickScene } from './duck.js';
 import { intro } from './intro.js';
@@ -531,18 +532,135 @@ function showReply(el, text, stats = '') {
   if (stats) meta.append(Object.assign(document.createElement('span'), { textContent: stats }));
   if (text) meta.append(copyButton(text));
   el.replaceChildren(md, meta);
-  copyCode(md);
+  codeButtons(md);
 }
 
-// A Copy button on each code block of a finished reply (`md`), copying just its code.
-function copyCode(md) {
-  for (const pre of md?.querySelectorAll('pre') ?? []) {
-    if (pre.querySelector('.copy-code')) continue;
-    const b = copyButton(() => pre.querySelector('code')?.textContent ?? pre.textContent);
+// A Copy button on each code block of a finished reply (`md`), copying just its code; and Run under each page its
+// HTML, CSS and JavaScript make (an HTML block and the CSS and JS after it; web-code.js's groupsOf), which opens it
+// on the code page: in a panel beside the chat, or in a new tab.
+function codeButtons(md) {
+  const pres = [...(md?.querySelectorAll('pre') ?? [])];
+  const blocks = pres.map((pre) => ({ lang: pre.dataset.lang, code: pre.querySelector('code')?.textContent ?? '' }));
+  pres.forEach((pre, k) => {
+    if (pre.querySelector('.copy-code')) return;
+    const b = copyButton(() => blocks[k].code);
     b.className = 'copy-code';
     b.title = 'Copy this code';
     pre.append(b);
+  });
+  for (const { parts, last } of groupsOf(blocks)) {
+    if (pres[last].querySelector('.run-code')) continue;
+    const run = Object.assign(document.createElement('button'), { type: 'button', className: 'run-code', textContent: 'Run' });
+    run.title = 'Open the code and the page it makes in a panel beside the chat (or in a new tab on a small screen). It runs on your device, walled off from the chat';
+    run.onclick = () => openCode(parts);
+    pres[last].append(run);
   }
+}
+
+// The code page (code/index.html), with `parts` ({ html, css, js }) handed over in localStorage under the id in its
+// address, or without, your own code: in a panel beside the chat where the window has room (SIDE_MIN), else in a
+// new tab.
+const SIDE_MIN = 1140;
+let side = null;
+function openCode(parts = null) {
+  let id = '';
+  try {
+    if (parts) id = handOver(localStorage, parts);
+  } catch {}
+  const hash = id ? `#${id}` : '';
+  if (innerWidth < SIDE_MIN) return void window.open(`/code/${hash}`, '_blank');
+  side ??= sidePanel();
+  side.show(`/code/?embed${hash}`);
+}
+
+// The panel on the right, as Claude's artifacts and ChatGPT's canvas do it: the code page (?embed: without the site's
+// bar, with New tab and Close in its own) slides in from the right edge as the chat moves over to make room, and out
+// again when closed (the motion is CSS, chat.html). The line between them is dragged (or focused and moved with the
+// arrow keys) to make the panel wider or narrower, kept in this browser (localStorage `code-panel-w`). It is fixed
+// under the site's bar, and up to the top once that has scrolled away; the bar stays put. Another reply's code goes
+// to the same panel (the code page fades it in).
+function sidePanel() {
+  const el = Object.assign(document.createElement('aside'), { className: 'side' });
+  el.setAttribute('aria-label', 'Code');
+  const edge = Object.assign(document.createElement('div'), { className: 'side-edge', tabIndex: 0 });
+  edge.setAttribute('role', 'separator');
+  edge.setAttribute('aria-orientation', 'vertical');
+  edge.setAttribute('aria-label', 'Width of the code panel (drag, or the arrow keys)');
+  const frame = Object.assign(document.createElement('iframe'), { title: 'Code: the editor and the page it makes' });
+  el.append(edge, frame);
+  document.body.append(el);
+  const nav = document.querySelector('.topnav');
+  const width = () => document.documentElement.clientWidth;
+  let w = null, open = false, blank = 0;
+  try {
+    w = Number(localStorage.getItem('code-panel-w')) || null;
+  } catch {}
+  // Wide enough to work in, and never so wide the chat has under 480 px.
+  const size = () => {
+    const px = Math.round(Math.min(Math.max(380, w ?? Math.min(960, Math.max(420, width() - 720))), width() - 480));
+    document.documentElement.style.setProperty('--side', `${px}px`);
+    edge.setAttribute('aria-valuenow', String(px));
+  };
+  const top = () => open && (el.style.top = `${Math.max(0, nav.getBoundingClientRect().bottom)}px`);
+  const keep = () => {
+    try {
+      localStorage.setItem('code-panel-w', String(w));
+    } catch {}
+  };
+  const show = (src) => {
+    clearTimeout(blank);
+    size();
+    if (frame.getAttribute('src') !== src) frame.src = src;
+    if (open) return;
+    open = true;
+    top();
+    // A frame later, so the panel is drawn off the edge first and slides in from there.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      document.body.classList.add('side');
+      el.classList.add('open');
+    }));
+  };
+  const hide = () => {
+    if (!open) return;
+    open = false;
+    document.body.classList.remove('side');
+    el.classList.remove('open');
+    // The page stops once the panel is out of sight (its timers and sounds).
+    blank = setTimeout(() => (frame.src = 'about:blank'), 400);
+  };
+  addEventListener('message', (e) => {
+    if (e.source === frame.contentWindow && e.origin === location.origin && e.data?.codeSide === 'close') hide();
+  });
+  addEventListener('scroll', top, { passive: true });
+  addEventListener('resize', () => (innerWidth < SIDE_MIN ? hide() : size()));
+  edge.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    edge.setPointerCapture(e.pointerId);
+    // No easing while it follows the pointer, and the frame doesn't take the pointer as it passes over it.
+    document.body.classList.add('side-resizing');
+    e.preventDefault();
+  });
+  edge.addEventListener('pointermove', (e) => {
+    if (!document.body.classList.contains('side-resizing')) return;
+    w = width() - e.clientX;
+    size();
+  });
+  const drop = () => {
+    if (!document.body.classList.contains('side-resizing')) return;
+    document.body.classList.remove('side-resizing');
+    keep();
+  };
+  edge.addEventListener('pointerup', drop);
+  edge.addEventListener('pointercancel', drop);
+  edge.addEventListener('keydown', (e) => {
+    const d = { ArrowLeft: 40, ArrowRight: -40 }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    w = Number(edge.getAttribute('aria-valuenow')) + (e.shiftKey ? 4 * d : d);
+    size();
+    keep();
+  });
+  return { show, hide };
 }
 
 // The summary of the earlier messages, above the question it was made for, opened on a click.
@@ -1216,7 +1334,7 @@ function onWorker({ data: m }) {
       stopDuck();
       if (!busy) head.done();
       reply.append(meta);
-      copyCode(reply.querySelector('.md'));
+      codeButtons(reply.querySelector('.md'));
       if (!heard) say(`tiny-ai: ${reply.querySelector('.md')?.textContent ?? ''}`);
       againButtons();
       if (suggestions?.reply === reply) {
@@ -1317,6 +1435,7 @@ $('settings').onclick = () => {
   $('settings').setAttribute('aria-expanded', String(open));
 };
 $('chats-b').onclick = () => $('chats').showModal();
+$('code-b').onclick = () => openCode();
 $('chats-x').onclick = () => $('chats').close();
 // A click on the dimmed page around it closes it too.
 $('chats').addEventListener('click', (e) => {

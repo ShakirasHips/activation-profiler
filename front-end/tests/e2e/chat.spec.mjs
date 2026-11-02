@@ -759,3 +759,128 @@ test("a reply's code block has its own Copy, which copies just the code", async 
   await expect(copy).toHaveText('Copied');
   expect(await page.evaluate(() => window.copied_)).toBe('print("hello")');
 });
+
+test("on a narrow screen Run opens a reply's HTML, CSS and JavaScript on the code page in a new tab: the page they make, its console, and edits", async ({ page, context }) => {
+  // Too narrow for the code beside the chat, so it opens in a new tab.
+  await page.setViewportSize({ width: Math.min(page.viewportSize().width, 1000), height: page.viewportSize().height });
+  await openChat(page);
+  await page.locator('#input').fill('Make me a web page');
+  await page.locator('#input').press('Enter');
+  // One page (HTML, then its CSS and JS), so one Run, under the last block.
+  const run = page.locator('.msg.bot .run-code');
+  await expect(run).toHaveCount(1);
+  await expect(page.locator('.msg.bot pre').nth(2).locator('.run-code')).toHaveCount(1);
+  const [tab] = await Promise.all([context.waitForEvent('page'), run.click()]);
+  await expect(tab).toHaveURL(/\/code\/#[0-9a-z]+$/);
+  await expect(tab).toHaveTitle('tiny-ai code');
+  // The page: the HTML with the CSS and JS standing in for the style.css and script.js it names.
+  const frame = tab.frameLocator('.cv-frame iframe');
+  await expect(frame.locator('h1')).toHaveText('Hello!');
+  await expect(frame.locator('h1')).toHaveCSS('color', 'rgb(200, 0, 0)');
+  // What it logs, and where it failed, in the JS's own lines; an error opens the console.
+  await expect(tab.locator('.cv-line')).toHaveCount(2);
+  await expect(tab.locator('.cv-line').first()).toContainText('ready {"n":1}');
+  await expect(tab.locator('.cv-line.error')).toContainText('missing is not defined');
+  await expect(tab.locator('.cv-line.error .at')).toHaveText('JS line 3');
+  // An edit makes the page again, and is still there after a reload; Reset goes back to the reply's code.
+  await tab.getByRole('tab', { name: 'CSS' }).click();
+  await tab.getByRole('textbox', { name: 'CSS' }).fill('h1 { color: rgb(0, 0, 200); }');
+  await expect(frame.locator('h1')).toHaveCSS('color', 'rgb(0, 0, 200)');
+  await tab.reload();
+  await expect(tab.frameLocator('.cv-frame iframe').locator('h1')).toHaveCSS('color', 'rgb(0, 0, 200)');
+  await tab.getByRole('button', { name: 'Reset' }).click();
+  await expect(tab.frameLocator('.cv-frame iframe').locator('h1')).toHaveCSS('color', 'rgb(200, 0, 0)');
+  // Escape leaves the editor, for the tabs.
+  await tab.getByRole('tab', { name: 'CSS' }).click();
+  await tab.getByRole('textbox', { name: 'CSS' }).focus();
+  await tab.keyboard.press('Escape');
+  await expect(tab.getByRole('tab', { name: 'CSS' })).toBeFocused();
+});
+
+test('on a wide screen Run opens the code in a panel on the right, the chat making room and the bar staying still; its edge sizes it', async ({ page, context, isMobile }) => {
+  test.skip(isMobile, 'a phone has no room beside the chat');
+  await openChat(page);
+  const bar = async () => (await page.locator('.topnav .brand').boundingBox()).x;
+  const x = await bar();
+  await page.locator('#input').fill('Make me a web page');
+  await page.locator('#input').press('Enter');
+  // The reply's code is coloured as the code page colours it.
+  await expect(page.locator('.msg.bot pre[data-lang=html] .t-k').first()).toHaveText('<!DOCTYPE html>');
+  await page.locator('.msg.bot .run-code').click();
+  const side = page.locator('aside.side');
+  await expect(side).toBeVisible();
+  const code = page.frameLocator('aside.side iframe');
+  await expect(code.frameLocator('.cv-frame iframe').locator('h1')).toHaveText('Hello!');
+  // Drawn without the site's bar; against the right edge, the whole height; the chat to its left; the bar still.
+  await expect(code.locator('.topnav')).toBeHidden();
+  const view = page.viewportSize();
+  let panel = await side.boundingBox();
+  expect(Math.round(panel.x + panel.width)).toBeGreaterThan(view.width - 20);
+  expect(panel.y + panel.height).toBe(view.height);
+  expect((await page.locator('main').boundingBox()).x + (await page.locator('main').boundingBox()).width).toBeLessThanOrEqual(panel.x + 1);
+  expect(await bar()).toBe(x);
+  // The line between them, dragged left, makes the panel wider, and the chat narrower; the width is kept.
+  const edge = await page.locator('.side-edge').boundingBox();
+  await page.mouse.move(edge.x + edge.width / 2, 300);
+  await page.mouse.down();
+  await page.mouse.move(edge.x - 100, 300, { steps: 5 });
+  await page.mouse.up();
+  const wider = await side.boundingBox();
+  expect(Math.round(wider.width - panel.width)).toBeGreaterThan(90);
+  expect((await page.locator('main').boundingBox()).x + (await page.locator('main').boundingBox()).width).toBeLessThanOrEqual(wider.x + 1);
+  expect(await bar()).toBe(x);
+  // Its arrow keys too.
+  await page.locator('.side-edge').focus();
+  await page.keyboard.press('ArrowRight');
+  expect(Math.round((await side.boundingBox()).width)).toBe(Math.round(wider.width) - 40);
+  // Another reply's code goes to the same panel.
+  await page.locator('#input').fill('Give me some options for a page');
+  await page.locator('#input').press('Enter');
+  await page.locator('.msg.bot').last().locator('.run-code').nth(2).click();
+  await expect(code.frameLocator('.cv-frame iframe').locator('#v')).toHaveText('Version 3');
+  const [tab] = await Promise.all([context.waitForEvent('page'), code.getByRole('button', { name: 'New tab' }).click()]);
+  await expect(tab.frameLocator('.cv-frame iframe').locator('#v')).toHaveText('Version 3');
+  await expect(side).toBeHidden();
+  expect(await bar()).toBe(x);
+  // The foot's Code opens your own, at the width it was left; Close shuts it.
+  await page.getByRole('button', { name: 'Code', exact: true }).click();
+  await expect(code.getByRole('textbox', { name: 'HTML' })).toBeVisible();
+  expect(Math.round((await side.boundingBox()).width)).toBe(Math.round(wider.width) - 40);
+  await code.getByRole('button', { name: 'Close' }).click();
+  await expect(side).toBeHidden();
+});
+
+test('three versions of a page in a reply are three pages, each with its own Run', async ({ page, context }) => {
+  await page.setViewportSize({ width: Math.min(page.viewportSize().width, 1000), height: page.viewportSize().height });
+  await openChat(page);
+  await page.locator('#input').fill('Give me some options for a page');
+  await page.locator('#input').press('Enter');
+  const runs = page.locator('.msg.bot .run-code');
+  await expect(runs).toHaveCount(3);
+  const [tab] = await Promise.all([context.waitForEvent('page'), runs.nth(1).click()]);
+  await expect(tab.frameLocator('.cv-frame iframe').locator('#v')).toHaveText('Version 2');
+  await expect(tab.locator('#cv-html textarea')).toHaveValue('<p id="v">Version 2</p>');
+});
+
+test("the code page's page is walled off from the site, your own code is kept, and a link can't bring code", async ({ page, context }) => {
+  await page.setViewportSize({ width: Math.min(page.viewportSize().width, 1000), height: page.viewportSize().height });
+  await openChat(page);
+  const [tab] = await Promise.all([context.waitForEvent('page'), page.getByRole('button', { name: 'Code', exact: true }).click()]);
+  await expect(tab).toHaveURL(/\/code\/$/);
+  await expect(tab.locator('.cv-none')).toHaveText('The page your code makes shows here.');
+  // Your own code has nothing to go back to.
+  await expect(tab.getByRole('button', { name: 'Reset' })).toBeHidden();
+  await tab.getByRole('textbox', { name: 'HTML' }).fill('<p id="out">waiting</p>');
+  await tab.getByRole('tab', { name: 'JS' }).click();
+  await tab.getByRole('textbox', { name: 'JS' }).fill([
+    'const tries = [() => parent.document.title, () => localStorage.length, () => document.cookie];',
+    'document.getElementById("out").textContent = tries.map((t) => { try { t(); return "reached"; } catch { return "blocked"; } }).join(" ");',
+  ].join('\n'));
+  await expect(tab.frameLocator('.cv-frame iframe').locator('#out')).toHaveText('blocked blocked blocked');
+  await tab.reload();
+  await expect(tab.getByRole('textbox', { name: 'HTML' })).toHaveValue('<p id="out">waiting</p>');
+  await expect(tab.frameLocator('.cv-frame iframe').locator('#out')).toHaveText('blocked blocked blocked');
+  // An id this browser never handed over opens your own code, not something from the address.
+  await tab.goto('/code/#notkept');
+  await expect(tab.getByRole('textbox', { name: 'HTML' })).toHaveValue('<p id="out">waiting</p>');
+});

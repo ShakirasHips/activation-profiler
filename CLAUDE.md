@@ -22,6 +22,7 @@ Everything runs from this folder; every path in commands and defaults is relativ
 | `front-end/guesser/` | The next-word guesser's model (its page was taken down on 2026-10-28): the WebAssembly model (`guesser-wasm/`, Rust) the chat runs on, the students and checks. |
 | `front-end/chat/` | The browser chat page; it imports the guesser's model code and the embedder. |
 | `front-end/packages/` | The packages page: every published package and its scores, and a box that routes a question. |
+| `front-end/code/` | The code page: HTML, CSS and JS in an editor beside the page they make, opened in a new tab from the chat. |
 | `front-end/embedder/` | The router's embedding model (`model.bin`) and its reader, run on the device. |
 | `front-end/viewer/` | The profile report's HTML template (`report` builds it in). |
 | `data/` | Training and evaluation text, domain conversations, the teacher's answers and its scripts. |
@@ -152,6 +153,11 @@ file's "Current state" if that changes.
   answers it ahead, waits longer after words that go on, covers a wait with a "Hmm,", and can be talked over (a
   "yeah" lets it go on). Replies are sampled with a repetition guard (DRY; what it costs on the judge and IFEval is
   still to measure, #41). The chat installs as an app and works offline once its files are kept. `docs/chat.md`.
+- **The code page** (2026-11-02, `front-end/code/`, `docs/chat.md`): Run under a reply's HTML, CSS and JavaScript (one
+  Run per page they make) opens them in a panel that slides in on the chat's right (a new tab on a small screen): the
+  code in an editor, coloured, beside the page it makes in a sandboxed frame, with its console; the chat's code
+  blocks are coloured the same way. Every page is 960 px wide, the bar the same on each, and pages cross-fade.
+  HTML, CSS and JS packages are being made (`runs/logs/web-packs.sh`, `scripts/web_check.mjs` runs answers' code).
 - **Packages:** Qwen3.5's own since 2026-11-02: 12 published (all but law, held back after reading its answers and
   the fact check: law questions get the base alone), rank 2 on every matrix (0.80 MB at 4 bits), 2,000 steps on the
   teacher's answers with format instructions, no DPO yet (`runs/packs-q35`). On 550 typed questions they cut Qwen's

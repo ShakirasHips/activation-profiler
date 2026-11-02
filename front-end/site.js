@@ -1,7 +1,7 @@
 // What every page shares beyond site.css: the service worker (sw.js, which keeps the site's files so the chat works
-// offline and can be installed as an app), and the theme button at the end of the top bar. It goes auto (the
-// device's setting) → light → dark, and the choice is kept in this browser; each page's <head> applies a kept
-// choice before it draws, so there is no flash of the other theme.
+// offline and can be installed as an app), the theme button at the end of the top bar, and fetching a linked page
+// ahead of a click. The theme goes auto (the device's setting) → light → dark, and the choice is kept in this
+// browser; each page's <head> applies a kept choice before it draws, so there is no flash of the other theme.
 const KEY = 'theme';
 const ORDER = ['auto', 'light', 'dark'];
 
@@ -39,6 +39,15 @@ if (bar) {
     show(t);
   };
   bar.append(b);
+}
+
+// A page of the site that a link points to is fetched as the pointer rests on the link (or it is pressed), so it is
+// there when clicked (browsers with speculation rules; elsewhere links work as ever).
+if (HTMLScriptElement.supports?.('speculationrules')) {
+  const rules = document.createElement('script');
+  rules.type = 'speculationrules';
+  rules.textContent = JSON.stringify({ prefetch: [{ where: { href_matches: '/*' }, eagerness: 'moderate' }] });
+  document.head.append(rules);
 }
 
 // Where the browser allows it (https, or this computer); a browser that refuses (a private window, tests) just goes on.

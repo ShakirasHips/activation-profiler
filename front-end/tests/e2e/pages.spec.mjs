@@ -20,6 +20,22 @@ for (const p of PAGES) {
   });
 }
 
+test('going between pages fades from one to the other, the bar staying still, but not with reduced motion', async ({ page }) => {
+  await page.addInitScript(() => addEventListener('pagereveal', (e) => (window.faded_ = !!e.viewTransition)));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/about/');
+  await page.locator('.topnav').getByRole('link', { name: 'Packages' }).click();
+  await expect(page).toHaveURL(/\/packages\/$/);
+  expect(await page.evaluate(() => window.faded_)).toBe(true);
+  expect(await page.evaluate(() => getComputedStyle(document.querySelector('.topnav')).viewTransitionName)).toBe('topnav');
+  // Links to the site's pages are fetched ahead of a click.
+  expect(await page.locator('script[type=speculationrules]').count()).toBe(1);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.locator('.topnav').getByRole('link', { name: 'About' }).click();
+  await expect(page).toHaveURL(/\/about\/$/);
+  expect(await page.evaluate(() => window.faded_)).toBe(false);
+});
+
 test('the theme button goes auto, light, dark, and is remembered', async ({ page }) => {
   await page.goto('/about/');
   const b = page.locator('.topnav .theme');

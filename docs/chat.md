@@ -323,6 +323,55 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   and its thirteen 0.8 MB packages from the start (law, held back at first, went out after Claude's blind reading),
   and its table gives Claude's blind verdicts on 40 typed questions (the package answer better in 33, Qwen alone in
   1, 6 ties; 25 of 40 acceptable with packages, 1 of 40 alone) in place of SmolLM2's judge scores.
+- **The code page** (2026-11-02, `front-end/code/`: `index.html`, `code-view.js`, `web-code.js`): HTML, CSS and
+  JavaScript in an editor beside the page they make, on a page of its own (first built as a dialog over the chat;
+  then, at the user's request, its own page, the chat left as it was but for the buttons). Where the window is at
+  least 1,140 px wide (`SIDE_MIN`) the chat shows it in a panel on its right, as Claude's artifacts and ChatGPT's
+  canvas do (`sidePanel`: the code page as `/code/?embed`, without the site's bar and with **New tab** and **Close**
+  in its own, which tell the chat by `postMessage`). It slides in from the edge while the chat moves over to make
+  room (the body's `padding-right` and the panel's `transform`, 0.34 s, with the bar's `margin-right` moving in step
+  so the bar stays put) and back out when closed, the code page fading its code in (and another reply's, sent to the
+  same panel); none of it with reduced motion. The line between chat and panel is dragged (or focused and moved with
+  the arrow keys) to size it, at least 380 px and leaving the chat 480, kept in localStorage (`code-panel-w`); by
+  default it is the window less 720 px, between 420 and 960. It is fixed under the site's bar, up to the top once
+  that has scrolled away. (For a while it was a floating window that could be dragged anywhere; the user preferred
+  it docked, animated.) Narrower than 1,140 px, it opens in a new tab. The code blocks of the chat's replies are
+  coloured as the editor colours them (md.js uses web-code.js's `highlight` for HTML, CSS, JavaScript and JSON; other
+  languages stay plain), the colours in site.css (`--t-s`, `--t-a`, `.t-*`). Every page,
+  and the site's bar, is `--page` wide, 960 px (the bar had followed each page's own width: 680 on the chat and
+  About, 960 on Packages, the whole window on the code page; the user asked for one width, then for it wider on
+  desktop), the code page's editor taking the whole window under the bar, and `scrollbar-gutter: stable` keeps room
+  for a scrollbar on each, so nothing moves going between pages and tabs or when the panel opens.
+  Going from page to page cross-fades (site.css: `@view-transition { navigation: auto }` with the bar its own
+  `view-transition-name`, so it holds still; off with reduced motion; browsers without cross-document view
+  transitions change page as before), and site.js adds speculation rules that fetch a page of the site when the
+  pointer rests on a link to it (`eagerness: moderate`). A reply's HTML, CSS and JS blocks are grouped into pages (`groupsOf`): each HTML block
+  starts one and the CSS and JS after it go with it, so index.html, style.css and script.js are one page and three
+  versions of a page (the 0.8B often offers options) are three; **Run** goes under each page's last block. md.js
+  keeps each fence's language on its block as `data-lang`; an untagged block counts as HTML if it plainly is. The
+  foot's **Code** opens the page with your own code (localStorage `code-mine`). A reply's code goes over in
+  localStorage (`handOver`: `code-<id>`, the id an FNV-1a hash of the code, the last 20 kept in `code-list`), and
+  only its id goes in the address (`/code/#<id>`), so a link can't bring code with it to run on the site; an id
+  this browser doesn't have opens your own code. Edits are kept with it (a reload, or Run on the same reply again,
+  brings them back), and **Reset** goes back to the reply's. The parts are put together as one page (`pageOf`): a
+  whole document or a piece of one, the CSS in its head and the JS at the end of its body, standing in for the
+  `style.css` and `script.js` it names (links to a local stylesheet or script are taken out; full URLs stay).
+  What goes in before the HTML's own text is on its first line, so an error's line in the HTML is its line in the
+  page, and one in the JS says "JS line n". The page runs in a new `<iframe sandbox="allow-scripts allow-modals
+  allow-forms">` each time (half a second after typing stops, or **Run**/Ctrl+Enter): without allow-same-origin it
+  is an opaque origin, so it can't reach the code page, its storage or the site (the browser test checks
+  `parent.document`, `localStorage` and `document.cookie` all throw). A one-line script at the top of its head sends
+  each console call, uncaught error and unhandled rejection with `postMessage`; the code page takes them only from
+  the current frame and shows them as text in **Console** (an error opens it). The frame inherits the site's
+  cross-origin isolation, so a script or image from another site loads only if that site allows it (CORP or CORS;
+  the usual CDNs do). The editors are text boxes over a coloured copy of their text (`highlight`, a few regular
+  expressions per language; the unit test checks it changes no text); Tab indents, Enter keeps the line's indent
+  and Escape leaves the editor. On a phone Page is a tab of its own (a reply's code opens on it). **Save**
+  downloads the page as one HTML file, without the console script. On a wide screen the chat's foot buttons now
+  have a row of their own, so the GPU switch appearing after load doesn't move them (the layout-shift test caught
+  it). The first thing Qwen3.5 wrote when asked for a click counter didn't run (`<!main>`, a script of fragments
+  like `document.` and `button.`): the page shows what the model writes, and the model can't yet write working
+  JavaScript.
 - **Asking again** (2026-10-31): the last reply's line has **Retry** (the same question answered again, with the same
   packages unless another is chosen; the keys and values up to the question are kept, so only the reply is written)
   and **Edit** (the question goes back into the box and its exchange goes; a chat left empty is taken off Chats). A

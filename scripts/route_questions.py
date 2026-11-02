@@ -3,7 +3,7 @@ short and casual, for each domain. Most go into the domain's routing questions (
 next to route.jsonl) and the rest are held out (chat-eval.jsonl), so route-build can set its cut-offs on the kind of
 question the chat gets, not only on the long forum posts the domains come from.
 
-    python3 -I scripts/route_questions.py prompts runs/route-q/prompts.jsonl 40
+    python3 -I scripts/route_questions.py prompts runs/route-q/prompts.jsonl 40 [html,css,js]   (only those domains)
     activation-profiler pack-distill --gpu --model unsloth/Llama-3.1-8B-Instruct --train runs/route-q/prompts.jsonl:600 \\
         --system "$(python3 -I scripts/route_questions.py system)" --temperature 0.9 --max-tokens 600 --out runs/route-q/gen
     python3 -I scripts/route_questions.py split runs/route-q/gen/train.jsonl data/domains 100
@@ -29,6 +29,9 @@ TOPICS = {
     "travel": "travel: planning trips, visas, flights, airports, packing, places to visit",
     "writing": "help with writing: emails, letters, cover letters, essays, stories, rewording or proofreading a text",
     "ww2": "the Second World War: its events, battles, leaders, causes and consequences",
+    "html": "HTML: building web pages, forms, tables, links, images, page structure and which tags to use",
+    "css": "CSS: styling web pages, layout with flexbox and grid, colours, fonts, spacing, animations, phone layouts",
+    "js": "JavaScript in the browser: buttons and clicks, changing the page, forms, timers, fetch, arrays, errors in their code",
 }
 
 SYSTEM = (
@@ -48,9 +51,11 @@ def first_questions(path):
     return out
 
 
-def prompts(out, per_domain):
+def prompts(out, per_domain, only=None):
     rows = []
     for d, topic in TOPICS.items():
+        if only and d not in only:
+            continue
         rng = random.Random(f"route-{d}")
         ideas = first_questions(f"data/domains/{d}/train.jsonl")
         for _ in range(per_domain):
@@ -89,6 +94,9 @@ def split(gen, data, held):
             seen.add(q.lower())
             by[d].append(q)
     for d, qs in by.items():
+        # Only the domains these prompts were for: the others' files stay as they are.
+        if not qs:
+            continue
         random.Random(f"split-{d}").shuffle(qs)
         for name, part in (("chat-eval.jsonl", qs[:held]), ("route-chat.jsonl", qs[held:])):
             with open(os.path.join(data, d, name), "w") as f:
@@ -100,7 +108,7 @@ def split(gen, data, held):
 if __name__ == "__main__":
     cmd, a = sys.argv[1], sys.argv[2:]
     if cmd == "prompts":
-        prompts(a[0], int(a[1]))
+        prompts(a[0], int(a[1]), a[2].split(",") if len(a) > 2 else None)
     elif cmd == "split":
         split(a[0], a[1], int(a[2]))
     elif cmd == "system":

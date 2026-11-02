@@ -1,5 +1,6 @@
-"""Data for packages without a forum to draw questions from (writing help, tech help): the teacher first writes the
-requests people would type, from seed situations, then answers them (pack-distill both times).
+"""Data for packages without a forum to draw questions from (writing help, tech help, and HTML, CSS and JavaScript):
+the teacher first writes the requests people would type, from seed situations, then answers them (pack-distill both
+times). The web domains' answers are then run in a browser (scripts/web_check.mjs), and those whose code fails go.
 
     python3 -I scripts/new_domains.py seeds writing data/new/writing
         -> data/new/writing/seeds.jsonl: one user turn a situation, for pack-distill with GEN_SYSTEM
@@ -17,6 +18,16 @@ GEN_SYSTEM = (
     "they would type it, with the odd typo. If the situation is an odd combination, write requests for the nearest "
     "task a real person would have. One request a line, no numbering, no quotes, nothing else.")
 
+# What every web domain's answer does: working code first, as the code page (front-end/code/) runs it.
+WEB_RULES = (
+    "Lead with the code, in fenced blocks labelled html, css or js. When they want a page, a component or "
+    "an effect, give one complete, minimal HTML file that works as it is when saved and opened in a browser (its CSS "
+    "in a <style>, its JavaScript in a <script> at the end of the body), unless they asked for separate files. Use "
+    "modern, standard code with no libraries or frameworks unless they ask for one, and no external images or files. "
+    "If they pasted code, fix it and say in a line what was wrong. For a question about a concept, a short, plain "
+    "explanation with a small example. After the code, at most a few short lines on how it works. Keep the code "
+    "under 60 lines. Don't refuse and don't open with a preamble.")
+
 ANSWER_SYSTEM = {
     "writing": (
         "You are a skilled writing assistant. Do what the person asks: write, rewrite, shorten or check their text. "
@@ -28,6 +39,9 @@ ANSWER_SYSTEM = {
         "in under 200 words: the most likely fix first, as numbered steps that name the exact settings and menus, "
         "then what to try if it doesn't work. If the steps depend on the device or system and they haven't said "
         "which, say so briefly and cover the common ones. Don't refuse and don't open with disclaimers."),
+    "html": ("You are an expert web developer helping someone with HTML. " + WEB_RULES),
+    "css": ("You are an expert web developer helping someone with CSS. " + WEB_RULES),
+    "js": ("You are an expert web developer helping someone with JavaScript in the browser. " + WEB_RULES),
 }
 
 KINDS = {
@@ -55,7 +69,45 @@ KINDS = {
          "where the sound doesn't work", "that they want to make more private", "that keeps crashing",
          "that they want to back up", "where they want to share it with family",
          "that they're thinking of replacing"]),
+    "html": (
+        ["a contact form", "a navigation bar", "a table of data", "an image gallery", "a landing page",
+         "a personal portfolio page", "a blog post layout", "a login form", "a dropdown menu", "a pricing table",
+         "a page footer", "a list of links", "an embedded video", "a signup form", "a page with a header, sidebar and footer",
+         "an FAQ section", "a product card", "a pop-up dialog", "a restaurant menu page", "a CV page"],
+        ["that they're building from scratch as a beginner", "that doesn't show up the way they expect",
+         "that they want to make accessible", "that has to work on phones", "where they pasted their HTML and something is broken",
+         "that they want explained line by line", "that should use the right semantic tags", "that they want to improve",
+         "for a school assignment", "for a small business website", "where a link or an image isn't working",
+         "that needs to check what people type", "that they want to turn into a whole page",
+         "that they want shorter and cleaner", "where they don't know which tags to use", "for a personal project"]),
+    "css": (
+        ["centring something on the page", "a flexbox layout", "a CSS grid layout", "a layout that adapts to phones",
+         "a button with a hover effect", "a CSS animation", "a dark theme", "a header that stays at the top",
+         "a card with a shadow", "a custom font", "a gradient background", "a horizontal navigation bar",
+         "margins and padding", "a two-column layout", "styling a form", "a loading spinner", "CSS variables",
+         "positioning one thing over another", "a smooth transition", "styling a table"],
+        ["as a beginner", "that looks wrong and they don't know why", "that breaks on a small screen",
+         "where their style isn't being applied", "that they want explained", "that should work without any framework",
+         "for a school assignment", "where they pasted their CSS and it's broken", "that they want simpler",
+         "where two rules fight and the wrong one wins", "that they want to look more modern", "for a small business website",
+         "where things overlap or overflow", "that they want to reuse across pages", "where they're confused by the units",
+         "for a personal project"]),
+    "js": (
+        ["a button that counts clicks", "a to-do list", "checking a form before it's sent", "a countdown timer",
+         "getting data from an API with fetch", "a dark mode switch", "an image slider", "a quiz", "a calculator",
+         "showing and hiding something on the page", "sorting and filtering a list", "a digital clock",
+         "a random quote generator", "saving things in localStorage", "a tip calculator", "a number guessing game",
+         "event listeners", "array methods like map and filter", "promises and async/await", "a pop-up window on the page"],
+        ["as a beginner learning JavaScript", "where their code throws an error", "where nothing happens when they click",
+         "that they want explained", "that should work without any library", "for a school assignment",
+         "that they want to add to a page they already have", "where they pasted code that doesn't work",
+         "that they want shorter", "that has to work on phones", "where they're confused about how it works",
+         "that should update the page without reloading", "where the console says undefined or null",
+         "that they want to make faster", "for a small business website", "for a personal project"]),
 }
+
+
+WEB_DOMAINS = {"html": "HTML", "css": "CSS", "js": "JavaScript"}
 
 
 def seeds(domain, out):
@@ -65,7 +117,9 @@ def seeds(domain, out):
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, "seeds.jsonl"), "w") as f:
         for a, b in pairs:
-            text = f"Situation: someone needs {a} {b}." if domain == "writing" else f"Situation: someone has a problem with {a} {b}."
+            text = (f"Situation: someone needs {a} {b}." if domain == "writing"
+                    else f"Situation: someone wants help with {a} in {WEB_DOMAINS[domain]}, {b}." if domain in WEB_DOMAINS
+                    else f"Situation: someone has a problem with {a} {b}.")
             f.write(json.dumps({"messages": [{"role": "user", "content": text}]}) + "\n")
     print(f"{len(pairs)} situations", file=sys.stderr)
 
