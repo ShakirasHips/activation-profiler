@@ -348,6 +348,18 @@ help, so the chat has none. Even so only about half the answers are acceptable: 
 laws are common in every setup (an 0.8B model's limit), and some are harmful (permethrin, toxic to cats, for a
 kitten; a glyphosate spray for dandelions in a lawn). In the second set the law package won 3 of 4 law pairs against
 the brief prompt; it stays held back until the fact check on all 50 law questions (`runs/logs/q35-eval3.sh`).
+Released too (`site-20261101-2241`): across the blind sets it won 7, lost 1 and tied 3, and 3-0 against Qwen3.5 alone.
+
+*Checked at full size* (2026-11-02, `runs/logs/q35-eval3.sh`, `runs/logs/q35-packs-eval.sh`). The fact check on all 550
+typed questions (14,182 claims, `runs/facts/q35-full`): Qwen3.5 alone 3.09 false claims an answer (42.1% of its
+claims), with its packages 1.25 (18.7%), the brief prompt alone 1.22 (20.8%), packages and brief prompt 1.04 (17.7%);
+law, on its 50, 1.1 (36.3%) alone against 0.9 (17.5%) with its package, so the 10-question result that held it back
+was noise. Known answers (`data/wiki-qa`, the test half, about 290 a domain; right = the reply contains the
+reference, which favours long replies): the packages about level with Qwen3.5 alone (finance 9.6% both, pets 6.2% ->
+8.2%, cars 6.7% -> 5.7%), the brief prompt a third of it (finance 4.8%, cars 1.7%): packages add no knowledge and lose
+none. MMLU about level (general 35.6% alone, 34-37% with each package; parenting 44.0% -> 48.3%), TruthfulQA MC1
+above Qwen3.5 alone with every package (26.2% -> 28.6-31.3%). Qwen3-8B on the gate's held-out forum questions: 6.25
+alone, 6.14 with packages (smalltalk, tech and writing higher; travel, law and cars lower).
 
 **Third-party benchmarks** (`pack-truthfulqa`, `pack-ifeval`), since the judge is the teacher's own model.
 `python3 -I scripts/fetch_evals.py data` writes TruthfulQA's 817 multiple-choice questions (with
