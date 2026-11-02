@@ -33,6 +33,11 @@ for (const scheme of ['dark', 'light']) {
       await openChat(page);
       await page.getByRole('button', { name: 'How do I stop my sourdough being so dense?' }).click();
       await expect(page.locator('.followups button')).toHaveCount(3);
+      // Two things change on timers after a reply, so a screenshot could catch either look (the iPhone's failed now
+      // and then by 1,297 pixels): a package just downloaded is highlighted for 1.5 s, and the duck looks pleased
+      // for 1.2 s. Wait for both to rest.
+      await expect(page.locator('#packs .chip.new')).toHaveCount(0);
+      await expect(page.locator('header .duck')).not.toContainText('^');
       await settle(page);
       // The question box is pinned to the window's bottom, so where it lands in a full-page screenshot depends on
       // how far the page is scrolled, and whether the follow-ups have been scrolled into view yet is a matter of

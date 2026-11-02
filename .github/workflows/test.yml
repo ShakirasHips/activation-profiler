@@ -2,8 +2,12 @@
 # screenshots of every page in both themes at desktop and phone width (and on an iPhone, in WebKit, Safari's
 # engine), compared with the saved ones in
 # front-end/tests/__screenshots__/ci/. The browser tests run on the sources and again on the built site (Vite,
-# front-end/dist/), which is what gets deployed. Runs on every push and pull request, and first in every front-end
-# release (release-frontend.yml).
+# front-end/dist/), which is what gets deployed. Runs on every push and pull request, and in a front-end release
+# (release-frontend.yml) whose commit hasn't passed it on a push already.
+#
+# Six jobs at once (2026-11-02): the sources and the built site, each at desktop width, at phone width and on an
+# iPhone, each job with only the browser it needs (kept between runs); with the unit tests beside them, about 5
+# minutes instead of 20 for the whole suite twice in one job.
 #
 # To accept new screenshots (after a deliberate change to how a page looks): run this workflow by hand with
 # "Update screenshots" ticked, download its `screenshots` artifact into front-end/tests/__screenshots__/ci/ and
@@ -25,15 +29,43 @@ permissions:
   contents: read
 
 jobs:
-  front-end:
+  unit:
     runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: front-end/tests
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: front-end/tests/package-lock.json
+      - run: npm ci
+      - name: Unit tests
+        run: npm run unit
+
+  browser:
+    name: browser (${{ matrix.site }}, ${{ matrix.project }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        site: [sources, built]
+        project: [desktop, phone, iphone]
+    env:
+      # Updating screenshots needs only the sources' runs.
+      SKIP: ${{ inputs.update-screenshots && matrix.site == 'built' }}
+      BROWSER: ${{ matrix.project == 'iphone' && 'webkit' || 'chromium' }}
+    defaults:
+      run:
+        working-directory: front-end/tests
+    steps:
+      - uses: actions/checkout@v4
+        if: env.SKIP != 'true'
 
       - uses: actions/setup-node@v4
+        if: env.SKIP != 'true'
         with:
           node-version: 24
           cache: npm
@@ -42,38 +74,59 @@ jobs:
             front-end/package-lock.json
 
       - run: npm ci
+        if: env.SKIP != 'true'
+
+      # The browser's own files are kept between runs (by Playwright's version, in the lock file); the system
+      # libraries it needs are installed each time.
+      - uses: actions/cache@v4
+        if: env.SKIP != 'true'
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ env.BROWSER }}-${{ hashFiles('front-end/tests/package-lock.json') }}
 
       - name: Browser
-        run: npx playwright install --with-deps chromium webkit
-
-      - name: Unit tests
-        run: npm run unit
-
-      - name: Browser tests
-        run: npx playwright test ${{ inputs.update-screenshots && '--update-snapshots=all' || '' }}
+        if: env.SKIP != 'true'
+        run: npx playwright install --with-deps ${{ env.BROWSER }}
 
       - name: Build
+        if: env.SKIP != 'true' && matrix.site == 'built'
         working-directory: front-end
         run: npm ci && npm run build
 
-      - name: Browser tests on the built site
-        if: ${{ !inputs.update-screenshots }}
-        run: SITE=dist npx playwright test
+      - name: Browser tests
+        if: env.SKIP != 'true'
+        run: ${{ matrix.site == 'built' && 'SITE=dist ' || '' }}npx playwright test --project=${{ matrix.project }} ${{ inputs.update-screenshots && '--update-snapshots=all' || '' }}
 
       - name: Report
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.site }}-${{ matrix.project }}
           path: |
             front-end/tests/report/
             front-end/tests/results/
           retention-days: 14
 
+      # Each job's screenshots under their project's folder, merged into one `screenshots` artifact below.
       - name: New screenshots
-        if: inputs.update-screenshots
-        uses: actions/upload-artifact@v4
+        if: inputs.update-screenshots && matrix.site == 'sources'
+        run: mkdir -p ../../shots && cp -r __screenshots__/ci/${{ matrix.project }} ../../shots/
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.update-screenshots && matrix.site == 'sources'
+        with:
+          name: screenshots-${{ matrix.project }}
+          path: shots/
+          retention-days: 14
+
+  screenshots:
+    needs: browser
+    if: inputs.update-screenshots
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/upload-artifact/merge@v4
         with:
           name: screenshots
-          path: front-end/tests/__screenshots__/ci/
+          pattern: screenshots-*
+          delete-merged: true
           retention-days: 14
