@@ -872,7 +872,7 @@ test('a reply writing a page opens the panel on its own and its code comes in as
   await expect(side).toBeVisible();
   // While the reply is still being written: its code so far, and no page yet.
   await expect(code.locator('.cv-none')).toHaveText('Writing the page…');
-  await expect(code.getByRole('textbox', { name: 'HTML' })).toHaveValue(/<html>/);
+  await expect(code.locator('#cv-html textarea')).toHaveValue(/<html>/);
   await expect(page.locator('.msg.bot .meta')).toHaveCount(0);
   // Once it is done, the page.
   await expect(page.locator('.msg.bot .meta')).toHaveCount(1);
