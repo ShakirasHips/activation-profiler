@@ -279,8 +279,21 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     highest (6.12, against 5.67 alone); Llama-3.1-8B rates Qwen alone highest (7.92) and the shortest answers lowest.
 - **The page** (`chat.html`, `chat-app.js`) shows the model's download, the packages loaded, and under each question
   what the router picked and whether the package was downloaded or already there. `chat-worker.js` runs the model
-  off the page's thread and keeps the model and packages in the Cache API (every file is named by its contents but
-  `base.json`). `?server=` points it at another package server.
+  off the page's thread and keeps the packages in the Cache API and the model as a file (below; every file is named by
+  its contents but `base.json`). `?server=` points it at another package server.
+- **The model kept as a file** (2026-11-03, `chat/model-file.js`): the 379 MB model is kept in the origin private file
+  system (OPFS) and read back in 8 MB pieces straight into the model's memory (a view on the WebAssembly memory, or
+  the GPU's upload buffer), where the browser gives a worker a sync access handle; elsewhere (or while another tab
+  holds the file) the Cache API as before. The user's iPhone "randomly crashed": Safari (WebKit) holds a Cache API
+  response whole in the page's memory as it keeps it and again as it gives it back. The real chat in WebKit at iPhone
+  size (Playwright's WebKit on Linux), the page process's dirty memory (what a phone counts against a tab): the first
+  download peaked at 2,330 MB and a load from the cache at 1,778 MB (the model itself is 380 MB; an iPhone closes a
+  tab long before that); from the file, 743 MB, and about 700 MB once loaded. A download is written to the file as it
+  comes (`ChatModel.load`'s `onChunk`), marked done by an empty `<name>.done` beside it (a file without one is
+  downloaded again), and older models' files are deleted. A model already in the Cache API moves into the file as it
+  loads (Chromium: no download again; peak 607 MB against 1,216 for the old first load), except in WebKit, where
+  reading it back is the trouble, so there it is downloaded once more. Moving to the CPU after the GPU reads the file
+  into the module's memory in place (`ChatModel.source`), the GPU's copy let go first, instead of holding both.
 - **Loading the model** (2026-11-02): the status row and, while a question waits for the model, its reply show the
   load in steps: "Downloading: 141 of 379 MB · 12 s left" from the network (the time left from the last 4 s, by the
   second under 15 s; "stalled, waiting for the network…" after 3 s with nothing), "Loading from this device" from the
@@ -343,7 +356,12 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   the arrow keys) to size it, at least 380 px and leaving the chat 480, kept in localStorage (`code-panel-w`); by
   default it is the window less 720 px, between 420 and 960. It is fixed under the site's bar, up to the top once
   that has scrolled away. (For a while it was a floating window that could be dragged anywhere; the user preferred
-  it docked, animated.) Narrower than 1,140 px, it opens in a new tab. The code blocks of the chat's replies are
+  it docked, animated.) Narrower than 1,140 px (a phone), the same panel is a sheet over the whole chat, sliding up
+  from the bottom as Claude's and ChatGPT's apps open an artifact, which Back closes (a history step of its own) and
+  Fix with tiny-ai closes to show the reply; until 2026-11-03 it opened in a new tab, but a phone soon throws away a
+  background tab holding the model (going back to the chat loaded it again), and an app installed on an iPhone opened
+  the tab in Safari, whose storage it doesn't share, so the code wasn't there. The panel's frame goes from page to page
+  with `location.replace`, so it adds no steps to the tab's history. The code blocks of the chat's replies are
   coloured as the editor colours them (md.js uses web-code.js's `highlight` for HTML, CSS, JavaScript and JSON; other
   languages stay plain), the colours in site.css (`--t-s`, `--t-a`, `.t-*`).
   A reply that writes a page shows it as it is written, as Claude's artifacts do (`liveWrite`, `liveDone`): once its
@@ -356,8 +374,16 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   that rewrote it. When the page throws, the console offers **Fix with tiny-ai**: the code and up to three errors (with
   their lines) come back to the chat as the next question ("This code gives an error. Please fix it and give me the
   whole corrected code."), or into the question box if a reply is being written; from the panel, or from a tab of its
-  own (to the chat that opened it, `opener`). Safari (WebKit) keeps a sandboxed page's errors from it ("Script error.",
-  no line), and the console says so; Fix still sends the code. The sandbox has no storage of its own (an opaque
+  own (to the chat that opened it, `opener`). Safari (WebKit, every browser on an iPhone) keeps a sandboxed page's
+  errors from it ("Script error.", no line) unless they come from a script loaded from a `data:` address (WebKit's
+  `canIncludeErrorDetails`), so run, each classic script of the page (its JS part and the HTML's inline scripts) is
+  loaded from one (`pageOf`'s `scriptsFromData`), its text padded with blank lines so its lines are the page's and
+  the tag on one line, the page keeping its lines (`async` and `defer`, which do nothing inline, go); saved as a file,
+  the scripts stay as written. Inline handlers (`onclick="add()"`) are hidden too, so in WebKit the bridge makes each
+  handler attribute a function that reports its own error (compiled as the browser would, `with` the document, form
+  and element). Checked in WebKit: "ReferenceError: Can't find variable: missing" at JS line 3, where it said "Script
+  error." with no line. Only a script the page makes as it runs can still say "Script error.", and the console says
+  why. The sandbox has no storage of its own (an opaque
   origin), so a page's `localStorage` and `sessionStorage` would throw: a one-line script before the page's own
   (`STORAGE` in web-code.js) puts in-memory ones in their place, so a to-do list that saves its items works while the
   page runs (the browser test checks it, and that the site's own storage isn't seen). Images and scripts from other sites load in the page

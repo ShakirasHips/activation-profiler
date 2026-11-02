@@ -23,8 +23,11 @@ export default defineConfig({
     { name: 'desktop', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } } },
     { name: 'phone', use: { ...devices['Pixel 7'] } },
     // Safari's engine on an iPhone's screen. WebKit needs Ubuntu's libraries (the CI runner has them), so it
-    // runs in CI, or locally with WEBKIT=1.
-    ...(process.env.CI || process.env.WEBKIT ? [{ name: 'iphone', use: { ...devices['iPhone 14'] } }] : []),
+    // runs in CI, or locally with WEBKIT=1 (WEBKIT=<launcher> for a WebKit launched another way, as one with those
+    // libraries beside it).
+    ...(process.env.CI || process.env.WEBKIT
+      ? [{ name: 'iphone', use: { ...devices['iPhone 14'], ...(/\//.test(process.env.WEBKIT ?? '') ? { launchOptions: { executablePath: process.env.WEBKIT } } : {}) } }]
+      : []),
   ],
   webServer: { command: `node serve.mjs`, env: { PORT: String(PORT), SITE: process.env.SITE ?? "" }, url: `http://127.0.0.1:${PORT}/robots.txt`, reuseExistingServer: !process.env.CI },
 });

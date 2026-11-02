@@ -1,5 +1,5 @@
-// The chat page's model, off the page's thread: downloads the base model when asked (kept in the browser's cache
-// after), embeds the conversation here and sends only the vectors to the server's router (`chat-route.js`), which
+// The chat page's model, off the page's thread: downloads the base model when asked (kept in the browser after, as a
+// file where it can: model-file.js), embeds the conversation here and sends only the vectors to the server's router (`chat-route.js`), which
 // answers which packages each question needs, downloads those not loaded yet, and writes the reply token by token. Messages in: init, load, ask, prepare, stop, reset, device, context, private; out: base (with the
 // browser's `room`), progress, ready, kept (whether a fresh download stayed in the cache), net (a request over the
 // network, for the page's light), route,
@@ -30,6 +30,7 @@ import { FOLLOW_UP_PROMPT, parseFollowUps } from './followups.js';
 import { SUMMARY_TOKENS, compactFrom, summaryRequest, transcript, userQuotes, withMemo, withMemoLast } from './compact.js';
 import { GIVE_NOTES, NOTE_K, NOTE_MIN, Notes, withNotes } from './notes.js';
 import { resumable } from './resume.js';
+import { cacheReadable, modelFile } from './model-file.js';
 
 const CACHE = 'tiny-ai-chat-v1';
 // `base` is models/base.json, and `baseReady` settles once it is read: it exists from the start, so a message that
@@ -81,6 +82,21 @@ const url = (path) => `${server}/${path}`;
 
 // Each fresh download's copy going into the cache (by path), settled once it is kept or isn't.
 const storing = new Map();
+const name = (path) => path.split('/').pop();
+
+/** The model from the Cache API (where it is worth reading back, model-file.js) or the network, for keeping as a
+ *  file: no copy goes into the Cache API. */
+async function fromCacheOrNetwork(path) {
+  try {
+    const c = await caches.open(CACHE);
+    const hit = await c.match(url(path));
+    if (hit && cacheReadable()) return { res: hit, fresh: false };
+    if (hit) await c.delete(url(path));
+  } catch {}
+  const res = resumable(url(path), await fetch(url(path)));
+  if (!res.ok) throw new Error(`${path}: ${res.status}`);
+  return { res, fresh: true };
+}
 
 /** `path` from the browser's cache, or from the server (and then kept): every file but base.json is named by its
  *  contents, so a cached one is never stale. A download picks up where it stopped if the connection drops
@@ -130,6 +146,12 @@ async function room() {
 }
 
 async function isCached(path) {
+  if (path === base?.path) {
+    const f = await modelFile(name(path), base.bytes);
+    if (f?.complete) return true;
+    // Safari reads a model kept in the Cache API back whole into the page's memory: it is downloaded again into a file.
+    if (f && !cacheReadable()) return false;
+  }
   try {
     return !!(await (await caches.open(CACHE)).match(url(path)));
   } catch {
@@ -141,18 +163,42 @@ function load(gpu = false, context = null) {
   loading ??= (async () => {
     const t = performance.now();
     await baseReady;
-    const { res, fresh } = await cached(base.path);
-    // For the GPU, the file isn't kept in the CPU model's memory as well (ChatModel.load's `plain`); reload() reads
-    // the browser's cache again if the CPU is needed later.
+    // The model kept as a file (model-file.js) where the browser can, read from there in pieces; else from the
+    // network or the Cache API, a download kept in the file as it comes (and a copy in the Cache API moved there).
+    const store = await modelFile(name(base.path), base.bytes);
+    let res = null, fresh = false, keep = null;
+    if (!store?.complete) {
+      ({ res, fresh } = await (store ? fromCacheOrNetwork(base.path) : cached(base.path)));
+      keep = store && (await store.writer());
+    }
+    // For the GPU, the file isn't kept in the CPU model's memory as well (ChatModel.load's `plain`); the kept file
+    // (or reload(), the browser's cache) gives it again if the CPU is needed later.
     let first = res;
-    model = await ChatModel.load(base.path, {
-      fetchFn: async () => first ?? (await cached(base.path)).res,
-      onProgress: (got, total) => post({ type: 'progress', got, total: base.bytes || total }),
-      plain: gpu,
-      // base.json may say the model reads more positions than its file does.
-      maxContext: base.context,
-    });
+    try {
+      model = await ChatModel.load(base.path, {
+        file: store?.complete ? { size: base.bytes, read: store.read } : null,
+        onChunk: keep?.write,
+        fetchFn: async () => first ?? (await cached(base.path)).res,
+        onProgress: (got, total) => post({ type: 'progress', got, total: base.bytes || total }),
+        plain: gpu,
+        // base.json may say the model reads more positions than its file does.
+        maxContext: base.context,
+      });
+    } catch (e) {
+      // A download that failed: what was kept of it goes (and the file is let go for the next try).
+      await keep?.done();
+      throw e;
+    }
     first = null;
+    if (keep) {
+      const ok = await keep.done();
+      storing.set(base.path, Promise.resolve(ok));
+      // Kept as a file: the Cache API's copy (an older page's) goes, and reload() reads the file.
+      if (ok) {
+        (await caches.open(CACHE).catch(() => null))?.delete(url(base.path));
+        model.source = { size: base.bytes, read: store.read };
+      }
+    }
     // base.json may give the system prompt (a model file is named by its contents, so changing the prompt there would
     // mean downloading the whole model again).
     if ('system' in base) model.setSystem(base.system);

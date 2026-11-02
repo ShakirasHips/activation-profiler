@@ -120,7 +120,7 @@
   .md pre:hover .copy-code, .md pre .copy-code:focus-visible { opacity: 1; }
   @media (pointer: coarse) { .md pre .copy-code { opacity: 0.8; } }
   /* Run under each page a reply's HTML, CSS and JavaScript make: it opens on the code page (code/), beside the chat
-     or in a new tab. */
+     or over it. */
   .md pre .run-code { display: block; margin: 8px 0 0 auto; font-size: 0.66rem; padding: 2px 10px; color: var(--accent);
     border-color: var(--accent-line); background: transparent; }
   .md pre .run-code:hover { background: var(--accent-dim); }
@@ -147,6 +147,14 @@
   body.side-resizing, body.side-resizing > .topnav, body.side-resizing aside.side { transition: none; }
   body.side-resizing { cursor: col-resize; user-select: none; }
   body.side-resizing aside.side iframe { pointer-events: none; }
+  /* On a narrower window (a phone) the same panel is a sheet over the whole chat, sliding up from the bottom, as
+     Claude's and ChatGPT's apps open an artifact: the chat stays in this tab underneath (in a tab of its own a phone
+     soon throws the chat's page away, and the model with it). The chat doesn't scroll under it. */
+  aside.side.sheet { top: 0 !important; left: 0; right: auto; width: 100vw; height: 100dvh; border-left: 0; box-shadow: none;
+    transform: translateY(100%); }
+  aside.side.sheet.open { transform: none; }
+  aside.side.sheet .side-edge { display: none; }
+  html:has(aside.side.sheet.open) { overflow: hidden; }
   @media (prefers-reduced-motion: reduce) { body, body > .topnav, aside.side, aside.side.open { transition: none; } }
   /* While the first download runs, what it is, under its meter. */
   .msg.bot .dl-note { margin: 10px 0 0; max-width: 46ch; font-size: 0.78rem; color: var(--faint); white-space: normal; }
@@ -341,7 +349,7 @@
     </span>
     <span class="actions">
       <button id="install" type="button" hidden title="Install the chat as an app: it opens in its own window and works offline once the model is downloaded">Install</button>
-      <button id="code-b" type="button" title="Open the code page beside the chat (or in a new tab on a small screen): an editor for HTML, CSS and JavaScript, with the page they make. It runs on your device, walled off from the chat">Code</button>
+      <button id="code-b" type="button" title="Open the code page beside the chat (or over it on a small screen): an editor for HTML, CSS and JavaScript, with the page they make. It runs on your device, walled off from the chat">Code</button>
       <button id="chats-b" type="button" aria-haspopup="dialog">Chats</button>
       <button id="settings" type="button" aria-expanded="false" aria-controls="controls">Settings</button>
       <button id="new" type="button" title="Start a new chat (this one stays under Chats)">New chat</button>

@@ -22,7 +22,7 @@ Everything runs from this folder; every path in commands and defaults is relativ
 | `front-end/guesser/` | The next-word guesser's model (its page was taken down on 2026-10-28): the WebAssembly model (`guesser-wasm/`, Rust) the chat runs on, the students and checks. |
 | `front-end/chat/` | The browser chat page; it imports the guesser's model code and the embedder. |
 | `front-end/packages/` | The packages page: every published package and its scores, and a box that routes a question. |
-| `front-end/code/` | The code page: HTML, CSS and JS in an editor beside the page they make, opened in a new tab from the chat. |
+| `front-end/code/` | The code page: HTML, CSS and JS in an editor beside the page they make, opened beside the chat (over it on a phone). |
 | `front-end/embedder/` | The router's embedding model (`model.bin`) and its reader, run on the device. |
 | `front-end/viewer/` | The profile report's HTML template (`report` builds it in). |
 | `data/` | Training and evaluation text, domain conversations, the teacher's answers and its scripts. |
@@ -152,12 +152,17 @@ file's "Current state" if that changes.
   the browser's cache) is a conversation, not turns (2026-11-01): it reads the question while it is said and
   answers it ahead, waits longer after words that go on, covers a wait with a "Hmm,", and can be talked over (a
   "yeah" lets it go on). Replies are sampled with a repetition guard (DRY; what it costs on the judge and IFEval is
-  still to measure, #41). The chat installs as an app and works offline once its files are kept. `docs/chat.md`.
+  still to measure, #41). The chat installs as an app and works offline once its files are kept. Since 2026-11-03 the
+  model is kept as a file (OPFS, `chat/model-file.js`), not in the Cache API, which in Safari held it whole in the
+  tab's memory (loading peaked at 1.8–2.3 GB in WebKit, 0.74 GB from the file; the user's iPhone crashed). Local
+  WebKit for the tests: `WEBKIT=runs/build/webkit-libs/pw/pw_run.sh npx playwright test` (Ubuntu's ICU 74, libxml2 and
+  flite unpacked beside it). `docs/chat.md`.
 - **The code page** (2026-11-02, `front-end/code/`, `docs/chat.md`): Run under a reply's HTML, CSS and JavaScript (one
-  Run per page they make) opens them in a panel that slides in on the chat's right (a new tab on a small screen): the
+  Run per page they make) opens them in a panel that slides in on the chat's right (a sheet over the chat on a phone): the
   code in an editor, coloured, beside the page it makes in a sandboxed frame, with its console; the chat's code
   blocks are coloured the same way; a reply writing a page fills the panel as it comes; Fix with tiny-ai sends the
-  page's errors back. Every page is 960 px wide, the bar the same on each, and pages cross-fade.
+  page's errors back (in Safari too since 2026-11-03: the page's scripts run from `data:` addresses, whose errors it
+  doesn't hide). Every page is 960 px wide, the bar the same on each, and pages cross-fade.
 - **HTML, CSS and JS packages** (2026-11-02, `docs/packages.md`): Qwen3-8B's answers whose code ran in Chromium
   (`scripts/web_check.mjs`), 512-token windows (longer ran out of the GPU), in `runs/packs-web`. Answers whose code ran:
   36 → 150 of 180 held-out questions; Claude's blind reading 35 to 3. The router has 18 domains (word floor 0.4,

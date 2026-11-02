@@ -46,16 +46,47 @@ test('the code goes to the code page in storage under an id from the code, the l
 
 const PAGE = '<!DOCTYPE html>\n<html>\n<head>\n<link rel="stylesheet" href="style.css">\n<link rel="stylesheet" href="https://cdn.example/x.css">\n</head>\n<body>\n<h1>Hi</h1>\n<script src="script.js"></script>\n<script src="//cdn.example/y.js"></script>\n</body>\n</html>';
 
+// The text of the page's scripts loaded from data: addresses, in order.
+const dataScripts = (doc) => [...doc.matchAll(/src="data:text\/javascript;charset=utf-8,([^"]*)"/g)].map((m) => decodeURIComponent(m[1]));
+
 test("a whole page keeps its lines; its own stylesheet and script give way to the CSS and JS", () => {
-  const { doc, jsLine } = pageOf({ html: PAGE, css: 'h1 {\n  color: red;\n}', js: 'console.log(1);\nboom();' });
+  const { doc, jsLine } = pageOf({ html: PAGE, css: 'h1 {\n  color: red;\n}', js: 'console.log(1);\nboom();' }, { bridge: false });
   const lines = doc.split('\n');
   assert.equal(lines[7], '<h1>Hi</h1>');
   assert.ok(!doc.includes('style.css') && !/src="script\.js"/.test(doc));
   assert.ok(doc.includes('https://cdn.example/x.css') && doc.includes('//cdn.example/y.js'));
-  assert.ok(lines[2].startsWith('<head><script>') && lines[2].includes('<style>h1 {   color: red; }</style>'));
+  assert.ok(lines[2].startsWith('<head><style>h1 {   color: red; }</style>'));
   assert.equal(lines[jsLine - 1], 'console.log(1);');
   assert.equal(lines[jsLine], 'boom();');
   assert.ok(doc.indexOf('boom();') < doc.lastIndexOf('</body>'));
+  // Run (with the bridge), the JS comes from a data: address, its lines still the page's, and the page's lines kept.
+  const run = pageOf({ html: PAGE, css: 'h1 {\n  color: red;\n}', js: 'console.log(1);\nboom();' });
+  assert.ok(run.doc.split('\n')[2].startsWith('<head><script>'));
+  assert.equal(run.jsLine, jsLine);
+  assert.equal(run.doc.split('\n').length, lines.length);
+  assert.equal(run.doc.split('\n')[7], '<h1>Hi</h1>');
+  const js = dataScripts(run.doc)[0].split('\n');
+  assert.equal(js[jsLine - 1], 'console.log(1);');
+  assert.equal(js[jsLine], 'boom();');
+  assert.ok(run.doc.lastIndexOf('data:') < run.doc.lastIndexOf('</body>'));
+});
+
+test("run, a page's own classic scripts come from data: addresses (Safari tells their errors), each line where it was", () => {
+  const html = '<!doctype html>\n<html><body>\n<p>a</p>\n<script defer>\nlet n = 0;\nadd();\n</script>\n<p>b</p>\n'
+    + '<script type="module">\nimport x from "./x.js";\n</script>\n<script type="text/template"><b>t</b></script>\n<script async src="https://cdn.example/z.js"></script>\n</body></html>';
+  const { doc } = pageOf({ html });
+  const lines = doc.split('\n');
+  assert.equal(lines.length, html.split('\n').length);
+  assert.equal(lines[7], '<p>b</p>');
+  const [s] = dataScripts(doc);
+  assert.equal(dataScripts(doc).length, 1);
+  // Its text where it was in the page: `add();` on line 6.
+  assert.equal(s.split('\n')[5], 'add();');
+  assert.ok(!/<script defer/.test(doc));
+  assert.ok(doc.includes('<script type="module">\nimport x') && doc.includes('<script type="text/template"><b>t</b></script>'));
+  assert.ok(doc.includes('<script async src="https://cdn.example/z.js">'));
+  // Saved as a file, the page is as written.
+  assert.ok(pageOf({ html }, { bridge: false }).doc.includes('<script defer>\nlet n = 0;'));
 });
 
 test('a piece of a page is wrapped on one line; a script that names </script> or imports still runs', () => {

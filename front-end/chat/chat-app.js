@@ -551,7 +551,7 @@ function codeButtons(md) {
   for (const { parts, last } of groupsOf(blocks)) {
     if (pres[last].querySelector('.run-code')) continue;
     const run = Object.assign(document.createElement('button'), { type: 'button', className: 'run-code', textContent: 'Run' });
-    run.title = 'Open the code and the page it makes in a panel beside the chat (or in a new tab on a small screen). It runs on your device, walled off from the chat';
+    run.title = 'Open the code and the page it makes in a panel beside the chat (over it on a small screen). It runs on your device, walled off from the chat';
     run.onclick = () => openCode(parts);
     pres[last].append(run);
   }
@@ -559,7 +559,9 @@ function codeButtons(md) {
 
 // The code page (code/index.html), with `parts` ({ html, css, js }) handed over in localStorage under the id in its
 // address, or without, your own code: in a panel beside the chat where the window has room (SIDE_MIN), else in a
-// new tab.
+// sheet over it. (Until 2026-11-03 a narrow window opened it in a new tab, but a phone soon throws away a tab in the
+// background that holds the model, so going back to the chat loaded it again, and an app installed on an iPhone
+// opened the tab in Safari, which doesn't share its storage, so the code wasn't there.)
 const SIDE_MIN = 1140;
 let side = null;
 function openCode(parts = null) {
@@ -568,7 +570,6 @@ function openCode(parts = null) {
     if (parts) id = handOver(localStorage, parts);
   } catch {}
   const hash = id ? `#${id}` : '';
-  if (innerWidth < SIDE_MIN) return void window.open(`/code/${hash}`, '_blank');
   side ??= sidePanel();
   side.show(`/code/?embed${hash}`);
   // Where this page is among the conversation's, for the panel's ‹ 2 / 3 ›.
@@ -640,7 +641,8 @@ function liveDone(id, text) {
 // again when closed (the motion is CSS, chat.html). The line between them is dragged (or focused and moved with the
 // arrow keys) to make the panel wider or narrower, kept in this browser (localStorage `code-panel-w`). It is fixed
 // under the site's bar, and up to the top once that has scrolled away; the bar stays put. Another reply's code goes
-// to the same panel (the code page fades it in).
+// to the same panel (the code page fades it in). On a window narrower than SIDE_MIN it is a sheet over the whole
+// chat instead, which Back closes (as it would a page) and Fix with tiny-ai closes, to show the reply.
 function sidePanel() {
   const el = Object.assign(document.createElement('aside'), { className: 'side' });
   el.setAttribute('aria-label', 'Code');
@@ -663,7 +665,18 @@ function sidePanel() {
     document.documentElement.style.setProperty('--side', `${px}px`);
     edge.setAttribute('aria-valuenow', String(px));
   };
-  const top = () => open && (el.style.top = `${Math.max(0, nav.getBoundingClientRect().bottom)}px`);
+  const narrow = () => innerWidth < SIDE_MIN;
+  // The frame goes somewhere else in place, not as a step in the tab's history (where Back would first take the
+  // panel back through the pages it showed, and then still not leave the chat).
+  let shown = null;
+  const go = (url) => {
+    shown = url;
+    try {
+      if (frame.contentWindow && frame.hasAttribute('src')) return frame.contentWindow.location.replace(new URL(url, location.href).href);
+    } catch {}
+    frame.src = url;
+  };
+  const top = () => open && (el.style.top = el.classList.contains('sheet') ? '0px' : `${Math.max(0, nav.getBoundingClientRect().bottom)}px`);
   const keep = () => {
     try {
       localStorage.setItem('code-panel-w', String(w));
@@ -683,24 +696,35 @@ function sidePanel() {
       page = at;
       ready = false;
     }
-    if (frame.getAttribute('src') !== src) frame.src = src;
+    if (shown !== src) go(src);
     if (open) return;
     open = true;
+    el.classList.toggle('sheet', narrow());
     top();
+    // A sheet is a step back can undo.
+    if (narrow() && !history.state?.codeSheet) history.pushState({ ...history.state, codeSheet: true }, '');
     // A frame later, so the panel is drawn off the edge first and slides in from there.
     requestAnimationFrame(() => requestAnimationFrame(() => {
-      document.body.classList.add('side');
+      if (!el.classList.contains('sheet')) document.body.classList.add('side');
       el.classList.add('open');
     }));
   };
+  // Closed with its step back taken, if it still has one.
   const hide = () => {
+    if (open && history.state?.codeSheet) history.back();
+    else close();
+  };
+  addEventListener('popstate', () => {
+    if (!history.state?.codeSheet) close();
+  });
+  const close = () => {
     if (!open) return;
     open = false;
     document.body.classList.remove('side');
     el.classList.remove('open');
     // The page stops once the panel is out of sight (its timers and sounds).
     blank = setTimeout(() => {
-      frame.src = 'about:blank';
+      go('about:blank');
       page = null;
       ready = false;
     }, 400);
@@ -710,7 +734,7 @@ function sidePanel() {
   addEventListener('message', (e) => {
     if (e.source !== frame.contentWindow || e.origin !== location.origin) return;
     const m = e.data ?? {};
-    if (m.codeSide === 'close') hide();
+    if (m.codeSide === 'close' || (m.codeSide === 'fix' && el.classList.contains('sheet'))) hide();
     else if (m.codeSide === 'ready') {
       ready = true;
       for (const q of queue.splice(0)) frame.contentWindow.postMessage(q, location.origin);
@@ -720,7 +744,14 @@ function sidePanel() {
     }
   });
   addEventListener('scroll', top, { passive: true });
-  addEventListener('resize', () => (innerWidth < SIDE_MIN ? hide() : size()));
+  // Across SIDE_MIN (a tablet turned round) an open panel becomes the sheet, or the other way.
+  addEventListener('resize', () => {
+    if (!open) return size();
+    el.classList.toggle('sheet', narrow());
+    document.body.classList.toggle('side', !narrow());
+    size();
+    top();
+  });
   edge.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     edge.setPointerCapture(e.pointerId);

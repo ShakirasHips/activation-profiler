@@ -760,49 +760,59 @@ test("a reply's code block has its own Copy, which copies just the code", async 
   expect(await page.evaluate(() => window.copied_)).toBe('print("hello")');
 });
 
-test("on a narrow screen Run opens a reply's HTML, CSS and JavaScript on the code page in a new tab: the page they make, its console, and edits", async ({ page, context, browserName }) => {
-  // Too narrow for the code beside the chat, so it opens in a new tab.
+test("on a narrow screen Run opens a reply's HTML, CSS and JavaScript on the code page in a sheet over the chat: the page they make, its console, and edits; Back closes it", async ({ page, browserName }) => {
+  // Too narrow for the code beside the chat, so it opens over it, in the same tab (a phone throws away a tab left in
+  // the background, and the model in it).
   await page.setViewportSize({ width: Math.min(page.viewportSize().width, 1000), height: page.viewportSize().height });
   await openChat(page);
+  const chat = page.url();
   await page.locator('#input').fill('Make me a web page');
   await page.locator('#input').press('Enter');
   // One page (HTML, then its CSS and JS), so one Run, under the last block.
   const run = page.locator('.msg.bot .run-code');
   await expect(run).toHaveCount(1);
   await expect(page.locator('.msg.bot pre').nth(2).locator('.run-code')).toHaveCount(1);
-  const [tab] = await Promise.all([context.waitForEvent('page'), run.click()]);
-  await expect(tab).toHaveURL(/\/code\/#[0-9a-z]+$/);
-  await expect(tab).toHaveTitle('tiny-ai code');
+  await run.click();
+  const sheet = page.locator('aside.side.sheet.open');
+  await expect(sheet).toBeVisible();
+  const tab = page.frameLocator('aside.side iframe');
   // The page: the HTML with the CSS and JS standing in for the style.css and script.js it names.
   const frame = tab.frameLocator('.cv-frame iframe');
   await expect(frame.locator('h1')).toHaveText('Hello!');
   await expect(frame.locator('h1')).toHaveCSS('color', 'rgb(200, 0, 0)');
-  // What it logs, and where it failed, in the JS's own lines; an error opens the console.
+  // Over the whole window, the chat still under it in this tab.
+  const view = page.viewportSize(), box = await sheet.boundingBox();
+  expect([Math.round(box.x), Math.round(box.y), Math.round(box.width), Math.round(box.height)]).toEqual([0, 0, view.width, view.height]);
+  // What it logs, and where it failed, in the JS's own lines; an error opens the console. Safari says it its own way,
+  // but says it (the page's scripts run from data: addresses, whose errors it doesn't hide).
   await expect(tab.locator('.cv-line')).toHaveCount(2);
   await expect(tab.locator('.cv-line').first()).toContainText('ready {"n":1}');
-  // WebKit keeps an error's details from the sandbox, and says so.
-  if (browserName === 'webkit') await expect(tab.locator('.cv-line.error')).toContainText('this browser keeps the details');
-  else {
-    await expect(tab.locator('.cv-line.error')).toContainText('missing is not defined');
-    await expect(tab.locator('.cv-line.error .at')).toHaveText('JS line 3');
-  }
-  // An edit makes the page again, and is still there after a reload; Reset goes back to the reply's code.
+  await expect(tab.locator('.cv-line.error')).toContainText(browserName === 'webkit' ? "Can't find variable: missing" : 'missing is not defined');
+  await expect(tab.locator('.cv-line.error .at')).toHaveText('JS line 3');
+  // An edit makes the page again, and is still there when it is opened again; Reset goes back to the reply's code.
   await tab.getByRole('tab', { name: 'CSS' }).click();
   await tab.getByRole('textbox', { name: 'CSS' }).fill('h1 { color: rgb(0, 0, 200); }');
   await expect(frame.locator('h1')).toHaveCSS('color', 'rgb(0, 0, 200)');
-  await tab.reload();
-  await expect(tab.frameLocator('.cv-frame iframe').locator('h1')).toHaveCSS('color', 'rgb(0, 0, 200)');
+  // Back closes the sheet, and leaves the chat as it was.
+  await page.goBack();
+  await expect(page.locator('aside.side')).toBeHidden();
+  expect(page.url()).toBe(chat);
+  await expect(page.locator('.msg.bot .run-code')).toHaveCount(1);
+  await run.click();
+  await expect(frame.locator('h1')).toHaveCSS('color', 'rgb(0, 0, 200)');
   await tab.getByRole('button', { name: 'Reset' }).click();
-  await expect(tab.frameLocator('.cv-frame iframe').locator('h1')).toHaveCSS('color', 'rgb(200, 0, 0)');
+  await expect(frame.locator('h1')).toHaveCSS('color', 'rgb(200, 0, 0)');
   // Escape leaves the editor, for the tabs.
   await tab.getByRole('tab', { name: 'CSS' }).click();
   await tab.getByRole('textbox', { name: 'CSS' }).focus();
-  await tab.keyboard.press('Escape');
+  await tab.getByRole('textbox', { name: 'CSS' }).press('Escape');
   await expect(tab.getByRole('tab', { name: 'CSS' })).toBeFocused();
-  // Fix, in a tab of its own, asks the chat that opened it (on a phone, the console is on the Page tab).
+  // Fix closes the sheet and asks the chat, with what the console said (on a phone, the console is on the Page tab).
   if (await tab.getByRole('tab', { name: 'Page' }).isVisible()) await tab.getByRole('tab', { name: 'Page' }).click();
   await tab.getByRole('button', { name: 'Fix with tiny-ai' }).click();
-  await expect(page.locator('.msg.user').last()).toContainText(browserName === 'webkit' ? 'Script error.' : 'missing is not defined (JS line 3)');
+  await expect(page.locator('aside.side')).toBeHidden();
+  await expect(page.locator('.msg.user').last()).toContainText(browserName === 'webkit' ? "Can't find variable: missing (JS line 3)" : 'missing is not defined (JS line 3)');
+  expect(page.url()).toBe(chat);
 });
 
 test('on a wide screen Run opens the code in a panel on the right, the chat making room and the bar staying still; its edge sizes it', async ({ page, context, isMobile }) => {
@@ -906,23 +916,43 @@ test('Fix with tiny-ai sends the page\'s code and its errors back to the chat as
   await expect(page.locator('.msg.bot .meta')).toHaveCount(2);
 });
 
-test('three versions of a page in a reply are three pages, each with its own Run', async ({ page, context }) => {
+test('three versions of a page in a reply are three pages, each with its own Run', async ({ page }) => {
   await page.setViewportSize({ width: Math.min(page.viewportSize().width, 1000), height: page.viewportSize().height });
   await openChat(page);
   await page.locator('#input').fill('Give me some options for a page');
   await page.locator('#input').press('Enter');
   const runs = page.locator('.msg.bot .run-code');
   await expect(runs).toHaveCount(3);
-  const [tab] = await Promise.all([context.waitForEvent('page'), runs.nth(1).click()]);
+  await runs.nth(1).click();
+  const tab = page.frameLocator('aside.side iframe');
   await expect(tab.frameLocator('.cv-frame iframe').locator('#v')).toHaveText('Version 2');
   await expect(tab.locator('#cv-html textarea')).toHaveValue('<p id="v">Version 2</p>');
+});
+
+test("an error in an inline handler (onclick) or a page's own script says what it is, in every browser", async ({ page, browserName }) => {
+  // Safari hides both from a sandboxed page unless the page says them itself (web-code.js's pageOf).
+  await page.goto('/code/');
+  await page.getByRole('textbox', { name: 'HTML' }).fill('<button onclick="nope()">Go</button>\n<script>\n  let n = 1;\n  n.push(2);\n</script>');
+  const frame = page.frameLocator('.cv-frame iframe');
+  // On a phone the page is a tab of its own.
+  if (await page.getByRole('tab', { name: 'Page' }).isVisible()) await page.getByRole('tab', { name: 'Page' }).click();
+  await expect(page.locator('.cv-line.error')).toHaveCount(1);
+  await expect(page.locator('.cv-line.error')).toContainText('n.push is not a function');
+  await expect(page.locator('.cv-line.error .at')).toHaveText('HTML line 4');
+  await frame.getByRole('button', { name: 'Go' }).click();
+  await expect(page.locator('.cv-line.error')).toHaveCount(2);
+  await expect(page.locator('.cv-line.error').last()).toContainText(browserName === 'webkit' ? "Can't find variable: nope" : 'nope is not defined');
+  await expect(page.locator('.cv-line.error').last()).not.toContainText('Script error');
 });
 
 test("the code page's page is walled off from the site, your own code is kept, and a link can't bring code", async ({ page, context }) => {
   await page.setViewportSize({ width: Math.min(page.viewportSize().width, 1000), height: page.viewportSize().height });
   await openChat(page);
-  const [tab] = await Promise.all([context.waitForEvent('page'), page.getByRole('button', { name: 'Code', exact: true }).click()]);
-  await expect(tab).toHaveURL(/\/code\/$/);
+  // The Code button opens your own code, over the chat; the rest of this is the code page in a tab of its own.
+  await page.getByRole('button', { name: 'Code', exact: true }).click();
+  await expect(page.frameLocator('aside.side iframe').locator('.cv-none')).toHaveText('The page your code makes shows here.');
+  const tab = await context.newPage();
+  await tab.goto('/code/');
   await expect(tab.locator('.cv-none')).toHaveText('The page your code makes shows here.');
   // Your own code has nothing to go back to.
   await expect(tab.getByRole('button', { name: 'Reset' })).toBeHidden();

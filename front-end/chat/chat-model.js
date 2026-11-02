@@ -145,9 +145,34 @@ export class ChatModel {
    * `plain` (for the GPU) into an ordinary buffer, which useGpu() uploads and lets go. WebAssembly memory never
    * shrinks, so a model that runs on the GPU would otherwise keep a second copy of itself for good (225 MB; on a
    * phone, whose GPU shares its memory, that and voice mode crashed the tab). `reload()` gives the file again (from
-   * the browser's cache) should the CPU be needed after all.
+   * the browser's cache) should the CPU be needed after all. With `file` ({ size, read(view, at) }, a model kept by
+   * model-file.js) it is read from there in pieces instead, and `onChunk(chunk, at)` sees each piece of a download.
    */
-  static async load(url, { onProgress = () => {}, fetchFn = fetch, plain = false, helpers = helpersWanted(), maxContext } = {}) {
+  static async load(url, { onProgress = () => {}, fetchFn = fetch, plain = false, helpers = helpersWanted(), maxContext, file = null, onChunk = null } = {}) {
+    // From a kept file (model-file.js): read in pieces where it goes, nothing held twice.
+    if (file) {
+      const wasm = plain ? null : await instantiateCpu(helpers);
+      const read = async (dest) => {
+        for (let o = 0; o < file.size; o += 64 << 20) {
+          const n = Math.min(64 << 20, file.size - o);
+          await file.read(new Uint8Array(dest.buffer ?? dest, (dest.at ?? 0) + o, n), o);
+          onProgress(o + n, file.size);
+        }
+      };
+      const reload = async () => {
+        const b = new Uint8Array(file.size);
+        await read(b.buffer);
+        return b;
+      };
+      if (plain) {
+        const b = new ArrayBuffer(file.size);
+        await read(b);
+        return new ChatModel({ plain: new Uint8Array(b), reload, source: file, helpers, maxContext });
+      }
+      const at = wasm.alloc(file.size);
+      await read({ at, get buffer() { return wasm.memory.buffer; } });
+      return new ChatModel({ wasm, file: at, bytes: file.size, reload, source: file, helpers, maxContext });
+    }
     const res = await fetchFn(url);
     if (!res.ok) throw new Error(`loading ${url}: ${res.status} ${res.statusText}`);
     const total = Number(res.headers.get('content-length')) || 0;
@@ -166,6 +191,8 @@ export class ChatModel {
       if (done) break;
       if (direct && got + value.length <= total) new Uint8Array(dest.buffer, dest.at + got, value.length).set(value);
       else chunks.push(value);
+      // A copy kept as it comes (model-file.js), where asked.
+      onChunk?.(value, got);
       got += value.length;
       onProgress(got, total || got);
     }
@@ -200,6 +227,9 @@ export class ChatModel {
     this.plain = src.plain ?? null;
     this.fileBytes = src.bytes ?? src.plain.byteLength;
     this.reload = src.reload ?? null;
+    // The kept file it came from ({ size, read(view, at) }, model-file.js), if there is one: the CPU model is read
+    // from there in place.
+    this.source = src.source ?? null;
     this.helpers = src.helpers ?? 0;
     this.gpu = null;
     this.gpuContext = null;
@@ -299,11 +329,19 @@ export class ChatModel {
   /** The CPU model, made now if the model was loaded for the GPU (from the file still held, or reload()). */
   async useCpu() {
     if (this.wasm) return;
-    const b = this.plain ?? (await this.reload());
     const wasm = await instantiateCpu(this.helpers);
-    const file = wasm.alloc(b.byteLength);
-    new Uint8Array(wasm.memory.buffer, file, b.byteLength).set(b);
-    Object.assign(this, { wasm, file, fileBytes: b.byteLength, plain: null });
+    if (this.source) {
+      // Straight from the kept file into the module's memory (the GPU's copy let go first), never held twice.
+      this.plain = null;
+      const n = this.source.size, file = wasm.alloc(n);
+      for (let o = 0; o < n; o += 64 << 20) await this.source.read(new Uint8Array(wasm.memory.buffer, file + o, Math.min(64 << 20, n - o)), o);
+      Object.assign(this, { wasm, file, fileBytes: n });
+    } else {
+      const b = this.plain ?? (await this.reload());
+      const file = wasm.alloc(b.byteLength);
+      new Uint8Array(wasm.memory.buffer, file, b.byteLength).set(b);
+      Object.assign(this, { wasm, file, fileBytes: b.byteLength, plain: null });
+    }
     this.initCpu();
   }
 

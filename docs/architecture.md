@@ -11,7 +11,7 @@ an endpoint or a deploy step.
 
 One CloudFormation stack in ap-southeast-2 serves the whole site at tiny-ai.duckii.dev, with its certificate in a
 second stack in us-east-1, where CloudFront needs it. The chat is at `/` and the packages page at `/packages/`,
-with an About page at `/about/` and the code page at `/code/` (opened beside the chat, or in a new tab, from the
+with an About page at `/about/` and the code page at `/code/` (opened beside the chat, or over it on a phone, from the
 chat; not linked in the bar), and each has the same bar at the top, in the same place, linking the first three and the
 same stylesheet, script, font and icon from the site's root (`front-end/site.css`, `site.js`, `fonts/`). Any address
 with nothing behind it gets `404.html` with a 404 (the distribution's error responses, for S3's 403 and 404). The next-word guesser page
@@ -22,7 +22,7 @@ flowchart LR
   subgraph device["User's device"]
     page["Chat page<br/>front-end/chat/"]
     pkpage["Packages page<br/>front-end/packages/"]
-    codepage["Code page, beside the chat<br/>or in a new tab<br/>front-end/code/<br/>reply's code via localStorage,<br/>run in a sandboxed frame"]
+    codepage["Code page, beside the chat<br/>or over it on a phone<br/>front-end/code/<br/>reply's code via localStorage,<br/>run in a sandboxed frame"]
     page --> codepage
     pkpage --> embed
     worker["Worker<br/>chat-worker.js"]

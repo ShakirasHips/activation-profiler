@@ -110,7 +110,27 @@ const BRIDGE = '<script>(()=>{'
   + 'const c=console.clear;console.clear=function(){send("clear",[]);return c.apply(console)};'
   + 'addEventListener("error",(e)=>send("error",[e.message],e.lineno));'
   + 'addEventListener("unhandledrejection",(e)=>send("error",["Uncaught (in promise) "+show(e.reason)]));'
+  // Safari (WebKit, every browser on an iPhone) hides an inline handler's error too (onclick="add()" with no add()):
+  // there each handler attribute becomes a function that says its own errors, as the browser would have run it.
+  + 'if(/AppleWebKit/.test(navigator.userAgent)&&!/Chrome\\/|Android/.test(navigator.userAgent)){'
+  + 'const own=(el)=>{for(const a of Array.from(el.attributes||[])){const n=a.name.toLowerCase();if(!n.startsWith("on")||!(n in el))continue;'
+  + 'let f;try{f=new Function("event","with(document){with(this.form||{}){with(this){"+a.value+"\\n}}}")}catch(x){send("error",[show(x)]);continue}'
+  + 'el.removeAttribute(a.name);el[n]=function(event){try{return f.call(this,event)}catch(x){send("error",[show(x)])}}}};'
+  + 'new MutationObserver((rs)=>{for(const r of rs)for(const n of r.addedNodes)if(n.nodeType===1){own(n);n.querySelectorAll("*").forEach(own)}})'
+  + '.observe(document,{childList:true,subtree:true})}'
   + '})()</script>' + STORAGE;
+
+// Safari also hides the errors of a sandboxed page's own inline scripts ("Script error.", with no line), though not
+// those of a script loaded from a data: address. So, run with the bridge, each classic script of the page runs from
+// one: its text padded with blank lines so its lines are the page's, the tag on one line and the text's line breaks
+// after it, so everything after it keeps its lines too. (async and defer do nothing on an inline script, and would
+// on one with a src, so they go.)
+const fromData = (attrs, code, line) => `<script${attrs.replace(/\s(async|defer)(?=[\s=>]|$)(\s*=\s*("[^"]*"|'[^']*'|[^\s>]*))?/gi, '')} src="data:text/javascript;charset=utf-8,${encodeURIComponent('\n'.repeat(line - 1) + code)}"></script>${blank(code)}`;
+const classic = (attrs) => !/\bsrc\s*=/i.test(attrs) && (!/\btype\s*=/i.test(attrs) || /\btype\s*=\s*["']?(text\/javascript|application\/javascript|text\/ecmascript)["']?(\s|$)/i.test(attrs));
+function scriptsFromData(h) {
+  return h.replace(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi, (t, attrs, code, at) =>
+    classic(attrs) && code.trim() ? fromData(attrs, code, h.slice(0, at + t.indexOf('>') + 1).split('\n').length) : t);
+}
 
 // A stylesheet or script the page names by a path on its own site (style.css, ./js/app.js): the CSS and JS parts
 // stand in for those files, which aren't there (the frame would ask this site for them).
@@ -126,6 +146,7 @@ export function pageOf({ html = '', css = '', js = '' }, { bridge = true } = {})
   let h = html
     .replace(/<link\b[^>]*>/gi, (t) => (/\bstylesheet\b/i.test(attr(t, 'rel') ?? '') && isLocal(attr(t, 'href')) ? blank(t) : t))
     .replace(/<script\b[^>]*>\s*<\/script\s*>/gi, (t) => (isLocal(attr(t, 'src')) ? blank(t) : t));
+  if (bridge) h = scriptsFromData(h);
   // On one line: a stylesheet's line breaks are only spaces.
   const head = (bridge ? BRIDGE : '') + (css.trim() ? `<style>${css.replace(/\r?\n/g, ' ')}</style>` : '');
   const at = /<head\b[^>]*>/i.exec(h) ?? /<html\b[^>]*>/i.exec(h) ?? /<!doctype\b[^>]*>/i.exec(h);
@@ -136,14 +157,16 @@ export function pageOf({ html = '', css = '', js = '' }, { bridge = true } = {})
   if (js.trim()) {
     // A script can't hold "</script" (it would end there); "<\/script" is the same in every string and regex.
     const code = js.replace(/<\/(script)/gi, '<\\/$1');
-    const open = `<script${/^\s*(import|export)\b/m.test(js) ? ' type="module"' : ''}>\n`;
+    const module = /^\s*(import|export)\b/m.test(js);
     const lower = doc.toLowerCase();
     let i = lower.lastIndexOf('</body');
     if (i < 0) i = lower.lastIndexOf('</html');
     if (i < 0) i = doc.length;
-    const before = doc.slice(0, i) + open;
-    jsLine = before.split('\n').length;
-    doc = `${before}${code}\n</script>${doc.slice(i)}`;
+    // The script's tag on a line of its own start, and its text from the next line.
+    const tag = doc.slice(0, i).split('\n').length;
+    jsLine = tag + 1;
+    const script = bridge && !module ? fromData('', `\n${code}\n`, tag) : `<script${module ? ' type="module"' : ''}>\n${code}\n</script>`;
+    doc = doc.slice(0, i) + script + doc.slice(i);
   }
   return { doc, jsLine };
 }
