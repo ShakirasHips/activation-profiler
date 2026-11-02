@@ -82,7 +82,11 @@ judge's mean rating with and without it (`--answers-base runs/answers/360m.jsonl
 runs/answers/360m-newpacks.jsonl`, with the first three judged questions as examples, not chosen ones; the page
 doesn't show them) and its
 MMLU subjects (`--mmlu runs/profiles/mmlu-360m.json`). A result older than a package's `pack.json` rated an
-earlier one, so it is left out for that package; base-only domains get no "with" ratings. The page also routes a
+earlier one, so it is left out for that package; base-only domains get no "with" ratings. Since 2026-11-02 the page
+shows no judge's ratings (Llama-3.1-8B's made every Qwen3.5 package look worse; it rewards long markdown): `--evals`
+(`scripts/evals_summary.py` on the fact check's report, `pack-truthfulqa`'s json and Claude's blind verdicts) adds
+each domain's fact check and TruthfulQA, and the fact check over every question and the blind verdicts to the
+summary. The page also routes a
 typed question as the chat does (embedded in the page, vectors only) and draws every domain's score against the
 cut-off.
 
