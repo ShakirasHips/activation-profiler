@@ -4,7 +4,7 @@ Commands, the layout, the current state and how a package is made. How each meth
 are in `docs/` (see "Where the details are", below). README.md is the short public description.
 
 `docs/architecture.md` diagrams the deployed system (AWS stacks, the router, how a question and a package travel).
-Every release goes through GitHub, in two workflows run by hand from the Actions tab, on main: **Release back-end**
+Every release goes through GitHub, in two workflows run by hand from the Actions tab (or `gh workflow run`), on main: **Release back-end**
 deploys the stack, the router and the published data from that commit with the newest site bundle (`sh
 deploy/bundle-site.sh` attaches the site's large files to a GitHub Release), and **Release front-end** deploys the
 pages. A change that needs both releases the back end first.
@@ -142,7 +142,9 @@ file's "Current state" if that changes.
   (`scripts/qwen35_reference.py`); 379 MB (rounded by GPTQ, its vocabulary cut to the 91,683 tokens English uses),
   50–58 tokens/s in Chromium on the desktop CPU and 138–141 on the GPU. Since 2026-11-02 (release
   `site-20261101-2157`) it answers with its own packages (below), and Think (settings, on by default since 2026-11-02) has it think
-  first. SmolLM2's file is still in `runs/site`, so going back is its base.json (`runs/build/base-smollm2.json`),
+  first. A conversation reads up to 64K tokens (16K by default, 4K on phones; about 40K fit on the CPU), its memory
+  growing with it (`docs/chat.md`, Context; base.json's `context` says what the model reads). SmolLM2's file is
+  still in `runs/site`, so going back is its base.json (`runs/build/base-smollm2.json`),
   `pack-publish` from `runs/packs` (SmolLM2's packages), `PUBLISH=0` bundle and Release back-end. Rust runs Qwen3.5
   too (`runs/models/qwen35-page`, the page's exact weights), so every command works on it. Voice
   mode (Silero VAD and Moonshine tiny in our own WebAssembly, and a voice distilled from Kokoro, its files kept in
