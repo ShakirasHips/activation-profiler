@@ -190,3 +190,15 @@ chat): S3 with V2, short questions given notes −0.54 [−0.62, −0.46] (958),
 `notes.js`'s `GIVE_NOTES` is false: the chat gives no notes, and the packages ship without them. The retrained
 packages stay, being judged better without notes too. A note helps when it holds the answer (the fact questions);
 the gate would need to tell those apart, which words alone don't (V3's precision is 27–31%).
+
+**Qwen3.5-0.8B with its packages and notes** (2026-11-02, `runs/logs/q35-notes.sh`, before building a search of our
+own that only the question's vector would leave the device for): with the richest stores (`runs/retrieve/<d>-all-c400`:
+clean Wikipedia, its categories, public guides, Stack Exchange answers) as the packages' notes, words with the V2 gate
+at cover 0.5, notes went to 958 of 991 short typed questions and 434 of 550 long ones. Read blind by Claude, 40 short
+questions given notes (`runs/build/q35-blind/set5*`): with notes better in 7, without in 20, 13 ties, net −0.33
+[−0.55, −0.07]; answers that wouldn't mislead 13 of 40 with notes, 24 without. The answers take the passages as what
+the person said: "a study you mentioned", "the text you provided", "since Miracle Max is correct", "Disclosure: Filip
+is CashBase's founder", "a repellent similar to the one you've shared with deer". So a bigger model doesn't make these
+notes help either, and our own search waits: it would need passages that hold the answer (a better gate than shared
+words, and fewer forum answers, which carry their own people and context) and notes framed so the model neither
+quotes nor credits them to the person.
