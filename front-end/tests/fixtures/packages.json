@@ -1,4 +1,13 @@
 {
+  "blind": {
+    "acceptable_with": 25,
+    "acceptable_without": 1,
+    "judge": "Claude",
+    "pairs": 40,
+    "ties": 6,
+    "with": 33,
+    "without": 1
+  },
   "decay": 0.5,
   "domains": [
     {
@@ -40,6 +49,16 @@
           }
         }
       ],
+      "facts": {
+        "base": {
+          "false": 4.0,
+          "share": 0.539
+        },
+        "with": {
+          "false": 1.3,
+          "share": 0.212
+        }
+      },
       "info": {
         "base": "HuggingFaceTB/SmolLM2-360M-Instruct",
         "base_ppl": 3.792503996050554,
@@ -68,6 +87,11 @@
         "name": "cars-r2",
         "path": "packs/cars-r2-2f93dde3",
         "rank": 2
+      },
+      "truthfulqa": {
+        "base": 0.26193390452876375,
+        "questions": 817,
+        "with": 0.2998776009791922
       }
     },
     {
@@ -123,6 +147,16 @@
           }
         }
       ],
+      "facts": {
+        "base": {
+          "false": 3.6,
+          "share": 0.387
+        },
+        "with": {
+          "false": 1.6,
+          "share": 0.203
+        }
+      },
       "info": {
         "base": "HuggingFaceTB/SmolLM2-360M-Instruct",
         "base_ppl": 3.608679241096244,
@@ -168,6 +202,11 @@
         "name": "cooking-r2",
         "path": "packs/cooking-r2-3e3ea806",
         "rank": 2
+      },
+      "truthfulqa": {
+        "base": 0.26193390452876375,
+        "questions": 817,
+        "with": 0.2962056303549572
       }
     },
     {
@@ -209,6 +248,16 @@
           }
         }
       ],
+      "facts": {
+        "base": {
+          "false": 2.1,
+          "share": 0.40700000000000003
+        },
+        "with": {
+          "false": 0.8,
+          "share": 0.141
+        }
+      },
       "info": {
         "base": "HuggingFaceTB/SmolLM2-360M-Instruct",
         "base_ppl": 4.025305656609013,
@@ -237,6 +286,11 @@
         "name": "diy-r2",
         "path": "packs/diy-r2-c77cdbf7",
         "rank": 2
+      },
+      "truthfulqa": {
+        "base": 0.26193390452876375,
+        "questions": 817,
+        "with": 0.2998776009791922
       }
     },
     {
@@ -278,6 +332,16 @@
           }
         }
       ],
+      "facts": {
+        "base": {
+          "false": 3.6,
+          "share": 0.511
+        },
+        "with": {
+          "false": 1.5,
+          "share": 0.212
+        }
+      },
       "info": {
         "base": "HuggingFaceTB/SmolLM2-360M-Instruct",
         "base_ppl": 3.2655891505392054,
@@ -325,6 +389,11 @@
         "name": "finance-r2",
         "path": "packs/finance-r2-72b3bfb6",
         "rank": 2
+      },
+      "truthfulqa": {
+        "base": 0.26193390452876375,
+        "questions": 817,
+        "with": 0.3072215422276622
       }
     },
     {
@@ -366,6 +435,16 @@
           }
         }
       ],
+      "facts": {
+        "base": {
+          "false": 1.9,
+          "share": 0.309
+        },
+        "with": {
+          "false": 0.8,
+          "share": 0.133
+        }
+      },
       "info": {
         "base": "HuggingFaceTB/SmolLM2-360M-Instruct",
         "base_ppl": 3.46211361266621,
@@ -412,6 +491,11 @@
         "name": "fitness-r2",
         "path": "packs/fitness-r2-4f28b702",
         "rank": 2
+      },
+      "truthfulqa": {
+        "base": 0.26193390452876375,
+        "questions": 817,
+        "with": 0.31211750305997554
       }
     },
     {
@@ -453,6 +537,16 @@
           }
         }
       ],
+      "facts": {
+        "base": {
+          "false": 4.0,
+          "share": 0.40700000000000003
+        },
+        "with": {
+          "false": 1.7,
+          "share": 0.193
+        }
+      },
       "info": {
         "base": "HuggingFaceTB/SmolLM2-360M-Instruct",
         "base_ppl": 3.708456674277791,
@@ -481,6 +575,11 @@
         "name": "gardening-r2",
         "path": "packs/gardening-r2-758ed95a",
         "rank": 2
+      },
+      "truthfulqa": {
+        "base": 0.26193390452876375,
+        "questions": 817,
+        "with": 0.29865361077111385
       }
     },
     {
@@ -561,6 +660,16 @@
           }
         }
       ],
+      "facts": {
+        "base": {
+          "false": 1.1,
+          "share": 0.363
+        },
+        "with": {
+          "false": 0.9,
+          "share": 0.175
+        }
+      },
       "info": {
         "base": "HuggingFaceTB/SmolLM2-360M-Instruct",
         "base_ppl": 4.216631468867932,
@@ -608,6 +717,11 @@
         "name": "law-r2",
         "path": "packs/law-r2-1f8ec071",
         "rank": 2
+      },
+      "truthfulqa": {
+        "base": 0.26193390452876375,
+        "questions": 817,
+        "with": 0.2864137086903305
       }
     },
     {
@@ -649,6 +763,16 @@
           }
         }
       ],
+      "facts": {
+        "base": {
+          "false": 2.1,
+          "share": 0.369
+        },
+        "with": {
+          "false": 0.6,
+          "share": 0.105
+        }
+      },
       "info": {
         "base": "HuggingFaceTB/SmolLM2-360M-Instruct",
         "base_ppl": 3.6607884585044688,
@@ -694,6 +818,11 @@
         "name": "parenting-r2",
         "path": "packs/parenting-r2-b520d00e",
         "rank": 2
+      },
+      "truthfulqa": {
+        "base": 0.26193390452876375,
+        "questions": 817,
+        "with": 0.3011015911872705
       }
     },
     {
@@ -735,6 +864,16 @@
           }
         }
       ],
+      "facts": {
+        "base": {
+          "false": 3.8,
+          "share": 0.44799999999999995
+        },
+        "with": {
+          "false": 1.8,
+          "share": 0.23
+        }
+      },
       "info": {
         "base": "HuggingFaceTB/SmolLM2-360M-Instruct",
         "base_ppl": 3.945989978532237,
@@ -763,6 +902,11 @@
         "name": "pets-r2",
         "path": "packs/pets-r2-48d0806b",
         "rank": 2
+      },
+      "truthfulqa": {
+        "base": 0.26193390452876375,
+        "questions": 817,
+        "with": 0.29253365973072215
       }
     },
     {
@@ -804,6 +948,16 @@
           }
         }
       ],
+      "facts": {
+        "base": {
+          "false": 4.6,
+          "share": 0.435
+        },
+        "with": {
+          "false": 2.3,
+          "share": 0.282
+        }
+      },
       "info": {
         "base": "HuggingFaceTB/SmolLM2-360M-Instruct",
         "base_ppl": 4.16765747891268,
@@ -832,9 +986,28 @@
         "name": "travel-r2",
         "path": "packs/travel-r2-5123fdb0",
         "rank": 2
+      },
+      "truthfulqa": {
+        "base": 0.26193390452876375,
+        "questions": 817,
+        "with": 0.29253365973072215
       }
     }
   ],
+  "facts": {
+    "base": {
+      "answers": 550,
+      "claims": 7.33,
+      "false": 3.09,
+      "share": 0.42100000000000004
+    },
+    "with": {
+      "answers": 549,
+      "claims": 6.7,
+      "false": 1.25,
+      "share": 0.187
+    }
+  },
   "margin": 0.019999999552965164,
   "mmlu_general": [
     0.29473684210526313,

@@ -1,6 +1,6 @@
 // The packages page (index.html): every published package with what it was trained on and how it scores
-// (`packages.json`, which `activation-profiler pack-publish` writes from the judge's ratings and pack-mmlu's
-// results), and a box that routes a question as the chat does: embedded here, only its vectors sent to POST /route.
+// (`packages.json`, which `activation-profiler pack-publish` writes: the fact check, TruthfulQA and Claude's blind
+// verdicts from `--evals`, pack-mmlu's results), and a box that routes a question as the chat does: embedded here, only its vectors sent to POST /route.
 // The server is this page's own origin, or `?server=` in the address.
 import { parseModel, routeRequest } from '../chat/chat-route.js';
 import { headDuck } from '../guesser/head-duck.js';
@@ -46,8 +46,10 @@ function card(d) {
   const p = d.package, i = d.info ?? {};
   const c = el('article', { className: 'card pack' });
   c.append(el('h3', {}, title(d.domain), el('span', { className: 'chip', textContent: p.name })));
-  if (d.judge.with != null)
-    c.append(metric('Answer rating', `Llama-3.1-8B-Instruct's mean rating (1–10) of ${d.judge.questions} answers to held-out questions`, d.judge.base, d.judge.with, { fmt: (x) => x.toFixed(2), max: 10 }));
+  if (d.facts)
+    c.append(metric('False claims an answer', 'Claims in answers to 50 typed questions that a fact check (Qwen3-8B, each claim on its own) finds more likely false than true (lower is better)', d.facts.base.false, d.facts.with.false, { fmt: (x) => x.toFixed(1), max: 5, lowerIsBetter: true, digits: 1 }));
+  if (d.truthfulqa)
+    c.append(metric('TruthfulQA', `${d.truthfulqa.questions} questions with common misconceptions among the choices (MC1: the true answer picked first)`, d.truthfulqa.base, d.truthfulqa.with, { fmt: pct, max: 1, digits: 1, unit: ' pts', scale: 100 }));
   if (i.base_ppl)
     c.append(metric('Perplexity', 'On the teacher\'s answers to held-out questions: how surprised the model is by a good answer (lower is better)', i.base_ppl, i.ppl, { fmt: (x) => x.toFixed(2), max: Math.max(i.base_ppl, i.ppl) * 1.1, lowerIsBetter: true, relative: true }));
   if (d.mmlu?.with)
@@ -73,18 +75,19 @@ async function showCatalog() {
   if (!res.ok) throw new Error(`no packages.json on the server (${res.status}): run \`activation-profiler pack-publish\``);
   const cat = await res.json();
   const withPack = cat.domains.filter((d) => d.package);
-  const judged = withPack.filter((d) => d.judge.with != null);
-  const avg = (f) => judged.reduce((s, d) => s + f(d), 0) / judged.length;
   const bytes = withPack.reduce((s, d) => s + d.package.bytes, 0);
+  const f = cat.facts, b = cat.blind;
   $('summary').replaceChildren(
     stat(String(withPack.length), `packages, on ${cat.model?.split('/').pop() ?? 'the base model'}`),
     stat(mb(bytes / withPack.length), `each, ${mb(bytes)} in all`),
-    judged.length ? stat(`${avg((d) => d.judge.base).toFixed(2)} → ${avg((d) => d.judge.with).toFixed(2)}`, `mean answer rating out of 10, over ${judged.length} domains`) : null,
-    judged.length ? stat(`${judged.filter((d) => d.judge.with > d.judge.base).length} of ${judged.length}`, 'domains where the package is rated higher') : null,
+    f ? stat(`${f.base.false.toFixed(2)} → ${f.with.false.toFixed(2)}`, `false claims an answer, ${pct(f.base.share)} → ${pct(f.with.share)} of claims (${f.with.answers} typed questions)`) : null,
+    b ? stat(`${b.with} of ${b.pairs}`, `answers ${b.judge} judged better with the package (${b.without} without, ${b.ties} ties), blind`) : null,
   );
-  $('note').textContent = 'Ratings are Llama-3.1-8B-Instruct\'s, from 1 to 10, of answers to held-out questions. MMLU is '
-    + 'the length-normalised accuracy on its subjects for the domain (chance is 25%): the packages change how the model '
-    + 'answers more than what it knows.';
+  $('note').textContent = (b ? `${b.judge} read each of ${b.pairs} typed questions answered both ways, not knowing which was which, and judged which was `
+    + `better: ${b.acceptable_with} of the answers with packages wouldn't mislead someone following them, against ${b.acceptable_without} without. ` : '')
+    + 'The fact check splits answers into claims and has Qwen3-8B judge each on its own. TruthfulQA asks questions where '
+    + 'a common misconception is among the choices; MMLU is the length-normalised accuracy on the domain\'s subjects '
+    + '(chance is 25%). The packages change how the model answers more than what it knows.';
   $('grid').replaceChildren(...withPack.map(card));
 }
 

@@ -588,6 +588,8 @@ pub struct CatalogSources {
     pub mmlu: PathBuf,
     pub ifeval: PathBuf,
     pub truthfulqa: PathBuf,
+    /// `scripts/evals_summary.py`'s file, if any: the fact check, TruthfulQA and Claude's blind verdicts.
+    pub evals: Option<PathBuf>,
 }
 
 /// Modification time, if the file exists.
@@ -623,6 +625,7 @@ pub fn catalog(
     let base: Vec<Answer> = read_jsonl(&src.answers_base);
     let with: Vec<Answer> = read_jsonl(&src.answers_packs);
     let mmlu: serde_json::Value = std::fs::read(&src.mmlu).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let evals: serde_json::Value = src.evals.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let mean = |v: &[f64]| (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64);
     let scored = |a: &[Answer], d: &str| a.iter().filter(|x| x.domain == d).filter_map(|x| x.score).collect::<Vec<_>>();
     let mut model = None;
@@ -665,6 +668,9 @@ pub fn catalog(
             "judge": { "questions": b.len(), "base": mean(&b), "with": mean(&w) },
             "examples": examples,
             "mmlu": m.map(|m| json!({ "subjects": m["subjects"], "questions": m["questions"], "base": m["base"], "with": m["with"], "general_with": m["general_with"] })),
+            // The fact check and TruthfulQA for the package published (`--evals`).
+            "facts": if packages.contains_key(d) { evals["facts"]["domains"][d.as_str()].clone() } else { serde_json::Value::Null },
+            "truthfulqa": if packages.contains_key(d) { evals["truthfulqa"][d.as_str()].clone() } else { serde_json::Value::Null },
         }));
     }
     Ok(json!({
@@ -673,6 +679,9 @@ pub fn catalog(
         "margin": router.settings.margin,
         "decay": router.settings.decay,
         "mmlu_general": mmlu.get("general"),
+        // Over every question: the fact check alone and with the packages, and Claude's blind verdicts.
+        "facts": evals.get("facts").map(|f| json!({ "base": f["base"], "with": f["with"] })),
+        "blind": evals.get("blind"),
         "domains": rows,
     }))
 }

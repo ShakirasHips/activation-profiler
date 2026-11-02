@@ -226,6 +226,10 @@ struct PackPublishArgs {
     ifeval: PathBuf,
     #[arg(long, default_value = "runs/profiles/truthfulqa-360m.json")]
     truthfulqa: PathBuf,
+    /// What the packages page shows of an evaluation (`scripts/evals_summary.py`): the fact check alone and with the
+    /// packages, by domain; each package's TruthfulQA; Claude's blind verdicts. Left out if not given.
+    #[arg(long)]
+    evals: Option<PathBuf>,
     /// Publish packages that don't make the model better too (see `judge::rejection`).
     #[arg(long)]
     allow_worse: bool,
@@ -1980,7 +1984,7 @@ fn main() -> Result<()> {
         }
         Cmd::ChatExport(a) => chat_web::export(&chat_web::ExportSettings { model: a.model, out: a.out, context: a.context, packs: a.packs, eval: a.eval, gpu: a.gpu, selftest: a.selftest, embed_bits: a.embed_bits, input_stats: a.input_stats, rounded: a.rounded, keep_tokens: a.keep_tokens, rust_model: a.rust_model }),
         Cmd::PackPublish(a) => {
-            let evals = judge::CatalogSources { answers_base: a.answers_base, answers_packs: a.answers_packs, mmlu: a.mmlu, ifeval: a.ifeval, truthfulqa: a.truthfulqa };
+            let evals = judge::CatalogSources { answers_base: a.answers_base, answers_packs: a.answers_packs, mmlu: a.mmlu, ifeval: a.ifeval, truthfulqa: a.truthfulqa, evals: a.evals };
             router::publish(&a.packs, &a.out, &evals, a.allow_worse, &mut |m| eprintln!("{m}"))
         }
         Cmd::Serve(a) => serve::run(&a.site, a.port),

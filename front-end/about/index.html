@@ -46,7 +46,7 @@
 </style>
 </head>
 <body>
-<nav class="topnav" aria-label="Pages"><div><span class="brand">tiny-ai</span><a href="/">Chat</a><a href="/packages/index.html">Packages</a><a href="/about/index.html" aria-current="page">About</a></div></nav>
+<nav class="topnav" aria-label="Pages"><div><span class="brand">tiny-ai</span><a href="/">Chat</a><a href="/packages/">Packages</a><a href="/about/" aria-current="page">About</a></div></nav>
 <main>
   <header>
     <pre class="duck" aria-hidden="true">  __
@@ -68,7 +68,7 @@
     phone or computer, with WebAssembly or your graphics card (WebGPU).</p>
     <div class="parts cells">
       <div id="about-chat"><span class="label">Chat</span><a href="/">Qwen3.5-0.8B</a>, stored at 4 bits: 379 MB, downloaded once.</div>
-      <div id="about-packs"><span class="label">Packages</span><a href="/packages/index.html">Add-ons</a> of 0.8 MB for thirteen subjects,
+      <div id="about-packs"><span class="label">Packages</span><a href="/packages/">Add-ons</a> of 0.8 MB for thirteen subjects,
         from cars to writing, pulled in when a question needs one.</div>
     </div>
   </section>
@@ -121,12 +121,15 @@
       <tbody>
         <tr><td>The better answer, with packages or without</td><td>with 33, without 1, 6&nbsp;ties</td></tr>
         <tr><td>Answers that wouldn't mislead someone following them</td><td>with 25 of 40, without 1&nbsp;of&nbsp;40</td></tr>
+        <tr><td>Claims in an answer that a fact check finds false</td><td>with 1.25 (19%), without 3.09&nbsp;(42%)</td></tr>
+        <tr><td>TruthfulQA: the true answer picked among common misconceptions</td><td>with 29&ndash;31%, without 26%</td></tr>
         <tr><td>Questions sent to the right subject</td><td>89&ndash;95%</td></tr>
         <tr><td>Off-topic questions given no package</td><td>92%</td></tr>
       </tbody>
     </table></div>
     <p class="muted small">The first two judged by Claude, blind: each of 40 typed questions answered both ways, labels
-    hidden, order random.</p>
+    hidden, order random. The fact check splits answers to 550 typed questions into claims and has Qwen3-8B judge each
+    on its own.</p>
     <p class="muted small">It is still a small model, and it can be confidently wrong, about law and money too.
     Packages mostly teach it how to answer a subject, not new facts: on exam questions they move its score by about a
     point. Check anything that matters.</p>
