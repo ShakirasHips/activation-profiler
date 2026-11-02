@@ -928,13 +928,31 @@ test("the code page's page is walled off from the site, your own code is kept, a
   await expect(tab.getByRole('button', { name: 'Reset' })).toBeHidden();
   await tab.getByRole('textbox', { name: 'HTML' }).fill('<p id="out">waiting</p>');
   await tab.getByRole('tab', { name: 'JS' }).click();
-  await page.evaluate(() => (document.cookie = 'secret=1; path=/'));
+  // What the site keeps (a cookie, localStorage) isn't seen by the page: its storage is its own, in memory.
+  await page.evaluate(() => {
+    document.cookie = 'secret=1; path=/';
+    localStorage.setItem('site-secret', '1');
+  });
   await tab.getByRole('textbox', { name: 'JS' }).fill([
-    // The cookie: Chromium throws, WebKit reads it as empty; either way the site's isn't seen.
-    'const tries = [() => parent.document.title, () => localStorage.length, () => { if (!document.cookie.includes("secret")) throw 0; }];',
+    // The cookie: Chromium throws, WebKit reads it as empty; either way the site's isn't seen. localStorage is the
+    // page's own (in memory), without the site's.
+    'const tries = [() => parent.document.title, () => { if (localStorage.getItem("site-secret") === null) throw 0; }, () => { if (!document.cookie.includes("secret")) throw 0; }];',
     'document.getElementById("out").textContent = tries.map((t) => { try { t(); return "reached"; } catch { return "blocked"; } }).join(" ");',
   ].join('\n'));
   await expect(tab.frameLocator('.cv-frame iframe').locator('#out')).toHaveText('blocked blocked blocked');
+  // The page's own localStorage is kept in memory instead (a to-do list that saves works), not the site's.
+  await tab.getByRole('textbox', { name: 'JS' }).fill([
+    'localStorage.setItem("todo", JSON.stringify(["milk"]));',
+    'sessionStorage.setItem("s", "1");',
+    'document.getElementById("out").textContent = JSON.parse(localStorage.getItem("todo"))[0] + " " + localStorage.length + " " + sessionStorage.getItem("s");',
+  ].join('\n'));
+  await expect(tab.frameLocator('.cv-frame iframe').locator('#out')).toHaveText('milk 1 1');
+  await expect(tab.locator('.cv-line.error')).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('todo'))).toBeNull();
+  await tab.getByRole('textbox', { name: 'JS' }).fill([
+    'const tries = [() => parent.document.title, () => { if (localStorage.getItem("site-secret") === null) throw 0; }, () => { if (!document.cookie.includes("secret")) throw 0; }];',
+    'document.getElementById("out").textContent = tries.map((t) => { try { t(); return "reached"; } catch { return "blocked"; } }).join(" ");',
+  ].join('\n'));
   await tab.reload();
   await expect(tab.getByRole('textbox', { name: 'HTML' })).toHaveValue('<p id="out">waiting</p>');
   await expect(tab.frameLocator('.cv-frame iframe').locator('#out')).toHaveText('blocked blocked blocked');

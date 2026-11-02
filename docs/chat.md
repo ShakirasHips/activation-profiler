@@ -357,7 +357,10 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   their lines) come back to the chat as the next question ("This code gives an error. Please fix it and give me the
   whole corrected code."), or into the question box if a reply is being written; from the panel, or from a tab of its
   own (to the chat that opened it, `opener`). Safari (WebKit) keeps a sandboxed page's errors from it ("Script error.",
-  no line), and the console says so; Fix still sends the code. Images and scripts from other sites load in the page
+  no line), and the console says so; Fix still sends the code. The sandbox has no storage of its own (an opaque
+  origin), so a page's `localStorage` and `sessionStorage` would throw: a one-line script before the page's own
+  (`STORAGE` in web-code.js) puts in-memory ones in their place, so a to-do list that saves its items works while the
+  page runs (the browser test checks it, and that the site's own storage isn't seen). Images and scripts from other sites load in the page
   only if those sites allow it (CORP or CORS), as the site is cross-origin isolated: an `iframe credentialless` or a
   `credentialless` embedder policy for /code/ would lift that in Chrome, but Safari doesn't know either and would
   block the panel, so it is left as it is. Every page,

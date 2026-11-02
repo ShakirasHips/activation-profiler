@@ -92,6 +92,13 @@ export function takeOver(store, id) {
   }
 }
 
+// The sandbox (an opaque origin) has no storage, so a page's localStorage and sessionStorage would throw: they are
+// kept in memory instead, for as long as the page runs (a to-do list that saves its items works). One line, as below.
+const STORAGE = '<script>try{localStorage.length}catch(e){'
+  + 'const mk=()=>{const m=new Map();return{getItem:(k)=>m.has(String(k))?m.get(String(k)):null,setItem:(k,v)=>{m.set(String(k),String(v))},'
+  + 'removeItem:(k)=>{m.delete(String(k))},clear:()=>m.clear(),key:(i)=>[...m.keys()][i]??null,get length(){return m.size}}};'
+  + 'for(const n of["localStorage","sessionStorage"])Object.defineProperty(window,n,{value:mk(),configurable:true})}</script>';
+
 // What the frame tells the page (code-view.js listens): each console call, uncaught error and unhandled rejection,
 // as text. One line, so the page's HTML keeps its line numbers.
 const BRIDGE = '<script>(()=>{'
@@ -103,7 +110,7 @@ const BRIDGE = '<script>(()=>{'
   + 'const c=console.clear;console.clear=function(){send("clear",[]);return c.apply(console)};'
   + 'addEventListener("error",(e)=>send("error",[e.message],e.lineno));'
   + 'addEventListener("unhandledrejection",(e)=>send("error",["Uncaught (in promise) "+show(e.reason)]));'
-  + '})()</script>';
+  + '})()</script>' + STORAGE;
 
 // A stylesheet or script the page names by a path on its own site (style.css, ./js/app.js): the CSS and JS parts
 // stand in for those files, which aren't there (the frame would ask this site for them).

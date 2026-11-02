@@ -1,7 +1,8 @@
 // Runs the HTML, CSS and JavaScript in answers in a browser (headless Chromium, from front-end/tests' Playwright),
 // as the chat's code page would: each page an answer's blocks make (front-end/code/web-code.js's groupsOf and
-// pageOf) is loaded with the network cut off, its buttons are clicked once, and an uncaught error, a page that
-// shows nothing, or one still busy after a few seconds fails it.
+// pageOf, with the code page's stand-in storage) is loaded with only its fetches let out, its buttons are clicked
+// once, and an uncaught error, a page that shows nothing (and logs nothing), or one still busy after a few seconds
+// fails it.
 //
 //   node scripts/web_check.mjs filter <in.jsonl> <out.jsonl>
 //       Teacher conversations ({messages}): keeps those whose reply has no code that fails (a reply with no code,
@@ -23,15 +24,26 @@ const LIMIT = 5000;
 async function runPage(browser, parts) {
   const page = await browser.newPage();
   const errors = [];
+  let logged = 0;
   page.on('pageerror', (e) => errors.push(e.message.split('\n')[0]));
+  page.on('console', () => logged++);
   page.on('dialog', (d) => d.dismiss().catch(() => {}));
-  await page.route('**/*', (r) => r.abort());
+  // What the page fetches (an API's data) goes out, as it would from the code page; everything else (images,
+  // stylesheets, libraries) is cut off.
+  await page.route('**/*', (r) => (['fetch', 'xhr'].includes(r.request().resourceType()) ? r.continue() : r.abort()));
   const work = (async () => {
-    await page.setContent(pageOf(parts, { bridge: false }).doc, { waitUntil: 'load', timeout: LIMIT });
+    // As the code page runs it: with its console messages and the stand-in storage.
+    await page.setContent(pageOf(parts).doc, { waitUntil: 'load', timeout: LIMIT });
     await page.waitForTimeout(SETTLE);
+    // Something to see: text, an element, or a background of its own (a gradient demo is all background).
     const shown = await page.evaluate(() => {
       const b = document.body;
-      return !!b && (b.innerText.trim().length > 0 || b.querySelector('*:not(script):not(style)') !== null);
+      if (!b) return false;
+      if (b.innerText.trim().length > 0 || b.querySelector('*:not(script):not(style)') !== null) return true;
+      return [b, document.documentElement].some((e) => {
+        const s = getComputedStyle(e);
+        return s.backgroundImage !== 'none' || !/^(rgba\(0, 0, 0, 0\)|transparent)$/.test(s.backgroundColor);
+      });
     });
     // Each button once (forms are kept from leaving the page), then a moment for what it starts.
     await page.evaluate(() => {
@@ -53,7 +65,8 @@ async function runPage(browser, parts) {
   }
   page.close({ runBeforeUnload: false }).catch(() => {});
   if (errors.length) return errors[0];
-  if (parts.html.trim() && !shown) return 'shows nothing';
+  // A page that shows nothing but writes to the console (a JavaScript example) shows what it does there.
+  if (parts.html.trim() && !shown && !logged) return 'shows nothing';
   return null;
 }
 
