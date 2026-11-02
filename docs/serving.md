@@ -42,7 +42,9 @@ each started by hand from the Actions tab, on main only, one release at a time, 
 (`.github/workflows/release-backend.yml`) runs the router's tests, builds its Lambda function from that commit,
 unpacks the newest bundle (or the one named) into `runs/site/`, deploys with `PUBLISH=0 sh deploy/deploy-backend.sh`
 (the stack, the function and the published data) and checks the data and `/route` answer. **Release front-end**
-(`release-frontend.yml`) runs the front-end tests, then `deploy/deploy-frontend.sh` (the pages, built by Vite; no
+(`release-frontend.yml`) runs the front-end tests (unless the commit passed them when it was pushed: since 2026-11-02
+a release of a tested commit takes about 2 minutes, not 20; test.yml runs six browser jobs at once, about 5 minutes),
+then `deploy/deploy-frontend.sh` (the pages, built by Vite; no
 bundle) and checks the pages answer. A change that needs both releases the back end first. Both sign in to AWS
 through GitHub's OIDC as the `github-release` role. The role (`deploy/github-oidc.yaml`, stack
 `github-release`, made once by hand) can only be taken by this repository's main branch and only update the site's
