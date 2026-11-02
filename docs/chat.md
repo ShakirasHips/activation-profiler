@@ -337,7 +337,22 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   that has scrolled away. (For a while it was a floating window that could be dragged anywhere; the user preferred
   it docked, animated.) Narrower than 1,140 px, it opens in a new tab. The code blocks of the chat's replies are
   coloured as the editor colours them (md.js uses web-code.js's `highlight` for HTML, CSS, JavaScript and JSON; other
-  languages stay plain), the colours in site.css (`--t-s`, `--t-a`, `.t-*`). Every page,
+  languages stay plain), the colours in site.css (`--t-s`, `--t-a`, `.t-*`).
+  A reply that writes a page shows it as it is written, as Claude's artifacts do (`liveWrite`, `liveDone`): once its
+  HTML is two lines long, a wide window's panel opens on `/code/?embed#live` and the chat sends the code so far
+  (`postMessage`, at most every 200 ms; the code page says `ready` once it has loaded, and messages wait for that),
+  which fills the editor with "Writing the page…" in place of the page; when the reply is done the page is handed
+  over and run as Run would (also for a reply too quick to be watched). Closed while a reply is written, the panel
+  stays closed for that reply. The panel's bar has ‹ n / m ›, the conversation's pages in order (`chatPages`, every
+  reply's pages as their Run buttons group them), to step back to an earlier one; versions of a page are the replies
+  that rewrote it. When the page throws, the console offers **Fix with tiny-ai**: the code and up to three errors (with
+  their lines) come back to the chat as the next question ("This code gives an error. Please fix it and give me the
+  whole corrected code."), or into the question box if a reply is being written; from the panel, or from a tab of its
+  own (to the chat that opened it, `opener`). Safari (WebKit) keeps a sandboxed page's errors from it ("Script error.",
+  no line), and the console says so; Fix still sends the code. Images and scripts from other sites load in the page
+  only if those sites allow it (CORP or CORS), as the site is cross-origin isolated: an `iframe credentialless` or a
+  `credentialless` embedder policy for /code/ would lift that in Chrome, but Safari doesn't know either and would
+  block the panel, so it is left as it is. Every page,
   and the site's bar, is `--page` wide, 960 px (the bar had followed each page's own width: 680 on the chat and
   About, 960 on Packages, the whole window on the code page; the user asked for one width, then for it wider on
   desktop), the code page's editor taking the whole window under the bar, and `scrollbar-gutter: stable` keeps room

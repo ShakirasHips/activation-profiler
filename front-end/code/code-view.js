@@ -15,6 +15,16 @@ const PAUSE = 500;
 const MAX_LINES = 500;
 const LEVELS = ['log', 'info', 'warn', 'error', 'debug'];
 const EMBED = 'embed' in document.documentElement.dataset && parent !== window;
+// The chat this page was opened from, to tell (Close, Fix, another version) and to hear from (the code a reply is
+// writing, which version this is): the chat around it (?embed), or the tab that opened it, if it is the site's.
+const CHAT = EMBED ? parent : (() => {
+  try {
+    return opener && opener.location.origin === location.origin ? opener : null;
+  } catch {
+    return null;
+  }
+})();
+const tell = (what, more = {}) => CHAT?.postMessage({ codeSide: what, ...more }, location.origin);
 const STILL = matchMedia('(prefers-reduced-motion: reduce)');
 
 const el = (tag, props = {}, ...kids) => {
@@ -25,7 +35,7 @@ const el = (tag, props = {}, ...kids) => {
 const button = (text, props = {}) => el('button', { type: 'button', textContent: text, ...props });
 
 // Where the code came from: a reply's (its id; its original and your edits kept in localStorage) or your own.
-const from = { id: null, original: null };
+const from = { id: null, original: null, live: false };
 const store = {
   get(id) {
     try {
@@ -155,7 +165,6 @@ function build(root) {
   const acts = el('span', { className: 'cv-acts' }, runB, save, reset);
   // Beside the chat (?embed): a tab of its own instead, or closed (the chat closes its panel when told).
   if (EMBED) {
-    const tell = (what) => parent.postMessage({ codeSide: what }, location.origin);
     const tab = button('New tab', { title: 'Open this in a tab of its own' });
     tab.onclick = () => {
       window.open(`/code/${location.hash}`, '_blank');
@@ -165,7 +174,16 @@ function build(root) {
     close.onclick = () => tell('close');
     acts.append(tab, close);
   }
-  const bar = el('div', { className: 'cv-bar' }, el('h1', { id: 'cv-h', textContent: 'Code' }), list, acts);
+  // The pages of the conversation, in order (the chat says which this is): ‹ 2 / 3 ›.
+  const back = button('‹', { title: 'The page before this one in the chat' });
+  const which = el('span', { className: 'n' });
+  const on = button('›', { title: 'The next page in the chat' });
+  back.setAttribute('aria-label', 'Previous page in the chat');
+  on.setAttribute('aria-label', 'Next page in the chat');
+  const vers = el('span', { className: 'cv-vers', hidden: true }, back, which, on);
+  back.onclick = () => tell('go', { index: ui.index - 1 });
+  on.onclick = () => tell('go', { index: ui.index + 1 });
+  const bar = el('div', { className: 'cv-bar' }, el('h1', { id: 'cv-h', textContent: 'Code' }), vers, list, acts);
   const frameBox = el('div', { className: 'cv-frame' });
   const count = el('span', { className: 'n' });
   const toggle = button('Console', { className: 'cv-toggle' });
@@ -178,7 +196,16 @@ function build(root) {
   const lines = el('div', { className: 'cv-lines', id: 'cv-lines', hidden: true });
   lines.setAttribute('role', 'log');
   lines.setAttribute('aria-label', 'Console');
-  const con = el('div', { className: 'cv-console' }, el('div', { className: 'cv-chead' }, toggle, clear), lines);
+  // An error, with a chat to ask: the code and what the console says go back to it as a question.
+  const fix = button('Fix with tiny-ai', { className: 'cv-fix', hidden: true, title: 'Ask the chat to fix this: it gets the code and the errors' });
+  fix.onclick = () => {
+    const errors = [...ui.lines.querySelectorAll('.cv-line.error')].slice(0, 3)
+      .map((r) => `${r.childNodes[1]?.textContent.trim() ?? ''}${r.querySelector('.at') ? ` (${r.querySelector('.at').textContent})` : ''}`);
+    tell('fix', { parts: code(), errors });
+    fix.textContent = 'Asked';
+    setTimeout(() => (fix.textContent = 'Fix with tiny-ai'), 2000);
+  };
+  const con = el('div', { className: 'cv-console' }, el('div', { className: 'cv-chead' }, toggle, fix, clear), lines);
   const out = el('div', { className: 'cv-out', id: 'cv-out' }, frameBox, con);
   out.setAttribute('role', 'tabpanel');
   const edit = el('div', { className: 'cv-edit' }, ...KINDS.map((k) => eds[k].box),
@@ -190,9 +217,36 @@ function build(root) {
     // What the frame says is its own page's, so only text: a kind it doesn't name is a log line.
     const { kind, text, line } = e.data;
     if (kind === 'clear') return log(null);
-    log(LEVELS.includes(kind) ? kind : 'log', String(text ?? ''), Number(line) || 0);
+    // Safari keeps an error's details from the page's sandbox (an opaque origin): it says only "Script error.".
+    const said = String(text ?? '');
+    log(LEVELS.includes(kind) ? kind : 'log', said === 'Script error.' ? "Script error. (this browser keeps the details from the page's sandbox; Chrome or Firefox show them)" : said, Number(line) || 0);
   });
-  return { tabs, eds, body, frameBox, reset, con, toggle, count, lines, tab: 'html', last: 'html', frame: null, jsLine: 0, timer: 0, shown: 0 };
+  // From the chat: the code a reply is writing (into the editors as it comes, run once it is done), and where this
+  // page is among the chat's.
+  addEventListener('message', (e) => {
+    if (!CHAT || e.source !== CHAT || e.origin !== location.origin) return;
+    const m = e.data ?? {};
+    if (m.codeSide === 'stream' && from.live) {
+      load(m.parts);
+      const k = KINDS.includes(m.tab) ? m.tab : 'html';
+      show(k);
+      ui.eds[k].ta.scrollTop = ui.eds[k].ta.scrollHeight;
+    } else if (m.codeSide === 'versions') {
+      ui.versions = { id: String(m.id ?? ''), index: Number(m.index) || 0, count: Number(m.count) || 0 };
+      drawVersions();
+    }
+  });
+  // Shown for the code it was said for (it may come just before that code is opened, or just after).
+  const drawVersions = () => {
+    const v = ui.versions, ok = !!v && v.count > 1 && v.id === from.id;
+    vers.hidden = !ok;
+    if (!ok) return;
+    ui.index = v.index;
+    which.textContent = `${v.index + 1} / ${v.count}`;
+    back.disabled = v.index <= 0;
+    on.disabled = v.index >= v.count - 1;
+  };
+  return { tabs, eds, body, frameBox, reset, con, toggle, fix, drawVersions, versions: null, count, lines, tab: 'html', last: 'html', frame: null, jsLine: 0, timer: 0, shown: 0, index: 0 };
 }
 
 const code = () => Object.fromEntries(KINDS.map((k) => [k, ui.eds[k].ta.value]));
@@ -220,7 +274,7 @@ function show(k) {
 
 function changed() {
   marks();
-  store.set(from.id, code());
+  if (!from.live) store.set(from.id, code());
   clearTimeout(ui.timer);
   ui.timer = setTimeout(run, PAUSE);
 }
@@ -266,17 +320,34 @@ function log(kind, text = '', line = 0) {
     ui.lines.scrollTop = ui.lines.scrollHeight;
   }
   ui.count.textContent = ui.shown ? ` (${ui.shown})` : '';
-  ui.con.classList.toggle('bad', !!ui.lines.querySelector('.error'));
+  const bad = !!ui.lines.querySelector('.error');
+  ui.con.classList.toggle('bad', bad);
+  ui.fix.hidden = !(bad && CHAT);
 }
 
-// The code the address names (#id: a reply's, as the chat handed it over), or else your own.
+// The code the address names (#id: a reply's, as the chat handed it over; #live: the one a reply is writing, which
+// the chat sends as it comes), or else your own.
 function open() {
   const id = decodeURIComponent(location.hash.slice(1));
+  from.live = id === 'live' && !!CHAT;
+  if (from.live) {
+    ui.drawVersions();
+    from.id = from.original = null;
+    ui.reset.hidden = true;
+    load(null);
+    show('html');
+    openConsole(false);
+    log(null);
+    ui.frame = null;
+    ui.frameBox.replaceChildren(el('p', { className: 'cv-none', textContent: 'Writing the page…' }));
+    return;
+  }
   const reply = id ? store.get(id) : null;
   const kept = reply ?? store.get(null);
   from.id = reply ? id : null;
   from.original = from.id ? kept.original : null;
   ui.reset.hidden = !from.id;
+  ui.drawVersions();
   load(kept?.edited);
   ui.last = KINDS.find((k) => kept?.edited?.[k]?.trim()) ?? 'html';
   openConsole(false);
@@ -290,4 +361,5 @@ function open() {
 const ui = build(document.getElementById('code'));
 open();
 addEventListener('hashchange', open);
+tell('ready');
 

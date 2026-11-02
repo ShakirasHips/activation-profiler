@@ -79,6 +79,8 @@ self.onmessage = async ({ data: m }) => {
     const long = /long answer/i.test(m.chat.at(-1));
     // "slowly": written at about 6 tokens a second.
     const slow = /slowly/i.test(m.chat.at(-1));
+    // "live": written over about two seconds, to watch it come.
+    const paced = /\blive\b/i.test(m.chat.at(-1));
     const key = `${m.chat.length}:${m.chat.at(-1)}`, times = (asked.get(key) ?? 0) + 1;
     asked.set(key, times);
     let reply = /remember/i.test(m.chat.at(-1)) ? `Remembered (${m.memo?.upTo}): ${m.memo?.summary}` : long ? LONG : /\bweb page\b/i.test(m.chat.at(-1)) ? WEB : /\boptions\b/i.test(m.chat.at(-1)) ? OPTIONS : /\bcode\b/i.test(m.chat.at(-1)) ? CODE : times > 1 ? AGAIN : REPLY;
@@ -93,6 +95,7 @@ self.onmessage = async ({ data: m }) => {
       post({ type: 'text', id: m.id, text: reply.slice(0, n) });
       if (long) await new Promise((r) => setTimeout(r, 30));
       if (slow) await new Promise((r) => setTimeout(r, 330));
+      if (paced) await new Promise((r) => setTimeout(r, 25));
       if (stopped) {
         reply = reply.slice(0, n);
         break;

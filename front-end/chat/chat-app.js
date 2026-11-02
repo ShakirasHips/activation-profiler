@@ -1,7 +1,7 @@
 // The chat page (chat.html): the conversation, what the router picked for each question, and the model's
 // download. The model runs in chat-worker.js. The server (router, packages, model) is this page's own origin, or
 // `?server=` in the address.
-import { groupsOf, handOver } from '../code/web-code.js';
+import { blocksOf, groupsOf, handOver, idOf } from '../code/web-code.js';
 import { headDuck } from '../guesser/head-duck.js';
 import { pickScene } from './duck.js';
 import { intro } from './intro.js';
@@ -571,6 +571,68 @@ function openCode(parts = null) {
   if (innerWidth < SIDE_MIN) return void window.open(`/code/${hash}`, '_blank');
   side ??= sidePanel();
   side.show(`/code/?embed${hash}`);
+  // Where this page is among the conversation's, for the panel's ‹ 2 / 3 ›.
+  if (id) {
+    const ids = chatPages().map(idOf), index = ids.lastIndexOf(id);
+    if (index >= 0) side.post({ codeSide: 'versions', id, index, count: ids.length });
+  }
+}
+
+// Every page the conversation's replies have made, in order (each reply's HTML, CSS and JS, grouped as its Run
+// buttons are).
+function chatPages() {
+  const pages = [];
+  for (const md of $('log').querySelectorAll('.msg.bot .md')) {
+    const blocks = [...md.querySelectorAll('pre')].map((pre) => ({ lang: pre.dataset.lang, code: pre.querySelector('code')?.textContent ?? '' }));
+    for (const g of groupsOf(blocks)) if (g.parts.html.trim() || g.parts.js.trim()) pages.push(g.parts);
+  }
+  return pages;
+}
+
+// Fix with tiny-ai, on the code page (beside the chat or in a tab of its own): its code and its errors come back as
+// the next question, or into the question box if a reply is being written.
+addEventListener('message', (e) => {
+  const m = e.data;
+  if (e.origin !== location.origin || m?.codeSide !== 'fix' || typeof m.parts !== 'object') return;
+  const blocks = ['html', 'css', 'js'].filter((k) => String(m.parts[k] ?? '').trim())
+    .map((k) => `\`\`\`${k}\n${String(m.parts[k]).trim()}\n\`\`\``).join('\n\n');
+  const errors = (Array.isArray(m.errors) ? m.errors : []).slice(0, 3).map((t) => `- ${String(t).slice(0, 300)}`).join('\n');
+  const q = `This code gives an error. Please fix it and give me the whole corrected code.\n\n${blocks}\n\nThe console says:\n${errors}`;
+  if (busy) {
+    $('input').value = q;
+    $('input').dispatchEvent(new Event('input'));
+  } else ask(q);
+});
+
+// The page a reply is writing, shown as it is written (as Claude's artifacts are): once a reply has a page's HTML,
+// a wide window's panel opens on it and its code grows in the editor; when the reply is done the page is made and
+// shown, as Run would. Closed while the reply is written, the panel stays closed for that reply.
+const live = { id: null, on: false, closed: false, at: 0 };
+function liveWrite(id, text) {
+  if (live.id !== id) Object.assign(live, { id, on: false, closed: false, at: 0 });
+  if (live.closed || innerWidth < SIDE_MIN) return;
+  const now = performance.now();
+  if (now - live.at < 200) return;
+  live.at = now;
+  const { blocks } = blocksOf(text);
+  const page = groupsOf(blocks).filter((g) => g.parts.html.trim()).at(-1);
+  // Two lines of it, so a stray tag in passing doesn't open the panel.
+  if (!page || page.parts.html.trim().split('\n').length < 2) return;
+  side ??= sidePanel();
+  if (!live.on) {
+    live.on = true;
+    side.show('/code/?embed#live');
+  }
+  const b = blocks[page.last];
+  side.post({ codeSide: 'stream', parts: page.parts, tab: /^css$/i.test(b.lang) ? 'css' : /^(js|javascript|mjs)$/i.test(b.lang) ? 'js' : 'html' });
+}
+// Also for a reply that came too quickly to be shown as it was written.
+function liveDone(id, text) {
+  const shown = live.id === id;
+  if ((shown && live.closed) || innerWidth < SIDE_MIN) return;
+  live.on = false;
+  const page = groupsOf(blocksOf(text).blocks).filter((g) => g.parts.html.trim()).at(-1);
+  if (page) openCode(page.parts);
 }
 
 // The panel on the right, as Claude's artifacts and ChatGPT's canvas do it: the code page (?embed: without the site's
@@ -591,7 +653,7 @@ function sidePanel() {
   document.body.append(el);
   const nav = document.querySelector('.topnav');
   const width = () => document.documentElement.clientWidth;
-  let w = null, open = false, blank = 0;
+  let w = null, open = false, blank = 0, page = null, ready = false, queue = [];
   try {
     w = Number(localStorage.getItem('code-panel-w')) || null;
   } catch {}
@@ -607,9 +669,20 @@ function sidePanel() {
       localStorage.setItem('code-panel-w', String(w));
     } catch {}
   };
+  // Messages for the code page wait until it has loaded (it says `ready`); only the newest of each kind is kept.
+  const post = (m) => {
+    if (ready) return frame.contentWindow?.postMessage(m, location.origin);
+    queue = [...queue.filter((q) => q.codeSide !== m.codeSide), m];
+  };
   const show = (src) => {
     clearTimeout(blank);
     size();
+    // Another page (not only another #) loads afresh, and is ready when it says so.
+    const at = src.replace(/#.*/, '');
+    if (at !== page) {
+      page = at;
+      ready = false;
+    }
     if (frame.getAttribute('src') !== src) frame.src = src;
     if (open) return;
     open = true;
@@ -626,10 +699,25 @@ function sidePanel() {
     document.body.classList.remove('side');
     el.classList.remove('open');
     // The page stops once the panel is out of sight (its timers and sounds).
-    blank = setTimeout(() => (frame.src = 'about:blank'), 400);
+    blank = setTimeout(() => {
+      frame.src = 'about:blank';
+      page = null;
+      ready = false;
+    }, 400);
+    // A reply writing its page into it: closed, it stays closed for that reply.
+    live.closed = true;
   };
   addEventListener('message', (e) => {
-    if (e.source === frame.contentWindow && e.origin === location.origin && e.data?.codeSide === 'close') hide();
+    if (e.source !== frame.contentWindow || e.origin !== location.origin) return;
+    const m = e.data ?? {};
+    if (m.codeSide === 'close') hide();
+    else if (m.codeSide === 'ready') {
+      ready = true;
+      for (const q of queue.splice(0)) frame.contentWindow.postMessage(q, location.origin);
+    } else if (m.codeSide === 'go') {
+      const pages = chatPages(), i = Number(m.index);
+      if (pages[i]) openCode(pages[i]);
+    }
   });
   addEventListener('scroll', top, { passive: true });
   addEventListener('resize', () => (innerWidth < SIDE_MIN ? hide() : size()));
@@ -660,7 +748,7 @@ function sidePanel() {
     size();
     keep();
   });
-  return { show, hide };
+  return { show, hide, post };
 }
 
 // The summary of the earlier messages, above the question it was made for, opened on a click.
@@ -1300,6 +1388,7 @@ function onWorker({ data: m }) {
     if (current.thought && !current.thought.done) thoughtFor(current.thought);
     current.firstAt ??= performance.now();
     typeTo(current.reply, m.text);
+    if (!current.spoken) liveWrite(m.id, m.text);
     // Spoken replies end after three sentences: more is a lecture, not an answer, and the voice takes time.
     if (current.spoken && voice.text(m.text) >= 3 && !current.enough) {
       current.enough = true;
@@ -1330,11 +1419,13 @@ function onWorker({ data: m }) {
     for (const sel of current.route.querySelectorAll('.pick select')) sel.disabled = false;
     if (m.text && !current.spoken) startFollowUps(m.id, reply);
     const heard = current.spoken;
+    const id = m.id, written = m.text;
     typeTo(reply, cut !== null ? `${cut} —` : m.text || '(no reply)', () => {
       stopDuck();
       if (!busy) head.done();
       reply.append(meta);
       codeButtons(reply.querySelector('.md'));
+      liveDone(id, written);
       if (!heard) say(`tiny-ai: ${reply.querySelector('.md')?.textContent ?? ''}`);
       againButtons();
       if (suggestions?.reply === reply) {

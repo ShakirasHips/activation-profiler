@@ -33,6 +33,10 @@
   .cv-tabs button { font-size: 0.7rem; padding: 2px 10px; border-color: transparent; color: var(--muted); }
   .cv-tabs button.empty { color: var(--faint); }
   .cv-tabs button[aria-selected="true"] { color: var(--strong); border-color: var(--line); background: var(--raise); }
+  .cv-vers { display: flex; align-items: center; gap: 2px; font-size: 0.7rem; color: var(--muted); }
+  .cv-vers[hidden] { display: none; }
+  .cv-vers button { padding: 0 7px; font-size: 0.8rem; line-height: 1.4; border-color: transparent; }
+  .cv-vers .n { min-width: 4.5ch; text-align: center; font-variant-numeric: tabular-nums; }
   .cv-acts { margin-left: auto; display: flex; gap: 6px; }
   .cv-acts button { font-size: 0.7rem; padding: 3px 10px; }
   .cv-acts button[hidden] { display: none; }
@@ -61,6 +65,8 @@
   .cv-chead { display: flex; justify-content: space-between; align-items: center; padding: 3px 8px; }
   .cv-chead button { font-size: 0.66rem; padding: 1px 8px; border-color: transparent; color: var(--muted); }
   .cv-console.bad .cv-toggle { color: var(--error); }
+  .cv-chead .cv-fix { margin-left: auto; color: var(--accent); border-color: var(--accent-line); }
+  .cv-chead .cv-fix[hidden] { display: none; }
   .cv-lines { height: min(30dvh, 240px); overflow: auto; padding: 0 16px 8px; }
   .cv-lines[hidden] { display: none; }
   .cv-line { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2px 0; border-bottom: 1px dashed var(--line-soft); }

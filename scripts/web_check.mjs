@@ -12,28 +12,12 @@
 //   node scripts/web_check.mjs one <file>   One reply's text, to see what happens to it.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { groupsOf, pageOf } from '../front-end/code/web-code.js';
+import { blocksOf, groupsOf, pageOf } from '../front-end/code/web-code.js';
 
 const { chromium } = createRequire(new URL('../front-end/tests/', import.meta.url))('playwright');
 const PARALLEL = 8;
 const SETTLE = 400;
 const LIMIT = 5000;
-
-/** A reply's fenced code blocks ({ lang, code }), read as the chat's md.js reads them, and whether a block was left
- *  open (the reply cut off inside it). */
-export function blocksOf(text) {
-  const lines = text.split('\n'), blocks = [];
-  const FENCE = /^[ \t]*```/;
-  for (let i = 0; i < lines.length; i++) {
-    if (!FENCE.test(lines[i])) continue;
-    const lang = /^[ \t]*```[ \t]*([\w+#.-]*)/.exec(lines[i])[1];
-    const body = [];
-    for (i++; i < lines.length && !FENCE.test(lines[i]); i++) body.push(lines[i]);
-    if (i >= lines.length) return { blocks, open: true };
-    blocks.push({ lang, code: body.join('\n') });
-  }
-  return { blocks, open: false };
-}
 
 // One page in a fresh tab: what failed, or null.
 async function runPage(browser, parts) {
@@ -76,7 +60,8 @@ async function runPage(browser, parts) {
 /** What happens to one reply: { pages, failed: [reasons], open }. */
 async function check(browser, text) {
   const { blocks, open } = blocksOf(text);
-  const pages = groupsOf(blocks).filter((g) => g.parts.html.trim() || g.parts.js.trim());
+  // A block cut off is left out (the reply counts as cut off), as it would never run whole.
+  const pages = groupsOf(open ? blocks.slice(0, -1) : blocks).filter((g) => g.parts.html.trim() || g.parts.js.trim());
   const failed = [];
   for (const g of pages) {
     const why = await runPage(browser, g.parts);

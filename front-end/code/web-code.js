@@ -18,6 +18,22 @@ const join = (blocks) => {
   return { html: parts.html.join('\n\n'), css: parts.css.join('\n\n'), js: parts.js.join('\n\n') };
 };
 
+/** A reply's fenced code blocks ({ lang, code }), read as the chat's md.js reads them: a block still being written
+ *  (no closing fence yet) is the last, with `open` true. */
+export function blocksOf(text) {
+  const lines = text.split('\n'), blocks = [];
+  const FENCE = /^[ \t]*```/;
+  for (let i = 0; i < lines.length; i++) {
+    if (!FENCE.test(lines[i])) continue;
+    const lang = /^[ \t]*```[ \t]*([\w+#.-]*)/.exec(lines[i])[1];
+    const body = [];
+    for (i++; i < lines.length && !FENCE.test(lines[i]); i++) body.push(lines[i]);
+    blocks.push({ lang, code: body.join('\n') });
+    if (i >= lines.length) return { blocks, open: true };
+  }
+  return { blocks, open: false };
+}
+
 /** A reply's blocks ({ lang, code }) as the pages they make: each HTML block starts one, and the CSS and JS after it
  *  (before the next HTML) go with it, so three versions of a page are three pages and index.html, style.css and
  *  script.js are one; CSS or JS before the first HTML goes with that. Each page is { parts: { html, css, js },
@@ -43,13 +59,17 @@ export function groupsOf(blocks) {
 const KEEP = 20;
 const LIST = 'code-list';
 
-/** Keeps `parts` for the code page in `store` (localStorage) and gives its id. */
-export function handOver(store, parts) {
-  const text = JSON.stringify(parts);
-  // FNV-1a, 32 bits.
+/** The id of `parts` ({ html, css, js }): FNV-1a of its JSON, 32 bits, in base 36. */
+export function idOf(parts) {
+  const text = JSON.stringify({ html: parts.html, css: parts.css, js: parts.js });
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
-  const id = (h >>> 0).toString(36);
+  return (h >>> 0).toString(36);
+}
+
+/** Keeps `parts` for the code page in `store` (localStorage) and gives its id. */
+export function handOver(store, parts) {
+  const id = idOf(parts);
   let ids = [];
   try {
     ids = JSON.parse(store.getItem(LIST)) ?? [];
