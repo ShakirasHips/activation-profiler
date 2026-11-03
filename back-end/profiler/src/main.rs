@@ -647,10 +647,14 @@ struct PackAnswerArgs {
     /// A system prompt instead of the model's own (Qwen3.5 has none).
     #[arg(long)]
     system: Option<String>,
-    /// Think first (Qwen's thinking blocks), at most 1,024 tokens as the chat page does; the answer is what follows.
-    /// --max-tokens counts both.
+    /// Think first (Qwen's thinking blocks), at most --think-budget tokens as the chat page does; the answer is what
+    /// follows.
+    /// --max-tokens counts both. The answers keep the thinking, its length and whether it ended by itself.
     #[arg(long)]
     think: bool,
+    /// With --think: the thinking tokens before it is closed for it (the chat page's 3,072).
+    #[arg(long, default_value_t = distill_chat::PAGE_THINK_TOKENS)]
+    think_budget: usize,
     #[arg(long)]
     out: PathBuf,
 }
@@ -1117,6 +1121,12 @@ struct PackIfevalArgs {
     /// Write as the chat page does, with its repetition guard (front-end/chat/dry.js, src/dry.rs).
     #[arg(long)]
     dry: bool,
+    /// Think first (Qwen's thinking blocks), closed for it after --think-budget tokens as the chat page does; the
+    /// response is what follows. --max-tokens counts both.
+    #[arg(long)]
+    think: bool,
+    #[arg(long, default_value_t = distill_chat::PAGE_THINK_TOKENS)]
+    think_budget: usize,
     /// A folder for the reply files (one per setup).
     #[arg(long)]
     out: PathBuf,
@@ -1774,6 +1784,7 @@ fn main() -> Result<()> {
             dry: a.dry,
             system: a.system,
             think: a.think,
+            think_budget: a.think_budget,
             out: a.out,
         }),
         Cmd::Judge(a) => judge::judge(&a.common, &a.files, a.batch),
@@ -1937,7 +1948,7 @@ fn main() -> Result<()> {
         }
         Cmd::PackIfeval(a) => {
             let packs = (a.packs != "none").then(|| PathBuf::from(&a.packs));
-            judge::ifeval(&judge::IfEvalSettings { common: a.common, packs, prompts: a.prompts, max_tokens: a.max_tokens, batch: a.batch, route: a.route, notes: a.notes, notes_min: a.notes_min, dry: a.dry, out: a.out })
+            judge::ifeval(&judge::IfEvalSettings { common: a.common, packs, prompts: a.prompts, max_tokens: a.max_tokens, batch: a.batch, route: a.route, notes: a.notes, notes_min: a.notes_min, dry: a.dry, think: a.think, think_budget: a.think_budget, out: a.out })
         }
         Cmd::PackEval(a) => {
             let rows = pack::eval(&a.common, &a.packs, &a.eval, a.max_conversations, &mut |m| eprintln!("{m}"))?;

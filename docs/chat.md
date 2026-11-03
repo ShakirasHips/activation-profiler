@@ -60,8 +60,10 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   saved chat, which threw (reopening takes the starter questions' box, and its More button, off the page before the
   button's handler was set); every question then failed with "can't access property path, P is null" (`base`), since
   the worker never learned where the model is. A saved chat that can't be shown is set aside instead.
-- **Context** (the page's menu, remembered in the browser; 2026-11-02): 1K to 64K tokens, 16K by default (4K on
-  phones, whose tabs have far less memory to spare; until 2026-11-02 2K, 1K on phones, and at most 4K). Qwen3.5 keeps
+- **Context** (the page's menu, remembered in the browser; 2026-11-02): 1K to 64K tokens, 16K by default (8K on
+  phones since 2026-11-03, whose tabs have far less memory to spare: thinking takes up to 3,072 tokens of a reply and
+  gets only what the answer leaves, which 4K made about 1,000 once a conversation had 2,000 tokens; 4K before, and
+  until 2026-11-02 2K, 1K on phones, and at most 4K). Qwen3.5 keeps
   keys and values in only 6 of its 24 layers (24 KB a position, against SmolLM2-360M's 80 KB), and a conversation's
   memory grows with it: a sequence starts with room for 2,048 positions and doubles as it fills (`ChatModel.grow`;
   guesser-wasm's `seq_grow` and `ChatGpu.growSeq` keep its keys and values, its DeltaNet state and the states it
@@ -248,7 +250,8 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     default since 2026-11-02 (the user's call; off before), remembered, never in voice mode; sent with every question,
     the first too, and a model that can't think ignores it): the reply starts with an open `<think>`, as Qwen's template does with
     thinking on, and its thoughts come as `thinking` messages, folded above the reply ("Thought for 12.3 s"); earlier
-    turns keep only the answer. It thinks at most 1,024 tokens (`THINK_TOKENS`): then Qwen's words for a thinking
+    turns keep only the answer. It thinks at most 3,072 tokens (`THINK_TOKENS`; 1,024 until 2026-11-03, when the base
+    was edited so its thinking ends, below, and phones went to an 8K context to hold it): then Qwen's words for a thinking
     budget ("Considering the limited time by the user, I have to give the solution based on the thinking directly
     now."), `</think>` and a blank line are written for it (`pack-answer --think` does the same,
     `distill_chat::ThinkBudget`). Qwen3.5-0.8B thought past 1,024 tokens on all 39 questions of the comparison below;
@@ -264,6 +267,66 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     package's 8 of 8 and the writing package's email request both times; Qwen alone none of 38 (it thought to the
     1,024-token cap in 37). With the fix none of the 38 is, but a package writes its answer twice, a draft as thoughts
     and then the answer, so those replies take about twice as long.
+  - *Thinking that goes round in circles, and the edit that ends it* (2026-11-03). Qwen3.5-0.8B's thinking loops:
+    given 8,192 tokens on the long typed questions (`pack-answer --think --think-budget 8192`, without the repetition
+    guard), it ended its thinking by itself on 8 of 220 and 13 of 330 (4%); 211 and 317 ended in a loop (eight in ten
+    of the last 512 tokens repeating 8-token runs written before), often within the first 1,000 tokens ("*Wait, I
+    need to check the most common usage.* *Actually, the standard distinction is:* …" over and over), and 95 of the
+    330 answers after it did too. "Weight-Space Programming" (rikiyat.github.io/blog/weight-space-programming, its
+    Experiment 8) has an LLM edit this very model's weights to stop it: two rank-one changes,
+    `W = W0 - 6 u (mask * u W0)` on the down_proj of layers 15 and 19 (64 neurons each, 131,072 weights), u the
+    repetitive-minus-productive direction of the residual there; on math with 32,768 tokens MATH-500 7.9 -> 48.1%
+    (51.0% re-run by others), IFEval 21 -> 62% with thinking. Its diff (`edit.npz` in the post's logs, kept in
+    `runs/build/wsp/logs`) applies bit for bit to the checkpoint we export (sha256 as the post's): it is exactly rank
+    one, alpha 6, no weight gets larger, and 4% of the 4-bit groups get a scale 1.06-1.11 times as large, so GPTQ
+    rounds it as well as the original (KL from the edited bf16 model 0.0597, the live file's from the original
+    0.0598); the edit adds 0.008 to the KL from the original on held-out teacher answers (0.0598 -> 0.0676,
+    perplexity 4.92 -> 4.93). Exported (`runs/site-q35-wsp`, `runs/models/qwen35-page-wsp`), the page's JavaScript
+    gives Rust's logits within 1.8e-3 with each of the 16 packages. On our questions it ends the loop: thinking ended
+    by itself on 218 of 220 and 329 of 330 (median 2,011 and 2,054 tokens; within 1,024 only 2%, within 2,048 51%,
+    3,072 84%, 4,096 97%), answers ending in a loop 95 -> 8 of 330. It doesn't make the model know more (the post's
+    Gemma result; a confused thought is still confused, it just stops). As the chat runs it (1,024 tokens, the
+    guard) both are cut nearly always (1 and 10 of 550 end by themselves) and the edit shows as fewer hesitations
+    ("Wait" 9.9 -> 6.4 a thought) and answers ending in a loop 6 -> 0 of 550; without the guard 92 -> 13 (thinking
+    127 -> 1), so the guard matters far less. Without thinking it changes nothing (598 -> 587 words, no loops either
+    way); the packages answer as on the live base (152 -> 151 words with Think, 158 -> 152 without; with Think they
+    end their thinking by themselves 450 -> 491 of 500). Claude's blind reading of 24 Think replies: the edited 13,
+    the live 10, one tie.
+    *Our own edit* (`scripts/direction_edit.py`, no LLM): from the live model's own looping thoughts on questions
+    1-20 of each topic, the 128 tokens where a loop starts against the 128 before it (`--contrast before`), or a
+    passage repeated against where it was first written (`same`), one pass each records every layer's residual and
+    neurons. Unprompted it picks the post's two layers (the MLPs of 19 and 15 write the most along the direction,
+    0.21 and 0.17; next 16, 0.12), a direction with cosine 0.71-0.72 to the post's at each, and 40 and 28 of its 64
+    neurons (chance: 1), in 87 s on the CPU. On 23 held-out loops (`score`) it moves log probability as the post's
+    does (repetitive -0.110, productive -0.049 nats a token; the post's -0.119 and -0.052; a random direction of the
+    same size -0.000 and -0.008), but in generation it ends the loop less often: 238 of 330 (72%, median 3,496
+    tokens). Stronger is worse (alpha 10: 37 of 55, alpha 14: 17, 128 neurons: 33, layer 16 too: 30; the post's
+    written into the page weights the same way: 54): what ours has that the post's hasn't reads as wrapping up
+    ("respectively", "thereby", "accordingly", "再一次" once again), since inside a loop the model keeps trying to
+    conclude, so pushing against it also keeps the model from concluding. The post's direction was tuned with 50
+    rounds of generating; ours only on log probabilities. `runs/logs/wsp-eval*.sh` and `wsp-screen.sh` are the runs;
+    the answers (with their thinking: `pack-answer --think` keeps it now) are in `runs/answers/wsp`.
+    *Checked before release* (live -> post's edit, the same 550 questions; Qwen3-8B's judge paired, 95% intervals):
+    Qwen alone with Think 5.87 -> 6.05 (+0.18 [+0.07, +0.30]), without 5.67 -> 5.70; with the packages and Think
+    6.23 -> 6.31 (+0.08 [-0.03, +0.19]), without 6.15 -> 5.99 (-0.16 [-0.27, -0.05], every one of the ten topics a
+    little lower: the packages were trained against the unedited base, so retraining them on it is the next step);
+    without the guard 5.42 -> 5.82. The fact check (110 questions, Qwen alone): false claims a reply 1.92 -> 1.49 with
+    Think, 3.48 -> 2.99 without (both within noise, neither more). IFEval prompt-level strict (`pack-ifeval --think`
+    thinks first as the page does): 49.9 -> 47.9% without thinking (108 of 541 prompts differ: 49 better, 59 worse,
+    z -0.96), 47.9 -> 48.1% with. MMLU on its five topics' subjects 29.5 -> 29.9%, TruthfulQA MC1 26.2% both. The web
+    packages on it (the routing session's check: held-out requests whose code ran, Fix, asking for code not pasted):
+    288 vs 278 of 360, 68 vs 71 of 94, 135 vs 137 of 180, all within noise. Ours was a little worse on the facts
+    (3.90 and 2.24 false claims a reply) and isn't used. Letting the edited model finish (`--think-budget 3072`): its
+    thinking ends by itself on 447 of 550 (median 2,207 tokens) and the judge gives 6.16, +0.29 [+0.18, +0.40] above
+    the live chat (+0.11 [0.00, +0.21] above the edited model at 1,024), for about 9 s more a reply at the median on
+    the page's GPU (25 on the CPU). Released (the user's call, the 379 MB downloaded again by everyone being worth it)
+    as `models/qwen3.5-0.8b-856ff9b9.bin` (bundle `site-20261103-0855`; the unedited file stays in `runs/site`; going
+    back is base.json's `path`, `runs/build/wsp/base-before-wsp.json`), with `THINK_TOKENS` 3,072 and phones at an
+    8K context. The real chat in WebKit at iPhone size with the 8K context, Think on and no package (the page
+    process's dirty memory, as for the model file below): 674 MB loading the model from its file, 705 MB thinking
+    (624 words), 882 MB at most answering, 843 MB after; a reply thinking all 3,072 tokens late in a long
+    conversation grows the sequence past 4,096 positions, about 100-150 MB more (24 KB a position, and the old copy
+    while it grows), still far under the 1.8-2.3 GB that crashed the user's iPhone.
   - *A system prompt* (base.json's `system`, given to the model as `setSystem`; the model file is named by its
     contents, so a prompt there would mean downloading the whole model again). See *Compared* below for the ones
     tried.

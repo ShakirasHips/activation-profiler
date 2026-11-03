@@ -126,10 +126,10 @@ test('a model that can\'t think has no Think switch', async ({ page }) => {
   await expect(page.locator('#think-l')).toBeHidden();
 });
 
-test('the context starts at 16K (4K on phones), can be changed once loaded, and is remembered', async ({ page }, info) => {
+test('the context starts at 16K (8K on phones), can be changed once loaded, and is remembered', async ({ page }, info) => {
   await openChat(page);
   const ctx = page.locator('#context');
-  const start = info.project.name === 'desktop' ? '16384' : '4096';
+  const start = info.project.name === 'desktop' ? '16384' : '8192';
   await expect(ctx).toHaveValue(start);
   await page.locator('#input').fill('Hello');
   await page.locator('#input').press('Enter');
@@ -425,9 +425,9 @@ test('slow replies on the CPU bring a suggestion to try the GPU, once', async ({
   await expect(page.locator('#gpu')).toBeChecked();
 });
 
-test('phones start at a 4K context, desktops at 16K', async ({ page }, info) => {
+test('phones start at an 8K context, desktops at 16K', async ({ page }, info) => {
   await openChat(page);
-  await expect(page.locator('#context')).toHaveValue(info.project.name === 'desktop' ? '16384' : '4096');
+  await expect(page.locator('#context')).toHaveValue(info.project.name === 'desktop' ? '16384' : '8192');
 });
 
 test.describe('voice mode', () => {

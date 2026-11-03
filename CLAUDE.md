@@ -143,7 +143,12 @@ file's "Current state" if that changes.
   (`scripts/qwen35_reference.py`); 379 MB (rounded by GPTQ, its vocabulary cut to the 91,683 tokens English uses),
   50–58 tokens/s in Chromium on the desktop CPU and 138–141 on the GPU. Since 2026-11-02 (release
   `site-20261101-2157`) it answers with its own packages (below), and Think (settings, on by default since 2026-11-02) has it think
-  first. A conversation reads up to 64K tokens (16K by default, 4K on phones; about 40K fit on the CPU), its memory
+  first. Since 2026-11-03 the model is Qwen3.5 with the "Weight-Space Programming" edit (two rank-one changes to
+  layers 15 and 19's down_proj, `models/qwen3.5-0.8b-856ff9b9.bin`; the unedited file stays in `runs/site`, its
+  base.json `runs/build/wsp/base-before-wsp.json`): its thinking no longer goes round in circles, so Think gets 3,072
+  tokens (was 1,024) and the judge rates Qwen alone with Think +0.29 above before; packages without Think -0.16
+  until they are retrained on it (`docs/chat.md`, *Thinking that goes round in circles*). A conversation reads up to
+  64K tokens (16K by default, 8K on phones since 2026-11-03, 4K before; about 40K fit on the CPU), its memory
   growing with it (`docs/chat.md`, Context; base.json's `context` says what the model reads). SmolLM2's file is
   still in `runs/site`, so going back is its base.json (`runs/build/base-smollm2.json`),
   `pack-publish` from `runs/packs` (SmolLM2's packages), `PUBLISH=0` bundle and Release back-end. Rust runs Qwen3.5
@@ -274,6 +279,12 @@ cargo test --release qwen35_matches_pytorch -- --ignored --nocapture
 $B pack-train --gpu --model runs/models/qwen35-page --data data/teacher-if/law --rank 2 --steps 4000 --batch 1 \
     --seq-len 512 --base-bits 4 --eval-every 500 --out runs/packs-q35/law-r2        # about 20 minutes a domain
 $B pack-answer --gpu --model runs/models/qwen35-page --packs runs/packs-q35 --data <folders> --system "..." --think ...
+# Steering edits (docs/chat.md, Thinking that goes round in circles): a direction from the model's own looping
+# thoughts (pack-answer --think --think-budget 8192 keeps them), scored on held-out loops, written into a checkpoint
+# (then qwen35_reference.py stats/gptq and chat-export on that folder) or straight into a Rust model folder (--page)
+$P -I scripts/direction_edit.py direction --answers runs/answers/wsp/o-long-think-nodry.jsonl --out runs/build/dir-loop
+$P -I scripts/direction_edit.py score --dir runs/build/dir-loop --layers 15,19 --k 64 --alpha 1,2,4,6 --control
+$P -I scripts/direction_edit.py write --dir runs/build/dir-loop --layers 15,19 --k 64 --alpha 6 --out <folder>
 ```
 
 Others, explained in their area's file: `pack-distill`, `pack-answer`, `judge`, `pack-dpo`, `pack-eval`,

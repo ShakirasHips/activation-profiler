@@ -31,6 +31,7 @@ Two more uses:
 """
 import glob
 import json
+import os
 import struct
 import sys
 import time
@@ -85,8 +86,9 @@ def read_page(path):
 
 
 def original(model_id):
-    """The checkpoint's text-model tensors, renamed as Qwen3_5ForCausalLM names them."""
-    d = snapshot_download(model_id)
+    """The checkpoint's text-model tensors, renamed as Qwen3_5ForCausalLM names them (a Hugging Face id, or a folder
+    holding the checkpoint's files, such as an edited copy)."""
+    d = model_id if os.path.isdir(model_id) else snapshot_download(model_id)
     out = {}
     for f in glob.glob(f"{d}/*.safetensors"):
         with safe_open(f, "pt") as s:

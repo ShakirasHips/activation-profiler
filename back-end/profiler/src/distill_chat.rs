@@ -165,6 +165,9 @@ pub(crate) fn generate_with(model: &Model, none: &Masks, prompts: Vec<&[u32]>, s
 /// can't end until it has written a token not in `space` (tokens of white space only), as the chat page does: a
 /// package, trained only on answers after an empty thinking block, wrote its answer inside the thinking and ended
 /// there, which left the answer empty.
+/// The chat page's thinking budget (`front-end/chat/chat-model.js`'s `THINK_TOKENS`).
+pub(crate) const PAGE_THINK_TOKENS: usize = 3072;
+
 pub(crate) struct ThinkBudget {
     pub end: u32,
     pub budget: usize,
@@ -174,7 +177,8 @@ pub(crate) struct ThinkBudget {
 }
 
 impl ThinkBudget {
-    /// The chat page's: 1,024 tokens, then its closing words (`front-end/chat/chat-model.js`).
+    /// The chat page's: 3,072 tokens (`THINK_TOKENS`; 1,024 until 2026-11-03), then its closing words
+    /// (`front-end/chat/chat-model.js`).
     pub(crate) fn page(tok: &Tokenizer) -> Result<Self> {
         let end = tok.token_to_id("</think>").context("the tokenizer has no </think>")?;
         let enc = |s: &str| -> Result<Vec<u32>> { Ok(tok.encode(s, false).map_err(anyhow::Error::msg)?.get_ids().to_vec()) };
@@ -184,7 +188,7 @@ impl ThinkBudget {
         close.extend(&blank);
         // As the page tells them: `decode([t]).trim()` empty, special tokens decoding to nothing.
         let space = (0..tok.get_vocab_size(true) as u32).filter(|&t| tok.decode(&[t], true).is_ok_and(|s| s.trim().is_empty())).collect();
-        Ok(Self { end, budget: 1024, close, blank, space })
+        Ok(Self { end, budget: PAGE_THINK_TOKENS, close, blank, space })
     }
 }
 

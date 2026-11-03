@@ -440,6 +440,17 @@ fn export_hybrid(s: &ExportSettings, raw: &Value) -> Result<()> {
     let file = p.finish(meta);
     let slug = s.model.rsplit('/').next().unwrap_or(&s.model).to_lowercase();
     let path = format!("models/{slug}-{:08x}.bin", fnv64(&file) as u32);
+    // The page's file, and base.json naming it (its other keys, such as the site's `context`, kept). 9e4747c dropped
+    // these by mistake, so from 2026-11-02 to 11-03 a Qwen3.5 export wrote no page file.
+    std::fs::create_dir_all(s.out.join("models"))?;
+    std::fs::write(s.out.join(&path), &file)?;
+    let base_json = s.out.join("models/base.json");
+    let mut base: serde_json::Map<String, Value> = std::fs::read(&base_json).ok().and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default();
+    base.insert("model".into(), json!(s.model));
+    base.insert("path".into(), json!(path));
+    base.insert("bytes".into(), json!(file.len()));
+    std::fs::write(&base_json, serde_json::to_string_pretty(&Value::Object(base))?)?;
+    eprintln!("Wrote {} ({:.1} MB)", s.out.join(&path).display(), file.len() as f64 / 1e6);
     // `model::Config` with Qwen3.5's layers (`HybridConfig`): norms as stored (1 + w), each attention layer's queries
     // and gate apart, so the Rust model runs the weights as the page does.
     let rust_cfg = json!({

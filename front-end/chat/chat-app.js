@@ -1603,10 +1603,12 @@ if (navigator.gpu) {
 }
 // How many tokens of the conversation the model reads (remembered in this browser). Longer holds more of a long
 // conversation but takes more memory once the conversation is that long (Qwen3.5: 24 MB per 1,024 tokens for each
-// package in use; a conversation's memory grows with it) and each token gets slower, so a phone starts at 4K: its
-// tab has far less memory to spare, and voice mode needs some of it. Sizes the device can't hold are greyed out.
+// package in use; a conversation's memory grows with it) and each token gets slower, so a phone starts at 8K: its
+// tab has far less memory to spare, and voice mode needs some of it, but thinking takes up to 3,072 tokens of a reply
+// (THINK_TOKENS) and gets only what the answer leaves (4K left it about 1,000 once a conversation had 2,000 tokens).
+// Sizes the device can't hold are greyed out.
 const PHONE = navigator.userAgentData?.mobile ?? /Android|iPhone|iPod|Mobi/i.test(navigator.userAgent);
-if (PHONE) $('context').value = '4096';
+if (PHONE) $('context').value = '8192';
 try {
   const c = localStorage.getItem('chat-context');
   if (c && [...$('context').options].some((o) => o.value === c)) $('context').value = c;

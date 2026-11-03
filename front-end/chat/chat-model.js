@@ -21,8 +21,11 @@ const HYBRID_ATTN = ['q', 'k', 'v', 'o', 'gate', 'up', 'down', 'g'];
 const HYBRID_DELTA = ['qkv', 'z', 'out', null, 'gate', 'up', 'down', null];
 // The most a reply thinks before it answers (`ChatSession.reply`'s `thinking`): then its thinking is closed for it,
 // after the words Qwen suggests for a thinking budget, so it answers from what it has instead of thinking on in the
-// answer. Qwen3.5-0.8B thought past 1,024 tokens on all 39 of the comparison's questions.
-export const THINK_TOKENS = 1024;
+// answer. 3,072 since 2026-11-03, with the base edited so its thinking ends (docs/chat.md, *Thinking that goes round in
+// circles*): it then ends by itself in 81% of replies (median 2,207 tokens), and the judge rates its answers +0.11
+// above those at 1,024 (+0.29 above the unedited base's). The unedited base thought past 1,024 tokens on all 39 of the
+// comparison's questions, and looped.
+export const THINK_TOKENS = 3072;
 export const THINK_CLOSE = '\n\nConsidering the limited time by the user, I have to give the solution based on the thinking directly now.\n';
 // Prompt tokens run through the model per call: enough rows to use the 4-row kernels, little scratch memory.
 const CHUNK = 64;

@@ -28,6 +28,14 @@ pub struct Answer {
     /// DPO pairs from these answers must train on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked: Option<String>,
+    /// With `--think`: what it thought (up to `</think>`), how many tokens that took, and whether it ended its
+    /// thinking itself rather than having it closed at the budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thought_tokens: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub think_closed: Option<bool>,
 }
 
 /// The questions of the test half of `dir/eval.jsonl` (the second half, as `pack::train_base` and `pack::train`
@@ -86,9 +94,11 @@ pub struct AnswerSettings {
     pub dry: bool,
     /// A system prompt instead of the model's template's.
     pub system: Option<String>,
-    /// Think first (a model with thinking blocks, Qwen's), at most 1,024 tokens as the chat page does
+    /// Think first (a model with thinking blocks, Qwen's), at most `think_budget` tokens as the chat page does
     /// (`distill_chat::ThinkBudget::page`): the answer is what follows `</think>`.
     pub think: bool,
+    /// Thinking tokens before the budget closes it (the page's 3,072).
+    pub think_budget: usize,
     pub out: PathBuf,
 }
 
@@ -117,8 +127,10 @@ pub fn answer(s: &AnswerSettings) -> Result<()> {
     let (model, tok) = if s.common.gpu { pack::load_base(&s.common)? } else { load_as(&s.common, Some(DType::F32))? };
     let stop: Vec<u32> = ["<|im_end|>", "<|endoftext|>"].iter().filter_map(|t| tok.token_to_id(t)).collect();
     let dry = s.dry.then(|| crate::dry::Dry::new(&tok));
-    // Thinking first, as the chat page does it: at most 1,024 tokens, then closed for it.
-    let think = if s.think { Some(distill_chat::ThinkBudget::page(&tok)?) } else { None };
+    // Thinking first, as the chat page does it: at most `think_budget` tokens, then closed for it.
+    let think = if s.think { Some(distill_chat::ThinkBudget { budget: s.think_budget, ..distill_chat::ThinkBudget::page(&tok)? }) } else { None };
+    // The budget's closing words, without `</think>` and the blank line: a thought ending with them was closed for it.
+    let close_words: &[u32] = think.as_ref().map_or(&[], |t| &t.close[..t.close.len() - 1 - t.blank.len()]);
     let mut file = std::io::BufWriter::new(std::fs::File::create(&s.out)?);
     for d in &s.data {
         let domain = d.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
@@ -154,7 +166,27 @@ pub fn answer(s: &AnswerSettings) -> Result<()> {
                     None => tok.decode(&r, true).map_err(anyhow::Error::msg)?.trim().to_string(),
                 };
                 let asked = (asked != q).then(|| asked.clone());
-                let a = Answer { domain: domain.clone(), question: q.clone(), answer: text, package: package.as_ref().map(|p| p.display().to_string()), score: None, asked };
+                // The thinking, up to `</think>` (all of it, if the reply ran out of tokens while thinking).
+                let (thinking, thought_tokens, think_closed) = match tok.token_to_id("</think>").filter(|_| s.think) {
+                    Some(end) => {
+                        let at = r.iter().position(|&t| t == end);
+                        let thought = &r[..at.unwrap_or(r.len())];
+                        let text = tok.decode(thought, true).map_err(anyhow::Error::msg)?.trim().to_string();
+                        (Some(text), Some(thought.len()), Some(at.is_some() && !thought.ends_with(close_words)))
+                    }
+                    None => (None, None, None),
+                };
+                let a = Answer {
+                    domain: domain.clone(),
+                    question: q.clone(),
+                    answer: text,
+                    package: package.as_ref().map(|p| p.display().to_string()),
+                    score: None,
+                    asked,
+                    thinking,
+                    thought_tokens,
+                    think_closed,
+                };
                 writeln!(file, "{}", serde_json::to_string(&a)?)?;
                 kept += 1;
             }
@@ -491,6 +523,10 @@ pub struct IfEvalSettings {
     pub notes_min: f32,
     /// The chat page's repetition guard (`crate::dry`).
     pub dry: bool,
+    /// Think first, closed for it after `think_budget` tokens (`distill_chat::ThinkBudget`); the response is what
+    /// follows `</think>`.
+    pub think: bool,
+    pub think_budget: usize,
     /// A folder: one reply file per setup, `base.jsonl` and `<package>.jsonl`.
     pub out: PathBuf,
 }
@@ -511,9 +547,12 @@ pub fn ifeval(s: &IfEvalSettings) -> Result<()> {
     let (model, tok) = if s.common.gpu { pack::load_base(&s.common)? } else { load_as(&s.common, Some(DType::F32))? };
     let stop: Vec<u32> = ["<|im_end|>", "<|endoftext|>"].iter().filter_map(|t| tok.token_to_id(t)).collect();
     let dry = s.dry.then(|| crate::dry::Dry::new(&tok));
+    let think = if s.think { Some(distill_chat::ThinkBudget { budget: s.think_budget, ..distill_chat::ThinkBudget::page(&tok)? }) } else { None };
+    let end_think = tok.token_to_id("</think>").filter(|_| s.think);
+    let prompt_of = |p: &str| pack::chat_prompt_as(&tok, &[p.to_string()], None, s.think);
     let ids: Vec<Vec<u32>> = prompts
         .iter()
-        .map(|p| Ok(tok.encode(pack::chat_prompt(&tok, std::slice::from_ref(p)).as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec()))
+        .map(|p| Ok(tok.encode(prompt_of(p).as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec()))
         .collect::<Result<_>>()?;
     std::fs::create_dir_all(&s.out)?;
     let packages = s.packs.as_deref().map(packages_in).unwrap_or_default();
@@ -555,17 +594,22 @@ pub fn ifeval(s: &IfEvalSettings) -> Result<()> {
             // With notes, the prompts as this package's notes make them.
             let store = notes_of(g.as_deref(), s.notes, None)?;
             let ids: Vec<Vec<u32>> = match &store {
-                Some(st) => prompts.iter().map(|p| Ok(tok.encode(pack::chat_prompt(&tok, &[with_notes(Some(st), p, s.notes_min)]).as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec())).collect::<Result<_>>()?,
+                Some(st) => prompts.iter().map(|p| Ok(tok.encode(prompt_of(&with_notes(Some(st), p, s.notes_min)).as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec())).collect::<Result<_>>()?,
                 None => ids.clone(),
             };
             // Batches of similar length, so little is padding.
             let mut order: Vec<usize> = (0..prompts.len()).filter(|&i| picks[i] == g).collect();
             order.sort_by_key(|&i| ids[i].len());
             for chunk in order.chunks(s.batch) {
-                let out = distill_chat::generate_dry(&model, &masks, chunk.iter().map(|&i| ids[i].as_slice()).collect(), &stop, s.max_tokens, 0.0, dry.as_ref(), None)?;
+                let out = distill_chat::generate_dry(&model, &masks, chunk.iter().map(|&i| ids[i].as_slice()).collect(), &stop, s.max_tokens, 0.0, dry.as_ref(), think.as_ref())?;
                 for (&i, (r, ended)) in chunk.iter().zip(out) {
                     unended += !ended as usize;
-                    replies[i] = tok.decode(&r, true).map_err(anyhow::Error::msg)?.trim().to_string();
+                    // After thinking, the response is what follows `</think>` (none if it never got there).
+                    let r = match end_think {
+                        Some(end) => r.iter().position(|&t| t == end).map_or(&r[r.len()..], |at| &r[at + 1..]),
+                        None => &r[..],
+                    };
+                    replies[i] = tok.decode(r, true).map_err(anyhow::Error::msg)?.trim().to_string();
                 }
                 model.device.synchronize()?;
             }
