@@ -80,7 +80,12 @@ fi
 aws s3 cp "$DIST/assets.json" "s3://$BUCKET/assets.json" --region "$REGION" --content-type application/json --cache-control "$CHECK" --only-show-errors
 rm -f "$TMP" "$PREV"
 
-aws cloudfront create-invalidation --distribution-id "$(output DistributionId)" --paths "/" "/chat/*" "/packages/*" \
-  "/about/*" "/404.html" "/favicon.svg" "/favicon.ico" "/apple-touch-icon*" "/og.png" "/robots.txt" "/sitemap.xml" "/fonts/*" \
+# Every page's address is cleared, found from the build (each folder with an index.html, as /folder/*), so a page
+# added later is too: the code page (/code/, 2026-11-02) wasn't on a list written by hand, and CloudFront went on
+# serving a day-old copy of it whose scripts a later deploy had removed, so the panel showed "Not found".
+PAGES=$(cd "$DIST" && find . -mindepth 2 -name index.html | sed 's#^\./##; s#/index\.html$##; s#.*#/&/*#' | sort -u)
+# shellcheck disable=SC2086
+aws cloudfront create-invalidation --distribution-id "$(output DistributionId)" --paths "/" "/chat/*" $PAGES \
+  "/404.html" "/favicon.svg" "/favicon.ico" "/apple-touch-icon*" "/og.png" "/robots.txt" "/sitemap.xml" "/fonts/*" \
   --query Invalidation.Id --output text > /dev/null
 echo "Pages at $URL"
