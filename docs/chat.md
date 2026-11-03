@@ -304,7 +304,10 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     written into the page weights the same way: 54): what ours has that the post's hasn't reads as wrapping up
     ("respectively", "thereby", "accordingly", "再一次" once again), since inside a loop the model keeps trying to
     conclude, so pushing against it also keeps the model from concluding. The post's direction was tuned with 50
-    rounds of generating; ours only on log probabilities. `runs/logs/wsp-eval*.sh` and `wsp-screen.sh` are the runs;
+    rounds of generating; ours only on log probabilities. Crossed (`write --swap`, into the page weights, the same 55
+    questions): the post's direction on our 64 neurons ends 55 of 55, ours on its neurons 43, so the neurons ours
+    picks are as good and the direction is what falls short; a contrast that keeps the model's attempts to conclude
+    out of the repetitive side is the next thing to try. `runs/logs/wsp-eval*.sh` and `wsp-screen.sh` are the runs;
     the answers (with their thinking: `pack-answer --think` keeps it now) are in `runs/answers/wsp`.
     *Checked before release* (live -> post's edit, the same 550 questions; Qwen3-8B's judge paired, 95% intervals):
     Qwen alone with Think 5.87 -> 6.05 (+0.18 [+0.07, +0.30]), without 5.67 -> 5.70; with the packages and Think
