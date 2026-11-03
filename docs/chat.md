@@ -424,6 +424,16 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   it). The first thing Qwen3.5 wrote when asked for a click counter didn't run (`<!main>`, a script of fragments
   like `document.` and `button.`): the page shows what the model writes, and the model can't yet write working
   JavaScript.
+- **Code written steadily** (2026-11-03): a reply with the HTML, CSS or JavaScript package is written at temperature
+  0.1 at most whatever the slider says, and a Retry of one at 0.4 at most, so it can come out different (the worker's
+  `CODE_TEMPERATURE`, `CODE_AGAIN`). The user asked for "Write a website with an increment button" among the starter
+  questions, always shown (with the sourdough one, among the first three of every visit; 25 starters now, More
+  examples making up the last three from the first). Asked on the live site in a new chat each time, its counter
+  counted (a click, then another, the number up by two, the console clean) 3 times in 8 at the slider's 0.7 (the rest
+  wrote "011", "[object HTMLDivElement]1" or read an element that wasn't there), 7 in 8 at 0.3, 7 in 8 at 0.2 and 8
+  in 8 at 0.1; with the cap, at the slider's 0.7, 8 in 8 on the local site. Harder pages fail either way (a to-do
+  list's code clears its box by an id that isn't there in 12 of 12 at 0.7 and 0.2): that is the packages' to fix, not
+  the sampling's. Other replies keep the slider's 0.7: nothing measured says a lower one helps them.
 - **Asking again** (2026-10-31): the last reply's line has **Retry** (the same question answered again, with the same
   packages unless another is chosen; the keys and values up to the question are kept, so only the reply is written)
   and **Edit** (the question goes back into the box and its exchange goes; a chat left empty is taken off Chats). A

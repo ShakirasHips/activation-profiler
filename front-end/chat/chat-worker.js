@@ -458,7 +458,15 @@ async function prepare({ chat, memo = null, packages = true, onDevice = false, p
   await session.prefill(withMemoLast(kept, memo), mixOf(picks));
 }
 
-async function ask({ id, chat, memo = null, temperature, maxTokens, packages = true, followUps = false, spoken = false, onDevice = false, pin = null, dry = true, thinking = false }) {
+// Code (a reply with the html, css or js package) is written steadily: at the slider's 0.7 the chat's "Write a website
+// with an increment button" made a counter that counted 3 times in 8 (the rest wrote "011", "[object
+// HTMLDivElement]1" or read an element that wasn't there), at 0.3 7 in 8, at 0.1 8 in 8 (the live site, 2026-11-03).
+// Retry writes it at up to CODE_AGAIN instead, so it can come out different.
+const CODE = new Set(['html', 'css', 'js']);
+const CODE_TEMPERATURE = 0.1;
+const CODE_AGAIN = 0.4;
+
+async function ask({ id, chat, memo = null, temperature, again = false, maxTokens, packages = true, followUps = false, spoken = false, onDevice = false, pin = null, dry = true, thinking = false }) {
   const m0 = memo;
   // Still summarising ahead of this question: say so while it finishes.
   if (early && !early.memo) post({ type: 'compacting', id });
@@ -541,6 +549,7 @@ async function ask({ id, chat, memo = null, temperature, maxTokens, packages = t
     post({ type: 'route', id, off: true });
   }
   const unique = mixOf(picks);
+  if (picks.some((p) => p.lora && CODE.has(p.domain))) temperature = Math.min(temperature, again ? CODE_AGAIN : CODE_TEMPERATURE);
   // Voice mode: the reply will be heard, not read.
   if (spoken) turns = [...turns.slice(0, -1), `${turns.at(-1)}${SPOKEN}`];
   const start = performance.now();

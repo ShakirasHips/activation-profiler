@@ -1188,10 +1188,11 @@ function ask(text, { again = false, id: given = null, enough = false } = {}) {
     startLoad();
     showLoad(true);
   }
-  if (given === null) send(askMessage(id, [...chat], spoken));
+  if (given === null) send(askMessage(id, [...chat], spoken, again));
 }
 
-const askMessage = (id, chat, spoken) => ({ type: 'ask', id, chat, memo, temperature: Number($('temp').value), maxTokens: spoken ? 300 : 1000,
+// `again`: Retry (the worker writes code a little less steadily then, so it can come out different).
+const askMessage = (id, chat, spoken, again = false) => ({ type: 'ask', id, chat, memo, temperature: Number($('temp').value), again, maxTokens: spoken ? 300 : 1000,
   packages: $('packages').checked && !alone, followUps: $('followups').checked && !spoken, spoken, onDevice: $('private').checked, pin: chosen,
   // Sent with every question, the first too (asked while the model downloads, before it says it can think): a model
   // that can't ignores it (ChatSession.reply).
@@ -1703,9 +1704,10 @@ $('install').onclick = async () => {
   installer = null;
   $('install').hidden = true;
 };
-// Starting questions, three at a time, in a different order each visit; More examples shows the next three. The
-// sourdough one is always among the first.
-const FAVOURITE = 'How do I stop my sourdough being so dense?';
+// Starting questions, three at a time, in a different order each visit; More examples shows the next three (the last
+// three made up from the first ones, then back to the start). These are always among the first: a web page with a
+// button (the user: "make sure it always shows"; it opens the code page) and the sourdough question.
+const FAVOURITES = ['Write a website with an increment button', 'How do I stop my sourdough being so dense?'];
 const STARTERS = [
   'Hey, how are you?',
   'My landlord kept my deposit. Can he do that?',
@@ -1735,12 +1737,12 @@ for (let i = STARTERS.length - 1; i > 0; i--) {
   const j = Math.floor(Math.random() * (i + 1));
   [STARTERS[i], STARTERS[j]] = [STARTERS[j], STARTERS[i]];
 }
-STARTERS.splice(2, 0, FAVOURITE);
+STARTERS.splice(1, 0, ...FAVOURITES);
 let starterAt = 0;
 function showStarters() {
   const row = document.querySelector('.try');
   if (!row) return;
-  row.replaceChildren(...STARTERS.slice(starterAt, starterAt + 3).map((q) => {
+  row.replaceChildren(...[0, 1, 2].map((k) => STARTERS[(starterAt + k) % STARTERS.length]).map((q) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = q;
@@ -1763,7 +1765,7 @@ if (Array.isArray(old?.chat) && old.chat.length) {
 store.drop('chat-conversation');
 // Before a chat is reopened, which takes the starters' box (and this button in it) off the page until a new chat.
 $('more').onclick = () => {
-  starterAt = (starterAt + 3) % STARTERS.length;
+  starterAt = starterAt + 3 >= STARTERS.length ? 0 : starterAt + 3;
   showStarters();
 };
 showChats();

@@ -9,20 +9,25 @@ test('offers the model download and starter questions', async ({ page }) => {
   await expect(page.locator('.try button')).toHaveCount(3);
 });
 
-test('the starter questions are shuffled, the sourdough one always among the first, and More examples comes back round', async ({ page }) => {
-  await openChat(page);
+test('the starter questions are shuffled, the web page with a button and the sourdough one always among the first, and More examples comes back round', async ({ page }) => {
+  for (let visit = 0; visit < 3; visit++) {
+    await openChat(page);
+    const first = await page.locator('.try button').allTextContents();
+    expect(first).toHaveLength(3);
+    expect(first).toContain('Write a website with an increment button');
+    expect(first).toContain('How do I stop my sourdough being so dense?');
+  }
   const shown = () => page.locator('.try button').allTextContents();
   const first = await shown();
-  expect(first).toHaveLength(3);
-  expect(first).toContain('How do I stop my sourdough being so dense?');
+  // 25 of them: eight pages of three, and a ninth of the last one and two from the start.
   const seen = new Set(first);
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < 8; i++) {
     await page.getByRole('button', { name: 'More examples' }).click();
     const now = await shown();
     expect(now).toHaveLength(3);
     for (const q of now) seen.add(q);
   }
-  expect(seen.size).toBe(24);
+  expect(seen.size).toBe(25);
   await page.getByRole('button', { name: 'More examples' }).click();
   expect(await shown()).toEqual(first);
 });
