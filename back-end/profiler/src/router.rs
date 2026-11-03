@@ -411,9 +411,9 @@ const CLF_SCALE: f32 = 16.0;
 /// Classifiers trained alike from different starts, their probabilities averaged: one start's luck moved the test
 /// requests' score by 4 points either way.
 const CLF_MEMBERS: usize = 3;
-/// Within a domain, a question written for routing (route.jsonl, route-chat.jsonl, route-cross.jsonl) counts as much
-/// as this many forum posts: the chat gets questions like them, and there are a few hundred a domain against up to
-/// 12,000 posts.
+/// Within a domain, a question written for routing (route.jsonl, route-chat.jsonl, route-cross.jsonl,
+/// route-code.jsonl) counts as much as this many forum posts: the chat gets questions like them, and there are a few
+/// hundred a domain against up to 12,000 posts.
 const ROUTING_WEIGHT: f32 = 10.0;
 
 /// Trains the classifier (`router_core::Mlp`, `hidden` units, 0: none) on the unit vectors `x` (`dims` each) with
@@ -592,10 +592,10 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
         }
         turns.truncate(s.max_turns);
         let forum = turns.len();
-        // `route.jsonl`, `route-chat.jsonl` and `route-cross.jsonl`, where a domain has them, add questions for
-        // routing only (a fact book's own questions; chat-style ones and those whose topic is another domain's,
-        // scripts/route_questions.py), all of them.
-        for extra in ["route.jsonl", "route-chat.jsonl", "route-cross.jsonl"] {
+        // `route.jsonl`, `route-chat.jsonl`, `route-cross.jsonl` and `route-code.jsonl`, where a domain has them, add
+        // questions for routing only (a fact book's own questions; chat-style ones, those whose topic is another
+        // domain's, and games, canvas, pasted code and pure-CSS pieces, scripts/route_questions.py), all of them.
+        for extra in ["route.jsonl", "route-chat.jsonl", "route-cross.jsonl", "route-code.jsonl"] {
             if dir.join(extra).is_file() {
                 turns.extend(user_turns(&dir.join(extra))?.into_iter().flatten().filter(|t| seen.insert(t.clone())));
             }

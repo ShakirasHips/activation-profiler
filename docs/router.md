@@ -241,3 +241,52 @@ them as percentages and the packages page draws the six likeliest without a cut-
 1e-6). Still wrong on the test set: short questions far from every domain's own and under 55% ("what does the alt
 attribute do", "settimeout vs setinterval" get the base model), "write a workout plan for me" (writing), and two
 follow-ups whose second turn carries no topic ("make it shorter" after a cover letter).
+
+**Games, canvas, pasted code** (2026-11-03, the user's web test, through the session that makes the web packages:
+"Make a bouncing ball simulation on a canvas with gravity, friction, and click-to-add more balls" got the base model).
+None of the routing questions asked for a game, a simulation or something drawn on a canvas, nor pasted code, so
+the classifier sent those to the base (games and physics are general knowledge's), to a game's theme ("flappy bird
+but with a cat": pets) or to the domain the code's names are about ("let total = price + price * tax / 100 * qty":
+finance; "if (dogAge === '3')": pets).
+
+*The test*, `data/domains/route-test-web.jsonl`: 83 requests written and labelled by Claude, held out like
+route-test.jsonl: the user's seven (`runs/build/webbench/prompts.json`) and "now add a dark mode" after two of them,
+games (14), simulations and drawing (18), pasted JavaScript with a domain's names (10), how JavaScript works (6),
+pieces in CSS alone (8), follow-ups changing a page (8) and questions near those that no web package should answer
+(10: "how does gravity work", "what's a good first pet snake", "how do I make a game in python with pygame").
+
+*Questions* (`scripts/route_questions.py code-prompts`, `runs/logs/route-code.sh`, two passes): Qwen3-8B wrote 1,211
+messages of nine kinds into `data/domains/<d>/route-code.jsonl` (`route-build` reads it as it does route-cross.jsonl;
+40 a domain held out in `code-eval.jsonl`): games, simulations, things to draw, pasted JavaScript whose names are each
+other domain's, how a snippet works, CSS-only pieces and a change asked of a page just made; and, after the first
+pass still sent "make minesweeper" and "hangman with animal words" to the base, requests of two to six words naming a
+game or an animation, and games on another domain's theme. A request of a few words is far from every centroid
+(minesweeper's nearest js centroid 0.18 against the 0.41 cut-off), so it is the classifier being 55% sure that lets
+it through; giving the routing questions centroids of their own (8 a domain besides the 16) moved it to 0.25 and one
+test request, so they weren't kept.
+
+*Pasted code* goes by what it is (`pastedCode` in `front-end/chat/chat-route.js`, the worker's `keepCode`): the
+embedder weights a domain's words up, so "mortgage" outweighs `Math.pow(`, and more questions don't change that. When
+the router picks a topic's package or none, a last turn holding JavaScript (a declaration, an arrow function, `===`,
+`console.`, `document.`, `getElementById`, `Math.`, a `<script>` or a js fence), a stylesheet's rules or HTML tags
+goes to that web package; code in another language (Python, Java, C, ...) to none of them. Of the other domains'
+15,547 user turns (their routing questions and held-out conversations) none reads as code. `scripts/route_test.mjs`
+routes as the chat does (`--words`: the router alone).
+
+| | live router | + pasted code | new router + pasted code |
+|---|---|---|---|
+| web test, right (83) | 43 | 47 | **69** |
+| the user's 7 and 2 follow-ups / games (14) / canvas (18) | 8 / 2 / 2 | 8 / 2 / 2 | 9 / 12 / 13 |
+| pasted code (10) / how JS works (6) / CSS alone (8) | 6 / 4 / 6 | 10 / 4 / 6 | 10 / 4 / 7 |
+| follow-ups (8) / near, not code (10) | 7 / 8 | 7 / 8 | 6 / 8 |
+| test set (376) | 346 | 346 | **349** |
+| must-route (56) | 54 | 54 | 54 |
+| Qwen3-8B's held-out code requests (80) | 51 | | 73 |
+
+Still wrong: terse requests the classifier isn't sure of ("signature pad I can clear", "a circle that follows my
+mouse", "particle explosion where I click"), "explain closures with an example" and "difference between map and
+forEach" (the base), "how do you play mahjong" (now js), "how do I make a game in python with pygame" (js, as before),
+and "make it work on phones" after a contact form (tech). The test set's changes are swaps (a photo gallery grid and a
+pet adoption page now get the base; "make a snake game", a product card with a hover animation and three writing
+requests their package). Built into `runs/build/packs-q35-route2` (the live packages and this router), to ship with
+the web packages being retrained on the same test.

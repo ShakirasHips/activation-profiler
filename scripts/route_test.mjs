@@ -1,12 +1,12 @@
 // Scores a router on data/domains/route-test.jsonl (requests as people type them, labelled by Claude, 2026-11-03), as
 // the chat routes them on the device (route-local.js, the same scoring as router-core):
-//   node scripts/route_test.mjs [router folder, default runs/site/router] [test file] [--show]
+//   node scripts/route_test.mjs [router folder, default runs/site/router] [test file] [--show] [--words]
 // A request is right when what answers it first is one of its `to` (a domain without a package, general or ww2, or
 // no package at all, is "base"); `with` lists packages that should be mixed in too (a nice-looking page: html and css).
 import { readFileSync } from 'node:fs';
 import { LocalRouter } from '../front-end/chat/route-local.js';
 import { parseModel } from '../front-end/embedder/embedder.js';
-import { routeVectors } from '../front-end/chat/chat-route.js';
+import { routeVectors, pastedCode } from '../front-end/chat/chat-route.js';
 
 const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const show = process.argv.includes('--show');
@@ -40,9 +40,14 @@ export function routeAll(route) {
   return { right, n: tests.length, by, withGot, withWanted, wrong };
 }
 
+// As the chat routes: code pasted in the last turn goes to its web package when the router picked another domain's
+// or none (chat-worker.js's keepCode; --words: the router alone).
+const WEB = new Set(['html', 'css', 'js']);
 const r = routeAll((turns) => {
   const { context, last } = routeVectors(emb, info, turns);
-  return router.route(context, last).picked.map((i) => info.domains[i]);
+  const picked = router.route(context, last).picked.map((i) => info.domains[i]);
+  const lang = process.argv.includes('--words') ? null : pastedCode(turns.at(-1));
+  return lang && has(lang) && !WEB.has(picked.filter(has)[0]) ? [lang] : picked;
 });
 console.log(`${dir}: ${r.right} of ${r.n} right (${((100 * r.right) / r.n).toFixed(1)}%); mixed in as wanted: ${r.withGot} of ${r.withWanted}`);
 console.log(Object.entries(r.by).map(([k, [a, n]]) => `${k} ${a}/${n}`).join(', '));

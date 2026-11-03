@@ -23,7 +23,7 @@
 // (and its follow-ups) are done, while the user reads and types; the next `ask` uses that memo if it still covers
 // what it was asked with.
 import { ChatModel, ChatSession } from './chat-model.js';
-import { parseModel, routeRequest, routeVectors } from './chat-route.js';
+import { parseModel, routeRequest, routeVectors, pastedCode } from './chat-route.js';
 import { LocalRouter } from './route-local.js';
 import { DRY } from './dry.js';
 import { FOLLOW_UP_PROMPT, parseFollowUps } from './followups.js';
@@ -452,7 +452,7 @@ async function prepare({ chat, memo = null, packages = true, onDevice = false, p
     if (onDevice && !local) return;
     await loadRouter();
     const users = chat.slice(from).filter((_, i) => i % 2 === 0);
-    const r = pin ? { picked: packageList().filter((x) => x.domain === pin) } : await routeTurns(users, onDevice);
+    const r = pin ? { picked: packageList().filter((x) => x.domain === pin) } : keepCode(await routeTurns(users, onDevice), users);
     for (const p of r.picked) picks.push(p.path ? { ...p, ...(await pack(p)) } : { ...p, lora: null });
   }
   await session.prefill(withMemoLast(kept, memo), mixOf(picks));
@@ -475,6 +475,16 @@ function keepScript(r, kept) {
   if (!(top === 'html' || top === 'css') || !/<script[\s>]|```(js|javascript)\b/i.test(last)) return r;
   const js = packageList().find((p) => p.domain === 'js');
   return js ? { ...r, picked: [{ ...js, score: r.picked[0].score }], kept: 'js' } : r;
+}
+
+// Code pasted in the question goes to the web package of its language when the router picked a topic's package or none
+// (it reads words: "let total = price + price * tax" went to finance; chat-route.js's pastedCode).
+function keepCode(r, users) {
+  const top = r.picked[0]?.domain;
+  if (CODE.has(top)) return r;
+  const lang = pastedCode(users.at(-1));
+  const p = lang && packageList().find((x) => x.domain === lang);
+  return p ? { ...r, picked: [{ ...p, score: r.picked[0]?.score ?? null }], kept: lang } : r;
 }
 
 async function ask({ id, chat, memo = null, temperature, again = false, maxTokens, packages = true, followUps = false, spoken = false, onDevice = false, pin = null, dry = true, thinking = false }) {
@@ -529,7 +539,7 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
         r = { picked: p ? [{ ...p, score: null }] : [], scores: [] };
       } else {
         r = await routeTurns(users, onDevice);
-        r = keepScript(r, kept);
+        r = keepCode(keepScript(r, kept), users);
       }
     } catch (e) {
       // No network and no router kept: the base model answers.

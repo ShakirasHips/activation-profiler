@@ -1,0 +1,83 @@
+{"kind": "user", "turns": ["Make a single HTML file with a centered card that has an image, a title, a paragraph, and a button. It should look good on mobile and desktop."], "to": ["html", "css"]}
+{"kind": "user", "turns": ["Build a to-do list in one HTML file. Add, delete, mark as done, and save to localStorage."], "to": ["js"]}
+{"kind": "user", "turns": ["Why doesn't this work?\n\n```html\n<button id=\"btn\">Clicked 0 times</button>\n<script>\n  let count = 0;\n  const btn = document.getElementById(\"btn\");\n  btn.addEventListener(\"click\", () => {\n    count++;\n    btn.innerText = \"Clicked \" + count + \" time\" + count > 1 ? \"s\" : \"\";\n  });\n</script>\n```"], "to": ["js"]}
+{"kind": "user", "turns": ["What does this log, and why?\n\n```js\nfor (var i = 0; i < 3; i++) {\n  setTimeout(() => console.log(i), 100);\n}\n```"], "to": ["js"]}
+{"kind": "user", "turns": ["Make a toggle switch, a tooltip on hover, and a dropdown menu using only HTML and CSS."], "to": ["css", "html"]}
+{"kind": "user", "turns": ["Make a bouncing ball simulation on a canvas with gravity, friction, and click-to-add more balls."], "to": ["js"]}
+{"kind": "user", "turns": ["Build Snake in a single HTML file with a score, game over screen, and keyboard controls."], "to": ["js"]}
+{"kind": "user", "turns": ["Make a single HTML file with a centered card that has an image, a title, a paragraph, and a button. It should look good on mobile and desktop.", "now add a dark mode"], "to": ["css", "html"]}
+{"kind": "user", "turns": ["Build a to-do list in one HTML file. Add, delete, mark as done, and save to localStorage.", "now add a dark mode"], "to": ["js", "css", "html"]}
+{"kind": "game", "turns": ["make a snake game"], "to": ["js"]}
+{"kind": "game", "turns": ["can you code pong in javascript"], "to": ["js"]}
+{"kind": "game", "turns": ["build me a tetris clone"], "to": ["js"]}
+{"kind": "game", "turns": ["flappy bird but with a cat"], "to": ["js"]}
+{"kind": "game", "turns": ["simple memory card matching game for kids"], "to": ["js"]}
+{"kind": "game", "turns": ["tic tac toe against the computer"], "to": ["js"]}
+{"kind": "game", "turns": ["make minesweeper"], "to": ["js"]}
+{"kind": "game", "turns": ["I want a 2048 game I can play on my phone"], "to": ["js"]}
+{"kind": "game", "turns": ["write a breakout game with a paddle and bricks"], "to": ["js"]}
+{"kind": "game", "turns": ["a typing speed game"], "to": ["js"]}
+{"kind": "game", "turns": ["hangman with animal words"], "to": ["js"]}
+{"kind": "game", "turns": ["space invaders in html5 canvas"], "to": ["js"]}
+{"kind": "game", "turns": ["make a game where you dodge falling rocks"], "to": ["js"]}
+{"kind": "game", "turns": ["whack a mole game"], "to": ["js"]}
+{"kind": "canvas", "turns": ["particle explosion where I click"], "to": ["js"]}
+{"kind": "canvas", "turns": ["fireworks animation on a canvas"], "to": ["js"]}
+{"kind": "canvas", "turns": ["simulate planets orbiting the sun"], "to": ["js"]}
+{"kind": "canvas", "turns": ["pendulum simulation with damping"], "to": ["js"]}
+{"kind": "canvas", "turns": ["make it snow on my page"], "to": ["js"]}
+{"kind": "canvas", "turns": ["conway's game of life"], "to": ["js"]}
+{"kind": "canvas", "turns": ["draw a mandelbrot fractal"], "to": ["js"]}
+{"kind": "canvas", "turns": ["balls that bounce off each other with collisions"], "to": ["js"]}
+{"kind": "canvas", "turns": ["a starfield like the old windows screensaver"], "to": ["js"]}
+{"kind": "canvas", "turns": ["boids flocking simulation"], "to": ["js"]}
+{"kind": "canvas", "turns": ["rain falling animation in the background"], "to": ["js"]}
+{"kind": "canvas", "turns": ["a ball that falls and bounces with gravity"], "to": ["js"]}
+{"kind": "canvas", "turns": ["make a drawing app where I can pick colours"], "to": ["js"]}
+{"kind": "canvas", "turns": ["signature pad I can clear"], "to": ["js"]}
+{"kind": "canvas", "turns": ["draw a bar chart from an array of numbers on a canvas"], "to": ["js"]}
+{"kind": "canvas", "turns": ["analog clock with moving hands"], "to": ["js"]}
+{"kind": "canvas", "turns": ["maze generator"], "to": ["js"]}
+{"kind": "canvas", "turns": ["a circle that follows my mouse"], "to": ["js"]}
+{"kind": "snippet", "turns": ["why is this wrong? let total = price + price * tax / 100 * qty"], "to": ["js"]}
+{"kind": "snippet", "turns": ["this gives 200100 instead of 300\n\nlet calories = input.value + 100"], "to": ["js"]}
+{"kind": "snippet", "turns": ["why does my loop print 5 five times?\nfor (var day = 0; day < 5; day++) { setTimeout(() => console.log(day), 1000) }"], "to": ["js"]}
+{"kind": "snippet", "turns": ["getElementById returns null, my script is in the head\n<script>document.getElementById('recipe').textContent = 'Pancakes'</script>"], "to": ["js"]}
+{"kind": "snippet", "turns": ["if (dogAge == '3') works but if (dogAge === '3') doesn't, why"], "to": ["js"]}
+{"kind": "snippet", "turns": ["my mortgage calculator does monthly = principal * rate / 1 - Math.pow(1 + rate, -months) and the number is way off"], "to": ["js"]}
+{"kind": "snippet", "turns": ["const avg = scores.reduce((a, b) => a + b) / scores.length gives a weird string"], "to": ["js"]}
+{"kind": "snippet", "turns": ["await fetch('/plants') works in the console but my function returns Promise {<pending>}"], "to": ["js"]}
+{"kind": "snippet", "turns": ["this.count is undefined inside the setInterval callback in my workout timer class"], "to": ["js"]}
+{"kind": "snippet", "turns": ["for (let i = 0; i <= cart.length; i++) total += cart[i].price\n\nerror: cannot read properties of undefined"], "to": ["js"]}
+{"kind": "concept", "turns": ["what does this print and why\nconsole.log(1); setTimeout(() => console.log(2), 0); Promise.resolve().then(() => console.log(3)); console.log(4)"], "to": ["js"]}
+{"kind": "concept", "turns": ["explain closures with an example"], "to": ["js"]}
+{"kind": "concept", "turns": ["why can I call a function before it's declared but not a const"], "to": ["js"]}
+{"kind": "concept", "turns": ["difference between map and forEach"], "to": ["js"]}
+{"kind": "concept", "turns": ["what does [1,2,3].reduce((a,b)=>a+b) return"], "to": ["js"]}
+{"kind": "concept", "turns": ["how does async await actually work"], "to": ["js"]}
+{"kind": "css-only", "turns": ["toggle switch with only css"], "to": ["css", "html"]}
+{"kind": "css-only", "turns": ["css only tooltip"], "to": ["css", "html"]}
+{"kind": "css-only", "turns": ["pure css dropdown menu that opens on hover"], "to": ["css", "html"]}
+{"kind": "css-only", "turns": ["accordion without javascript"], "to": ["css", "html"]}
+{"kind": "css-only", "turns": ["loading spinner in css"], "to": ["css", "html"]}
+{"kind": "css-only", "turns": ["hamburger icon that turns into an X, css only"], "to": ["css", "html"]}
+{"kind": "css-only", "turns": ["flip card on hover css"], "to": ["css", "html"]}
+{"kind": "css-only", "turns": ["star rating with radio buttons and css"], "to": ["css", "html"]}
+{"kind": "follow", "turns": ["make me a landing page for my bakery", "now add a dark mode"], "to": ["css", "html"]}
+{"kind": "follow", "turns": ["make a pricing table with three plans", "make it look more modern"], "to": ["css", "html"]}
+{"kind": "follow", "turns": ["make a stopwatch", "add a dark mode toggle"], "to": ["js", "css", "html"]}
+{"kind": "follow", "turns": ["create a contact form", "make it work on phones"], "to": ["css", "html"]}
+{"kind": "follow", "turns": ["build a snake game", "make the snake go faster each time it eats"], "to": ["js"]}
+{"kind": "follow", "turns": ["make a bouncing ball animation", "add more balls when I click"], "to": ["js"]}
+{"kind": "follow", "turns": ["make a portfolio page", "can the sections fade in when I scroll"], "to": ["css", "js", "html"]}
+{"kind": "follow", "turns": ["write a quiz about dogs", "now add a timer for each question"], "to": ["js"]}
+{"kind": "not-code", "turns": ["how does gravity work"], "to": ["base"]}
+{"kind": "not-code", "turns": ["why does a basketball bounce higher on concrete"], "to": ["base"]}
+{"kind": "not-code", "turns": ["who invented tetris"], "to": ["base"]}
+{"kind": "not-code", "turns": ["what's a good first pet snake"], "to": ["pets"]}
+{"kind": "not-code", "turns": ["how do you play mahjong"], "to": ["base"]}
+{"kind": "not-code", "turns": ["my son plays video games all night, how do I limit it"], "to": ["parenting"]}
+{"kind": "not-code", "turns": ["how do I make a game in python with pygame"], "to": ["base"]}
+{"kind": "not-code", "turns": ["how do I work out the tax on a $50 item at 8%"], "to": ["finance", "base"]}
+{"kind": "not-code", "turns": ["explain friction to a 10 year old"], "to": ["base"]}
+{"kind": "not-code", "turns": ["best board games for a family night"], "to": ["base"]}

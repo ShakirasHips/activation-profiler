@@ -513,6 +513,10 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   package, which kept the button and dropped the script in 5 of 6; the JavaScript package changed it right in 6 of 8
   (with the packages trained on page changes, `docs/packages.md`), and the held-out changes kept their page 23 → 28
   of 36 times (`scripts/web_edit_chat.mjs`).
+- **Pasted code goes to its web package** (2026-11-03, the worker's `keepCode`, `chat-route.js`'s `pastedCode`): when
+  the router picks a topic's package or none and the question holds JavaScript, CSS or HTML, that web package
+  answers ("let total = price + price * tax / 100 * qty" had gone to finance). `docs/router.md`, *Games, canvas,
+  pasted code*.
 - **Asking again** (2026-10-31): the last reply's line has **Retry** (the same question answered again, with the same
   packages unless another is chosen; the keys and values up to the question are kept, so only the reply is written)
   and **Edit** (the question goes back into the box and its exchange goes; a chat left empty is taken off Chats). A
