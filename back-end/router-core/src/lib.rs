@@ -39,6 +39,30 @@ pub struct Settings {
     /// earlier turns of one of these don't hold the topic (`Index::route`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub talk: Vec<String>,
+    /// A trained classifier says which domain (its weights in router.safetensors, `clf.*`); the centroids still say
+    /// whether a package answers at all. None: the centroids alone, as routers built before 2026-11-03.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub classifier: Option<Classifier>,
+}
+
+/// How the classifier (`Mlp`) picks (2026-11-03): its likeliest domain, when that domain's nearest centroid clears
+/// `Settings::threshold` (a question near none of the domain's own is off-topic, however sure it is) or it is at least
+/// `sure` of it; and the next likeliest too when it has `mix` of the best's probability and clears the cut-off.
+/// `margin` and the clear winners (`lead`) are the centroids' alone and aren't used with it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Classifier {
+    /// Units of its hidden layer (0: softmax regression straight from the vector).
+    pub hidden: usize,
+    /// The vector is multiplied by this first (a unit vector's components are small).
+    pub scale: f32,
+    /// Picked whatever the centroids say at this probability or more (above 1: never).
+    pub sure: f32,
+    /// The next domain is mixed in at this share of the best's probability (above 1: never).
+    pub mix: f32,
+    /// Models trained alike from different starts, their probabilities averaged (so a router doesn't depend on one
+    /// start's luck).
+    #[serde(default = "one")]
+    pub members: usize,
 }
 
 impl Settings {
@@ -102,6 +126,57 @@ pub fn scores(centroids: &[f32], owner: &[usize], n_domains: usize, v: &[f32], n
     s
 }
 
+/// The classifier's weights, its `members` one after another: each `w1` [hidden × dims] and `b1` [hidden], then
+/// `w2` [domains × hidden] and `b2` [domains] (with no hidden layer, `w2` is [domains × dims] and `w1`, `b1` are
+/// empty).
+#[derive(Clone, Debug)]
+pub struct Mlp {
+    pub members: usize,
+    pub w1: Vec<f32>,
+    pub b1: Vec<f32>,
+    pub w2: Vec<f32>,
+    pub b2: Vec<f32>,
+}
+
+impl Mlp {
+    /// Each domain's probability for the unit vector `v` (scaled by `scale` first), its members' averaged.
+    pub fn probs(&self, v: &[f32], scale: f32) -> Vec<f32> {
+        let k = self.members.max(1);
+        let (hidden, nd) = (self.b1.len() / k, self.b2.len() / k);
+        let x: Vec<f32> = v.iter().map(|a| a * scale).collect();
+        let mut out = vec![0f32; nd];
+        for m in 0..k {
+            let h: Vec<f32> = if hidden == 0 {
+                x.clone()
+            } else {
+                self.w1[m * hidden * x.len()..][..hidden * x.len()].chunks(x.len()).zip(&self.b1[m * hidden..][..hidden]).map(|(row, b)| (dot(row, &x) + b).max(0.0)).collect()
+            };
+            let logits: Vec<f32> = self.w2[m * nd * h.len()..][..nd * h.len()].chunks(h.len()).zip(&self.b2[m * nd..][..nd]).map(|(row, b)| dot(row, &h) + b).collect();
+            let top = logits.iter().copied().fold(f32::MIN, f32::max);
+            let e: Vec<f32> = logits.iter().map(|l| (l - top).exp()).collect();
+            let sum: f32 = e.iter().sum();
+            out.iter_mut().zip(e).for_each(|(o, x)| *o += x / sum / k as f32);
+        }
+        out
+    }
+}
+
+/// Picked by the classifier's probabilities `p` and the centroids' scores `near` (both by domain), as `Classifier`
+/// says.
+pub fn pick_classified(p: &[f32], near: &[f32], threshold: f32, c: &Classifier) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..p.len()).collect();
+    order.sort_by(|&a, &b| p[b].total_cmp(&p[a]));
+    let Some(&top) = order.first() else { return vec![] };
+    if near[top] < threshold && p[top] < c.sure {
+        return vec![];
+    }
+    let mut out = vec![top];
+    if let Some(&next) = order.get(1).filter(|&&n| p[n] >= c.mix * p[top] && near[n] >= threshold) {
+        out.push(next);
+    }
+    out
+}
+
 /// The domains picked from `scores` (best first): the best, and any within the margin of it, if they clear the
 /// cut-off; or under it, the best alone if it is a clear winner (`Settings::lead`).
 pub fn pick(scores: &[(usize, f32)], s: &Settings) -> Vec<usize> {
@@ -118,6 +193,8 @@ pub fn pick(scores: &[(usize, f32)], s: &Settings) -> Vec<usize> {
 pub struct Index {
     pub file: RouterFile,
     pub centroids: Vec<f32>,
+    /// The classifier, when `Settings::classifier` says there is one.
+    pub classifier: Option<Mlp>,
 }
 
 impl Index {
@@ -128,15 +205,59 @@ impl Index {
         if centroids.len() != file.owner.len() * file.dims {
             return Err("router.safetensors doesn't match router.json".into());
         }
-        Ok(Self { file, centroids })
+        let classifier = match &file.settings.classifier {
+            None => None,
+            Some(c) => {
+                let (nd, d, n) = (file.domains.len(), file.dims, c.members.max(1));
+                let m = if c.hidden == 0 {
+                    Mlp { members: n, w1: vec![], b1: vec![], w2: read_f16(safetensors, "clf.w2")?, b2: read_f16(safetensors, "clf.b2")? }
+                } else {
+                    Mlp { members: n, w1: read_f16(safetensors, "clf.w1")?, b1: read_f16(safetensors, "clf.b1")?, w2: read_f16(safetensors, "clf.w2")?, b2: read_f16(safetensors, "clf.b2")? }
+                };
+                let k = if c.hidden == 0 { d } else { c.hidden };
+                if m.w1.len() != n * c.hidden * d || m.b1.len() != n * c.hidden || m.w2.len() != n * nd * k || m.b2.len() != n * nd {
+                    return Err("router.safetensors' classifier doesn't match router.json".into());
+                }
+                Some(m)
+            }
+        };
+        Ok(Self { file, centroids, classifier })
+    }
+
+    /// Each domain's centroid score (the mean of its `near` nearest), by domain.
+    fn near_by_domain(&self, v: &[f32]) -> Vec<f32> {
+        let f = &self.file;
+        let mut out = vec![f32::MIN; f.domains.len()];
+        for (d, x) in scores(&self.centroids, &f.owner, f.domains.len(), v, f.settings.near) {
+            out[d] = x;
+        }
+        out
     }
 
     /// The domains picked and every domain's score (best first), as indices into `file.domains`. The earlier
     /// turns count (`context`), so a vague follow-up ("why is that?") keeps the topic before it. But when they make
     /// it small talk (`Settings::is_talk`) and the latest turn by itself (`last`) clears the cut-off for a domain
     /// of a topic, the latest turn decides: a question after "Hey, how are you?" goes to its own domain.
+    ///
+    /// With a classifier, the scores are its probabilities, and the same holds with the classifier's likeliest domain
+    /// in place of the best-scoring one (the latest turn's domain must clear the cut-off by its centroids).
     pub fn route(&self, context: &[f32], last: Option<&[f32]>) -> (Vec<usize>, Vec<(usize, f32)>) {
         let f = &self.file;
+        if let (Some(c), Some(m)) = (&f.settings.classifier, &self.classifier) {
+            let talk_d = |d: usize| f.settings.is_talk(&f.domains[d]);
+            let best = |p: &[f32]| (0..p.len()).max_by(|&a, &b| p[a].total_cmp(&p[b])).unwrap_or(0);
+            let (mut p, mut near) = (m.probs(context, c.scale), self.near_by_domain(context));
+            if let Some(last) = last.filter(|_| talk_d(best(&p))) {
+                let (q, nq) = (m.probs(last, c.scale), self.near_by_domain(last));
+                let k = best(&q);
+                if !talk_d(k) && nq[k] >= f.settings.threshold {
+                    (p, near) = (q, nq);
+                }
+            }
+            let mut s: Vec<(usize, f32)> = p.iter().copied().enumerate().collect();
+            s.sort_by(|a, b| b.1.total_cmp(&a.1));
+            return (pick_classified(&p, &near, f.settings.threshold, c), s);
+        }
         let talk = |x: &(usize, f32)| f.settings.is_talk(&f.domains[x.0]);
         let score = |v: &[f32]| scores(&self.centroids, &f.owner, f.domains.len(), v, f.settings.near);
         let mut s = score(context);
@@ -170,8 +291,10 @@ impl Index {
             })
             .collect();
         let scores: Vec<serde_json::Value> = scores.iter().map(|&(d, x)| serde_json::json!({ "domain": f.domains[d], "score": x })).collect();
+        // With a classifier the scores are probabilities, and the cut-off is on the centroids: "scored" says which.
         serde_json::json!({
             "picked": picked, "scores": scores, "threshold": f.settings.threshold, "margin": f.settings.margin,
+            "scored": if f.settings.classifier.is_some() { "classifier" } else { "centroids" },
             "ms": t.elapsed().as_secs_f64() * 1e3,
         })
     }
@@ -272,6 +395,72 @@ mod tests {
         let header = serde_json::json!({ "centroids": { "dtype": "F16", "shape": [2, 2], "data_offsets": [0, data.len()] } }).to_string();
         let st = [&(header.len() as u64).to_le_bytes()[..], header.as_bytes(), &data].concat();
         Index::load(json.to_string().as_bytes(), &st).unwrap()
+    }
+
+    /// A safetensors file of f16 tensors.
+    fn safetensors(tensors: &[(&str, &[f32], &[usize])]) -> Vec<u8> {
+        let to16 = |x: f32| -> u16 {
+            // Exact for the small values the tests use: 0, ±1, ±2, ±4 and 0.5.
+            if x == 0.0 { return 0 }
+            let (sign, a) = (if x < 0.0 { 0x8000u16 } else { 0 }, x.abs());
+            sign | (((a.log2().round() as i32 + 15) as u16) << 10)
+        };
+        let (mut header, mut data) = (serde_json::Map::new(), Vec::new());
+        for (name, v, shape) in tensors {
+            let start = data.len();
+            data.extend(v.iter().flat_map(|&x| to16(x).to_le_bytes()));
+            header.insert(name.to_string(), serde_json::json!({ "dtype": "F16", "shape": shape, "data_offsets": [start, data.len()] }));
+        }
+        let h = serde_json::Value::Object(header).to_string();
+        [&(h.len() as u64).to_le_bytes()[..], h.as_bytes(), &data].concat()
+    }
+
+    #[test]
+    fn a_classifier_says_which_domain_and_the_centroids_whether() {
+        // The two domains of `index()`, with a linear classifier that favours the axis the vector is nearer to.
+        let mut json: serde_json::Value = serde_json::json!({
+            "embedder": "e.bin", "tokenizer": "t", "decay": 0.5, "threshold": 0.5, "margin": 0.02, "base_only": ["talk"],
+            "classifier": { "hidden": 0, "scale": 1.0, "sure": 2.0, "mix": 2.0 },
+            "dims": 2, "domains": ["a", "talk"], "owner": [0, 1],
+        });
+        let st = safetensors(&[("centroids", &[1.0, 0.0, 0.0, 1.0], &[2, 2]), ("clf.w2", &[4.0, 0.0, 0.0, 4.0], &[2, 2]), ("clf.b2", &[0.0, 0.0], &[2])]);
+        let ix = Index::load(json.to_string().as_bytes(), &st).unwrap();
+        let (picked, s) = ix.route(&[1.0, 0.0], None);
+        assert_eq!(picked, vec![0]);
+        assert!((s[0].1 - 0.982_013_8).abs() < 1e-5, "scores are the classifier's probabilities: {s:?}");
+        // Likeliest "talk", but near neither domain's centroids: nothing.
+        assert!(ix.route(&[-1.0, 0.0], None).0.is_empty());
+        // ... unless the classifier is sure enough.
+        json["classifier"]["sure"] = serde_json::json!(0.5);
+        let ix = Index::load(json.to_string().as_bytes(), &st).unwrap();
+        assert_eq!(ix.route(&[-1.0, 0.0], None).0, vec![1]);
+        // Two about as likely, both near their centroids: both, when `mix` lets the second in.
+        let v = [0.7071f32, 0.7071];
+        assert_eq!(ix.route(&v, None).0.len(), 1);
+        json["classifier"]["mix"] = serde_json::json!(0.9);
+        let ix = Index::load(json.to_string().as_bytes(), &st).unwrap();
+        assert_eq!(ix.route(&v, None).0.len(), 2);
+        // After small talk, a question that is near its own domain decides.
+        assert_eq!(ix.route(&[0.3, 0.954], Some(&[0.95, 0.31])).0, vec![0]);
+        assert_eq!(ix.answer(&[1.0, 0.0], None)["scored"], "classifier");
+        // Weights that don't match the domains are refused.
+        let bad = safetensors(&[("centroids", &[1.0, 0.0, 0.0, 1.0], &[2, 2]), ("clf.w2", &[4.0, 0.0], &[1, 2]), ("clf.b2", &[0.0], &[1])]);
+        assert!(Index::load(json.to_string().as_bytes(), &bad).is_err());
+        // A router.json from before has no classifier, and writes none back.
+        assert!(index().classifier.is_none());
+        assert!(serde_json::to_value(&index().file.settings).unwrap().get("classifier").is_none());
+    }
+
+    #[test]
+    fn a_hidden_layer() {
+        // One hidden unit that passes x on (ReLU), and a second that is always off.
+        let m = Mlp { members: 1, w1: vec![1.0, 0.0, -1.0, -1.0], b1: vec![0.0, -1.0], w2: vec![2.0, 0.0, -2.0, 0.0], b2: vec![0.0, 0.0] };
+        let p = m.probs(&[1.0, 0.0], 1.0);
+        assert!((p[0] - 1.0 / (1.0 + (-4f32).exp())).abs() < 1e-6, "{p:?}");
+        assert!((m.probs(&[-1.0, 0.0], 1.0)[0] - 0.5).abs() < 1e-6);
+        // Two members, the second sure of the other domain: their probabilities averaged.
+        let two = Mlp { members: 2, w1: [m.w1.clone(), m.w1.clone()].concat(), b1: [m.b1.clone(), m.b1.clone()].concat(), w2: [m.w2.clone(), vec![-2.0, 0.0, 2.0, 0.0]].concat(), b2: vec![0.0; 4] };
+        assert!((two.probs(&[1.0, 0.0], 1.0)[0] - 0.5).abs() < 1e-6);
     }
 
     #[test]

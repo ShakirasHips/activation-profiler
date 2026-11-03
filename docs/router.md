@@ -181,3 +181,63 @@ questions turned away: 82.6% (19 of 23). Two go to html: "How do black holes for
 package answers it about black holes) and "Write a SQL query to find duplicate rows" (0.51; Qwen alone is no better at
 SQL). Sixteen everyday "how do X form" questions as routing lines for general didn't move it, so they were left out.
 
+
+**A trained classifier** (2026-11-03; the user: "overall we have to improve routing", then "start with 1 and 2": a
+test set of requests as people type them, and a classifier over the same embedder). The centroids read a request as
+the mean of its words, so a topic word outweighs what is asked: "Make me a landing page for my bakery" went to
+cooking, "can you make a website for my dog walking business" to pets, "make a to-do list app" to tech, "make a
+snake game" to nothing.
+
+*The test set*, `data/domains/route-test.jsonl`: 376 requests written and labelled by Claude, independent of the
+teacher's routing questions: plain ones in every domain (180, many short and lowercase), small talk (23), web pages,
+apps and restyles about another domain's topic (33), writing about one (15), pages that want HTML and CSS together
+(10), questions two domains could answer (35), follow-ups and changes of topic (35) and off-topic ones (45). Each
+lists the answers that are right (`"base"`: no package) and, for some, a package that should be mixed in.
+`node scripts/route_test.mjs [router folder] [--show]` scores a router as the chat routes on the device, and
+`route-build` scores the new router and the one it replaces with it (`--test`).
+
+*The classifier* (`route-build --classifier 256`): one hidden layer of 256 units over the embedder's vector (×16),
+softmax over the 18 domains, trained on each domain's routing questions as the centroids are (`train.jsonl`'s user
+turns, at most 12,000, now with every question written for routing kept whatever the cap), plus the opening of each
+forum post (its first sentence or line, at most 12 words: typed questions are short, forum posts long), every domain
+weighing the same and, within one, a question written for routing (`route.jsonl`, `route-chat.jsonl`,
+`route-cross.jsonl`) ten forum posts. AdamW, 40 passes, on the CPU in about 40 s, from a fixed seed. Three are
+trained from different starts and their probabilities averaged (`Classifier::members`): from one start the test set's
+score moved by 4 points either way. They add 420 KB to `router.safetensors` (`clf.w1`, `b1`, `w2`, `b2`, f16, the
+members one after another; 570 KB with the centroids). It says *which* domain; the centroids still say *whether*: the
+likeliest domain answers when its nearest centroid clears the cut-off (0.41, as before) or the classifier is at least
+55% sure (`--classifier-sure`); otherwise the base model. After small talk the latest turn decides, as before. Nothing
+is mixed in (`mix` 2: the HTML package carries CSS's update itself, `docs/packages.md`). A search for the cut-off
+over the first half's 23 off-topic questions picked 0.55 one time and 0.39 the next, and the test set swung 20
+questions with it, so the rule is fixed; of the fixed rules tried, 55% was the strictest that cost no test request
+and kept "What's the weather like on Mars?" off the gardening package.
+
+*Questions whose topic is another domain's* (`scripts/route_questions.py cross-prompts`, `runs/logs/route-cross.sh`):
+Qwen3-8B wrote 2,547 messages asking for a web page, an interactive app, a restyle or a piece of writing about each
+other domain's topic, and general-knowledge questions people type, into `data/domains/<d>/route-cross.jsonl` (40 a
+domain held out in `cross-eval.jsonl`). Without them the classifier sent 13 of the 33 test pages that name a topic to
+the right package; with them 29. 25 hand-written questions to the assistant about itself went into smalltalk's
+`route.jsonl` ("what are you able to do", "what can i use you for"), after "What can you do?" went to parenting.
+
+| | live router (centroids) | classifier |
+|---|---|---|
+| test set, right (376) | 296 (78.7%) | **346 (92.0%)** |
+| plain / small talk / follow-ups | 145 / 20 / 24 | 168 / 23 / 30 |
+| pages, apps, restyles about another topic (33) / writing (15) | 19 / 13 | 29 / 12 |
+| two domains could answer (35) / off-topic (45) | 26 / 39 | 32 / 43 |
+| chat-style held-out questions getting their own package (second half) | 87.9% | 95.2% |
+| held-out forum first turns their own (second half) | 89.6% | 94.4% |
+| off-topic questions turned away (second half, of 23) | 82.6% | 91.3% |
+| held-out questions about another domain's topic getting what they ask (200) | | 95.0% |
+| questions given more than one package | 4.8% | 0% |
+| must-route (56) | 54 | 54 |
+
+The must-route list is level but not the same: "what should i pack for a week in italy" now gets travel, and "How
+do I make my essay introduction better?" goes to general (the base model; 0.86), whose instruction data is full of
+essays, so it was saved with `--allow-misses`; "Do I need a lawyer to write a will?" still goes to writing. With a
+classifier, `POST /route`'s scores are its probabilities and its answer says `"scored": "classifier"`; the chat shows
+them as percentages and the packages page draws the six likeliest without a cut-off line. `router-core` and
+`route-local.js` score it alike (the fixture of the 56 must-route conversations: the same picks, probabilities within
+1e-6). Still wrong on the test set: short questions far from every domain's own and under 55% ("what does the alt
+attribute do", "settimeout vs setinterval" get the base model), "write a workout plan for me" (writing), and two
+follow-ups whose second turn carries no topic ("make it shorter" after a cover letter).

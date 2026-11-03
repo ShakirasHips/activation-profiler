@@ -168,8 +168,9 @@ file's "Current state" if that changes.
   36 → 150 of 180 held-out questions; Claude's blind reading 35 to 3. Since 2026-11-03 (release `site-20261103-0000`)
   the second ones (`runs/packs-web2`), trained also on Fix with tiny-ai questions (`scripts/web_fix.mjs`) and on
   questions about code never pasted, which they now ask for (54 / 46 / 46 of 60, the first ones 3 / 1 / 4), with code
-  that runs and fixes as before. DPO on code that runs undid the asking and wasn't released. The router has 18
-  domains (word floor 0.4, `docs/router.md`); the 16 packages and it are published from `runs/build/packs-q35-web2`.
+  that runs and fixes as before. DPO on code that runs undid the asking and wasn't released. Since the router release
+  of 2026-11-03 the HTML package carries CSS's update too (both at half weight, rank 4, one pass; the user: "defaulty
+  pull in the css package with html"). The 16 packages and the router are published from `runs/build/packs-q35-route`.
 - **Packages:** Qwen3.5's own since 2026-11-02: 13 (law, held back at first after reading its answers and a
   10-question fact check, went out in `site-20261101-2241`; the fact check on all 50 found that was noise), rank 2 on every matrix (0.80 MB at 4 bits), 2,000 steps on the
   teacher's answers with format instructions, no DPO yet (`runs/packs-q35`). On 550 typed questions they cut Qwen's
@@ -190,14 +191,17 @@ file's "Current state" if that changes.
   (packages taught to say they aren't sure rather than guess) gave nothing measurable on 991 questions and wasn't
   released (`docs/packages.md`).
 - **The router:** 18 domains (16 with packages, html, css and js since 2026-11-02; general and ww2 answered by the
-  base), potion-base-8M at 4 bits with words weighted by domain (word floor 0.4 since the web domains: rebuild with
-  `--word-floor 0.4 --threshold 0.41`), 16 centroids a domain, cut-off 0.41, and a clear winner (0.34 or more and
-  0.08 ahead) picked under it. Chit-chat was left out on 2026-11-01 (`route-build --leave-out`): small talk goes to
-  the smalltalk package, a talk domain (`--talk`), not to the base alone. 54 of the 56 must-route conversations go
-  where they must. `docs/router.md`.
+  base), potion-base-8M at 4 bits with words weighted by domain (word floor 0.4 since the web domains). Since
+  2026-11-03 a trained classifier (three of one hidden layer, averaged) says which domain and the centroids (16 a
+  domain, cut-off 0.41) whether, unless it is 55% sure: rebuild with `--word-floor 0.4 --threshold 0.41 --classifier
+  256`. On 376 requests as people type them (`data/domains/route-test.jsonl`, Claude's labels) 92.0% right, the
+  centroids alone 78.7%; it learnt from 2,547 teacher-written requests whose topic is another domain's (a landing page
+  for a bakery: html). Chit-chat was left out on 2026-11-01 (`route-build --leave-out`): small talk goes to the
+  smalltalk package, a talk domain (`--talk`), not to the base alone. 54 of the 56 must-route conversations go where
+  they must. `docs/router.md`.
 - **Open work** is on the Feature Tracker (GitHub Project 2): the package maker for everyone (#8), the chat's speed and
   memory (#13), facts through notes (#17), SmolLM2-1.7B in the chat (#18), narrower packages (#20–#34, with #21:
-  recording what each package was trained on) and routing near-misses (#35).
+  recording what each package was trained on) and routing near-misses (#35; the classifier of 2026-11-03 fixed most).
 
 ## Commands by area
 
@@ -221,6 +225,8 @@ $B tiny --gpu --train data/tiny_corpus.txt,data/prose_calib.txt
 $B pack-train --gpu --model HuggingFaceTB/SmolLM2-360M-Instruct --data data/domains/law --rank 2 --steps 5000 \
     --batch 1 --seq-len 512 --out runs/packs/law-r2
 $B route-build                                         # -> runs/packs/router.json, router.safetensors, embedder.bin
+$B route-build --word-floor 0.4 --threshold 0.41 --classifier 256 --out runs/build/packs-q35-route   # the live router
+node scripts/route_test.mjs runs/site/router --show     # a router on the 376 typed requests (route-test.jsonl)
 $B route "Should I put my bonus into my 401k?" "what about the tax if I take it out early"
 $B pack-publish                                        # -> runs/site: the router and each domain's package at 4 bits
 $B serve                                               # the package server, on http://localhost:8787

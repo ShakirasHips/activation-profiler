@@ -257,6 +257,8 @@ pub struct Router {
     pub left_out: Vec<String>,
     owner: Vec<usize>,
     centroids: Vec<f32>,
+    /// The trained classifier (`Settings::classifier`), if the router has one.
+    classifier: Option<router_core::Mlp>,
     pub embedder: Embedder,
 }
 
@@ -279,14 +281,23 @@ impl Router {
         if embedder.dims != f.dims || centroids.len() != f.owner.len() * f.dims {
             bail!("{} doesn't match {}", dir.display(), f.settings.embedder);
         }
-        Ok(Self { settings: f.settings, domains: f.domains, left_out: f.left_out, owner: f.owner, centroids, embedder })
+        // The classifier as router-core reads it, so it scores exactly as the server does.
+        let classifier = match f.settings.classifier {
+            Some(_) => Some(router_core::Index::load(&std::fs::read(dir.join("router.json"))?, &std::fs::read(dir.join("router.safetensors"))?).map_err(anyhow::Error::msg)?.classifier.context("no classifier")?),
+            None => None,
+        };
+        Ok(Self { settings: f.settings, domains: f.domains, left_out: f.left_out, owner: f.owner, centroids, classifier, embedder })
     }
 
     pub fn save(&self, dir: &Path) -> Result<()> {
         std::fs::create_dir_all(dir)?;
         std::fs::write(dir.join("router.json"), serde_json::to_string_pretty(&self.file())?)?;
         let c = Tensor::from_slice(&self.centroids, (self.owner.len(), self.embedder.dims), &Device::Cpu)?.to_dtype(DType::F16)?;
-        candle_core::safetensors::save(&[("centroids", c)].into_iter().collect(), dir.join("router.safetensors"))?;
+        let mut tensors = vec![("centroids".to_string(), c)];
+        if let (Some(m), Some(cs)) = (&self.classifier, &self.settings.classifier) {
+            tensors.extend(classifier_tensors(m, cs, self.domains.len(), self.embedder.dims)?);
+        }
+        candle_core::safetensors::save(&tensors.into_iter().collect(), dir.join("router.safetensors"))?;
         Ok(())
     }
 
@@ -303,7 +314,7 @@ impl Router {
     /// `route` from the vectors `Embedder::route_vectors` gives (what a client sends the server), as the server
     /// routes them (`router_core::Index::route`).
     pub fn route_vectors(&self, context: &[f32], last: Option<&[f32]>) -> (Vec<String>, Vec<(String, f32)>) {
-        let ix = router_core::Index { file: self.file(), centroids: self.centroids.clone() };
+        let ix = router_core::Index { file: self.file(), centroids: self.centroids.clone(), classifier: self.classifier.clone() };
         let (picked, s) = ix.route(context, last);
         (picked.into_iter().map(|d| self.domains[d].clone()).collect(), s.into_iter().map(|(d, x)| (self.domains[d].clone(), x)).collect())
     }
@@ -383,7 +394,142 @@ pub struct BuildSettings {
     pub margin: f32,
     /// The least a token's vector is weighted by (`domain_weights`); 1 leaves the embedder as it is.
     pub word_floor: f32,
+    /// A trained classifier with this many hidden units (0: none, softmax regression) says which domain
+    /// (`router_core::Classifier`); None: the centroids alone.
+    pub classifier: Option<usize>,
+    pub classifier_epochs: usize,
+    /// The classifier picks its likeliest domain at this probability even when the centroids are too far.
+    pub classifier_sure: f32,
+    /// Requests as people type them, labelled (`data/domains/route-test.jsonl`): scored for this router and the one
+    /// it replaces.
+    pub test: Option<PathBuf>,
     pub out: PathBuf,
+}
+
+/// The vector is scaled by this before the classifier (a unit vector's components are small).
+const CLF_SCALE: f32 = 16.0;
+/// Classifiers trained alike from different starts, their probabilities averaged: one start's luck moved the test
+/// requests' score by 4 points either way.
+const CLF_MEMBERS: usize = 3;
+/// Within a domain, a question written for routing (route.jsonl, route-chat.jsonl, route-cross.jsonl) counts as much
+/// as this many forum posts: the chat gets questions like them, and there are a few hundred a domain against up to
+/// 12,000 posts.
+const ROUTING_WEIGHT: f32 = 10.0;
+
+/// Trains the classifier (`router_core::Mlp`, `hidden` units, 0: none) on the unit vectors `x` (`dims` each) with
+/// domains `y` and weights `w` (CPU, AdamW at 3e-3 with weight decay 1e-4, batches of 512, labels smoothed by 0.05),
+/// and gives it rounded to f16, as router.safetensors keeps it.
+#[allow(clippy::too_many_arguments)]
+fn train_classifier(x: &[f32], y: &[u32], w: &[f32], dims: usize, nd: usize, hidden: usize, epochs: usize, seed: u64, on: &mut dyn FnMut(String)) -> Result<router_core::Mlp> {
+    use candle_core::Var;
+    use candle_nn::{Linear, Module, Optimizer};
+    const SMOOTH: f64 = 0.05;
+    let dev = Device::Cpu;
+    let n = y.len();
+    // Starting weights uniform in ±1/√inputs, as PyTorch's, from a fixed seed: the same data gives the same router.
+    let mut init = Lcg(seed);
+    let mut layer = |inputs: usize, outputs: usize| -> Result<(Var, Var)> {
+        let k = 1.0 / (inputs as f32).sqrt();
+        let mut u = |len: usize| (0..len).map(|_| (init.next() * 2.0 - 1.0) * k).collect::<Vec<f32>>();
+        Ok((Var::from_tensor(&Tensor::from_vec(u(inputs * outputs), (outputs, inputs), &dev)?)?, Var::from_tensor(&Tensor::from_vec(u(outputs), outputs, &dev)?)?))
+    };
+    let v1 = (hidden > 0).then(|| layer(dims, hidden)).transpose()?;
+    let v2 = layer(if hidden > 0 { hidden } else { dims }, nd)?;
+    let l1 = v1.as_ref().map(|(w, b)| Linear::new(w.as_tensor().clone(), Some(b.as_tensor().clone())));
+    let l2 = Linear::new(v2.0.as_tensor().clone(), Some(v2.1.as_tensor().clone()));
+    let vars: Vec<Var> = v1.iter().flat_map(|(w, b)| [w.clone(), b.clone()]).chain([v2.0.clone(), v2.1.clone()]).collect();
+    let mut opt = candle_nn::AdamW::new(vars, candle_nn::ParamsAdamW { lr: 3e-3, weight_decay: 1e-4, ..Default::default() })?;
+    let xs = (Tensor::from_slice(x, (n, dims), &dev)? * CLF_SCALE as f64)?;
+    let (ys, ws) = (Tensor::from_slice(y, n, &dev)?, Tensor::from_slice(w, n, &dev)?);
+    let mut order: Vec<u32> = (0..n as u32).collect();
+    let mut rng = Lcg(seed + 1);
+    for ep in 0..epochs {
+        for i in (1..n).rev() {
+            order.swap(i, (rng.next() as f64 * (i + 1) as f64) as usize % (i + 1));
+        }
+        let mut total = 0f64;
+        for b in order.chunks(512) {
+            let ix = Tensor::from_slice(b, b.len(), &dev)?;
+            let xb = xs.index_select(&ix, 0)?;
+            let h = match &l1 {
+                Some(l) => l.forward(&xb)?.relu()?,
+                None => xb,
+            };
+            let lsm = candle_nn::ops::log_softmax(&l2.forward(&h)?, 1)?;
+            let nll = lsm.gather(&ys.index_select(&ix, 0)?.unsqueeze(1)?, 1)?.squeeze(1)?.neg()?;
+            let smooth = lsm.mean(1)?.neg()?;
+            let loss = ((nll * (1.0 - SMOOTH))? + (smooth * SMOOTH)?)?.mul(&ws.index_select(&ix, 0)?)?.mean_all()?;
+            opt.backward_step(&loss)?;
+            total += loss.to_scalar::<f32>()? as f64 * b.len() as f64;
+        }
+        if (ep + 1) % 10 == 0 || ep + 1 == epochs {
+            on(format!("  epoch {}: loss {:.3}", ep + 1, total / n as f64));
+        }
+    }
+    let r = |t: &Tensor| -> Result<Vec<f32>> { Ok(t.to_dtype(DType::F16)?.to_dtype(DType::F32)?.flatten_all()?.to_vec1::<f32>()?) };
+    let bias = |l: &candle_nn::Linear| l.bias().context("a layer without a bias").and_then(r);
+    Ok(match &l1 {
+        Some(l) => router_core::Mlp { members: 1, w1: r(l.weight())?, b1: bias(l)?, w2: r(l2.weight())?, b2: bias(&l2)? },
+        None => router_core::Mlp { members: 1, w1: vec![], b1: vec![], w2: r(l2.weight())?, b2: bias(&l2)? },
+    })
+}
+
+/// The labelled requests of `path` (`{"turns", "to", "with"?, "kind"}` a line, `to` the answers that are right, "base"
+/// for none) as router `r` routes them: right of all, by kind, and how many of those with `with` got it mixed in too.
+/// What answers first is the first picked domain with a package (none: "base").
+fn route_test(r: &Router, path: &Path, no_package: &HashSet<String>) -> Result<(usize, usize, BTreeMap<String, (usize, usize)>, (usize, usize))> {
+    let (mut right, mut n, mut by, mut with) = (0, 0, BTreeMap::new(), (0, 0));
+    for l in std::fs::read_to_string(path)?.lines().filter(|l| !l.trim().is_empty()) {
+        let v: serde_json::Value = serde_json::from_str(l).with_context(|| format!("{}: {l}", path.display()))?;
+        let strs = |k: &str| -> Vec<String> { v[k].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default() };
+        let (turns, to, want_with) = (strs("turns"), strs("to"), strs("with"));
+        let (picked, _) = r.route(&turns.iter().map(String::as_str).collect::<Vec<_>>());
+        let picked: Vec<String> = picked.into_iter().filter(|p| !no_package.contains(p)).collect();
+        let first = picked.first().cloned().unwrap_or_else(|| "base".into());
+        let ok = to.contains(&first);
+        right += ok as usize;
+        n += 1;
+        let k = by.entry(v["kind"].as_str().unwrap_or("").to_string()).or_insert((0, 0));
+        k.0 += ok as usize;
+        k.1 += 1;
+        if !want_with.is_empty() {
+            with.1 += 1;
+            with.0 += (ok && want_with.iter().filter(|w| **w != first).all(|w| picked.contains(w))) as usize;
+        }
+    }
+    Ok((right, n, by, with))
+}
+
+/// The classifier's tensors for router.safetensors (`clf.*`, f16), its members one after another as
+/// `router_core::Mlp` keeps them. Each one's length is checked against its shape: `Tensor::from_slice` takes a longer
+/// slice's first part without a word, and saved one member of three before this check.
+fn classifier_tensors(m: &router_core::Mlp, cs: &router_core::Classifier, nd: usize, dims: usize) -> Result<Vec<(String, Tensor)>> {
+    let (k, n) = (if cs.hidden == 0 { dims } else { cs.hidden }, cs.members.max(1));
+    let t = |v: &[f32], shape: &[usize]| -> Result<Tensor> {
+        if v.len() != shape.iter().product::<usize>() {
+            bail!("the classifier's {} numbers don't make a {shape:?} tensor", v.len());
+        }
+        Ok(Tensor::from_slice(v, shape, &Device::Cpu)?.to_dtype(DType::F16)?)
+    };
+    let mut out = Vec::new();
+    if cs.hidden > 0 {
+        out.push(("clf.w1".into(), t(&m.w1, &[n * cs.hidden, dims])?));
+        out.push(("clf.b1".into(), t(&m.b1, &[n * cs.hidden])?));
+    }
+    out.push(("clf.w2".into(), t(&m.w2, &[n * nd, k])?));
+    out.push(("clf.b2".into(), t(&m.b2, &[n * nd])?));
+    Ok(out)
+}
+
+/// A forum post's opening as a typed question (its first sentence or line, at most 12 words), if it is one of at least
+/// three words and not the whole post: typed questions are short, forum posts long, and the classifier learns from
+/// both.
+fn opening(t: &str) -> Option<String> {
+    let b = t.as_bytes();
+    let end = (0..b.len()).find(|&i| b[i] == b'\n' || (matches!(b[i], b'.' | b'?' | b'!') && b.get(i + 1).is_some_and(|c| c.is_ascii_whitespace()))).map_or(b.len(), |i| i + 1);
+    let words: Vec<&str> = t[..end].split_whitespace().take(12).collect();
+    let o = words.join(" ");
+    (words.len() >= 3 && o != t.trim()).then_some(o)
 }
 
 /// One test question: its domain (None: off-topic), whether it is a conversation's first user turn, whether it is
@@ -392,6 +538,9 @@ struct Query {
     domain: Option<usize>,
     first: bool,
     chat: bool,
+    /// One of the held-out questions whose topic is another domain's (`cross-eval.jsonl`): not scored by the
+    /// centroids' columns, only by the classifier's.
+    cross: bool,
     turns: Vec<String>,
 }
 
@@ -426,25 +575,32 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
     let embedder = Embedder::from_packed(&packed, EMBEDDER)?;
     let dims = embedder.dims;
 
-    // Index: each domain's distinct user turns, a random `max_turns` of them, embedded alone.
-    let (mut index, mut index_owner) = (Vec::new(), Vec::new());
+    // Index: each domain's distinct user turns, a random `max_turns` of its conversations' and all of those written
+    // for routing, embedded alone. `routing[i]`: whether index row i was written for routing (the classifier weighs
+    // those more).
+    let (mut index, mut index_owner, mut routing) = (Vec::new(), Vec::new(), Vec::new());
+    // For the classifier, each forum post's opening as a question of its own (`opening`).
+    let (mut openings, mut openings_owner) = (Vec::new(), Vec::new());
     let (mut centroids, mut owner) = (Vec::new(), Vec::new());
     for (d, (name, dir)) in domains.iter().enumerate() {
         let mut seen = HashSet::new();
-        // `route.jsonl` and `route-chat.jsonl`, where a domain has them, add questions for routing only (a fact
-        // book's own questions; chat-style ones, scripts/route_questions.py).
         let mut turns: Vec<String> = user_turns(&dir.join("train.jsonl"))?.into_iter().flatten().collect();
-        for extra in ["route.jsonl", "route-chat.jsonl"] {
-            if dir.join(extra).is_file() {
-                turns.extend(user_turns(&dir.join(extra))?.into_iter().flatten());
-            }
-        }
         turns.retain(|t| seen.insert(t.clone()));
         let mut rng = Lcg(1 + d as u64);
         for i in (1..turns.len()).rev() {
             turns.swap(i, (rng.next() as f64 * (i + 1) as f64) as usize % (i + 1));
         }
         turns.truncate(s.max_turns);
+        let forum = turns.len();
+        // `route.jsonl`, `route-chat.jsonl` and `route-cross.jsonl`, where a domain has them, add questions for
+        // routing only (a fact book's own questions; chat-style ones and those whose topic is another domain's,
+        // scripts/route_questions.py), all of them.
+        for extra in ["route.jsonl", "route-chat.jsonl", "route-cross.jsonl"] {
+            if dir.join(extra).is_file() {
+                turns.extend(user_turns(&dir.join(extra))?.into_iter().flatten().filter(|t| seen.insert(t.clone())));
+            }
+        }
+        routing.extend((0..turns.len()).map(|i| i >= forum));
         let x: Vec<f32> = par_map(turns.len(), |i| embedder.embed(&turns[i])).concat();
         let c = kmeans(&x, dims, s.centroids, 25, 7 + d as u64);
         on(format!("{name}: {} user turns, {} centroids", turns.len(), c.len() / dims));
@@ -452,28 +608,38 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
         centroids.extend(c);
         index_owner.extend(std::iter::repeat_n(d, turns.len()));
         index.extend(x);
+        if s.classifier.is_some() {
+            let ops: Vec<String> = turns[..forum].iter().filter_map(|t| opening(t)).collect();
+            openings.extend(par_map(ops.len(), |i| embedder.embed(&ops[i])).concat());
+            openings_owner.extend(std::iter::repeat_n(d, ops.len()));
+        }
     }
 
     // Test questions: every user turn of the held-out conversations (distinct ones), and the off-topic ones.
-    let mut queries = Vec::new();
+    let (mut queries, mut cross_queries) = (Vec::new(), Vec::new());
     for (d, (_, dir)) in domains.iter().enumerate() {
         let mut seen = HashSet::new();
         for conv in user_turns(&dir.join("eval.jsonl"))? {
             for k in 0..conv.len() {
                 if seen.insert(conv[..=k].join("\n")) {
-                    queries.push(Query { domain: Some(d), first: k == 0, chat: false, turns: conv[..=k].to_vec() });
+                    queries.push(Query { domain: Some(d), first: k == 0, chat: false, cross: false, turns: conv[..=k].to_vec() });
                 }
             }
         }
         if dir.join("chat-eval.jsonl").is_file() {
             for conv in user_turns(&dir.join("chat-eval.jsonl"))? {
-                queries.push(Query { domain: Some(d), first: true, chat: true, turns: conv[..1].to_vec() });
+                queries.push(Query { domain: Some(d), first: true, chat: true, cross: false, turns: conv[..1].to_vec() });
+            }
+        }
+        if s.classifier.is_some() && dir.join("cross-eval.jsonl").is_file() {
+            for conv in user_turns(&dir.join("cross-eval.jsonl"))? {
+                cross_queries.push(Query { domain: Some(d), first: true, chat: false, cross: true, turns: conv[..1].to_vec() });
             }
         }
     }
     if let Some(f) = &s.offtopic {
         for l in std::fs::read_to_string(f).with_context(|| format!("reading {}", f.display()))?.lines().filter(|l| !l.trim().is_empty()) {
-            queries.push(Query { domain: None, first: true, chat: false, turns: vec![l.to_string()] });
+            queries.push(Query { domain: None, first: true, chat: false, cross: false, turns: vec![l.to_string()] });
         }
     }
     let n_chat = queries.iter().filter(|q| q.chat).count();
@@ -702,8 +868,104 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
         }
     }
 
-    let settings = Settings { embedder: "embedder.bin".into(), tokenizer: EMBEDDER.into(), decay: s.decay, threshold, margin: s.margin, near: s.near, lead, lead_floor, base_only: s.base_only.clone(), talk: s.talk.clone() };
-    let router = Router { settings, domains: names, left_out: s.left_out.clone(), owner, centroids, embedder };
+    // The classifier (`--classifier`, 2026-11-03): it says which domain; the centroids still say whether, at a cut-off
+    // of their own, chosen with how sure it must be to overrule them and when it mixes in a second domain.
+    let no_package: HashSet<String> = packages_for(&s.out, &names, &s.base_only).into_iter().filter(|(_, p)| p.is_none()).map(|(d, _)| d).collect();
+    let mut threshold = threshold;
+    let mut classifier = None;
+    if let Some(hidden) = s.classifier {
+        let x: Vec<f32> = index.iter().chain(&openings).copied().collect();
+        let y: Vec<u32> = index_owner.iter().chain(&openings_owner).map(|&d| d as u32).collect();
+        let sw: Vec<f32> = routing.iter().map(|&r| if r { ROUTING_WEIGHT } else { 1.0 }).chain(std::iter::repeat_n(1.0, openings_owner.len())).collect();
+        let mut per = vec![0f64; nd];
+        y.iter().zip(&sw).for_each(|(&d, &w)| per[d as usize] += w as f64);
+        let n = y.len();
+        let w: Vec<f32> = y.iter().zip(&sw).map(|(&d, &w)| (w as f64 * n as f64 / (nd as f64 * per[d as usize])) as f32).collect();
+        on(String::new());
+        on(format!("Classifier ({hidden} hidden units): {n} questions, {} of them forum posts' openings, every domain weighing the same and a question written for routing {ROUTING_WEIGHT} forum posts.", openings_owner.len()));
+        let mut m = router_core::Mlp { members: CLF_MEMBERS, w1: vec![], b1: vec![], w2: vec![], b2: vec![] };
+        for k in 0..CLF_MEMBERS {
+            on(format!(" {} of {CLF_MEMBERS}:", k + 1));
+            let one = train_classifier(&x, &y, &w, dims, nd, hidden, s.classifier_epochs, 11 + k as u64, on)?;
+            m.w1.extend(one.w1);
+            m.b1.extend(one.b1);
+            m.w2.extend(one.w2);
+            m.b2.extend(one.b2);
+        }
+        // Each test question's probabilities and centroid scores, by domain: with its earlier turns, and its latest alone.
+        let near_by = |v: &[f32]| -> Vec<f32> {
+            let mut o = vec![f32::MIN; nd];
+            scores(&centroids, &owner, nd, v, s.near).into_iter().for_each(|(d, x)| o[d] = x);
+            o
+        };
+        let all: Vec<&Query> = queries.iter().chain(&cross_queries).collect();
+        let cross_vecs: Vec<(Vec<f32>, Vec<f32>)> = cross_queries.iter().map(|q| {
+            let t: Vec<&str> = q.turns.iter().map(String::as_str).collect();
+            (embedder.embed_turns(&t, s.decay), embedder.embed_turns(&t, 0.0))
+        }).collect();
+        let vec_of = |i: usize| -> (&[f32], &[f32]) { if i < queries.len() { (&ctx[i], &alone[i]) } else { let c = &cross_vecs[i - queries.len()]; (&c.0, &c.1) } };
+        let pre: Vec<[Vec<f32>; 4]> = par_map(all.len(), |i| {
+            let (c, l) = vec_of(i);
+            [m.probs(c, CLF_SCALE), near_by(c), m.probs(l, CLF_SCALE), near_by(l)]
+        });
+        let talk = |d: usize| s.base_only.contains(&names[d]) || s.talk.contains(&names[d]);
+        let argmax = |p: &[f32]| (0..p.len()).max_by(|&a, &b| p[a].total_cmp(&p[b])).unwrap_or(0);
+        // As `router_core::Index::route` does with a classifier.
+        let route_one = |i: usize, t: f32, c: &router_core::Classifier| -> Vec<usize> {
+            let [pc, nc, pl, nl] = &pre[i];
+            let (mut p, mut near) = (pc, nc);
+            if all[i].turns.len() > 1 && talk(argmax(pc)) {
+                let k = argmax(pl);
+                if !talk(k) && nl[k] >= t {
+                    (p, near) = (pl, nl);
+                }
+            }
+            router_core::pick_classified(p, near, t, c)
+        };
+        let answered = |picked: &[usize]| picked.iter().copied().find(|&d| !s.base_only.contains(&names[d]) && !no_package.contains(&names[d]));
+        let want = |d: usize| (!s.base_only.contains(&names[d]) && !no_package.contains(&names[d])).then_some(d);
+        // Rates on a half (or all): chat-style questions given their own package (or none, for a domain without one),
+        // off-topic ones given none, questions given more than one package, held-out forum first turns given their
+        // own, and questions whose topic is another domain's given what they ask for.
+        let rates = |t: f32, c: &router_core::Classifier, h: Option<bool>| -> [f64; 5] {
+            let mut k = [[0usize; 2]; 5];
+            for i in 0..all.len() {
+                if i < queries.len() && h.is_some_and(|h| half[i] != h) {
+                    continue;
+                }
+                let q = all[i];
+                let picked = route_one(i, t, c);
+                let got = answered(&picked);
+                let mut add = |j: usize, ok: bool| { k[j][0] += ok as usize; k[j][1] += 1; };
+                match q.domain {
+                    Some(d) if q.chat => add(0, got == want(d)),
+                    None => add(1, got.is_none()),
+                    Some(d) if q.cross => add(4, got == want(d)),
+                    Some(d) if q.first => add(3, got == want(d)),
+                    _ => {}
+                }
+                add(2, picked.iter().filter(|&&d| want(d).is_some()).count() > 1);
+            }
+            k.map(|[a, n]| 100.0 * a as f64 / n.max(1) as f64)
+        };
+        // The rule is fixed rather than chosen on the questions: a search over cut-offs on the 23 off-topic questions
+        // of the first half picked 0.55 one time and 0.39 the next, and the requests' score swung 20 points with it.
+        let (t, c) = (threshold, router_core::Classifier { hidden, scale: CLF_SCALE, sure: s.classifier_sure, mix: 2.0, members: CLF_MEMBERS });
+        let r = rates(t, &c, Some(true));
+        on(format!(
+            "Picked: its likeliest domain when that domain's nearest centroid clears the cut-off ({t:.2}) or it is at least {:.2} sure.",
+            c.sure
+        ));
+        on(format!(
+            "On the second half: chat-style questions get their own package {:.1}%, off-topic ones none {:.1}%, held-out first turns their own {:.1}%; more than one package {:.1}%. Questions whose topic is another domain's (cross-eval.jsonl, all): {:.1}% get what they ask for.",
+            r[0], r[1], r[3], r[2], rates(t, &c, None)[4]
+        ));
+        threshold = t;
+        classifier = Some((c, m));
+    }
+
+    let settings = Settings { embedder: "embedder.bin".into(), tokenizer: EMBEDDER.into(), decay: s.decay, threshold, margin: s.margin, near: s.near, lead, lead_floor, base_only: s.base_only.clone(), talk: s.talk.clone(), classifier: classifier.as_ref().map(|c| c.0.clone()) };
+    let router = Router { settings, domains: names, left_out: s.left_out.clone(), owner, centroids, classifier: classifier.map(|c| c.1), embedder };
     // Later turns as `Router::route` scores them (which earlier turns count, and how), next to the columns above.
     let later: Vec<&Query> = queries.iter().filter(|q| q.domain.is_some() && !q.first).collect();
     let right = par_map(later.len(), |i| {
@@ -738,9 +1000,20 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
     // gets one wrong that the old one gets right isn't saved (one both miss is reported, as known). Judged by what the
     // user gets: a domain with no package in `s.out` (a base-only one, or one whose package isn't there, as the WW2
     // fact book while it is held back) is the base model.
+    let old = Router::exists(&s.out).then(|| Router::load(&s.out)).transpose()?;
+    if let Some(f) = s.test.as_ref().filter(|f| f.is_file()) {
+        let line = |r: &Router| -> Result<String> {
+            let np: HashSet<String> = packages_for(&s.out, &r.domains, &r.settings.base_only).into_iter().filter(|(_, p)| p.is_none()).map(|(d, _)| d).collect();
+            let (right, n, by, with) = route_test(r, f, &np)?;
+            let kinds: Vec<String> = by.iter().map(|(k, (a, n))| format!("{k} {a}/{n}")).collect();
+            Ok(format!("{right} of {n} ({:.1}%); mixed in as wanted {}/{}; {}", 100.0 * right as f64 / n.max(1) as f64, with.0, with.1, kinds.join(", ")))
+        };
+        on(format!("\nRequests as people type them ({}): {}", f.display(), line(&router)?));
+        if let Some(o) = &old {
+            on(format!("  the router replaced: {}", line(o)?));
+        }
+    }
     if let Some(f) = s.must.as_ref().filter(|f| f.is_file()) {
-        let old = Router::exists(&s.out).then(|| Router::load(&s.out)).transpose()?;
-        let no_package: HashSet<String> = packages_for(&s.out, &router.domains, &router.settings.base_only).into_iter().filter(|(_, p)| p.is_none()).map(|(d, _)| d).collect();
         let lines: Vec<String> = std::fs::read_to_string(f)?.lines().filter(|l| !l.trim().is_empty()).map(String::from).collect();
         let (mut right, mut old_right, mut worse, mut known) = (0, 0, vec![], vec![]);
         for l in &lines {
@@ -781,7 +1054,7 @@ pub fn build(s: &BuildSettings, on: &mut dyn FnMut(String)) -> Result<Router> {
     }
     router.save(&s.out)?;
     std::fs::write(s.out.join("embedder.bin"), &packed)?;
-    on(format!("\nSaved {} and router.safetensors ({} KB).", s.out.join("router.json").display(), router.owner.len() * dims * 2 / 1024));
+    on(format!("\nSaved {} and router.safetensors ({} KB).", s.out.join("router.json").display(), std::fs::metadata(s.out.join("router.safetensors"))?.len() / 1024));
     Ok(router)
 }
 
@@ -966,4 +1239,58 @@ pub fn fetch(server: &str, p: &Published, cache: &Path) -> Result<(PathBuf, bool
     }
     std::fs::rename(&tmp, &dest)?;
     Ok((dest, true))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_classifier_learns_saves_and_loads_as_the_server_reads_it() {
+        // Two domains in 4-D: one along the first axis, one along the second, a little noise; trained twice from
+        // different starts (two members), saved as route-build saves it, and read back by router-core.
+        let (dims, nd, hidden) = (4usize, 2usize, 8usize);
+        let mut rng = Lcg(5);
+        let (mut x, mut y) = (Vec::new(), Vec::new());
+        for i in 0..200 {
+            let d = i % 2;
+            let mut v: Vec<f32> = (0..dims).map(|_| (rng.next() - 0.5) * 0.4).collect();
+            v[d] += 1.0;
+            normalise(&mut v);
+            x.extend(v);
+            y.push(d as u32);
+        }
+        let w = vec![1f32; y.len()];
+        let mut m = router_core::Mlp { members: 2, w1: vec![], b1: vec![], w2: vec![], b2: vec![] };
+        for seed in [1, 2] {
+            let one = train_classifier(&x, &y, &w, dims, nd, hidden, 30, seed, &mut |_| {}).unwrap();
+            // The same seed trains the same weights.
+            assert_eq!(one.w2, train_classifier(&x, &y, &w, dims, nd, hidden, 30, seed, &mut |_| {}).unwrap().w2);
+            m.w1.extend(one.w1);
+            m.b1.extend(one.b1);
+            m.w2.extend(one.w2);
+            m.b2.extend(one.b2);
+        }
+        let cs = router_core::Classifier { hidden, scale: CLF_SCALE, sure: 0.55, mix: 2.0, members: 2 };
+        let mut tensors = vec![("centroids".to_string(), Tensor::from_slice(&[1f32, 0., 0., 0., 0., 1., 0., 0.], (2, dims), &Device::Cpu).unwrap().to_dtype(DType::F16).unwrap())];
+        tensors.extend(classifier_tensors(&m, &cs, nd, dims).unwrap());
+        let dir = std::env::temp_dir().join(format!("router-clf-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        candle_core::safetensors::save(&tensors.into_iter().collect(), dir.join("router.safetensors")).unwrap();
+        let file = serde_json::json!({ "embedder": "e.bin", "tokenizer": "t", "decay": 0.5, "threshold": 0.41, "margin": 0.02,
+            "classifier": cs, "dims": dims, "domains": ["a", "b"], "owner": [0, 1] });
+        let ix = router_core::Index::load(file.to_string().as_bytes(), &std::fs::read(dir.join("router.safetensors")).unwrap()).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        let read = ix.classifier.as_ref().unwrap();
+        assert_eq!(read.w1.len(), 2 * hidden * dims, "both members are saved");
+        for (v, d) in [([1f32, 0., 0., 0.], 0), ([0., 1., 0., 0.], 1)] {
+            let (p, q) = (m.probs(&v, CLF_SCALE), read.probs(&v, CLF_SCALE));
+            assert!(p[d] > 0.9, "it learnt the domains: {p:?}");
+            assert!(p.iter().zip(&q).all(|(a, b)| (a - b).abs() < 1e-3), "saved as trained: {p:?} {q:?}");
+            assert_eq!(ix.route(&v, None).0, vec![d]);
+        }
+        // A member short is refused rather than saved in part.
+        let short = router_core::Mlp { members: 2, w1: m.w1[..hidden * dims].to_vec(), ..m.clone() };
+        assert!(classifier_tensors(&short, &cs, nd, dims).is_err());
+    }
 }

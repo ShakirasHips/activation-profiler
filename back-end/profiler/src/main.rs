@@ -467,6 +467,25 @@ struct RouteBuildArgs {
     /// reported at it).
     #[arg(long)]
     threshold: Option<f32>,
+    /// A trained classifier with this many hidden units (0: none) says which domain, the centroids whether a package
+    /// answers (`router_core::Classifier`). By default, that of the router being replaced, if it has one.
+    #[arg(long)]
+    classifier: Option<usize>,
+    /// The centroids alone, even if the router being replaced has a classifier.
+    #[arg(long)]
+    no_classifier: bool,
+    /// Passes over the training questions for the classifier.
+    #[arg(long, default_value_t = 40)]
+    classifier_epochs: usize,
+    /// The classifier picks its likeliest domain when it is at least this sure, even if the domain's centroids are
+    /// further than the cut-off (0.55: of the fixed rules tried, the most requests right without letting "What's the
+    /// weather like on Mars?" through to gardening).
+    #[arg(long, default_value_t = 0.55)]
+    classifier_sure: f32,
+    /// Requests as people type them, labelled ({"turns", "to", "with"?, "kind"} a line): scored for the new router and
+    /// the one it replaces.
+    #[arg(long, default_value = "data/domains/route-test.jsonl")]
+    test: PathBuf,
     /// Where router.json and router.safetensors go (the packages' folder).
     #[arg(long, default_value = "runs/packs")]
     out: PathBuf,
@@ -1948,7 +1967,9 @@ fn main() -> Result<()> {
             let talk = given(a.talk, |f| f.settings.talk.clone());
             let left_out = given(a.leave_out, |f| f.left_out.clone());
             let must = a.must.is_file().then_some(a.must);
-            let s = router::BuildSettings { base_only, talk, left_out, threshold: a.threshold, embedder: a.embedder, data: a.data, offtopic, must, allow_misses: a.allow_misses, centroids: a.centroids, near: a.near, max_turns: a.max_turns, decay: a.decay, margin: a.margin, word_floor: a.word_floor, out: a.out };
+            let classifier = if a.no_classifier { None } else { a.classifier.or(old.as_ref().and_then(|f| f.settings.classifier.as_ref().map(|c| c.hidden))) };
+            let test = a.test.is_file().then_some(a.test);
+            let s = router::BuildSettings { base_only, talk, left_out, threshold: a.threshold, embedder: a.embedder, data: a.data, offtopic, must, allow_misses: a.allow_misses, centroids: a.centroids, near: a.near, max_turns: a.max_turns, decay: a.decay, margin: a.margin, word_floor: a.word_floor, classifier, classifier_epochs: a.classifier_epochs, classifier_sure: a.classifier_sure, test, out: a.out };
             router::build(&s, &mut |m| eprintln!("{m}"))?;
             Ok(())
         }

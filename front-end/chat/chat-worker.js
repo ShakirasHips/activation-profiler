@@ -534,7 +534,7 @@ async function ask({ id, chat, memo = null, temperature, maxTokens, packages = t
     while (found.length && !fits([...kept.slice(0, -1), withMemo(withNotes(q, found.map((n) => n.text)), memo)])) found = found.slice(0, -1);
     if (found.length) turns = [...kept.slice(0, -1), withMemo(withNotes(q, found.map((n) => n.text)), memo)];
     const notes = found.map(({ text, from }) => ({ text, from }));
-    post({ type: 'route', id, ms: routeMs, threshold: r.threshold, scores: r.scores, picks: picks.map(({ lora, notes, ...p }) => p), notes,
+    post({ type: 'route', id, ms: routeMs, threshold: r.threshold, scored: r.scored, scores: r.scores, picks: picks.map(({ lora, notes, ...p }) => p), notes,
       choices: packageList().map(({ domain, name }) => ({ domain, name })), pinned: pin, here: !!r.here, offline: !!r.offline });
   } else {
     // Off: no router call and no downloads; the base model answers alone.

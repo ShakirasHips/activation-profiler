@@ -1364,7 +1364,8 @@ function onWorker({ data: m }) {
     current.route.textContent = alone ? '' : 'Packages off: the base model alone.';
   } else if (m.type === 'route' && current?.id === m.id) {
     // One short line, what was picked; the downloads, scores and timing open on a tap.
-    const top = m.scores.slice(0, 3).map((s) => `${s.domain} ${s.score.toFixed(2)}`).join(', ');
+    // A classifier's scores are probabilities (as percentages); the centroids' are closeness, 0 to 1.
+    const top = m.scores.slice(0, 3).map((s) => `${s.domain} ${m.scored === 'classifier' ? `${Math.round(100 * s.score)}%` : s.score.toFixed(2)}`).join(', ');
     const d = document.createElement('details'), sum = document.createElement('summary'), more = document.createElement('p');
     if (m.offline) sum.append('offline: ');
     if (!m.picks.length) {

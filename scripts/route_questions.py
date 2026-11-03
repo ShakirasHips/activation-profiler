@@ -7,6 +7,14 @@ question the chat gets, not only on the long forum posts the domains come from.
     activation-profiler pack-distill --gpu --model unsloth/Llama-3.1-8B-Instruct --train runs/route-q/prompts.jsonl:600 \\
         --system "$(python3 -I scripts/route_questions.py system)" --temperature 0.9 --max-tokens 600 --out runs/route-q/gen
     python3 -I scripts/route_questions.py split runs/route-q/gen/train.jsonl data/domains 100
+
+Requests whose topic is another domain's (2026-11-03): a web page, an app or a restyle for a bakery, a caption for
+sourdough, which the router sent to the topic's domain (cooking) rather than what is asked for (html, js, css,
+writing); and general-knowledge questions people type, for the domain the base answers. Into
+<data>/<domain>/route-cross.jsonl, `held` a domain in cross-eval.jsonl:
+    python3 -I scripts/route_questions.py cross-prompts runs/route-x/prompts.jsonl 4 6
+    activation-profiler pack-distill ... --train runs/route-x/prompts.jsonl:600 --system "$(... system)" ... --out runs/route-x/gen
+    python3 -I scripts/route_questions.py split runs/route-x/gen/train.jsonl data/domains 40 route-cross.jsonl cross-eval.jsonl
 """
 import json, os, random, re, sys
 
@@ -41,6 +49,50 @@ SYSTEM = (
     "specific thing. Separate them with a line holding only ---. Write nothing else.")
 
 
+# What is asked for, whatever the topic: the domain that should answer it.
+CROSS = {
+    "html": "asking it to make a web page or a small website (a homepage, a landing page, a portfolio, an info page, a "
+            "menu, a page listing things) for something to do with {topic}. Some say HTML, most just say page, site or "
+            "website",
+    "js": "asking it to make something interactive that runs in a web browser (a small app, a game, a calculator, a "
+          "tracker, a timer, a quiz, a converter or a generator) to do with {topic}. Some say JavaScript, most don't",
+    "css": "asking it to change how their own web page or site looks (colours, fonts, layout, spacing, buttons, making "
+           "it look good on phones), where the site is to do with {topic}",
+    "writing": "asking it to write or reword something for them (an email, a letter, a text message, a social media "
+               "post or caption, a product or business description, a review, a speech, a poem) to do with {topic}",
+}
+CROSS_TOPICS = ["cars", "cooking", "diy", "finance", "fitness", "gardening", "law", "parenting", "pets", "tech",
+                "travel", "ww2", "general"]
+# General knowledge as people type it, for the domain the base answers.
+GENERAL = ["science: physics, chemistry, biology, space", "history (not the Second World War)",
+           "geography, countries and cities", "maths problems, sums and unit conversions",
+           "words, grammar, meanings and other languages", "books, films, music and TV", "sport and games",
+           "famous people", "how everyday things and machines work", "programming in Python, SQL, C, Java or other "
+           "languages that aren't HTML, CSS or JavaScript", "philosophy, ideas and big questions",
+           "health, the body and medicine (not exercise)"]
+
+
+def cross_prompts(out, per, per_general):
+    rows = []
+    for d, ask in CROSS.items():
+        for t in CROSS_TOPICS:
+            topic = TOPICS[t].split(":")[0] if t != "general" else "general knowledge, hobbies or school subjects"
+            for _ in range(per):
+                rows.append((d, f"Topic: messages {ask.format(topic=topic)}."))
+    for g in GENERAL:
+        for _ in range(per_general):
+            rows.append(("general", f"Topic: questions about {g}, the way people type them to a chat assistant."))
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    # pack-distill keeps one reply per distinct prompt: number the repeats.
+    seen = {}
+    with open(out, "w") as f, open(out + ".domains", "w") as g:
+        for d, p in rows:
+            seen[p] = seen.get(p, 0) + 1
+            f.write(json.dumps({"messages": [{"role": "user", "content": f"{p} (Set {seen[p]}.)"}]}) + "\n")
+            g.write(d + "\n")
+    print(f"{len(rows)} prompts", file=sys.stderr)
+
+
 def first_questions(path):
     out = []
     for l in open(path):
@@ -71,7 +123,7 @@ def prompts(out, per_domain, only=None):
     print(f"{len(rows)} prompts", file=sys.stderr)
 
 
-def split(gen, data, held):
+def split(gen, data, held, train_name="route-chat.jsonl", held_name="chat-eval.jsonl"):
     """The generated messages by domain (the prompts' order, from prompts.jsonl.domains), deduplicated, into
     <data>/<domain>/route-chat.jsonl and, `held` of them, chat-eval.jsonl."""
     prompt_file = os.path.join(os.path.dirname(os.path.dirname(gen)), "prompts.jsonl")
@@ -98,7 +150,7 @@ def split(gen, data, held):
         if not qs:
             continue
         random.Random(f"split-{d}").shuffle(qs)
-        for name, part in (("chat-eval.jsonl", qs[:held]), ("route-chat.jsonl", qs[held:])):
+        for name, part in ((held_name, qs[:held]), (train_name, qs[held:])):
             with open(os.path.join(data, d, name), "w") as f:
                 for q in part:
                     f.write(json.dumps({"messages": [{"role": "user", "content": q}]}) + "\n")
@@ -110,7 +162,9 @@ if __name__ == "__main__":
     if cmd == "prompts":
         prompts(a[0], int(a[1]), a[2].split(",") if len(a) > 2 else None)
     elif cmd == "split":
-        split(a[0], a[1], int(a[2]))
+        split(a[0], a[1], int(a[2]), *a[3:5])
+    elif cmd == "cross-prompts":
+        cross_prompts(a[0], int(a[1]), int(a[2]))
     elif cmd == "system":
         print(SYSTEM)
     else:

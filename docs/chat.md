@@ -437,9 +437,9 @@ node front-end/chat/chat-selftest.mjs                                     # the 
 - **On device** (2026-10-31; a switch in the settings, off by default, remembered): the worker keeps router.json,
   `router/router.safetensors` and every published package in the Cache API (about 14 MB with the embedder, once;
   `private` messages say how far it has got) and picks packages itself with `route-local.js`, router-core's scoring
-  in JavaScript (the server's picks and scores on all 48 must-route conversations, `tests/unit/route-local.test.mjs`,
+  in JavaScript (the server's picks and scores on all 56 must-route conversations, `tests/unit/route-local.test.mjs`,
   from `tests/fixtures/router-local/make.mjs`). Nothing about a question leaves the device then: no `POST /route`,
-  and no download that names a topic. The worker reads the centroids with router.json in any case (131 KB, checked on
+  and no download that names a topic. The worker reads the centroids (and the classifier) with router.json in any case (570 KB, checked on
   every load), so when the server can't be reached it picks packages the same way from what it has kept, and a
   package never downloaded is answered by the base model ("offline:" on the router's line).
 - **Offline and installing** (2026-10-31): `sw.js`, the site's service worker (`site.js` registers it on every page),

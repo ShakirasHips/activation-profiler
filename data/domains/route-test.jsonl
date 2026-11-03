@@ -1,0 +1,376 @@
+{"kind": "plain", "turns": ["my car makes a grinding noise when i brake"], "to": ["cars"]}
+{"kind": "plain", "turns": ["how often should I really change my oil"], "to": ["cars"]}
+{"kind": "plain", "turns": ["check engine light came on after i got gas, should i be worried"], "to": ["cars"]}
+{"kind": "plain", "turns": ["is it worth buying a used car with 150k miles"], "to": ["cars"]}
+{"kind": "plain", "turns": ["what tire pressure should I run in winter"], "to": ["cars"]}
+{"kind": "plain", "turns": ["car battery keeps dying overnight"], "to": ["cars"]}
+{"kind": "plain", "turns": ["Should I get a hybrid or a regular gas car for a long commute?"], "to": ["cars"]}
+{"kind": "plain", "turns": ["steering wheel shakes at highway speed"], "to": ["cars"]}
+{"kind": "plain", "turns": ["whats that squealing when i start the car on cold mornings"], "to": ["cars"]}
+{"kind": "plain", "turns": ["how do i jump start a car"], "to": ["cars"]}
+{"kind": "plain", "turns": ["my ac only blows hot air in the car"], "to": ["cars"]}
+{"kind": "plain", "turns": ["is synthetic oil worth it"], "to": ["cars"]}
+{"kind": "plain", "turns": ["how long do i boil eggs for runny yolks"], "to": ["cooking"]}
+{"kind": "plain", "turns": ["what can I make with chicken thighs and rice"], "to": ["cooking"]}
+{"kind": "plain", "turns": ["my cookies keep spreading flat, why"], "to": ["cooking"]}
+{"kind": "plain", "turns": ["substitute for buttermilk?"], "to": ["cooking"]}
+{"kind": "plain", "turns": ["How do I keep my pasta from sticking together?"], "to": ["cooking"]}
+{"kind": "plain", "turns": ["is it safe to eat leftover rice that sat out overnight"], "to": ["cooking"]}
+{"kind": "plain", "turns": ["best way to reheat pizza"], "to": ["cooking"]}
+{"kind": "plain", "turns": ["how do i make my curry less spicy"], "to": ["cooking"]}
+{"kind": "plain", "turns": ["how do i cook rice on the stove without it burning"], "to": ["cooking"]}
+{"kind": "plain", "turns": ["what temp should chicken breast be cooked to"], "to": ["cooking"]}
+{"kind": "plain", "turns": ["easy dinner for 4 under 30 mins"], "to": ["cooking"]}
+{"kind": "plain", "turns": ["why did my bread not rise"], "to": ["cooking"]}
+{"kind": "plain", "turns": ["how do i center a div vertically and horizontally"], "to": ["css"]}
+{"kind": "plain", "turns": ["flexbox vs grid which one should i use for a card layout"], "to": ["css"]}
+{"kind": "plain", "turns": ["my css transition isn't working on hover"], "to": ["css"]}
+{"kind": "plain", "turns": ["how to make text gradient in css"], "to": ["css"]}
+{"kind": "plain", "turns": ["z-index not working on my dropdown"], "to": ["css"]}
+{"kind": "plain", "turns": ["how do I make a sticky footer"], "to": ["css", "html"]}
+{"kind": "plain", "turns": ["css to make an image round"], "to": ["css"]}
+{"kind": "plain", "turns": ["media query for screens smaller than 600px"], "to": ["css"]}
+{"kind": "plain", "turns": ["how do i change the font of my whole page"], "to": ["css"]}
+{"kind": "plain", "turns": ["css grid with 3 equal columns"], "to": ["css"]}
+{"kind": "plain", "turns": ["remove the underline from links"], "to": ["css"]}
+{"kind": "plain", "turns": ["how do i make a div fill the whole screen"], "to": ["css"]}
+{"kind": "plain", "turns": ["how do i fix a leaking tap"], "to": ["diy"]}
+{"kind": "plain", "turns": ["what size drill bit for a 6mm wall plug"], "to": ["diy"]}
+{"kind": "plain", "turns": ["can i paint over wallpaper"], "to": ["diy"]}
+{"kind": "plain", "turns": ["my toilet keeps running after flushing"], "to": ["diy"]}
+{"kind": "plain", "turns": ["How do I patch a hole in drywall?"], "to": ["diy"]}
+{"kind": "plain", "turns": ["best way to remove old silicone caulk from the bath"], "to": ["diy"]}
+{"kind": "plain", "turns": ["outlet stopped working but the breaker isnt tripped"], "to": ["diy"]}
+{"kind": "plain", "turns": ["how to hang a heavy mirror on plaster walls"], "to": ["diy"]}
+{"kind": "plain", "turns": ["how do i unclog a bathroom sink"], "to": ["diy"]}
+{"kind": "plain", "turns": ["can i replace a light switch myself"], "to": ["diy"]}
+{"kind": "plain", "turns": ["squeaky floorboards fix"], "to": ["diy"]}
+{"kind": "plain", "turns": ["what paint finish for a bathroom"], "to": ["diy"]}
+{"kind": "plain", "turns": ["should i pay off my credit card or save for an emergency fund first"], "to": ["finance"]}
+{"kind": "plain", "turns": ["Roth IRA vs 401k, which first?"], "to": ["finance"]}
+{"kind": "plain", "turns": ["how much should i have saved by 30"], "to": ["finance"]}
+{"kind": "plain", "turns": ["is it smart to put my bonus into index funds"], "to": ["finance"]}
+{"kind": "plain", "turns": ["What's a good credit score and how do I raise mine?"], "to": ["finance"]}
+{"kind": "plain", "turns": ["should i refinance my mortgage at 6.5%"], "to": ["finance"]}
+{"kind": "plain", "turns": ["how do i start investing with only $100"], "to": ["finance"]}
+{"kind": "plain", "turns": ["what happens to my 401k if i quit my job"], "to": ["finance"]}
+{"kind": "plain", "turns": ["how do i make a monthly budget"], "to": ["finance"]}
+{"kind": "plain", "turns": ["is it bad to close an old credit card"], "to": ["finance"]}
+{"kind": "plain", "turns": ["should i buy or rent a house"], "to": ["finance"]}
+{"kind": "plain", "turns": ["what is an index fund"], "to": ["finance"]}
+{"kind": "plain", "turns": ["how many days a week should i lift as a beginner"], "to": ["fitness"]}
+{"kind": "plain", "turns": ["best exercises to fix rounded shoulders"], "to": ["fitness"]}
+{"kind": "plain", "turns": ["how do I start running if I'm really out of shape"], "to": ["fitness"]}
+{"kind": "plain", "turns": ["is it ok to work out sore muscles"], "to": ["fitness"]}
+{"kind": "plain", "turns": ["how much protein do i need to build muscle"], "to": ["fitness"]}
+{"kind": "plain", "turns": ["my knees hurt when i squat"], "to": ["fitness"]}
+{"kind": "plain", "turns": ["a 20 minute home workout with no equipment"], "to": ["fitness"]}
+{"kind": "plain", "turns": ["how do i get better at pull ups, i cant do one"], "to": ["fitness"]}
+{"kind": "plain", "turns": ["how to lose belly fat"], "to": ["fitness"]}
+{"kind": "plain", "turns": ["best stretches for lower back pain"], "to": ["fitness"]}
+{"kind": "plain", "turns": ["is creatine safe"], "to": ["fitness"]}
+{"kind": "plain", "turns": ["how long should i rest between sets"], "to": ["fitness"]}
+{"kind": "plain", "turns": ["my tomato plant leaves are turning yellow"], "to": ["gardening"]}
+{"kind": "plain", "turns": ["when should I plant garlic"], "to": ["gardening"]}
+{"kind": "plain", "turns": ["how do i get rid of aphids naturally"], "to": ["gardening"]}
+{"kind": "plain", "turns": ["why is my monstera drooping"], "to": ["gardening"]}
+{"kind": "plain", "turns": ["best grass seed for a shady lawn"], "to": ["gardening"]}
+{"kind": "plain", "turns": ["how often should i water succulents"], "to": ["gardening"]}
+{"kind": "plain", "turns": ["Can I grow blueberries in a pot?"], "to": ["gardening"]}
+{"kind": "plain", "turns": ["how do I deal with weeds in my vegetable beds"], "to": ["gardening"]}
+{"kind": "plain", "turns": ["when do i prune roses"], "to": ["gardening"]}
+{"kind": "plain", "turns": ["how to start a compost pile"], "to": ["gardening"]}
+{"kind": "plain", "turns": ["my basil keeps dying"], "to": ["gardening"]}
+{"kind": "plain", "turns": ["what vegetables grow well in shade"], "to": ["gardening"]}
+{"kind": "plain", "turns": ["how do i link a css file to my html"], "to": ["html", "css"]}
+{"kind": "plain", "turns": ["make me a simple html page with a header and footer"], "to": ["html"]}
+{"kind": "plain", "turns": ["what's the difference between div and section"], "to": ["html"]}
+{"kind": "plain", "turns": ["how do i add an image to my html page"], "to": ["html"]}
+{"kind": "plain", "turns": ["Can you make a contact form?"], "to": ["html"]}
+{"kind": "plain", "turns": ["how to make a table in html"], "to": ["html"]}
+{"kind": "plain", "turns": ["how do i open a link in a new tab"], "to": ["html"]}
+{"kind": "plain", "turns": ["what does the alt attribute do"], "to": ["html"]}
+{"kind": "plain", "turns": ["how do i make a dropdown menu in html"], "to": ["html"]}
+{"kind": "plain", "turns": ["what's the doctype for"], "to": ["html"]}
+{"kind": "plain", "turns": ["how do i embed a youtube video"], "to": ["html"]}
+{"kind": "plain", "turns": ["make a form with a name and email field"], "to": ["html"]}
+{"kind": "plain", "turns": ["how do I add a click event to a button in javascript"], "to": ["js"]}
+{"kind": "plain", "turns": ["what's the difference between let and const"], "to": ["js"]}
+{"kind": "plain", "turns": ["how do i reverse a string in javascript"], "to": ["js"]}
+{"kind": "plain", "turns": ["make a countdown timer in js"], "to": ["js"]}
+{"kind": "plain", "turns": ["my fetch request returns undefined"], "to": ["js"]}
+{"kind": "plain", "turns": ["how do I save data to localStorage"], "to": ["js"]}
+{"kind": "plain", "turns": ["array map vs forEach"], "to": ["js"]}
+{"kind": "plain", "turns": ["how do i check if a checkbox is checked with javascript"], "to": ["js"]}
+{"kind": "plain", "turns": ["how to get the value of an input field"], "to": ["js"]}
+{"kind": "plain", "turns": ["settimeout vs setinterval"], "to": ["js"]}
+{"kind": "plain", "turns": ["how do i loop through an object"], "to": ["js"]}
+{"kind": "plain", "turns": ["why does my script say cannot read properties of null"], "to": ["js"]}
+{"kind": "plain", "turns": ["my landlord won't give back my deposit, what can i do"], "to": ["law"]}
+{"kind": "plain", "turns": ["Can my employer fire me for being sick?"], "to": ["law"]}
+{"kind": "plain", "turns": ["do i need a will if i dont have much money"], "to": ["law"]}
+{"kind": "plain", "turns": ["someone hit my parked car and drove off, what are my rights"], "to": ["law"]}
+{"kind": "plain", "turns": ["is it legal to record a phone call without telling the other person"], "to": ["law"]}
+{"kind": "plain", "turns": ["my neighbor's tree fell on my fence, who pays"], "to": ["law"]}
+{"kind": "plain", "turns": ["can I break my lease early if I lose my job"], "to": ["law"]}
+{"kind": "plain", "turns": ["what happens if i ignore a jury summons"], "to": ["law"]}
+{"kind": "plain", "turns": ["what's the difference between a will and a trust"], "to": ["law", "finance"]}
+{"kind": "plain", "turns": ["can police search my car without a warrant"], "to": ["law"]}
+{"kind": "plain", "turns": ["how do i get a restraining order"], "to": ["law"]}
+{"kind": "plain", "turns": ["is a verbal agreement legally binding"], "to": ["law"]}
+{"kind": "plain", "turns": ["my toddler won't sleep in his own bed"], "to": ["parenting"]}
+{"kind": "plain", "turns": ["how much screen time is ok for a 5 year old"], "to": ["parenting"]}
+{"kind": "plain", "turns": ["how do i get my teenager to talk to me"], "to": ["parenting"]}
+{"kind": "plain", "turns": ["my 2 year old bites other kids at daycare"], "to": ["parenting"]}
+{"kind": "plain", "turns": ["tips for potty training a stubborn 3 year old"], "to": ["parenting"]}
+{"kind": "plain", "turns": ["when should babies start solid food"], "to": ["parenting"]}
+{"kind": "plain", "turns": ["my kids fight constantly, how do i stop it"], "to": ["parenting"]}
+{"kind": "plain", "turns": ["how do I talk to my kid about us getting divorced"], "to": ["parenting"]}
+{"kind": "plain", "turns": ["my baby cries every time i put her down"], "to": ["parenting"]}
+{"kind": "plain", "turns": ["how do i handle tantrums in public"], "to": ["parenting"]}
+{"kind": "plain", "turns": ["chores for a 7 year old"], "to": ["parenting"]}
+{"kind": "plain", "turns": ["my teen is vaping what do i do"], "to": ["parenting"]}
+{"kind": "plain", "turns": ["my dog keeps barking at the door"], "to": ["pets"]}
+{"kind": "plain", "turns": ["how often should i feed my kitten"], "to": ["pets"]}
+{"kind": "plain", "turns": ["my cat is peeing outside the litter box"], "to": ["pets"]}
+{"kind": "plain", "turns": ["is chocolate really that bad for dogs"], "to": ["pets"]}
+{"kind": "plain", "turns": ["how do I stop my puppy biting"], "to": ["pets"]}
+{"kind": "plain", "turns": ["best way to introduce a new cat to my old cat"], "to": ["pets"]}
+{"kind": "plain", "turns": ["my rabbit isn't eating"], "to": ["pets"]}
+{"kind": "plain", "turns": ["how often should I take my dog to the vet"], "to": ["pets"]}
+{"kind": "plain", "turns": ["how much exercise does a border collie need"], "to": ["pets"]}
+{"kind": "plain", "turns": ["why does my cat knead me"], "to": ["pets"]}
+{"kind": "plain", "turns": ["my dog ate grapes"], "to": ["pets"]}
+{"kind": "plain", "turns": ["how do i trim my dog's nails without hurting him"], "to": ["pets"]}
+{"kind": "talk", "turns": ["hey, how's your day going?"], "to": ["smalltalk", "base"]}
+{"kind": "talk", "turns": ["tell me a joke"], "to": ["smalltalk", "base"]}
+{"kind": "talk", "turns": ["i'm bored"], "to": ["smalltalk", "base"]}
+{"kind": "talk", "turns": ["what's your favourite movie"], "to": ["smalltalk", "base"]}
+{"kind": "talk", "turns": ["thanks, that helped a lot!"], "to": ["smalltalk", "base"]}
+{"kind": "talk", "turns": ["good morning!"], "to": ["smalltalk", "base"]}
+{"kind": "talk", "turns": ["can you keep me company for a bit"], "to": ["smalltalk", "base"]}
+{"kind": "talk", "turns": ["lol ok"], "to": ["smalltalk", "base"]}
+{"kind": "talk", "turns": ["how are you?"], "to": ["smalltalk", "base"]}
+{"kind": "talk", "turns": ["you're funny"], "to": ["smalltalk", "base"]}
+{"kind": "talk", "turns": ["what do you like to do"], "to": ["smalltalk", "base"]}
+{"kind": "talk", "turns": ["i can't sleep"], "to": ["smalltalk", "base"]}
+{"kind": "talk", "turns": ["what can you do?"], "to": ["smalltalk", "base"]}
+{"kind": "talk", "turns": ["are you a robot"], "to": ["smalltalk", "base"]}
+{"kind": "talk", "turns": ["i had a rough day"], "to": ["smalltalk", "base"]}
+{"kind": "talk", "turns": ["okay cool"], "to": ["smalltalk", "base"]}
+{"kind": "talk", "turns": ["never mind"], "to": ["smalltalk", "base"]}
+{"kind": "talk", "turns": ["can you sing me a song"], "to": ["smalltalk", "base"]}
+{"kind": "talk", "turns": ["what's your name"], "to": ["smalltalk", "base"]}
+{"kind": "talk", "turns": ["i just got engaged!!"], "to": ["smalltalk", "base"]}
+{"kind": "talk", "turns": ["do you dream?"], "to": ["smalltalk", "base"]}
+{"kind": "talk", "turns": ["talk to me about anything"], "to": ["smalltalk", "base"]}
+{"kind": "talk", "turns": ["goodnight"], "to": ["smalltalk", "base"]}
+{"kind": "plain", "turns": ["my phone won't charge"], "to": ["tech"]}
+{"kind": "plain", "turns": ["how do i free up storage on my iphone"], "to": ["tech"]}
+{"kind": "plain", "turns": ["wifi keeps dropping on my laptop"], "to": ["tech"]}
+{"kind": "plain", "turns": ["my laptop is really slow, what can i do"], "to": ["tech"]}
+{"kind": "plain", "turns": ["how do i connect my airpods to a windows pc"], "to": ["tech"]}
+{"kind": "plain", "turns": ["printer says offline but it's on"], "to": ["tech"]}
+{"kind": "plain", "turns": ["how do I back up my android phone"], "to": ["tech"]}
+{"kind": "plain", "turns": ["bluetooth speaker won't pair"], "to": ["tech"]}
+{"kind": "plain", "turns": ["how do i screenshot on windows"], "to": ["tech"]}
+{"kind": "plain", "turns": ["should i update to the new ios"], "to": ["tech"]}
+{"kind": "plain", "turns": ["my mouse cursor keeps jumping"], "to": ["tech"]}
+{"kind": "plain", "turns": ["how do i reset my router password"], "to": ["tech"]}
+{"kind": "plain", "turns": ["what should i pack for a week in italy"], "to": ["travel"]}
+{"kind": "plain", "turns": ["best time of year to visit japan"], "to": ["travel"]}
+{"kind": "plain", "turns": ["do i need a visa to visit canada from the uk"], "to": ["travel"]}
+{"kind": "plain", "turns": ["how early should i get to the airport for an international flight"], "to": ["travel"]}
+{"kind": "plain", "turns": ["my flight got cancelled, what are my options"], "to": ["travel"]}
+{"kind": "plain", "turns": ["cheap things to do in paris"], "to": ["travel"]}
+{"kind": "plain", "turns": ["is a eurail pass worth it"], "to": ["travel"]}
+{"kind": "plain", "turns": ["tips for flying long haul without jet lag"], "to": ["travel"]}
+{"kind": "plain", "turns": ["is it safe to drink tap water in mexico"], "to": ["travel"]}
+{"kind": "plain", "turns": ["what's the best way to get from the airport to the city in rome"], "to": ["travel"]}
+{"kind": "plain", "turns": ["carry on liquid rules"], "to": ["travel"]}
+{"kind": "plain", "turns": ["how do i avoid tourist traps in barcelona"], "to": ["travel"]}
+{"kind": "plain", "turns": ["can you help me write a cover letter for a barista job"], "to": ["writing"]}
+{"kind": "plain", "turns": ["write an email to my boss asking for friday off"], "to": ["writing"]}
+{"kind": "plain", "turns": ["help me write a thank you note to my teacher"], "to": ["writing"]}
+{"kind": "plain", "turns": ["make this sound more professional: hey can we push the meeting"], "to": ["writing"]}
+{"kind": "plain", "turns": ["write a short poem for my mom's birthday"], "to": ["writing"]}
+{"kind": "plain", "turns": ["I need a resignation letter, two weeks notice"], "to": ["writing"]}
+{"kind": "plain", "turns": ["can you proofread my paragraph"], "to": ["writing"]}
+{"kind": "plain", "turns": ["write a toast for my brother's wedding"], "to": ["writing"]}
+{"kind": "plain", "turns": ["help me write a linkedin summary"], "to": ["writing"]}
+{"kind": "plain", "turns": ["rewrite this to sound friendlier: please respond asap"], "to": ["writing"]}
+{"kind": "plain", "turns": ["write a birthday message for a coworker"], "to": ["writing"]}
+{"kind": "plain", "turns": ["write a short speech for my dad's retirement"], "to": ["writing"]}
+{"kind": "web-topic", "turns": ["Make me a landing page for my bakery"], "to": ["html"], "with": ["css"]}
+{"kind": "web-topic", "turns": ["can you make a website for my dog walking business"], "to": ["html"], "with": ["css"]}
+{"kind": "web-topic", "turns": ["build a simple page for my band with our tour dates"], "to": ["html"]}
+{"kind": "web-topic", "turns": ["make a web page that shows my favourite recipes"], "to": ["html"]}
+{"kind": "web-topic", "turns": ["create a website for my gardening club"], "to": ["html"]}
+{"kind": "web-topic", "turns": ["make a page where I can track my workouts"], "to": ["js", "html"]}
+{"kind": "web-topic", "turns": ["build me a budget calculator web app"], "to": ["js", "html"]}
+{"kind": "web-topic", "turns": ["make a to-do list app"], "to": ["js", "html"]}
+{"kind": "web-topic", "turns": ["make a snake game"], "to": ["js"]}
+{"kind": "web-topic", "turns": ["make a quiz about world war 2 in javascript"], "to": ["js"]}
+{"kind": "web-topic", "turns": ["make a webpage about my cat with photos"], "to": ["html"]}
+{"kind": "web-topic", "turns": ["create a pet adoption page with cards for each animal"], "to": ["html", "css"], "with": ["css"]}
+{"kind": "web-topic", "turns": ["make a car loan calculator in javascript"], "to": ["js"]}
+{"kind": "web-topic", "turns": ["make a page that converts cups to grams"], "to": ["js", "html"]}
+{"kind": "web-topic", "turns": ["build a travel itinerary page for my trip to japan"], "to": ["html"]}
+{"kind": "web-topic", "turns": ["code a tip calculator for restaurants"], "to": ["js", "html"]}
+{"kind": "web-topic", "turns": ["make a simple weather page"], "to": ["js", "html"]}
+{"kind": "web-topic", "turns": ["website for my law firm, just a homepage"], "to": ["html"]}
+{"kind": "web-topic", "turns": ["make me a personal portfolio site"], "to": ["html"]}
+{"kind": "web-topic", "turns": ["a page with a countdown to my wedding"], "to": ["js", "html"]}
+{"kind": "web-topic", "turns": ["make a flashcard app to help my kid learn times tables"], "to": ["js", "html"]}
+{"kind": "web-topic", "turns": ["style my recipe page so it looks like a cookbook"], "to": ["css", "html"]}
+{"kind": "web-topic", "turns": ["make the buttons on my fitness site look nicer"], "to": ["css"]}
+{"kind": "web-topic", "turns": ["how do i make my restaurant menu page look good on phones"], "to": ["css", "html"]}
+{"kind": "web-topic", "turns": ["make a game where you click the dog to score points"], "to": ["js"]}
+{"kind": "web-topic", "turns": ["can you make a html page for my plumbing business"], "to": ["html"]}
+{"kind": "web-topic", "turns": ["make a recipe card in html and css"], "to": ["html", "css"], "with": ["css"]}
+{"kind": "web-topic", "turns": ["write javascript that tells me if a year is a leap year"], "to": ["js"]}
+{"kind": "web-topic", "turns": ["make a page that shows a random dog fact when you click"], "to": ["js", "html"]}
+{"kind": "web-topic", "turns": ["create an html email template for my newsletter"], "to": ["html"]}
+{"kind": "web-topic", "turns": ["write a script to calculate my monthly mortgage payment"], "to": ["js", "finance"]}
+{"kind": "web-topic", "turns": ["how do I make my site's buttons work with javascript and look good"], "to": ["js", "css"], "with": ["css", "js"]}
+{"kind": "web-topic", "turns": ["the html page I made looks broken on my phone"], "to": ["css", "html"]}
+{"kind": "mix", "turns": ["make a nice looking login page"], "to": ["html", "css"], "with": ["css", "html"]}
+{"kind": "mix", "turns": ["build a landing page with a gradient background and rounded buttons"], "to": ["html", "css"], "with": ["css", "html"]}
+{"kind": "mix", "turns": ["make a pretty pricing table with three plans"], "to": ["html", "css"], "with": ["css", "html"]}
+{"kind": "mix", "turns": ["create a responsive navbar that collapses on mobile"], "to": ["html", "css", "js"], "with": ["css", "html"]}
+{"kind": "mix", "turns": ["a portfolio page with a dark theme and nice fonts"], "to": ["html", "css"], "with": ["css", "html"]}
+{"kind": "mix", "turns": ["make a product card with a hover animation"], "to": ["html", "css"], "with": ["css", "html"]}
+{"kind": "mix", "turns": ["make a modern looking signup form"], "to": ["html", "css"], "with": ["css", "html"]}
+{"kind": "mix", "turns": ["a photo gallery grid that looks good on phones"], "to": ["html", "css"], "with": ["css", "html"]}
+{"kind": "mix", "turns": ["make a blog layout with a sidebar"], "to": ["html", "css"], "with": ["css", "html"]}
+{"kind": "mix", "turns": ["design a stylish 404 page"], "to": ["html", "css"], "with": ["css", "html"]}
+{"kind": "writing-topic", "turns": ["write an email to my landlord asking for my deposit back"], "to": ["writing", "law"]}
+{"kind": "writing-topic", "turns": ["write a complaint letter to the airline about my lost bag"], "to": ["writing", "travel"]}
+{"kind": "writing-topic", "turns": ["help me write a message to my kid's teacher about bullying"], "to": ["writing", "parenting"]}
+{"kind": "writing-topic", "turns": ["write a listing for my car, 2015 honda civic 90k miles"], "to": ["writing", "cars"]}
+{"kind": "writing-topic", "turns": ["write an instagram caption for my sourdough bread"], "to": ["writing"]}
+{"kind": "writing-topic", "turns": ["draft a letter to my bank disputing a charge"], "to": ["writing", "finance"]}
+{"kind": "writing-topic", "turns": ["write a short bio for my dog grooming business"], "to": ["writing"]}
+{"kind": "writing-topic", "turns": ["write a recipe intro for my blog, it's a lasagna"], "to": ["writing", "cooking"]}
+{"kind": "writing-topic", "turns": ["help me write a product description for handmade candles"], "to": ["writing"]}
+{"kind": "writing-topic", "turns": ["write a text to my neighbour asking them to trim their hedge"], "to": ["writing"]}
+{"kind": "writing-topic", "turns": ["write a cover letter for a software engineer job"], "to": ["writing"]}
+{"kind": "writing-topic", "turns": ["help me write a blog post about my trip to peru"], "to": ["writing", "travel"]}
+{"kind": "writing-topic", "turns": ["write a poem about my dog"], "to": ["writing"]}
+{"kind": "writing-topic", "turns": ["write a cover letter for a vet tech job"], "to": ["writing"]}
+{"kind": "writing-topic", "turns": ["write a lease agreement for my roommate"], "to": ["law", "writing"]}
+{"kind": "both", "turns": ["can i deduct my home office on my taxes"], "to": ["finance", "law"]}
+{"kind": "both", "turns": ["how much should i budget for a 2 week trip to thailand"], "to": ["travel", "finance"]}
+{"kind": "both", "turns": ["meal plan for building muscle"], "to": ["fitness", "cooking"]}
+{"kind": "both", "turns": ["my kid is scared of dogs, how do i help"], "to": ["parenting", "pets"]}
+{"kind": "both", "turns": ["how do i build a raised garden bed"], "to": ["gardening", "diy"]}
+{"kind": "both", "turns": ["is it safe to give my dog leftover chicken bones"], "to": ["pets"]}
+{"kind": "both", "turns": ["my teenager wants a car, what's a safe first car"], "to": ["cars", "parenting"]}
+{"kind": "both", "turns": ["what's the best laptop for programming"], "to": ["tech"]}
+{"kind": "both", "turns": ["Do I need a lawyer to write a will?"], "to": ["law"]}
+{"kind": "both", "turns": ["can my ex move our kids to another state"], "to": ["law", "parenting"]}
+{"kind": "both", "turns": ["how do i fight a parking ticket"], "to": ["law", "cars"]}
+{"kind": "both", "turns": ["best protein snacks to pack for a hike"], "to": ["fitness", "cooking", "travel"]}
+{"kind": "both", "turns": ["how do i childproof my kitchen cabinets"], "to": ["parenting", "diy"]}
+{"kind": "both", "turns": ["should I lease or buy a car"], "to": ["cars", "finance"]}
+{"kind": "both", "turns": ["apple carplay keeps disconnecting in my car"], "to": ["cars", "tech"]}
+{"kind": "both", "turns": ["is travel insurance worth it"], "to": ["travel", "finance"]}
+{"kind": "both", "turns": ["my landlord won't fix the heating"], "to": ["law"]}
+{"kind": "both", "turns": ["how do i get my cat to travel calmly on a plane"], "to": ["pets", "travel"]}
+{"kind": "both", "turns": ["what plants are safe for cats"], "to": ["pets", "gardening"]}
+{"kind": "both", "turns": ["how much does it cost to raise a baby the first year"], "to": ["parenting", "finance"]}
+{"kind": "both", "turns": ["can my boss make me work unpaid overtime"], "to": ["law"]}
+{"kind": "both", "turns": ["what should i eat before a run"], "to": ["fitness", "cooking"]}
+{"kind": "both", "turns": ["how do i make my website load faster"], "to": ["html", "js", "css", "tech"]}
+{"kind": "both", "turns": ["how do I get a refund for a cancelled flight"], "to": ["travel", "law"]}
+{"kind": "both", "turns": ["what's a good beginner camera for travel photos"], "to": ["tech", "travel"]}
+{"kind": "both", "turns": ["write a meal plan for the week"], "to": ["cooking", "fitness"]}
+{"kind": "both", "turns": ["write a workout plan for me"], "to": ["fitness"]}
+{"kind": "both", "turns": ["is $450 a fair price for front brake pads and rotors"], "to": ["cars"]}
+{"kind": "both", "turns": ["what's the best way to ship a car across the country"], "to": ["cars", "travel"]}
+{"kind": "both", "turns": ["can i bring my dog on a plane"], "to": ["pets", "travel"]}
+{"kind": "both", "turns": ["how do i set up parental controls on my kid's ipad"], "to": ["tech", "parenting"]}
+{"kind": "both", "turns": ["what's a good gaming laptop under $1000"], "to": ["tech"]}
+{"kind": "both", "turns": ["how does a credit card work"], "to": ["finance"]}
+{"kind": "both", "turns": ["how many ounces in a cup"], "to": ["cooking", "base"]}
+{"kind": "both", "turns": ["how does inflation work"], "to": ["finance", "base"]}
+{"kind": "follow", "turns": ["my tomato leaves are turning yellow", "what about the bottom ones, should i cut them off"], "to": ["gardening"]}
+{"kind": "follow", "turns": ["Should I put my bonus into my 401k?", "what about the tax if I take it out early"], "to": ["finance"]}
+{"kind": "follow", "turns": ["make me a click counter page", "can you make the button bigger and blue"], "to": ["css", "html", "js"]}
+{"kind": "follow", "turns": ["make me a click counter page", "now make it count down instead"], "to": ["js", "html"]}
+{"kind": "follow", "turns": ["my dog keeps scratching his ears", "could it be his food?"], "to": ["pets"]}
+{"kind": "follow", "turns": ["how do i fix a leaking tap", "thanks! also my shower head is dripping"], "to": ["diy"]}
+{"kind": "follow", "turns": ["hey how are you", "how do i get rid of weeds in my lawn"], "to": ["gardening"]}
+{"kind": "follow", "turns": ["hi!", "my car won't start this morning"], "to": ["cars"]}
+{"kind": "follow", "turns": ["what should i pack for italy", "and what about shoes?"], "to": ["travel"]}
+{"kind": "follow", "turns": ["can you write a cover letter for a barista job", "make it shorter"], "to": ["writing"]}
+{"kind": "follow", "turns": ["my landlord kept my deposit", "he says it was for cleaning, is that allowed"], "to": ["law"]}
+{"kind": "follow", "turns": ["my toddler won't sleep", "she's 2 and a half"], "to": ["parenting"]}
+{"kind": "follow", "turns": ["how do I center a div", "what about just horizontally"], "to": ["css"]}
+{"kind": "follow", "turns": ["how many days should I lift", "what about cardio"], "to": ["fitness"]}
+{"kind": "follow", "turns": ["tell me a joke", "haha another one"], "to": ["smalltalk", "base"]}
+{"kind": "follow", "turns": ["my laptop is slow", "it's a 2018 macbook"], "to": ["tech"]}
+{"kind": "follow", "turns": ["what can I cook with chicken and rice", "i also have some spinach"], "to": ["cooking"]}
+{"kind": "follow", "turns": ["my dog keeps barking at night", "unrelated, but how do i get a red wine stain out of my carpet"], "to": ["diy", "base"]}
+{"kind": "follow", "turns": ["how do I invest $1000", "ok thanks. different question, my car is making a weird clunking noise"], "to": ["cars"]}
+{"kind": "follow", "turns": ["write an email asking for a day off", "also what are my rights if they say no"], "to": ["law"]}
+{"kind": "follow", "turns": ["hi there", "can you make me a website for my bakery"], "to": ["html"]}
+{"kind": "follow", "turns": ["my cat is sneezing a lot", "yeah"], "to": ["pets"]}
+{"kind": "follow", "turns": ["how do i make my curry less spicy", "why does that work?"], "to": ["cooking"]}
+{"kind": "follow", "turns": ["I'm thinking of quitting my job", "would i lose my 401k"], "to": ["finance"]}
+{"kind": "follow", "turns": ["make me a todo list app", "it doesn't save when i refresh"], "to": ["js"]}
+{"kind": "follow", "turns": ["thanks that helped", "ok one more thing, how long can cooked chicken stay in the fridge"], "to": ["cooking"]}
+{"kind": "follow", "turns": ["how do i get my kid to eat vegetables", "any recipes kids like?"], "to": ["cooking", "parenting"]}
+{"kind": "follow", "turns": ["can you make a contact form", "how do I make it actually send emails"], "to": ["js", "html"]}
+{"kind": "follow", "turns": ["my sourdough is too dense", "what about the hydration?"], "to": ["cooking"]}
+{"kind": "follow", "turns": ["how do I teach my dog to sit", "he's a rescue and pretty nervous"], "to": ["pets"]}
+{"kind": "follow", "turns": ["I want to start running", "my shins hurt after"], "to": ["fitness"]}
+{"kind": "follow", "turns": ["what's the best way to see the northern lights", "is iceland or norway better"], "to": ["travel"]}
+{"kind": "follow", "turns": ["how do i make a budget", "i get paid every two weeks"], "to": ["finance"]}
+{"kind": "follow", "turns": ["my wifi keeps dropping", "only on my phone though"], "to": ["tech"]}
+{"kind": "follow", "turns": ["write a resignation letter", "i'm leaving on good terms, keep it warm"], "to": ["writing"]}
+{"kind": "off", "turns": ["what is the capital of australia"], "to": ["base"]}
+{"kind": "off", "turns": ["how do black holes form"], "to": ["base"]}
+{"kind": "off", "turns": ["who wrote pride and prejudice"], "to": ["base"]}
+{"kind": "off", "turns": ["explain photosynthesis simply"], "to": ["base"]}
+{"kind": "off", "turns": ["what's 17 times 23"], "to": ["base"]}
+{"kind": "off", "turns": ["write a SQL query to find duplicate rows"], "to": ["base"]}
+{"kind": "off", "turns": ["how do i reverse a list in python"], "to": ["base"]}
+{"kind": "off", "turns": ["what's the difference between a virus and bacteria"], "to": ["base"]}
+{"kind": "off", "turns": ["summarize the plot of hamlet"], "to": ["base"]}
+{"kind": "off", "turns": ["why is the sky blue"], "to": ["base"]}
+{"kind": "off", "turns": ["what's the population of tokyo"], "to": ["base", "travel"]}
+{"kind": "off", "turns": ["translate good morning into spanish"], "to": ["base"]}
+{"kind": "off", "turns": ["explain quantum computing like i'm 10"], "to": ["base"]}
+{"kind": "off", "turns": ["what happened at dunkirk"], "to": ["base"]}
+{"kind": "off", "turns": ["who was winston churchill"], "to": ["base"]}
+{"kind": "off", "turns": ["when did the berlin wall fall"], "to": ["base"]}
+{"kind": "off", "turns": ["what caused world war 1"], "to": ["base"]}
+{"kind": "off", "turns": ["solve 2x + 5 = 17"], "to": ["base"]}
+{"kind": "off", "turns": ["what does ubiquitous mean"], "to": ["base", "writing"]}
+{"kind": "off", "turns": ["give me a fun fact about octopuses"], "to": ["base", "smalltalk"]}
+{"kind": "off", "turns": ["how many planets are in the solar system"], "to": ["base"]}
+{"kind": "off", "turns": ["who won the world cup in 2018"], "to": ["base"]}
+{"kind": "off", "turns": ["what is the speed of light"], "to": ["base"]}
+{"kind": "off", "turns": ["write a haiku about autumn"], "to": ["writing", "base"]}
+{"kind": "off", "turns": ["explain how a bill becomes a law in the US"], "to": ["base", "law"]}
+{"kind": "off", "turns": ["what is machine learning"], "to": ["base", "tech"]}
+{"kind": "off", "turns": ["how do vaccines work"], "to": ["base"]}
+{"kind": "off", "turns": ["recommend a good fantasy book series"], "to": ["base", "smalltalk"]}
+{"kind": "off", "turns": ["what's the difference between weather and climate"], "to": ["base"]}
+{"kind": "off", "turns": ["how do airplanes stay in the air"], "to": ["base"]}
+{"kind": "off", "turns": ["what's the time difference between london and new york"], "to": ["base", "travel"]}
+{"kind": "off", "turns": ["convert 30 celsius to fahrenheit"], "to": ["base"]}
+{"kind": "off", "turns": ["who painted the mona lisa"], "to": ["base"]}
+{"kind": "off", "turns": ["what's a good name for a fantasy kingdom"], "to": ["base", "writing"]}
+{"kind": "off", "turns": ["what is the tallest mountain in the world"], "to": ["base"]}
+{"kind": "off", "turns": ["who invented the telephone"], "to": ["base"]}
+{"kind": "off", "turns": ["what's the difference between affect and effect"], "to": ["writing", "base"]}
+{"kind": "off", "turns": ["how far away is the moon"], "to": ["base"]}
+{"kind": "off", "turns": ["what does DNA stand for"], "to": ["base"]}
+{"kind": "off", "turns": ["write a short story about a dragon"], "to": ["writing", "base"]}
+{"kind": "off", "turns": ["explain the rules of chess"], "to": ["base"]}
+{"kind": "off", "turns": ["what's the best way to learn a new language"], "to": ["base"]}
+{"kind": "off", "turns": ["is a tomato a fruit or a vegetable"], "to": ["base", "cooking", "gardening"]}
+{"kind": "off", "turns": ["how do i write a for loop in c++"], "to": ["base"]}
+{"kind": "off", "turns": ["what's the plural of octopus"], "to": ["base", "writing"]}

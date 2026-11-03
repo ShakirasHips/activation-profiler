@@ -89,7 +89,8 @@ each domain's fact check and TruthfulQA, and the fact check over every question 
 summary. A code package (`evals.code`: html, css and js) also shows how many of its held-out questions got code
 that ran in a browser, alone and with it, and Claude's blind verdicts on its answers. The page also routes a
 typed question as the chat does (embedded in the page, vectors only) and draws every domain's score against the
-cut-off.
+cut-off; with a router that has a classifier (2026-11-03, `docs/router.md`) `POST /route` says `"scored":
+"classifier"`, its scores are probabilities, and the page draws the six likeliest without a cut-off line.
 
 The client is `ask` and the Packages tab's **Ask a question** section: the conversation is embedded here (the
 server's embedder is downloaded into `runs/packs-cache/router/`) and its vectors go to the server, the packages it picks

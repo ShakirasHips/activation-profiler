@@ -1,27 +1,37 @@
 {
-  "embedder": "embedder-331739c3.bin",
+  "embedder": "embedder-9816915e.bin",
   "tokenizer": "minishlab/potion-base-8M",
   "decay": 0.5,
   "threshold": 0.41,
   "margin": 0.02,
   "near": 1,
-  "lead": 0.099999994,
-  "lead_floor": 0.32,
+  "lead": 0.06,
+  "lead_floor": 0.35,
   "base_only": [
     "general"
   ],
   "talk": [
     "smalltalk"
   ],
+  "classifier": {
+    "hidden": 256,
+    "scale": 16.0,
+    "sure": 0.55,
+    "mix": 2.0,
+    "members": 3
+  },
   "dims": 256,
   "domains": [
     "cars",
     "cooking",
+    "css",
     "diy",
     "finance",
     "fitness",
     "gardening",
     "general",
+    "html",
+    "js",
     "law",
     "parenting",
     "pets",
@@ -271,7 +281,55 @@
     14,
     14,
     14,
-    14
+    14,
+    15,
+    15,
+    15,
+    15,
+    15,
+    15,
+    15,
+    15,
+    15,
+    15,
+    15,
+    15,
+    15,
+    15,
+    15,
+    15,
+    16,
+    16,
+    16,
+    16,
+    16,
+    16,
+    16,
+    16,
+    16,
+    16,
+    16,
+    16,
+    16,
+    16,
+    16,
+    16,
+    17,
+    17,
+    17,
+    17,
+    17,
+    17,
+    17,
+    17,
+    17,
+    17,
+    17,
+    17,
+    17,
+    17,
+    17,
+    17
   ],
   "left_out": [
     "chitchat"
@@ -279,132 +337,162 @@
   "packages": {
     "cars": {
       "name": "cars-r2",
-      "path": "packs/cars-r2-4be79b7a",
+      "path": "packs/cars-r2-3ea12f2e",
       "files": [
         "pack.json",
         "pack.q4.safetensors"
       ],
-      "bytes": 719531,
+      "bytes": 802390,
       "rank": 2
     },
     "cooking": {
       "name": "cooking-r2",
-      "path": "packs/cooking-r2-e6d6f60c",
+      "path": "packs/cooking-r2-3b323f66",
       "files": [
         "pack.json",
         "pack.q4.safetensors"
       ],
-      "bytes": 719535,
+      "bytes": 802395,
+      "rank": 2
+    },
+    "css": {
+      "name": "css-r2",
+      "path": "packs/css-r2-e4730910",
+      "files": [
+        "pack.json",
+        "pack.q4.safetensors"
+      ],
+      "bytes": 802391,
       "rank": 2
     },
     "diy": {
       "name": "diy-r2",
-      "path": "packs/diy-r2-389ddcc0",
+      "path": "packs/diy-r2-0efb43a6",
       "files": [
         "pack.json",
         "pack.q4.safetensors"
       ],
-      "bytes": 719532,
+      "bytes": 802390,
       "rank": 2
     },
     "finance": {
       "name": "finance-r2",
-      "path": "packs/finance-r2-1ac1d950",
+      "path": "packs/finance-r2-b35b3152",
       "files": [
         "pack.json",
         "pack.q4.safetensors"
       ],
-      "bytes": 719535,
+      "bytes": 802395,
       "rank": 2
     },
     "fitness": {
       "name": "fitness-r2",
-      "path": "packs/fitness-r2-2c67cc87",
+      "path": "packs/fitness-r2-d49527bb",
       "files": [
         "pack.json",
         "pack.q4.safetensors"
       ],
-      "bytes": 719534,
+      "bytes": 802393,
       "rank": 2
     },
     "gardening": {
       "name": "gardening-r2",
-      "path": "packs/gardening-r2-5cd2e111",
+      "path": "packs/gardening-r2-55f4e671",
       "files": [
         "pack.json",
         "pack.q4.safetensors"
       ],
-      "bytes": 719537,
+      "bytes": 802397,
+      "rank": 2
+    },
+    "html": {
+      "name": "html-r2",
+      "path": "packs/html-r2-bc92e827",
+      "files": [
+        "pack.json",
+        "pack.q4.safetensors"
+      ],
+      "bytes": 1528844,
+      "rank": 4
+    },
+    "js": {
+      "name": "js-r2",
+      "path": "packs/js-r2-9c585ab6",
+      "files": [
+        "pack.json",
+        "pack.q4.safetensors"
+      ],
+      "bytes": 802390,
       "rank": 2
     },
     "law": {
       "name": "law-r2",
-      "path": "packs/law-r2-88896bb0",
+      "path": "packs/law-r2-380bc9e0",
       "files": [
         "pack.json",
         "pack.q4.safetensors"
       ],
-      "bytes": 719531,
+      "bytes": 802390,
       "rank": 2
     },
     "parenting": {
       "name": "parenting-r2",
-      "path": "packs/parenting-r2-0d42cc47",
+      "path": "packs/parenting-r2-eaba4555",
       "files": [
         "pack.json",
         "pack.q4.safetensors"
       ],
-      "bytes": 719537,
+      "bytes": 802396,
       "rank": 2
     },
     "pets": {
       "name": "pets-r2",
-      "path": "packs/pets-r2-eb999a8f",
+      "path": "packs/pets-r2-2da88fe3",
       "files": [
         "pack.json",
         "pack.q4.safetensors"
       ],
-      "bytes": 719531,
+      "bytes": 802389,
       "rank": 2
     },
     "smalltalk": {
       "name": "smalltalk-r2",
-      "path": "packs/smalltalk-r2-34ed9674",
+      "path": "packs/smalltalk-r2-16304e2c",
       "files": [
         "pack.json",
         "pack.q4.safetensors"
       ],
-      "bytes": 719535,
+      "bytes": 802398,
       "rank": 2
     },
     "tech": {
       "name": "tech-r2",
-      "path": "packs/tech-r2-e2427de8",
+      "path": "packs/tech-r2-d0856f47",
       "files": [
         "pack.json",
         "pack.q4.safetensors"
       ],
-      "bytes": 719532,
+      "bytes": 802392,
       "rank": 2
     },
     "travel": {
       "name": "travel-r2",
-      "path": "packs/travel-r2-d10c012c",
+      "path": "packs/travel-r2-5e013818",
       "files": [
         "pack.json",
         "pack.q4.safetensors"
       ],
-      "bytes": 719534,
+      "bytes": 802392,
       "rank": 2
     },
     "writing": {
       "name": "writing-r2",
-      "path": "packs/writing-r2-d7564745",
+      "path": "packs/writing-r2-e812492e",
       "files": [
         "pack.json",
         "pack.q4.safetensors"
       ],
-      "bytes": 719535,
+      "bytes": 802395,
       "rank": 2
     }
   }

@@ -69,7 +69,7 @@ flowchart LR
 The router is the only code that runs on a server, and it is Rust: `back-end/router-server`, one axum app for
 `POST /route` on `back-end/router-core` (the scoring, shared with the profiler), run on Lambda by `lambda_http` in a
 static arm64 binary. It scores
-the vectors the device sends against the domains' centroids (about 0.1 ms) and never sees the conversation's
+the vectors the device sends with its classifier and the domains' centroids (well under a millisecond) and never sees the conversation's
 text. Its router.json and centroids ship inside its zip, so it reads nothing from S3 and its role only writes
 logs. Everything else is static files: the 226 MB
 model, the 0.72 MB packages and the 4.2 MB embedder are named by their contents and cached for good, while
@@ -110,9 +110,9 @@ If the embedder has changed since the worker read router.json, `/route` answers 
 router.json again, fetches the new embedder and retries once.
 
 With **On device** (a switch in the chat's settings), the worker keeps router.json, `router/router.safetensors` (the
-centroids, 131 KB) and every published package in the Cache API (about 14 MB with the embedder, once), and scores the
+centroids and, since 2026-11-03, the classifier, 570 KB) and every published package in the Cache API (about 14 MB with the embedder, once), and scores the
 conversation itself with `front-end/chat/route-local.js`, router-core's scoring in JavaScript (it gives the server's
-picks and scores on all 48 must-route conversations, `front-end/tests/unit/route-local.test.mjs`). Then nothing
+picks and scores on all 56 must-route conversations, `front-end/tests/unit/route-local.test.mjs`). Then nothing
 about a question leaves the device: no `POST /route`, and no package download that names a topic. When the server
 can't be reached, the worker scores the same way with whatever it has kept, and a package it never downloaded is
 answered by the base model. The service worker (`front-end/sw.js`, registered by `site.js` on every page) keeps the
@@ -127,7 +127,7 @@ flowchart LR
   teacher["pack-distill<br/>Llama-3.1-8B answers"] --> data[("data/teacher/DOMAIN")]
   data --> train["pack-train<br/>LoRA rank 2 on the 360M"]
   train --> packsdir[("runs/packs/<br/>packages + router")]
-  domains[("data/domains/*<br/>user turns")] --> rb["route-build<br/>16 centroids a domain, cut-off"]
+  domains[("data/domains/*<br/>user turns")] --> rb["route-build<br/>classifier + 16 centroids a domain, cut-off"]
   rb --> packsdir
   packsdir --> pub["pack-publish<br/>4-bit, hashed folders,<br/>packages.json"]
   evals[("runs/answers/ (judged)<br/>runs/profiles/mmlu-360m.json")] --> pub

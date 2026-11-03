@@ -144,18 +144,24 @@ function showRoute(r) {
     ? `Gets ${withPkg.map((p) => `${p.name} (${mb(p.bytes)})`).join(' and ')}.`
     : r.picked.length ? `Closest to ${r.picked.map((p) => p.domain).join(', ')}, which the base model answers alone.`
     : 'No domain close enough: the base model answers alone.';
-  const lo = 0, hi = Math.max(0.8, ...r.scores.map((s) => s.score));
+  // A classifier's scores are how likely each domain is (they add up to 1; its cut-off is on how near the question is
+  // to the domain's own, so there is no line); the centroids' are closeness, against the cut-off.
+  const clf = r.scored === 'classifier';
+  const lo = 0, hi = clf ? 1 : Math.max(0.8, ...r.scores.map((s) => s.score));
   const x = (v) => `${(100 * Math.max(0, v - lo)) / (hi - lo)}%`;
+  const fmt = (v) => (clf ? `${Math.round(100 * v)}%` : v.toFixed(2));
   const bars = el('div', { className: 'bars' });
-  for (const s of r.scores) {
+  for (const s of clf ? r.scores.slice(0, 6) : r.scores) {
     const on = picked.has(s.domain);
-    const track = el('div', { className: 'track', title: `${s.domain}: ${s.score.toFixed(3)}` }, el('div', { className: `fill${on ? ' pick' : ''}` }), el('div', { className: 'cut' }));
+    const track = el('div', { className: 'track', title: `${s.domain}: ${clf ? fmt(s.score) : s.score.toFixed(3)}` }, el('div', { className: `fill${on ? ' pick' : ''}` }), ...(clf ? [] : [el('div', { className: 'cut' })]));
     track.children[0].style.width = x(s.score);
-    track.children[1].style.left = x(r.threshold);
-    bars.append(el('span', { className: `name${on ? ' pick' : ''}`, textContent: s.domain }), track, el('span', { className: 'num small', textContent: s.score.toFixed(2) }));
+    if (!clf) track.children[1].style.left = x(r.threshold);
+    bars.append(el('span', { className: `name${on ? ' pick' : ''}`, textContent: s.domain }), track, el('span', { className: 'num small', textContent: fmt(s.score) }));
   }
+  const how = clf ? 'How likely each domain is, by the router\'s classifier (the six likeliest); a package answers when the question is also near enough to those it was trained on.'
+    : `The dark line is the cut-off (${r.threshold.toFixed(2)}).`;
   $('try-out').replaceChildren(el('p', { className: 'verdict', style: 'margin:0 0 8px', textContent: verdict }), bars,
-    el('p', { className: 'small muted', style: 'margin:8px 0 0', textContent: `The dark line is the cut-off (${r.threshold.toFixed(2)}). Routed in ${r.ms < 0.1 ? "under 0.1" : r.ms.toFixed(1)} ms.` }));
+    el('p', { className: 'small muted', style: 'margin:8px 0 0', textContent: `${how} Routed in ${r.ms < 0.1 ? "under 0.1" : r.ms.toFixed(1)} ms.` }));
 }
 
 $('try-form').addEventListener('submit', async (e) => {

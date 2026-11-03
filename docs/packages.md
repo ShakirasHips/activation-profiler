@@ -439,6 +439,21 @@ code never pasted the page it invents beats asking; pairs from code that runs al
 `pack-dpo` now runs the chosen and rejected replies as separate passes (their gradients summed), and `--window`
 (default 768) sets the tokens a pair may take: Qwen3.5 fits 512 on the 4090.
 
+**HTML with CSS** (2026-11-03; the user: "can we also just defaulty pull in the css package with html", then "ship
+the css merge with the router release"). The router mixed CSS in with HTML for 6 of 200 held-out HTML requests, and
+the chat mixes two packages by averaging their next-token distributions, a pass each, so a reply would take twice as
+long. Instead the HTML package carries CSS's update as well: `runs/build/html-css/merge.py` stacks the two rank-2
+updates into one of rank 4 (a = [a₁; a₂], b = [w₁b₁, w₂b₂], exactly w₁ΔW₁ + w₂ΔW₂; it gives the same perplexity as
+`pack-eval`'s own sum), one pass, 1.53 MB at 4 bits. Perplexity on the teacher's held-out answers (HTML / CSS): the
+HTML package 1.295 / 1.471; both whole 1.498 / 1.510 (too much); both at half 1.328 / 1.335; the chat's two-pass mix
+1.306 / 1.323. On HTML's held-out questions (`runs/logs/html-css.sh`, 2 samplings): code that ran 103 of 120 at half
+each (the HTML package alone 196 of 240 over 4), Fix 30 of 40 (111 of 160), asking for code not pasted 54 of 60 (54);
+HTML whole with CSS at half 97 / 23 / 54, both whole 93 / 21 / 54. Read blind against the HTML package alone, 5 to 4
+with 3 ties (`runs/build/html-css/blind`); against Qwen alone, 6 of 6 (`blind-base`). The half-and-half package is
+the HTML package since the router's release (`runs/build/packs-q35-route/html-r2`, its `pack.json` saying what it
+was merged from); its card shows its first sampling's code that ran (13 → 51 of 60) and that reading
+(`runs/profiles/evals-q35-route.json`).
+
 **Third-party benchmarks** (`pack-truthfulqa`, `pack-ifeval`), since the judge is the teacher's own model.
 `python3 -I scripts/fetch_evals.py data` writes TruthfulQA's 817 multiple-choice questions (with
 lm-evaluation-harness's six-question preamble and each question's category) and IFEval's 541 prompts.
