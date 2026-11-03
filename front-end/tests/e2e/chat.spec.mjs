@@ -815,6 +815,26 @@ test("on a narrow screen Run opens a reply's HTML, CSS and JavaScript on the cod
   expect(page.url()).toBe(chat);
 });
 
+test("on a narrow screen the code sheet's Close button closes it, in every browser (Safari named the chat, not the code page, as Close's sender, and the chat ignored it)", async ({ page }) => {
+  await page.setViewportSize({ width: Math.min(page.viewportSize().width, 1000), height: page.viewportSize().height });
+  await openChat(page);
+  const chat = page.url();
+  await page.locator('#input').fill('Make me a web page');
+  await page.locator('#input').press('Enter');
+  const run = page.locator('.msg.bot .run-code');
+  const tab = page.frameLocator('aside.side iframe');
+  for (const time of ['first', 'second']) {
+    await run.click();
+    await expect(page.locator('aside.side.sheet.open')).toBeVisible();
+    await expect(tab.frameLocator('.cv-frame iframe').locator('h1')).toHaveText('Hello!');
+    await tab.getByRole('button', { name: 'Close' }).click();
+    await expect(page.locator('aside.side'), `closed the ${time} time`).toBeHidden();
+    // Its step back taken: the chat as it was, and no sheet left for Back to close.
+    expect(page.url()).toBe(chat);
+    expect(await page.evaluate(() => history.state?.codeSheet ?? false)).toBe(false);
+  }
+});
+
 test('on a wide screen Run opens the code in a panel on the right, the chat making room and the bar staying still; its edge sizes it', async ({ page, context, isMobile }) => {
   test.skip(isMobile, 'a phone has no room beside the chat');
   await openChat(page);

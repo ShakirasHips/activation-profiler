@@ -226,7 +226,9 @@ function build(root) {
   // From the chat: the code a reply is writing (into the editors as it comes, run once it is done), and where this
   // page is among the chat's.
   addEventListener('message', (e) => {
-    if (!CHAT || e.source !== CHAT || e.origin !== location.origin) return;
+    // WebKit can name this window as a message's source rather than the chat that sent it (as it does the other
+    // way, the chat's panel): the origin is what keeps others out.
+    if (!CHAT || e.origin !== location.origin || (e.source !== CHAT && e.source !== window)) return;
     const m = e.data ?? {};
     if (m.codeSide === 'stream' && from.live) {
       load(m.parts);

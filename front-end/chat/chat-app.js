@@ -732,7 +732,10 @@ function sidePanel() {
     live.closed = true;
   };
   addEventListener('message', (e) => {
-    if (e.source !== frame.contentWindow || e.origin !== location.origin) return;
+    // From the code page in the panel. WebKit (Safari, every iPhone browser) names this window as the source of a
+    // message the frame sends with parent.postMessage from a tap (its Close button), not the frame, so that counts
+    // too: the origin is still this site's, and nothing else here sends `codeSide`.
+    if (e.origin !== location.origin || (e.source !== frame.contentWindow && e.source !== window)) return;
     const m = e.data ?? {};
     if (m.codeSide === 'close' || (m.codeSide === 'fix' && el.classList.contains('sheet'))) hide();
     else if (m.codeSide === 'ready') {
