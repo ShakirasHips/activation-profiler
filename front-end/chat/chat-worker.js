@@ -466,6 +466,17 @@ const CODE = new Set(['html', 'css', 'js']);
 const CODE_TEMPERATURE = 0.1;
 const CODE_AGAIN = 0.4;
 
+// A change asked for to a page with a script goes to the JavaScript package, whichever web package the router picks:
+// the HTML one (CSS's update in it too) kept the page's button and dropped its script ("Can you add a blue background
+// to it" after the counter page: "increment is not defined" in 5 of 6, the JavaScript package 3 of 6 right).
+function keepScript(r, kept) {
+  const last = kept.length > 1 ? kept.at(-2) : '';
+  const top = r.picked[0]?.domain;
+  if (!(top === 'html' || top === 'css') || !/<script[\s>]|```(js|javascript)\b/i.test(last)) return r;
+  const js = packageList().find((p) => p.domain === 'js');
+  return js ? { ...r, picked: [{ ...js, score: r.picked[0].score }], kept: 'js' } : r;
+}
+
 async function ask({ id, chat, memo = null, temperature, again = false, maxTokens, packages = true, followUps = false, spoken = false, onDevice = false, pin = null, dry = true, thinking = false }) {
   const m0 = memo;
   // Still summarising ahead of this question: say so while it finishes.
@@ -516,7 +527,10 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
         await loadRouter();
         const p = packageList().find((x) => x.domain === pin);
         r = { picked: p ? [{ ...p, score: null }] : [], scores: [] };
-      } else r = await routeTurns(users, onDevice);
+      } else {
+        r = await routeTurns(users, onDevice);
+        r = keepScript(r, kept);
+      }
     } catch (e) {
       // No network and no router kept: the base model answers.
       if (!offline(e)) throw e;

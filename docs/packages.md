@@ -454,6 +454,31 @@ the HTML package since the router's release (`runs/build/packs-q35-route/html-r2
 was merged from); its card shows its first sampling's code that ran (13 → 51 of 60) and that reading
 (`runs/profiles/evals-q35-route.json`).
 
+**Pages changed after they were written** (2026-11-03, `runs/logs/web-edit.sh`, `runs/packs-web4`; the user: "It
+seems to struggle with this": the counter page, then "Can you add a blue background to it" brought a new page with no
+counter). The packages had only seen requests answered from scratch, and `pack-train` keeps a conversation's first 512
+tokens, so a page and its changed copy (about 800) would lose the change. `scripts/web_edit.py` takes the teacher's
+short pages (its answer 200 tokens at most: 422 HTML, 451 CSS, 600 JS), has Qwen3-8B write two changes people would
+ask for next ("make the link blue so it stands out more", "add a border around the soup image please") and give the
+whole page again with each (the earlier page and the change in one message, as `pack-distill` reads a first user turn
+only), and keeps those that change the page, keep four in five of its ids, classes and functions, fit 512 tokens and
+whose code runs: HTML 761, CSS 842, JS 1,046, added to the second packages' data (`data/teacher-web4`) and trained as
+before. Held-out perplexity as before (HTML 1.294, CSS 1.349, JS 1.327).
+
+`scripts/web_edit_chat.mjs` measures it in the chat itself, with its real model in Chromium: for 12 held-out short
+requests a domain, a new chat asks the request and then the teacher's change for it; the second page must keep the
+first's ids, classes and functions, differ from it and run cleanly. The live packages kept the page 15 of 36 times
+(HTML 7, CSS 4, JS 4; in 15 they wrote a new page), these 23 (in none a new page), and with the chat's rule that a
+change to a page with a script goes to the JavaScript package (`docs/chat.md`) 28 (HTML 10, CSS 8, JS 10); the
+rest are first answers that asked for code not pasted, pages given back unchanged, and some whose code then fails.
+The user's own conversation: 0 of 4 before, 1 of 6 with these packages (the HTML package kept the button and dropped
+the script: "increment is not defined"), 6 of 8 with the rule. On the questions the live ones were measured on
+(`runs/logs/web-edit-eval.sh`; the HTML package carrying CSS's update at half each, as live): code that ran HTML 100
+of 120 (86% live), CSS 97 of 120 (90%; the difference is requests about the person's own CSS, which it now asks to
+see), JS 81 of 120 (67%); Fix HTML 27 / CSS 10 / JS 34 (75% / 66% / 79% live); asking for code not pasted 54 / 38 /
+45 of 60 (54 / 46 / 46). Read blind against Qwen alone on 12 held-out requests: better in 10, Qwen's in 1, a tie
+(`runs/build/web4-blind`). Released with the cards' numbers in `runs/profiles/evals-q35-web4.json`.
+
 **Third-party benchmarks** (`pack-truthfulqa`, `pack-ifeval`), since the judge is the teacher's own model.
 `python3 -I scripts/fetch_evals.py data` writes TruthfulQA's 817 multiple-choice questions (with
 lm-evaluation-harness's six-question preamble and each question's category) and IFEval's 541 prompts.

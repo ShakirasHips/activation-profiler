@@ -434,6 +434,12 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   in 8 at 0.1; with the cap, at the slider's 0.7, 8 in 8 on the local site. Harder pages fail either way (a to-do
   list's code clears its box by an id that isn't there in 12 of 12 at 0.7 and 0.2): that is the packages' to fix, not
   the sampling's. Other replies keep the slider's 0.7: nothing measured says a lower one helps them.
+- **A change to a page with a script goes to the JavaScript package** (2026-11-03, the worker's `keepScript`): when
+  the reply before the question has a `<script>` or a JavaScript block and the router picks the HTML or CSS package,
+  the JavaScript one answers instead. "Can you add a blue background to it" after the counter page went to the HTML
+  package, which kept the button and dropped the script in 5 of 6; the JavaScript package changed it right in 6 of 8
+  (with the packages trained on page changes, `docs/packages.md`), and the held-out changes kept their page 23 → 28
+  of 36 times (`scripts/web_edit_chat.mjs`).
 - **Asking again** (2026-10-31): the last reply's line has **Retry** (the same question answered again, with the same
   packages unless another is chosen; the keys and values up to the question are kept, so only the reply is written)
   and **Edit** (the question goes back into the box and its exchange goes; a chat left empty is taken off Chats). A

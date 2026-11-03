@@ -170,7 +170,11 @@ file's "Current state" if that changes.
   questions about code never pasted, which they now ask for (54 / 46 / 46 of 60, the first ones 3 / 1 / 4), with code
   that runs and fixes as before. DPO on code that runs undid the asking and wasn't released. Since the router release
   of 2026-11-03 the HTML package carries CSS's update too (both at half weight, rank 4, one pass; the user: "defaulty
-  pull in the css package with html"). The 16 packages and the router are published from `runs/build/packs-q35-route`.
+  pull in the css package with html"). Since the same evening the three are `runs/packs-web4`, trained also on pages
+  changed after they were written (`scripts/web_edit.py`: a follow-up such as "make it blue" kept its page 15 → 28 of
+  36 times in the chat, `scripts/web_edit_chat.mjs`, with the chat sending a change to a page with a script to the
+  JavaScript package), and code replies are written at temperature 0.1 at most. The 16 packages and the router are
+  published from `runs/build/packs-q35-web4`.
 - **Packages:** Qwen3.5's own since 2026-11-02: 13 (law, held back at first after reading its answers and a
   10-question fact check, went out in `site-20261101-2241`; the fact check on all 50 found that was noise), rank 2 on every matrix (0.80 MB at 4 bits), 2,000 steps on the
   teacher's answers with format instructions, no DPO yet (`runs/packs-q35`). On 550 typed questions they cut Qwen's
