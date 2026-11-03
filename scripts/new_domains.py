@@ -8,6 +8,9 @@ times). The web domains' answers are then run in a browser (scripts/web_check.mj
         -> data/new/writing/train-prompts.jsonl and eval-prompts.jsonl (400 held out), the distinct requests in
            data/new/writing/gen/train.jsonl, for pack-distill with ANSWER_SYSTEM into data/teacher/writing
     python3 -I scripts/new_domains.py system gen|answer writing
+    python3 -I scripts/new_domains.py system gen-ask|ask js
+        Requests about code the person didn't paste, and the teacher's prompt for them (it asks for the code); their
+        folder is data/new/<domain>-ask, whose `prompts` leaves out lines with code in them.
 """
 import itertools, json, os, random, re, sys
 
@@ -109,6 +112,25 @@ KINDS = {
 
 WEB_DOMAINS = {"html": "HTML", "css": "CSS", "js": "JavaScript"}
 
+# 2026-11-03: requests about code the person has but didn't paste ("my js doesnt work"), which the first web packages
+# answered with a whole program of their own; the teacher asks for the code instead, with the likely causes.
+GEN_ASK_SYSTEM = (
+    "You write realistic messages that people type to an AI assistant about their own web code. Given a situation, "
+    "write 8 different messages from someone whose own code or page has a problem, saying what they see but NOT "
+    "pasting their code: they write 'my code', 'my page', 'it', or name a part of it, and some forget to say what it "
+    "should do. Vary them: short and long, some vague, some with an error message they saw or which browser or phone "
+    "it is on. Write in the person's own voice, as they would type it, with the odd typo. One message a line, no "
+    "numbering, no quotes, no code, nothing else.")
+
+
+def ask_system(domain):
+    return (f"You are an expert web developer helping someone with {WEB_DOMAINS[domain]}. They describe a problem "
+            "with their own code but haven't shown it. Don't write a whole program and don't guess their code. Start "
+            "by asking them, in a sentence, to paste the code (the HTML, and the CSS or JavaScript it uses) and what "
+            "the browser's console says. Then give the two to four most likely causes of exactly what they "
+            "describe, each in a line or two with a quick way to check it, with a short snippet only where it shows "
+            "the fix. Under 150 words. Don't open with a preamble.")
+
 
 def seeds(domain, out):
     kinds, situations = KINDS[domain]
@@ -133,6 +155,9 @@ def prompts(root, held_out):
             if (len(q) < 15 or len(q) > 1200 or q.lower().startswith(("here are", "situation", "<think>", "</think>", "okay,"))
                     or "the user" in q.lower() or q.lower() in seen):
                 continue
+            # Requests about code not pasted (data/new/<domain>-ask) have none: a line with code in it is left out.
+            if root.rstrip("/").endswith("-ask") and re.search(r"```|</?[a-z][a-z0-9]*[\s>/]|[{};]\s*$|\w\(.*\)\s*[;{]", q):
+                continue
             seen.add(q.lower())
             out.append(q)
     random.Random("prompts").shuffle(out)
@@ -149,6 +174,7 @@ if __name__ == "__main__":
     elif cmd == "prompts":
         prompts(args[0], int(args[1]))
     elif cmd == "system":
-        print(GEN_SYSTEM if args[0] == "gen" else ANSWER_SYSTEM[args[1]])
+        print(GEN_SYSTEM if args[0] == "gen" else GEN_ASK_SYSTEM if args[0] == "gen-ask"
+              else ask_system(args[1]) if args[0] == "ask" else ANSWER_SYSTEM[args[1]])
     else:
         sys.exit(__doc__)

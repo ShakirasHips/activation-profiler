@@ -394,6 +394,51 @@ answers "How do black holes form?" about black holes, and is as poor as Qwen alo
 reading, with the router changes in `docs/router.md`; the packages page shows "Code that runs" and the blind verdicts
 for them (`evals.code` in `runs/profiles/evals-q35-web.json`).
 
+**The second HTML, CSS and JavaScript packages** (2026-11-03, `runs/logs/web-packs2.sh`, `runs/packs-web2`; live
+since release `site-20261103-0000`). The first ones had never seen two things people do with the chat's code page.
+*Fix with tiny-ai*: `scripts/web_fix.mjs` puts one bug (a misspelt method or name, an id that isn't there, a missing
+bracket or quote, a wrong constant or length) into teacher pages that ran, keeps those that throw in Chromium (run
+from a routed address, so line numbers are the page's), and asks as the chat does, with the console's errors; Qwen3-8B
+answered and `web_check.mjs` kept the answers whose code ran (HTML 361, CSS 60, JS 791; CSS pages seldom have a
+script to break). *Questions about code they never pasted* ("my js doesnt work"), where the first packages wrote a
+page of their own: the teacher wrote such requests from the seed situations (`new_domains.py system gen-ask`) and
+answered them by asking for the code and the console's output and giving the likely causes (`system ask`), kept when
+they ask and write no page (`scripts/web2_data.py ask-filter`, 600 of 600 a domain). Merged with the first data
+(`web2_data.py merge`, `data/teacher-web2`: HTML 3,071, CSS 2,789, JS 3,398 conversations) and trained as before for
+3,000 steps (more data). Held-out perplexity HTML 1.30, CSS 1.34, JS 1.37.
+
+On held-out questions of each kind (`runs/logs/web-packs2-score.txt`, and three more samplings of the requests and
+fix questions in `web-packs-more-score.txt`):
+
+| | Qwen alone | first packages | second packages |
+|---|---|---|---|
+| Asks for code that wasn't pasted (60 a domain: HTML / CSS / JS) | 22 / 15 / 19 | 3 / 1 / 4 | **54 / 46 / 46** |
+| Requests whose code ran, 4 samplings (240 a domain: HTML / CSS / JS) | | 218 / 212 / 170 | 196 / 215 / 160 |
+| Fix with tiny-ai: the fixed code ran (4 samplings, 376 in all) | | 272 | 274 |
+
+HTML's requests fall because some of the held-out requests are about the person's own page ("fix my navbar"): of the
+11 HTML requests the second package answered without code in the first sampling, Claude read every one, and all but one
+were such requests, where asking is right. JS's 160 against 170 is within the noise: the same CSS package, sampled
+again, went from 58 to 50 answers with code. Read blind by Claude against the first packages on 9 questions about code
+not pasted, the second ones' answer better in 6, the first ones' in 1, 2 ties (`runs/build/web2-blind`); against Qwen
+alone on 15 held-out requests (5 a domain), better in 13, Qwen's in 2 (`runs/build/web2-blind-base`): one where Qwen
+asked for the dropdown code the person hadn't pasted and the package wrote a menu of its own, and one where Qwen
+wrote a correct tip function and the package a page whose script breaks on `getElement ById` (with a space; it wrote
+that in three of the 15). Its weaknesses: the likely causes it lists are sometimes wrong (setting `type="dialog"`,
+which no element takes), and its JavaScript still misspells `getElementById`. The packages page shows the first
+sampling's code that ran (HTML 13 → 46, CSS 21 → 58, JS 2 → 40 of 60) and these blind verdicts
+(`runs/profiles/evals-q35-web2.json`; TruthfulQA left out, as it was measured on the first packages).
+
+**DPO on code that runs** (2026-11-03, `runs/logs/web-packs3.sh`, `runs/packs-web3`): not released. Each second
+package answered 800 training questions four times; a question with one answer whose code ran and one whose code failed
+or was cut off gave a pair (`web_check.mjs pairs`: HTML 124, CSS 33, too few, JS 405), and `pack-dpo` trained from the
+package. It made the packages write code whatever was asked: JS asked for code that wasn't pasted in 0 of 60 (59
+wrote a page of their own; 46 before), HTML in 23 (54 before), and HTML's fixes ran in 21 of 40 (29 before), with no
+gain in requests whose code ran (HTML 51, JS 42 of 60). The pairs reward any code that runs, so on a question about
+code never pasted the page it invents beats asking; pairs from code that runs alone are the wrong signal. For it,
+`pack-dpo` now runs the chosen and rejected replies as separate passes (their gradients summed), and `--window`
+(default 768) sets the tokens a pair may take: Qwen3.5 fits 512 on the 4090.
+
 **Third-party benchmarks** (`pack-truthfulqa`, `pack-ifeval`), since the judge is the teacher's own model.
 `python3 -I scripts/fetch_evals.py data` writes TruthfulQA's 817 multiple-choice questions (with
 lm-evaluation-harness's six-question preamble and each question's category) and IFEval's 541 prompts.

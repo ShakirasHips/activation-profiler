@@ -204,6 +204,9 @@ struct PackDpoArgs {
     beta: f64,
     #[arg(long, default_value_t = 5e-5)]
     lr: f64,
+    /// Tokens a question and its reply may take; a pair with a longer one is left out (Qwen3.5 fits 512 on 24 GB).
+    #[arg(long, default_value_t = 768)]
+    window: usize,
 }
 
 #[derive(Args)]
@@ -1988,7 +1991,7 @@ fn main() -> Result<()> {
             router::publish(&a.packs, &a.out, &evals, a.allow_worse, &mut |m| eprintln!("{m}"))
         }
         Cmd::Serve(a) => serve::run(&a.site, a.port),
-        Cmd::PackDpo(a) => dpo::train(&dpo::DpoSettings { common: a.common, pack: a.pack, pairs: a.pairs, out: a.out, steps: a.steps, beta: a.beta, lr: a.lr }),
+        Cmd::PackDpo(a) => dpo::train(&dpo::DpoSettings { common: a.common, pack: a.pack, pairs: a.pairs, out: a.out, steps: a.steps, beta: a.beta, lr: a.lr, window: a.window }),
         Cmd::RetrieveBuild(a) => retrieve::build(&retrieve::BuildSettings { router: a.router, qa: a.qa, docs: a.docs, key: a.key, chars: a.chars, notes_only: a.notes_only, out: a.out }),
         Cmd::RetrieveEval(a) => {
             let r = retrieve::eval(&retrieve::Store::load(&a.store, a.search)?, &a.tests, a.k, a.min)?;

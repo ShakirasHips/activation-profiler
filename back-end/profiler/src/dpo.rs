@@ -29,6 +29,8 @@ pub struct DpoSettings {
     pub steps: usize,
     pub beta: f64,
     pub lr: f64,
+    /// Tokens a question and its reply may take (pairs with a longer one are left out).
+    pub window: usize,
 }
 
 #[derive(Deserialize)]
@@ -40,14 +42,14 @@ struct Pair {
 
 /// A question and its reply with the chat template, as `pack::read_chats` writes them (through a file, so the
 /// tokens are exactly training's).
-fn chats(pairs: &[Pair], tok: &tokenizers::Tokenizer, which: fn(&Pair) -> &str, dir: &Path, name: &str) -> Result<Vec<Chat>> {
+fn chats(pairs: &[Pair], tok: &tokenizers::Tokenizer, which: fn(&Pair) -> &str, dir: &Path, name: &str, window: usize) -> Result<Vec<Chat>> {
     let path = dir.join(name);
     let lines: String = pairs
         .iter()
         .map(|p| serde_json::json!({ "messages": [{ "role": "user", "content": p.question }, { "role": "assistant", "content": which(p) }] }).to_string() + "\n")
         .collect();
     std::fs::write(&path, lines)?;
-    pack::read_chats(&path, tok, 768, None)
+    pack::read_chats(&path, tok, window, None)
 }
 
 /// Each row's summed log-probability of its scored tokens, for `chats` run as one batch: `[n]`.
@@ -85,14 +87,18 @@ pub fn train(s: &DpoSettings) -> Result<()> {
         .filter(|l| !l.trim().is_empty())
         .map(serde_json::from_str)
         .collect::<Result<_, _>>()?;
-    // A reply cut off by the 768-token window would score only its start: such pairs are left out, and so is any
-    // whose question leaves no room for a reply.
+    // A reply cut off by the window would score only its start: such pairs are left out, and so is any whose question
+    // leaves no room for a reply.
     std::fs::create_dir_all(&s.out)?;
-    let (c, r) = (chats(&all, &tok, |p| &p.chosen, &s.out, "chosen.jsonl")?, chats(&all, &tok, |p| &p.rejected, &s.out, "rejected.jsonl")?);
+    let w = s.window;
+    let (c, r) = (chats(&all, &tok, |p| &p.chosen, &s.out, "chosen.jsonl", w)?, chats(&all, &tok, |p| &p.rejected, &s.out, "rejected.jsonl", w)?);
     if c.len() != all.len() || r.len() != all.len() {
-        bail!("some pairs have no room for a reply in 768 tokens ({} chosen, {} rejected of {}): leave out long questions", c.len(), r.len(), all.len());
+        bail!("some pairs have no room for a reply in {w} tokens ({} chosen, {} rejected of {}): leave out long questions", c.len(), r.len(), all.len());
     }
-    let keep: Vec<usize> = (0..all.len()).filter(|&i| c[i].ids.len() < 768 && r[i].ids.len() < 768).collect();
+    let keep: Vec<usize> = (0..all.len()).filter(|&i| c[i].ids.len() < w && r[i].ids.len() < w).collect();
+    if keep.len() < 20 {
+        bail!("only {} of {} pairs fit in {w} tokens", keep.len(), all.len());
+    }
     let held: Vec<usize> = keep.iter().copied().filter(|i| i % 10 == 0).collect();
     let train: Vec<usize> = keep.iter().copied().filter(|i| i % 10 != 0).collect();
     eprintln!("{} pairs ({} kept whole): {} to train on, {} held out", all.len(), keep.len(), train.len(), held.len());
@@ -117,7 +123,8 @@ pub fn train(s: &DpoSettings) -> Result<()> {
         Ok((won as f64 / held.len().max(1) as f64, margin / held.len().max(1) as f64))
     };
 
-    let mut opt = AdamW::new(pack.dense_vars(), ParamsAdamW { lr: s.lr, weight_decay: 0.0, ..Default::default() })?;
+    let vars = pack.dense_vars();
+    let mut opt = AdamW::new(vars.clone(), ParamsAdamW { lr: s.lr, weight_decay: 0.0, ..Default::default() })?;
     let mut rng = Lcg(31);
     let warm = (s.steps / 20).max(1);
     let (mut avg_loss, mut avg_acc) = (None::<f64>, None::<f64>);
@@ -125,17 +132,37 @@ pub fn train(s: &DpoSettings) -> Result<()> {
         let lr = if step <= warm { s.lr * step as f64 / warm as f64 } else { s.lr * (1.0 - 0.9 * (step - warm) as f64 / (s.steps - warm).max(1) as f64) };
         opt.set_learning_rate(lr);
         let i = train[(rng.next() * train.len() as f32) as usize % train.len()];
-        let masks = on_base(pack.masks(nl, DType::BF16)?);
-        model.grad = true;
-        let lp = reply_logps(&model, &masks, &[&c[i], &r[i]], pad)?;
-        model.grad = false;
         let ref_diff = (refs[i].0 - refs[i].1) as f64;
-        // β·(policy margin − reference margin); −log σ(x) = log(1 + e^−x).
-        let x = (((lp.get(0)? - lp.get(1)?)? - ref_diff)? * s.beta)?;
-        let loss = (x.neg()?.exp()? + 1.0)?.log()?;
-        opt.backward_step(&loss)?;
+        // The chosen reply and the rejected one each on its own, its gradient taken and its graph let go before the
+        // next (both in one batch ran Qwen3.5's DeltaNet backward out of the GPU's memory). With x = β·(policy margin
+        // − reference margin) and the loss −log σ(x) = log(1 + e^−x), the loss's gradient is g·(∇chosen − ∇rejected),
+        // g = −β·σ(−x).
+        let mut grad_of = |chat: &Chat| -> Result<(f64, Vec<Option<Tensor>>)> {
+            let masks = on_base(pack.masks(nl, DType::BF16)?);
+            model.grad = true;
+            let lp = reply_logps(&model, &masks, &[chat], pad)?;
+            model.grad = false;
+            let v = lp.to_vec1::<f32>()?[0] as f64;
+            let g = lp.backward()?;
+            Ok((v, vars.iter().map(|x| g.get(x.as_tensor()).cloned()).collect()))
+        };
+        let (lc, gc) = grad_of(&c[i])?;
+        let (lr_, gr) = grad_of(&r[i])?;
+        let xv = s.beta * ((lc - lr_) - ref_diff);
+        let l = (1.0 + (-xv).exp()).ln();
+        let g = -s.beta / (1.0 + xv.exp());
+        let mut grads = candle_core::backprop::GradStore::default();
+        for ((v, a), b) in vars.iter().zip(gc).zip(gr) {
+            let total = match (a, b) {
+                (Some(a), Some(b)) => ((a - b)? * g)?,
+                (Some(a), None) => (a * g)?,
+                (None, Some(b)) => (b * -g)?,
+                (None, None) => continue,
+            };
+            grads.insert(v.as_tensor(), total);
+        }
+        opt.step(&grads)?;
         dev.synchronize()?;
-        let (l, xv) = (loss.to_scalar::<f32>()? as f64, x.to_scalar::<f32>()? as f64);
         avg_loss = Some(avg_loss.map_or(l, |a| 0.95 * a + 0.05 * l));
         avg_acc = Some(avg_acc.map_or((xv > 0.0) as u8 as f64, |a| 0.95 * a + 0.05 * (xv > 0.0) as u8 as f64));
         if step % 50 == 0 {

@@ -133,7 +133,7 @@ How each method works, and every result so far, is in `docs/`, one file per area
 A change that alters how something works, or adds a result, updates its area's file in the same change, and this
 file's "Current state" if that changes.
 
-## Current state (2026-11-02)
+## Current state (2026-11-03)
 
 - **Live** at tiny-ai.duckii.dev: the chat at `/`, the packages page at `/packages/` and an About page at `/about/`.
   The guesser's page was taken down on 2026-10-28 (its address goes to the chat).
@@ -165,10 +165,13 @@ file's "Current state" if that changes.
   doesn't hide). Every page is 960 px wide, the bar the same on each, and pages cross-fade.
 - **HTML, CSS and JS packages** (2026-11-02, `docs/packages.md`): Qwen3-8B's answers whose code ran in Chromium
   (`scripts/web_check.mjs`), 512-token windows (longer ran out of the GPU), in `runs/packs-web`. Answers whose code ran:
-  36 → 150 of 180 held-out questions; Claude's blind reading 35 to 3. The router has 18 domains (word floor 0.4,
-  `docs/router.md`); the 16 packages and it are published from `runs/build/packs-q35-web`.
-- **Packages:** Qwen3.5's own since 2026-11-02: 12 published (all but law, held back after reading its answers and
-  the fact check: law questions get the base alone), rank 2 on every matrix (0.80 MB at 4 bits), 2,000 steps on the
+  36 → 150 of 180 held-out questions; Claude's blind reading 35 to 3. Since 2026-11-03 (release `site-20261103-0000`)
+  the second ones (`runs/packs-web2`), trained also on Fix with tiny-ai questions (`scripts/web_fix.mjs`) and on
+  questions about code never pasted, which they now ask for (54 / 46 / 46 of 60, the first ones 3 / 1 / 4), with code
+  that runs and fixes as before. DPO on code that runs undid the asking and wasn't released. The router has 18
+  domains (word floor 0.4, `docs/router.md`); the 16 packages and it are published from `runs/build/packs-q35-web2`.
+- **Packages:** Qwen3.5's own since 2026-11-02: 13 (law, held back at first after reading its answers and a
+  10-question fact check, went out in `site-20261101-2241`; the fact check on all 50 found that was noise), rank 2 on every matrix (0.80 MB at 4 bits), 2,000 steps on the
   teacher's answers with format instructions, no DPO yet (`runs/packs-q35`). On 550 typed questions they cut Qwen's
   false claims 3.56 → 1.50 an answer (43% → 22% of claims); Qwen3-8B rates them above Qwen alone (6.12 against 5.67),
   Llama-3.1-8B below (7.49 against 7.92; it rewards long markdown), so they went out on Claude's call, not the gate's

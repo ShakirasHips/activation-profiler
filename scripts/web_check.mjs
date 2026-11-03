@@ -10,8 +10,12 @@
 //   node scripts/web_check.mjs score <answers.jsonl>...
 //       pack-answer's answers ({domain, question, answer, package}): by domain and setup (package or base), how many
 //       answers have code to run and how many of those ran cleanly.
+//   node scripts/web_check.mjs pairs <answers.jsonl> <out folder>
+//       pack-answer's answers with --samples (each question's in a row): for DPO (pack-dpo), each question where one
+//       answer's code ran cleanly and another's failed or was cut off gives { domain, question, chosen, rejected },
+//       into <out folder>/<domain>.jsonl.
 //   node scripts/web_check.mjs one <file>   One reply's text, to see what happens to it.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { blocksOf, groupsOf, pageOf } from '../front-end/code/web-code.js';
 
@@ -121,7 +125,8 @@ async function main() {
       const res = await pool(rows, (r) => check(browser, r.answer ?? ''));
       const by = new Map();
       rows.forEach((r, i) => {
-        const key = `${r.domain}\t${r.package ? r.package.split('/').pop() : 'base'}`;
+        // The package's folder and name (runs/packs-web/html-r2 -> packs-web/html-r2): versions share a name.
+        const key = `${r.domain}\t${r.package ? r.package.split('/').slice(-2).join('/') : 'base'}`;
         const s = by.get(key) ?? { n: 0, code: 0, ran: 0, open: 0 };
         s.n++;
         if (res[i].open) s.open++;
@@ -133,6 +138,34 @@ async function main() {
       });
       console.log('domain\tsetup\tanswers\twith code\tran cleanly\tcut off');
       for (const [k, s] of [...by].sort()) console.log(`${k}\t${s.n}\t${s.code}\t${s.ran} (${pct(s.ran, s.code)})\t${s.open}`);
+    } else if (cmd === 'pairs') {
+      const rows = readJsonl(args[0]);
+      const res = await pool(rows, (r) => check(browser, r.answer ?? ''));
+      const ran = (x) => x.pages > 0 && !x.open && !x.failed.length;
+      const bad = (x) => x.open || (x.pages > 0 && x.failed.length > 0);
+      const by = new Map();
+      rows.forEach((r, i) => {
+        const k = `${r.domain}\t${r.question}`;
+        if (!by.has(k)) by.set(k, { domain: r.domain, question: r.question, ran: [], bad: [] });
+        const g = by.get(k);
+        if (ran(res[i])) g.ran.push(r.answer);
+        else if (bad(res[i])) g.bad.push(r.answer);
+      });
+      const out = new Map(), asked = new Map();
+      for (const g of by.values()) {
+        asked.set(g.domain, (asked.get(g.domain) ?? 0) + 1);
+        if (!g.ran.length || !g.bad.length) continue;
+        // The shortest of each, so as many as can fit in pack-dpo's window.
+        const short = (a) => a.reduce((x, y) => (y.length < x.length ? y : x));
+        if (!out.has(g.domain)) out.set(g.domain, []);
+        out.get(g.domain).push({ domain: g.domain, question: g.question, chosen: short(g.ran), rejected: short(g.bad) });
+      }
+      mkdirSync(args[1], { recursive: true });
+      for (const d of asked.keys()) {
+        const ps = out.get(d) ?? [];
+        writeFileSync(`${args[1]}/${d}.jsonl`, ps.map((x) => JSON.stringify(x)).join('\n') + (ps.length ? '\n' : ''));
+        console.log(`${d}: ${asked.get(d)} questions, ${ps.length} with an answer whose code ran and one whose code failed`);
+      }
     } else if (cmd === 'one') {
       console.log(JSON.stringify(await check(browser, readFileSync(args[0], 'utf8')), null, 1));
     } else {
