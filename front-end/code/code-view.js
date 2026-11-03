@@ -217,11 +217,12 @@ function build(root) {
     // What the frame says is its own page's, so only text: a kind it doesn't name is a log line.
     const { kind, text, line } = e.data;
     if (kind === 'clear') return log(null);
-    // Safari keeps an error's details from the page's sandbox (an opaque origin), saying only "Script error.", unless
-    // its script came from a data: address or the page said it itself (web-code.js's pageOf sees to both, but a
-    // script the page makes as it runs can still be one).
+    // A browser keeps an error's details from the page when it came from a script on another site, and Safari also
+    // when the page's own document is its source (the sandbox is an opaque origin): web-code.js's pageOf runs the
+    // page's scripts from data: addresses and its handlers as its own functions, but code the page makes as it runs
+    // (eval, a script it adds) can still be one.
     const said = String(text ?? '');
-    log(LEVELS.includes(kind) ? kind : 'log', said === 'Script error.' ? "Script error. (this browser keeps this one's details from the page's sandbox; Chrome or Firefox show them)" : said, Number(line) || 0);
+    log(LEVELS.includes(kind) ? kind : 'log', said === 'Script error.' ? 'Script error. (the browser hides what this was: an error in a script from another site, or in code the page made as it ran)' : said, Number(line) || 0);
   });
   // From the chat: the code a reply is writing (into the editors as it comes, run once it is done), and where this
   // page is among the chat's.

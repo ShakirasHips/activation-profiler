@@ -111,13 +111,18 @@ const BRIDGE = '<script>(()=>{'
   + 'addEventListener("error",(e)=>send("error",[e.message],e.lineno));'
   + 'addEventListener("unhandledrejection",(e)=>send("error",["Uncaught (in promise) "+show(e.reason)]));'
   // Safari (WebKit, every browser on an iPhone) hides an inline handler's error too (onclick="add()" with no add()):
-  // there each handler attribute becomes a function that says its own errors, as the browser would have run it.
+  // there each handler attribute becomes a function that says its own errors, as the browser would have run it, on
+  // an element as it comes and on one given a handler later (setAttribute). One that doesn't compile (onclick="-")
+  // says so when its event first comes, as the browser would; left in place, the browser compiled it then and said
+  // only "Script error.".
   + 'if(/AppleWebKit/.test(navigator.userAgent)&&!/Chrome\\/|Android/.test(navigator.userAgent)){'
   + 'const own=(el)=>{for(const a of Array.from(el.attributes||[])){const n=a.name.toLowerCase();if(!n.startsWith("on")||!(n in el))continue;'
-  + 'let f;try{f=new Function("event","with(document){with(this.form||{}){with(this){"+a.value+"\\n}}}")}catch(x){send("error",[show(x)]);continue}'
-  + 'el.removeAttribute(a.name);el[n]=function(event){try{return f.call(this,event)}catch(x){send("error",[show(x)])}}}};'
-  + 'new MutationObserver((rs)=>{for(const r of rs)for(const n of r.addedNodes)if(n.nodeType===1){own(n);n.querySelectorAll("*").forEach(own)}})'
-  + '.observe(document,{childList:true,subtree:true})}'
+  + 'let f,bad;try{f=new Function("event","with(document){with(this.form||{}){with(this){"+a.value+"\\n}}}")}catch(x){bad=x}'
+  + 'el.removeAttribute(a.name);el[n]=bad?function(){el[n]=null;send("error",[show(bad)])}:function(event){try{return f.call(this,event)}catch(x){send("error",[show(x)])}}}};'
+  + 'const ons=[];for(const p of [HTMLElement.prototype,HTMLBodyElement.prototype])for(const k in p)if(k.startsWith("on")&&!ons.includes(k))ons.push(k);'
+  + 'new MutationObserver((rs)=>{for(const r of rs){if(r.type==="attributes"){if(r.target.hasAttribute(r.attributeName))own(r.target);continue}'
+  + 'for(const n of r.addedNodes)if(n.nodeType===1){own(n);n.querySelectorAll("*").forEach(own)}}})'
+  + '.observe(document,{childList:true,subtree:true,attributeFilter:ons})}'
   + '})()</script>' + STORAGE;
 
 // Safari also hides the errors of a sandboxed page's own inline scripts ("Script error.", with no line), though not

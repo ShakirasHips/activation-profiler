@@ -970,6 +970,26 @@ test("an error in an inline handler (onclick) or a page's own script says what i
   await expect(page.locator('.cv-line.error').last()).not.toContainText('Script error');
 });
 
+test("a handler that doesn't compile, or one the page sets as it runs, says its error when its event comes, once, in every browser", async ({ page }) => {
+  // Safari compiled a broken handler (onclick="-", as a calculator the JavaScript package wrote had) itself when it was
+  // tapped and said only "Script error.", and didn't see a handler given by setAttribute.
+  await page.goto('/code/');
+  await page.getByRole('textbox', { name: 'HTML' }).fill('<button onclick="-">Bad</button>\n<button id="later">Later</button>\n<script>\n  document.getElementById("later").setAttribute("onclick", "gone()");\n</script>');
+  const frame = page.frameLocator('.cv-frame iframe');
+  if (await page.getByRole('tab', { name: 'Page' }).isVisible()) await page.getByRole('tab', { name: 'Page' }).click();
+  await expect(frame.getByRole('button', { name: 'Later' })).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(page.locator('.cv-line.error')).toHaveCount(0);
+  await frame.getByRole('button', { name: 'Bad' }).click();
+  await frame.getByRole('button', { name: 'Bad' }).click();
+  await expect(page.locator('.cv-line.error')).toHaveCount(1);
+  await expect(page.locator('.cv-line.error')).toContainText('SyntaxError');
+  await frame.getByRole('button', { name: 'Later' }).click();
+  await expect(page.locator('.cv-line.error')).toHaveCount(2);
+  await expect(page.locator('.cv-line.error').last()).toContainText(/Can't find variable: gone|gone is not defined/);
+  await expect(page.locator('.cv-line.error')).not.toContainText(['Script error', 'Script error']);
+});
+
 test("the code page's page is walled off from the site, your own code is kept, and a link can't bring code", async ({ page, context }) => {
   await page.setViewportSize({ width: Math.min(page.viewportSize().width, 1000), height: page.viewportSize().height });
   await openChat(page);

@@ -381,9 +381,16 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   the tag on one line, the page keeping its lines (`async` and `defer`, which do nothing inline, go); saved as a file,
   the scripts stay as written. Inline handlers (`onclick="add()"`) are hidden too, so in WebKit the bridge makes each
   handler attribute a function that reports its own error (compiled as the browser would, `with` the document, form
-  and element). Checked in WebKit: "ReferenceError: Can't find variable: missing" at JS line 3, where it said "Script
-  error." with no line. Only a script the page makes as it runs can still say "Script error.", and the console says
-  why. The sandbox has no storage of its own (an opaque
+  and element), on an element as it comes and on one given a handler later (`setAttribute`); one that doesn't compile
+  (`onclick="-"`, as a calculator the JavaScript package wrote had) says its SyntaxError when its event first comes,
+  once, as Chrome does (2026-11-03: left in place, WebKit compiled it on the tap and said only "Script error.", which
+  the user's iPhone showed). WebKit has shown a `data:` script's errors since February 2022 (its commit b9c61bb6cf,
+  "Stop obfuscating exceptions thrown by scripts in data URLs"), so every iPhone does as the local WebKit does. Checked
+  in WebKit: "ReferenceError: Can't find variable: missing" at JS line 3, where it said "Script error." with no line;
+  the 774 pages of the HTML, CSS and JS packages' held-out answers, run in its sandbox with their buttons pressed, say
+  159 errors and none is "Script error." (4 were). Only code the page makes as it runs (an error raised inside
+  `eval`'d code, a script it adds) and a script from another site (in every browser) can still say "Script error.",
+  and the console says so. The sandbox has no storage of its own (an opaque
   origin), so a page's `localStorage` and `sessionStorage` would throw: a one-line script before the page's own
   (`STORAGE` in web-code.js) puts in-memory ones in their place, so a to-do list that saves its items works while the
   page runs (the browser test checks it, and that the site's own storage isn't seen). Images and scripts from other sites load in the page
