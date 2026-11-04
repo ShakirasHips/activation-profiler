@@ -608,8 +608,13 @@ So the guard now treats a code block differently (`dry.js`'s `inCode`, `dry.rs`'
 of times): inside one, only runs of 32 tokens or more count, line breaks and all, so a name written again is free and a
 loop of whole lines still stops. Without any guard in code, 8 of the shape package's 64 answers looped to the limit
 (event handlers written again and again, `fillRect(-10, 360, ...)`, `370`, `380`, ..., `000000...`); with the 32-token
-guard 4, and the same 24 of 64 worked (the looser check). On the JavaScript gates the released package with it: code
-that ran 103 of 120 (86 with the guard as for prose), Fix 38 of 40 (35), asking 44 of 60 (41).
+guard 4, and the same 24 of 64 worked (the looser check). On the JavaScript gates the released package with no guard in
+code (`runs/build/webdry2`): code that ran 103 of 120 (86 with the guard as for prose), Fix 38 of 40 (35), asking 44
+of 60 (41). The released HTML and CSS packages under the 32-token rule (`runs/build/webdry4`): code that ran 102 / 99
+of 120 (105 / 91 with the old guard), Fix 35 of 40 / 12 of 14 (29 / 12), asking 50 / 51 of 60 (48 / 45). The chat
+keeps a page through a change (`web_edit_chat.mjs`, the rule in the page) 21 of 36 with the live packages and 24 with
+the one-shape JavaScript package below (HTML 8 and 10, CSS 6 and 8, the same packages in both, so about 3 either way
+is noise; JS 7 and 6); 23 before.
 
 **Programs in one shape** (2026-11-04, `scripts/web_programs.py`, `runs/logs/web-prog.sh`, `web6.sh`, `runs/packs-web6`,
 not released yet). The teacher had written each program its own way (a ball or an array of balls, classes or plain
@@ -635,8 +640,14 @@ Its bouncing balls fall, settle along the floor and gain a falling ball at each 
 model in headless Chromium (`scripts/web_behave_chat.mjs`, the router picking the JavaScript package all 32 times): 7
 of 32 with Think and 8 of 32 without (balls 5 of 8, stars 5 of 8); the live packages with the new rule 2 of 16. On 100
 of the new data's held-out requests (the looser check, Think as above) 35 did something against the released one's
-26; on the JavaScript gates code that ran 101 of 120 (released 103 with the new rule), Fix 36 of 40 (38), asking 45 of
-60 (44). Snake and the clock fail everywhere.
+26; on the JavaScript gates under the 32-token rule (`runs/build/webrel`) code that ran 97 of 120 (101 with no guard in
+code; the released package 103 that way), Fix 36 of 40 (38), asking 45 of 60 (44). So on the small questions it is
+level or a little behind, and read blind by Claude against Qwen alone on 4 held-out requests it won 2, lost 1 and tied
+1 (it wrote a page for "can you check my code?" with none pasted, where Qwen asked for it; the released one's card said
+4 to 0). Snake and the clock fail everywhere. Released with the guard rule (both on 2026-11-04, Claude's call: programs
+that work are what the user asked for, and it is close on the rest), published from `runs/build/packs-q35-web6` with
+the cards in `runs/profiles/evals-q35-web6.json`: the first sampling's code that ran under the rule, HTML 50, CSS 51,
+JS 51 of 60, Qwen alone measured under it too, 19 / 30 / 7 (20 / 24 / 3 under the old guard).
 
 **Third-party benchmarks** (`pack-truthfulqa`, `pack-ifeval`), since the judge is the teacher's own model.
 `python3 -I scripts/fetch_evals.py data` writes TruthfulQA's 817 multiple-choice questions (with

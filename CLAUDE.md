@@ -192,8 +192,14 @@ file's "Current state" if that changes.
   (parts present in the code, no error) rose for the card, the to-do list, CSS alone, the balls and Snake, but run and
   watched in a browser no package's bouncing balls work (0 of 12 released, 1 of 52 in every round; the teacher's 4 of
   4), no package finds the precedence bug, and the chat keeps a page through a change 23 of 36 times (28 before).
-  Code replies may run to 2,000 tokens. The 16 packages and the router are published from
-  `runs/build/packs-q35-web5-final`.
+  Code replies may run to 2,000 tokens. Since 2026-11-04 (release `site-20261104-1013`) the repetition guard counts
+  only runs of 32 tokens or more inside a code block: as for prose it had bent code's names (`canvas.getContext '2d'`,
+  `ball.Radius`, `getElement_byId`), most of why the programs failed (`docs/packages.md`, *The repetition guard and
+  code*), and JavaScript is `runs/packs-web6`, trained on the teacher's programs in one shape
+  (`scripts/web_programs.py`): of the 8 behaviour prompts' 64 answers, run and used in Chromium
+  (`scripts/web_behave.mjs`), 17-18 work (the package before 3, 13 with the new guard; the teacher 28 of 32), its
+  bouncing balls 8 of 8, Snake and the clock none. The 16 packages and the router are published from
+  `runs/build/packs-q35-web6`.
 - **Packages:** Qwen3.5's own since 2026-11-02: 13 (law, held back at first after reading its answers and a
   10-question fact check, went out in `site-20261101-2241`; the fact check on all 50 found that was noise), rank 2 on every matrix (0.80 MB at 4 bits), 2,000 steps on the
   teacher's answers with format instructions, no DPO yet (`runs/packs-q35`). On 550 typed questions they cut Qwen's
