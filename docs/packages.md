@@ -534,14 +534,24 @@ base:
 CSS's 91 is fewer answers with code (94 against 105), which ran as often (97%). Keeping a page through a change is what
 fell, CSS most: of its 7 misses, 3 asked for code not pasted where a first page was wanted and 4 gave the page back
 unchanged; edit conversations given twice (round 3) and on longer pages (round 4) kept 20 and 21. The user chose to ship
-this combination for the rest. The JavaScript package's bouncing balls now have gravity, friction and click-to-add in 4
-of 4 and run in 3 of 4; its Snake has most parts but none of 4 ran (a slip each: `snake` declared twice, `math.floor`, a
-`KEYDOWN` never defined, and one cut off). No package finds the precedence bug: the JavaScript one blamed `innerText`
-twice and called the code correct twice (and wrote `getElement_byId`, a misspelling `joinNames` doesn't catch). Read
-blind by Claude, the round 1 packages' benchmark answers against the live ones' 5 to 2, and the released ones against
-Qwen alone on 12 held-out requests 10 to 1, with a tie (CSS's loss: Qwen's list of fonts for a bakery against a page in
-Georgia). The cards show the first sampling's code that ran, Qwen alone now the edited base: HTML 20 → 51, CSS 24 → 44,
-JS 3 → 41 of 60 (`runs/profiles/evals-q35-web5.json`).
+this combination for the rest.
+
+The benchmark's checks look for the parts in the code (`gravity`, `requestAnimationFrame`, a click listener), and "ran"
+means no error, so neither says a program works. The user's own try of the bouncing balls in the chat drew nothing (one
+ball object, never drawn, which a click moved) and passed 5 of the 6 checks and ran. Run in Chromium, watched for motion
+and clicked three times (a script not in the repo yet; a working control page passes it): the teacher's 4 of 4 work, and
+of every package's 4 answers, in every round, 1 of 52 does (round 4's JavaScript, not released). The released three: 0
+of 12 (JavaScript: two balls that never move and never get added, a stack overflow, an empty canvas); the live ones
+before them 0 of 12 (every one an error); Qwen alone 0 of 4. Repairing the misspelled names (`getElementbyId`,
+`getElement_byId`, `math.`, `querySelect`) in all 52 rescues none: past the slip each meets the next. So what rose is
+the shape of the code, not programs that work; a gate for these needs the program's behaviour. The JavaScript package's
+Snake has most parts but none of 4 ran (a slip each: `snake` declared twice, `math.floor`, a `KEYDOWN` never defined,
+and one cut off). No package finds the precedence bug: the JavaScript one blamed `innerText` twice and called the code
+correct twice (and wrote `getElement_byId`, a misspelling `joinNames` doesn't catch). Read blind by Claude, the round 1
+packages' benchmark answers against the live ones' 5 to 2, and the released ones against Qwen alone on 12 held-out
+requests 10 to 1, with a tie (CSS's loss: Qwen's list of fonts for a bakery against a page in Georgia). The cards show
+the first sampling's code that ran, Qwen alone now the edited base: HTML 20 → 51, CSS 24 → 44, JS 3 → 41 of 60
+(`runs/profiles/evals-q35-web5.json`).
 
 **Third-party benchmarks** (`pack-truthfulqa`, `pack-ifeval`), since the judge is the teacher's own model.
 `python3 -I scripts/fetch_evals.py data` writes TruthfulQA's 817 multiple-choice questions (with

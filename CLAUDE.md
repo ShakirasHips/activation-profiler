@@ -184,10 +184,11 @@ file's "Current state" if that changes.
   Snake): trained also on Qwen3-8B's careful answers to 290 broader topics (canvas, games, storage; Snake and the balls
   left out), answers to 2,048 tokens in 512-token pieces (`pack-train --long`), and JavaScript pitfalls whose answers
   say what Node prints. HTML and CSS are `runs/packs-web5b`, JavaScript `runs/packs-web5e`; the benchmark's checks
-  passed rose for the card, the to-do list, CSS alone, the balls (JavaScript 46% → 79%, running 3 of 4) and Snake
-  (none of whose 4 runs yet), the bug and the closure no better: no package finds the precedence bug, and the chat
-  keeps a page through a change 23 of 36 times (28 before). Code replies may run to 2,000 tokens. The 16 packages and
-  the router are published from `runs/build/packs-q35-web5-final`.
+  (parts present in the code, no error) rose for the card, the to-do list, CSS alone, the balls and Snake, but run and
+  watched in a browser no package's bouncing balls work (0 of 12 released, 1 of 52 in every round; the teacher's 4 of
+  4), no package finds the precedence bug, and the chat keeps a page through a change 23 of 36 times (28 before).
+  Code replies may run to 2,000 tokens. The 16 packages and the router are published from
+  `runs/build/packs-q35-web5-final`.
 - **Packages:** Qwen3.5's own since 2026-11-02: 13 (law, held back at first after reading its answers and a
   10-question fact check, went out in `site-20261101-2241`; the fact check on all 50 found that was noise), rank 2 on every matrix (0.80 MB at 4 bits), 2,000 steps on the
   teacher's answers with format instructions, no DPO yet (`runs/packs-q35`). On 550 typed questions they cut Qwen's
