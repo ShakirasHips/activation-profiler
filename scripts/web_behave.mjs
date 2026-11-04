@@ -19,6 +19,7 @@ import { blocksOf, groupsOf, pageOf } from '../front-end/code/web-code.js';
 
 const { chromium } = createRequire(new URL('../front-end/tests/', import.meta.url))('playwright');
 const PARALLEL = Number(process.env.BEHAVE_PARALLEL ?? 6);
+const HOME = 'http://page.test/';
 
 // Each step: ['wait', ms] | ['snap', name] | ['click', x, y] | ['drag', x0, y0, x1, y1] | ['move', x0, y0, x1, y1]
 // | ['key', name], positions as fractions of the main canvas (or of the window). `works` reads the snaps.
@@ -58,6 +59,22 @@ const PROMPTS = [
     works: (s) => s.drawn('b') && s.changed('a', 'b'),
     needs: 'planets that move' },
 ];
+
+// None of the 8 is about text, and a canvas whose only change is its score (a Snake of nonsense whose "Score: n" counts
+// up every frame) passed: text drawn on their canvases is drawn as nothing (fillText and strokeText do nothing), so
+// what has to change is the drawing. Not for GENERIC, which a typing game or a timer should pass.
+for (const p of PROMPTS) p.noText = true;
+
+// For any program, without a prompt of its own (training data): it is waited on, clicked, given keys, dragged on,
+// typed into and its first button pressed, and it works if it shows something and something changes on the way.
+const GENERIC = {
+  id: 'any',
+  steps: [['wait', 300], ['snap', 'a'], ['wait', 400], ['snap', 'b'], ['click', 0.3, 0.3], ['click', 0.5, 0.5], ['click', 0.7, 0.6],
+    ['wait', 200], ['snap', 'c'], ['key', 'ArrowRight'], ['key', 'ArrowDown'], ['wait', 400], ['snap', 'd'],
+    ['drag', 0.3, 0.7, 0.6, 0.7], ['wait', 100], ['snap', 'e'], ['type', 'Buy milk'], ['button'], ['wait', 200], ['snap', 'f']],
+  works: (s) => ['a', 'b', 'c', 'd', 'e', 'f'].some((x) => s.drawn(x)) && ['ab', 'bc', 'cd', 'de', 'ef'].some(([x, y]) => s.changed(x, y)),
+  needs: 'anything that changes',
+};
 
 // In the page: a snap of the largest canvas (samples on a grid) or of the DOM, kept under a name, and the counts
 // that `works` reads.
@@ -109,10 +126,27 @@ async function runPage(browser, parts, spec) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message.split('\n')[0]));
   page.on('dialog', (d) => d.dismiss().catch(() => {}));
-  await page.route('**/*', (r) => (['fetch', 'xhr'].includes(r.request().resourceType()) ? r.continue() : r.abort()));
+  // Loaded from an address, as web_fix.mjs does, so its errors keep the page's line numbers; what the code page's
+  // console bridge says is kept, for the question its Fix with tiny-ai would send.
+  const { doc, jsLine } = pageOf(parts);
+  const noText = spec.noText ? 'CanvasRenderingContext2D.prototype.fillText=CanvasRenderingContext2D.prototype.strokeText=function(){};' : '';
+  const keep = `<script>${noText}window.__said=[];addEventListener("message",(e)=>{if(e.data&&e.data.codeView===1)__said.push(e.data)})</script>`;
+  const html = doc.replace('<script>(()=>{const show=', keep + '<script>(()=>{const show=');
+  await page.route('**/*', (r) => (r.request().url() === HOME ? r.fulfill({ contentType: 'text/html', body: html })
+    : ['fetch', 'xhr'].includes(r.request().resourceType()) ? r.continue() : r.abort()));
   const counts = { drawn: {}, changed: {} };
+  // A page stuck in a loop never answers: asked for a second at most.
+  const said = async () => {
+    const m = await Promise.race([page.evaluate(() => window.__said ?? []).catch(() => []), new Promise((ok) => setTimeout(() => ok([]), 1000))]);
+    return m.filter((x) => x.kind === 'error').slice(0, 3).map((x) => {
+      const line = Number(x.line) || 0;
+      const where = line && jsLine && line >= jsLine ? `JS line ${line - jsLine + 1}` : line ? `HTML line ${line}` : '';
+      return `${String(x.text).trim()}${where ? ` (${where})` : ''}`;
+    });
+  };
+  let console_ = [];
   const work = (async () => {
-    await page.setContent(pageOf(parts).doc, { waitUntil: 'load', timeout: 5000 });
+    await page.goto(HOME, { waitUntil: 'load', timeout: 5000 });
     await page.evaluate(PROBE);
     // A game may wait for its Start button.
     await page.evaluate(() => {
@@ -128,6 +162,16 @@ async function runPage(browser, parts, spec) {
       }
       else if (what === 'click') { await page.mouse.click(...at(a[0], a[1])); await page.waitForTimeout(60); }
       else if (what === 'key') await page.keyboard.press(a[0]);
+      else if (what === 'type') {
+        // The first box to type in, then Enter.
+        const box = await page.$('input[type=text]:visible, input:not([type]):visible, textarea:visible');
+        if (box) { await box.click().catch(() => {}); await page.keyboard.type(a[0]); await page.keyboard.press('Enter'); }
+      } else if (what === 'button') {
+        await page.evaluate(() => {
+          const bs = [...document.querySelectorAll('button, input[type=button], input[type=submit]')].filter((b) => b.getBoundingClientRect().width > 0);
+          (bs.find((b) => /add|save|submit|\+/i.test(b.textContent || b.value)) ?? bs[0])?.click();
+        });
+      }
       else {
         const [x0, y0] = at(a[0], a[1]), [x1, y1] = at(a[2], a[3]);
         await page.mouse.move(x0, y0);
@@ -138,14 +182,16 @@ async function runPage(browser, parts, spec) {
     }
     const names = spec.steps.filter((s) => s[0] === 'snap').map((s) => s[1]);
     for (const a of names) for (const b of names) if (a < b) counts.changed[a + b] = await page.evaluate(([x, y]) => window.__changed(x, y), [a, b]);
+    console_ = await said();
   })();
   try {
     await Promise.race([work, new Promise((_, no) => setTimeout(() => no(new Error('still busy after 10 s')), 10000))]);
   } catch (e) {
     errors.push(e.message.split('\n')[0]);
+    console_ = await said();
   }
   page.close({ runBeforeUnload: false }).catch(() => {});
-  if (errors.length) return { works: false, why: `error: ${errors[0].slice(0, 70)}` };
+  if (errors.length) return { works: false, why: `error: ${errors[0].slice(0, 70)}`, console: console_.length ? console_ : errors.slice(0, 3) };
   const s = {
     drawn: (a) => (counts.drawn[a] ?? 0) > 0,
     changed: (a, b, min = 5) => (counts.changed[a < b ? a + b : b + a] ?? 0) >= min,
@@ -163,7 +209,14 @@ async function check(browser, text, spec) {
   if (!pages.length) return { works: false, why: open ? 'cut off' : 'no page' };
   // The answer's main program: its largest page.
   const size = (g) => g.parts.html.length + g.parts.css.length + g.parts.js.length;
-  return runPage(browser, pages.reduce((a, b) => (size(b) > size(a) ? b : a)).parts, spec);
+  const parts = pages.reduce((a, b) => (size(b) > size(a) ? b : a)).parts;
+  return { ...(await runPage(browser, parts, spec)), parts };
+}
+
+// The question the code page's Fix with tiny-ai sends (front-end/chat/chat-app.js).
+function fixQuestion(parts, errors) {
+  const blocks = ['html', 'css', 'js'].filter((k) => String(parts[k] ?? '').trim()).map((k) => `\`\`\`${k}\n${String(parts[k]).trim()}\n\`\`\``).join('\n\n');
+  return `This code gives an error. Please fix it and give me the whole corrected code.\n\n${blocks}\n\nThe console says:\n${errors.slice(0, 3).map((t) => `- ${String(t).slice(0, 300)}`).join('\n')}`;
 }
 
 const readJsonl = (f) => readFileSync(f, 'utf8').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l));
@@ -176,15 +229,80 @@ async function main() {
     console.log(`${PROMPTS.length} prompts in ${args[0]}/js/train.jsonl`);
     return;
   }
-  if (cmd !== 'score') throw new Error('usage: web_behave.mjs prompts <folder> | score <answers.jsonl>... [--show]');
+  if (cmd === 'probe') {
+    // Training conversations ({messages}): kept when the last reply's program does something (GENERIC).
+    const [src, dst] = args;
+    const rows = readJsonl(src);
+    const browser = await chromium.launch();
+    const res = new Array(rows.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: PARALLEL }, async () => {
+      while (next < rows.length) {
+        const i = next++;
+        const reply = rows[i].messages.filter((m) => m.role === 'assistant').at(-1)?.content ?? '';
+        res[i] = await check(browser, reply, GENERIC);
+      }
+    }));
+    await browser.close();
+    const kept = rows.filter((_, i) => res[i].works);
+    writeFileSync(dst, kept.map((r) => JSON.stringify(r)).join('\n') + (kept.length ? '\n' : ''));
+    const why = {};
+    for (const r of res) if (!r.works) { const k = r.why.slice(0, 50); why[k] = (why[k] ?? 0) + 1; }
+    console.log(`${src}: kept ${kept.length} of ${rows.length}`);
+    for (const [k, n] of Object.entries(why).sort((a, b) => b[1] - a[1]).slice(0, 10)) console.log(`  ${n}  ${k}`);
+    return;
+  }
+  if (cmd === 'fixround') {
+    // One round of fixing as the chat's Fix with tiny-ai would: <state> is pack-answer's answers to the prompts (round
+    // 0) or the last round's state; <fixes> pack-answer's answers to the last round's questions (or -). Each item's
+    // answer becomes its fix's answer, every item is checked, and the ones whose page throws get the question.
+    const [stateIn, fixes, stateOut, qDir] = args;
+    const items = readJsonl(stateIn).map((r, i) => ({ id: r.id ?? i, prompt: r.prompt ?? r.question, answer: r.answer, package: r.package, rounds: r.rounds ?? 0, asked: r.asked ?? null }));
+    if (fixes !== '-') {
+      const by = new Map(readJsonl(fixes).map((r) => [r.question.trim(), r.answer]));
+      for (const it of items) if (it.asked && by.has(it.asked.trim())) { it.answer = by.get(it.asked.trim()); it.rounds++; }
+    }
+    const browser = await chromium.launch();
+    const res = new Array(items.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: PARALLEL }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        const spec = PROMPTS.find((p) => p.prompt.trim() === items[i].prompt.trim());
+        res[i] = spec ? await check(browser, items[i].answer, spec) : { works: false, why: 'not a prompt' };
+      }
+    }));
+    await browser.close();
+    const questions = [];
+    items.forEach((it, i) => {
+      it.works = res[i].works;
+      it.why = res[i].why;
+      it.asked = !res[i].works && res[i].console?.length && res[i].parts ? fixQuestion(res[i].parts, res[i].console) : null;
+      if (it.asked) questions.push({ messages: [{ role: 'user', content: it.asked }] });
+    });
+    writeFileSync(stateOut, items.map((it) => JSON.stringify(it)).join('\n') + '\n');
+    mkdirSync(`${qDir}/js`, { recursive: true });
+    writeFileSync(`${qDir}/js/train.jsonl`, questions.map((q) => JSON.stringify(q)).join('\n') + (questions.length ? '\n' : ''));
+    const works = items.filter((it) => it.works).length;
+    console.log(`${works}/${items.length} work; ${questions.length} throw and get a fix question`);
+    for (const p of PROMPTS) {
+      const mine = items.filter((it) => it.prompt.trim() === p.prompt.trim());
+      if (mine.length) console.log(`  ${p.id.padEnd(10)} ${mine.filter((it) => it.works).length}/${mine.length}`);
+    }
+    return;
+  }
+  if (cmd !== 'score') throw new Error('usage: web_behave.mjs prompts <folder> | score <answers.jsonl>... [--show] | fixround <state> <fixes|-> <state out> <questions folder>');
   const show = args.includes('--show');
   const files = args.filter((a) => a !== '--show');
   const rows = files.flatMap((f) => readJsonl(f).map((r) => {
     const q = r.question ?? r.messages?.find((m) => m.role === 'user')?.content ?? '';
     const answer = r.answer ?? r.messages?.filter((m) => m.role === 'assistant').at(-1)?.content ?? '';
-    // Answers of several runs share package names: each is told by its file's folder when more than one file is read.
+    // Answers of several runs share package names: each is told by its file's folder when more than one file is read
+    // (by its file's name when two share a folder).
     const who = r.package ? r.package.split('/').slice(-2).join('/') : r.messages ? 'teacher' : 'base';
-    const setup = files.length > 1 ? `${f.split('/').at(-2)}:${who}` : who;
+    const sameFolder = new Set(files.map((x) => x.split('/').at(-2))).size < files.length;
+    const where = sameFolder ? f.split('/').at(-1).replace(/\.jsonl$/, '') : f.split('/').at(-2);
+    const setup = files.length > 1 ? `${where}:${who}` : who;
     return { spec: PROMPTS.find((p) => p.prompt.trim() === q.trim()), answer, setup };
   })).filter((r) => r.spec);
   const browser = await chromium.launch();

@@ -739,7 +739,11 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   broken table, "| **|**" line after line: every round holds breakers, so no run gets long (a loop of whole lines,
   such as "WAN WAN!" again and again, gets through the same way). Without the line break as a breaker repeated runs
   were 4.6%, with the same table left, but a list or table repeating its layout across lines would then be
-  penalised, so it isn't used. `pack-answer --dry` and
+  penalised, so it isn't used. Inside a code block (``` written an odd number of times, `inCode`; 2026-11-04) only
+  runs of 32 tokens or more count, line breaks and all: code repeats its names on purpose, and with the guard as for
+  prose the web packages bent them away from themselves (`canvas.getContext '2d'`, `ball.Radius`,
+  `document.getElement_byId`), 3 of 64 programs working against 13 (`docs/packages.md`, *The repetition guard and
+  code*), while a loop of whole lines still stops. `pack-answer --dry` and
   `pack-ifeval --dry` write as the page does (`back-end/profiler/src/dry.rs`), so the judge and IFEval can check
   what it costs: `runs/logs/dry-eval.sh` (not run yet, since the GPU was busy).
 - **Voice mode** (the **Talk** button, issue #19; `voice.js`): talk instead of typing, hear the reply, talk over it,

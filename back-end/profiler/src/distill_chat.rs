@@ -234,6 +234,9 @@ pub(crate) fn generate_dry(model: &Model, none: &Masks, prompts: Vec<&[u32]>, st
     }
     let mut last = last.context("empty prompts")?;
     let mut out: Vec<Vec<u32>> = vec![Vec::new(); b];
+    // Where each row's thinking or answer began in `out`: the repetition guard reads only that part, as the page's
+    // does (chat-model.js keeps the thinking's tokens apart from the answer's).
+    let mut since = vec![0usize; b];
     let mut ended = vec![false; b];
     // Each row's thinking so far (while it thinks) and the tokens to be written for it.
     let mut thinking: Vec<Option<usize>> = vec![think.map(|_| 0); b];
@@ -253,7 +256,8 @@ pub(crate) fn generate_dry(model: &Model, none: &Masks, prompts: Vec<&[u32]>, st
         }
         if let Some(d) = dry {
             let vocab = last.dim(D::Minus1)?;
-            let pens: Vec<Vec<(u32, f32)>> = out.iter().zip(&ended).map(|(o, &e)| if e { Vec::new() } else { d.penalties(o) }).collect();
+            let pens: Vec<Vec<(u32, f32)>> =
+                out.iter().zip(&ended).zip(&since).map(|((o, &e), &s)| if e { Vec::new() } else { d.penalties(&o[s..]) }).collect();
             if pens.iter().any(|p| !p.is_empty()) {
                 let mut down = vec![0f32; b * vocab];
                 for (i, p) in pens.iter().enumerate() {
@@ -299,6 +303,9 @@ pub(crate) fn generate_dry(model: &Model, none: &Masks, prompts: Vec<&[u32]>, st
                 ended[i] = true;
             } else {
                 out[i].push(t);
+                if think.is_some_and(|tb| t == tb.end) {
+                    since[i] = out[i].len();
+                }
             }
         }
         if ended.iter().all(|&e| e) {

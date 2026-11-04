@@ -577,8 +577,66 @@ package's 18 answers that have them rescues none. Rank 16 wrote each program in 
 after it (34 of 64 replies have code; the 2 of 64 are from its thinking), its held-out perplexity a little worse than
 rank 2's (1.463 against 1.416, so 3e-4 may suit it less), and on the usual gates it is as good or better (requests
 whose code ran 98 of 120 against 86, Fix 35 of 40 as before, asking 43 of 60 against 41). So a bigger adapter on the
-same data doesn't make programs that work, and with Think or without hardly matters: the 0.8B model learns what such a
-program has, not how to make one hold together.
+same data doesn't make programs that work, and with Think or without hardly matters. (The conclusion drawn here, that
+the 0.8B model learns what such a program has but not how to make one hold together, was wrong: every answer above was
+sampled with the chat's repetition guard, which bent the names; see the next section.)
+
+**The repetition guard and code** (2026-11-04, `runs/logs/web-dry*.sh`, `runs/build/webdry*`). Every package answer
+measured so far was written with `--dry`, the chat's guard against going round in circles (`docs/chat.md`): a token
+that would continue a run of tokens already written loses 0.8 · 1.75^(run − 2) of its logit, before temperature, so at
+code's 0.1 ten times that. Code repeats its names on purpose, and the misses read as names bent away from themselves:
+`canvas.getContext '2d'`, `window.inner_width`, `window.innerheight`, `canvas.hheight`, `ball.Radius` then
+`Ball.Radius`, `ctx.clearRect(0x0, 0x0, ...)`, `document.getElement_byId` (in Rust the guard also read the thinking,
+which mentioned `getElementById`, so the answer's first one was bent; the page's guard keeps the thinking apart, and
+`pack-answer` now does too). Only the teacher had been run without it. The same 8 prompts x 8 without the guard:
+
+| | Think | with the guard | without |
+|---|---|---|---|
+| Qwen alone | on | 0/64 | 0/64 |
+| JS package, released | on | 3/64 | 13/64 |
+| the same | off | 5–6/64 | 9/64 |
+| programs in one shape (below, not released) | on | 4/64 | 18/64 |
+| the same | off | | 18/64 |
+
+The behaviour check was made stricter at the same time (counted above): a Snake of nonsense whose only change was its
+"Score: n" counting up every frame passed, so for these 8 prompts text drawn on the canvas is drawn as nothing
+(`fillText` and `strokeText` do nothing) and what has to change is the drawing. It took every package's Snake passes
+(6 of 8 for the shape package) and none of the teacher's (still 28 of 32); the rows before this section come out the
+same within one (Think off 6 for 5: the check waits on timers, so a scoring of the same answers can differ by one or
+two).
+So the guard now treats a code block differently (`dry.js`'s `inCode`, `dry.rs`'s `in_code`: ``` written an odd number
+of times): inside one, only runs of 32 tokens or more count, line breaks and all, so a name written again is free and a
+loop of whole lines still stops. Without any guard in code, 8 of the shape package's 64 answers looped to the limit
+(event handlers written again and again, `fillRect(-10, 360, ...)`, `370`, `380`, ..., `000000...`); with the 32-token
+guard 4, and the same 24 of 64 worked (the looser check). On the JavaScript gates the released package with it: code
+that ran 103 of 120 (86 with the guard as for prose), Fix 38 of 40 (35), asking 44 of 60 (41).
+
+**Programs in one shape** (2026-11-04, `scripts/web_programs.py`, `runs/logs/web-prog.sh`, `web6.sh`, `runs/packs-web6`,
+not released yet). The teacher had written each program its own way (a ball or an array of balls, classes or plain
+objects, `setInterval` or `requestAnimationFrame`), and of the 538 canvas programs in the JavaScript data 321 did
+anything when used (`web_behave.mjs probe`). So the teacher wrote programs in one of two fixed shapes (`CANVAS`: the
+canvas, resize, State, update, draw, the loop, Input; `APP`: Elements, State, render, Input), every name declared once
+in State, many things an array of plain objects, games with a state and reset, under rules in `ANSWER_SYSTEM`: requests
+for 69 canvas topics and 43 apps (particles, boids, Game of Life, a Tetris-like game, a sorting visualiser, a habit
+tracker, a tip calculator, a kanban board, hangman, ...), 4 situations each, 3,470 requests (34 left out that ask for
+the behaviour test's kinds, `TEST_LEAK`), answered and kept where the probe saw them show something and change when
+used: 1,808 of 3,269. The JavaScript data with its single-answer canvas programs replaced by these, rank 2, `--long
+2048`, 10,000 steps. Under the 32-token rule (Rust, strict check), against the released package:
+
+| | balls | Snake | fireworks | paint | stars | clock | Pong | planets | all |
+|---|---|---|---|---|---|---|---|---|---|
+| released, Think on | 0 | 0 | 1 | 7 | 2–4 | 0 | 0 | 1–4 | 13–14/64 |
+| one shape, Think off | **8** | 0 | 0 | 1 | 8 | 0 | 1 | 0 | 17–18/64 |
+| one shape, Think on | 1 | 0 | 3–5 | 0 | 7 | 0 | 0 | 5 | 16–18/64 |
+| one shape, published at 4 bits, Think off | 7 | 0 | 1 | 1 | 7 | 0 | 0 | 0 | 16/64 |
+
+Its bouncing balls fall, settle along the floor and gain a falling ball at each click (screenshots read by hand, 8 of
+8 different programs); its fireworks without Think add one particle a click, not a burst. In the chat itself, its real
+model in headless Chromium (`scripts/web_behave_chat.mjs`, the router picking the JavaScript package all 32 times): 7
+of 32 with Think and 8 of 32 without (balls 5 of 8, stars 5 of 8); the live packages with the new rule 2 of 16. On 100
+of the new data's held-out requests (the looser check, Think as above) 35 did something against the released one's
+26; on the JavaScript gates code that ran 101 of 120 (released 103 with the new rule), Fix 36 of 40 (38), asking 45 of
+60 (44). Snake and the clock fail everywhere.
 
 **Third-party benchmarks** (`pack-truthfulqa`, `pack-ifeval`), since the judge is the teacher's own model.
 `python3 -I scripts/fetch_evals.py data` writes TruthfulQA's 817 multiple-choice questions (with

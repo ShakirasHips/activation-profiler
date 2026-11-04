@@ -11,7 +11,7 @@
 import { GUESSER_WASM } from '../guesser/guesser-wasm.js';
 import { readFile, Tokenizer } from '../guesser/guesser.js';
 import { ChatGpu } from './chat-gpu.js';
-import { applyDry, dryPenalties } from './dry.js';
+import { applyDry, dryPenalties, inCode, inCodeBlock } from './dry.js';
 
 // A hybrid model's package matrices in guesser-wasm's eight places a layer (`Lora`): an attention layer's seven and its
 // output gate; a DeltaNet layer's qkv, z and out in the first three, and gate, up and down as any layer's.
@@ -844,6 +844,8 @@ export class ChatSession {
     let next = parts.map((x) => ids.slice(x.p.ids.length));
     // While thinking, `thought` gets the tokens; the answer starts after </think> and the blank line after it.
     const out = [], thought = [];
+    // Their text so far (the guard is different inside a code block).
+    let outText = '', thoughtText = '';
     const end = m.chat.think?.[1];
     let inThought = thinking, closing = null;
     // Thinking and the answer share what the context has left, and the answer keeps at least half of it (or all of
@@ -872,7 +874,11 @@ export class ChatSession {
       let t;
       if (closing?.length) t = closing.shift();
       else {
-        if (dry) applyDry(probs, dryPenalties(inThought ? thought : out, (x) => flags[x] === 1, dry));
+        if (dry) {
+          // Inside a code block only long runs count, across lines (dry.js, inCodeBlock).
+          const code = inCode(inThought ? thoughtText : outText);
+          applyDry(probs, dryPenalties(inThought ? thought : out, code ? () => false : (x) => flags[x] === 1, code ? inCodeBlock(dry) : dry));
+        }
         // After thinking, no ending until the answer has a word.
         if (thinking && !inThought && !out.length) for (const s of m.chat.stop) probs[s] = 0;
         t = pick(probs, temperature, rand, draft);
@@ -890,14 +896,15 @@ export class ChatSession {
           closing ??= m.encode('\n\n');
         } else {
           thought.push(t);
-          onThinking(m.decode(thought).trim());
+          thoughtText = m.decode(thought);
+          onThinking(thoughtText.trim());
         }
       } else {
         if (m.chat.stop.includes(t)) return { t, end: true };
         // The blank line after </think> isn't the answer's.
         if (out.length || closing === null || m.decode([t]).trim()) out.push(t);
         n++;
-        if (out.length) onText(m.decode(out));
+        if (out.length) onText((outText = m.decode(out)));
       }
       written++;
       return { t, end: false };

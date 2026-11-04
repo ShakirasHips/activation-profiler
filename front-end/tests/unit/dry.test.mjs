@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DRY, applyDry, breaks, dryPenalties } from '../../chat/dry.js';
+import { DRY, applyDry, breaks, dryPenalties, inCode, inCodeBlock } from '../../chat/dry.js';
 
 const none = new Set();
 
@@ -57,4 +57,24 @@ test('only the last `range` tokens count, and a run is measured up to `longest`'
 test('breakers: line breaks, colons, quotes and asterisks', () => {
   for (const s of ['\n', 'Step:', ' "', '**']) assert.ok(breaks(s), s);
   for (const s of [' the', ',', '1.', ' -']) assert.ok(!breaks(s), s);
+});
+
+test('a code block is ``` written an odd number of times, as dry.rs counts it', () => {
+  assert.equal(inCode('Here is the page:\n\n```html\n<canvas>'), true);
+  assert.equal(inCode('```html\n<p>hi</p>\n```\n\nOpen it in a browser.'), false);
+  assert.equal(inCode('Use `const` here.'), false);
+  // Four or five backticks are one fence, six are two (left to right, no overlaps).
+  assert.equal(inCode('````'), true);
+  assert.equal(inCode('`````'), true);
+  assert.equal(inCode('``````'), false);
+});
+
+test('inside a code block only long runs count, across lines: a name written again is free, a loop is not', () => {
+  const s = inCodeBlock({ ...DRY, codeAllowed: 4 });
+  const off = () => false;
+  // "1 2 3" again is a name written again: free.
+  assert.equal(dryPenalties([1, 2, 3, 9, 1, 2], off, s).size, 0);
+  // A run of 4 across a line break (7): 1 7 2 3 then 1 7 2 3 penalises 9.
+  assert.deepEqual([...dryPenalties([1, 7, 2, 3, 9, 1, 7, 2, 3], off, s)], [[9, DRY.multiplier]]);
+  assert.equal(inCodeBlock(DRY).allowed, 32);
 });
