@@ -141,7 +141,8 @@ file's "Current state" if that changes.
   SmolLM2-360M-Instruct): its DeltaNet and gated attention layers in our WebAssembly (`Hybrid` in guesser-wasm; on
   several threads where the page is cross-origin isolated) or with WebGPU, checked against PyTorch
   (`scripts/qwen35_reference.py`); 379 MB (rounded by GPTQ, its vocabulary cut to the 91,683 tokens English uses),
-  50–58 tokens/s in Chromium on the desktop CPU and 138–141 on the GPU. Since 2026-11-02 (release
+  about 78 tokens/s in Chromium on the desktop CPU (69 after 4,293 positions, where it was 27; 2026-11-04, `docs/chat.md`,
+  *Sharing more than the products*) and 138–141 on the GPU. Since 2026-11-02 (release
   `site-20261101-2157`) it answers with its own packages (below), and Think (settings, on by default since 2026-11-02) has it think
   first. Since 2026-11-03 the model is Qwen3.5 with the "Weight-Space Programming" edit (two rank-one changes to
   layers 15 and 19's down_proj, `models/qwen3.5-0.8b-856ff9b9.bin`; the unedited file stays in `runs/site`, its

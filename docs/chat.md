@@ -51,6 +51,38 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   Since 2026-11-01, a device with many cores gets up to seven helpers, leaving four cores for the page and voice
   mode (`helpersWanted`: 3 at most up to 7 cores, 4 with 8, 7 with 11 or more): Qwen3.5-0.8B in Chromium on 32 cores
   wrote 40–46 tokens/s with 3, 50–58 with 7 and 52–61 with 12.
+- **Sharing more than the products** (2026-11-04): with Qwen3.5 the helpers sat idle through everything that wasn't
+  a product, which on one thread is 9% of a token, and with seven helpers became a quarter of it; attention grew with
+  the conversation on one thread, so after 4,293 positions writing was 24.5 tokens/s and reading the prompt took 57 s
+  (75 tokens/s). A job is now up to four products of one input (`matvecs`: a DeltaNet layer's qkv, z, b and a, an
+  attention layer's q, gate, k and v, the FFN's gate and up), the input rounded once and the threads meeting once,
+  or any `n` calls of a function (`each`, which the helpers claim one at a time as they claim chunks): a DeltaNet
+  layer's heads (each its own memory, its rows in order, after every row's convolution), and attention in blocks of
+  128 positions (`BLOCK`). A block of a KV head is done for each head of its group in turn, so its keys and values
+  come from memory once instead of once for each of the four heads, and a row's blocks are folded in order (`fold`:
+  each block's largest score, Σ e^(score − largest) and the weighted values, as the GPU's `attn_part` and
+  `attn_join`). A token or two (writing) shares the blocks; a prompt shares its rows' KV heads, each folding its
+  blocks itself, the same arithmetic, so a row gives the same numbers alone, in a prompt or after a saved state, with
+  any number of threads (checked to the bit, with and without a package). The rounding of a product's input is in
+  SIMD (as `f32::round`, half away from zero; it was a libm call per value while the helpers waited), and so is the
+  convolution (its weights transposed once). SmolLM2 and the guesser give what they gave bit for bit; Qwen3.5's
+  logits move by up to 2e-3 (the blocks' order of summing), within 1.0–1.6e-3 of PyTorch on the self-test's cases
+  (1.8e-3 before), the replies the same. Greedy writing from a saved state, decoding only (the prompt timed
+  apart), Qwen3.5 at 7 helpers on the second CCD of the Ryzen 9 7950X (`taskset -c 8-15`, as the desktop Firefox had
+  the first's busy), before → after:
+
+  | | Firefox 158 | Chromium 156 | WebKit (local) | Node, 3 helpers on 4 cores |
+  |---|---|---|---|---|
+  | writing, 60-position prompt | 74.6 → 90.5 tokens/s | 73.9 → 90.4 | 66.3 → 78.0 | 48.9 → 54.9 |
+  | writing after 4,293 positions | 27.7 → 69.4 | 26.5 → 69.0 | 33.8 → 57.4 (2,122) | 21.8 → 44.7 |
+  | reading the 4,293-token prompt | 78 → 214 | 74 → 215 | 95 → 221 (2,122) | 103 → 150 (its first 512) |
+
+  Unpinned in Chromium on all 32 cores, short and after 4,293 positions: 3 helpers 55 → 62 and 24 → 41, 7 helpers 62
+  → 78 and 27 → 69, 12 helpers 75 → 94 and 26 → 67. A reply through `ChatSession` (softmax, DRY and sampling in
+  JavaScript, about 1 ms a token) writes about 80 tokens/s at 7 helpers on the CCD. What is left is mostly reading
+  the weights: 333 MB a token (4.5 bits a weight; the output layer 53 MB of it), and the output layer alone runs at
+  34 GB/s with 8 threads against 47 GB/s that native code reads from a CCD, so writing is about 80% bound by memory
+  on this desktop (its floor about 7 ms a token, 140 tokens/s), and a device with fewer cores by the kernels.
 - **Slow replies** (chat-app.js `speed`): the writing speed of each reply (first word to last, so reading a long
   conversation first doesn't count) is kept for the last three; when their median is under 8 tokens a second (about
   reading speed, and only just ahead of the voice), the reply's stats line and the talk screen suggest the other
@@ -209,7 +241,8 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     it into workgroups of 128 positions each (their scores' largest, the sum of e^(score − largest) and the
     weighted values), and `attn_join` puts them together, so a token takes 5–6 ms on the GPU whether the
     conversation is 64 or 3,584 positions long (Dawn in Node), and Chromium writes the three at 138–141 tokens/s
-    (the first token after 36–51 ms).
+    (the first token after 36–51 ms). The CPU's attention does the same by blocks of 128 positions since 2026-11-04
+    (*Sharing more than the products*, above), which made it 2.5 times as fast after 4,293 positions.
   - *The pages* follow `models/base.json`: chat-export writes `packages: false` for Qwen3.5, and then the chat's
     heading line gives its size from the model's name ("0.8B parameters"), its lede leaves the packages out, its
     Packages row, Packages and On device switches and router line are hidden, the page asks for no packages (and
