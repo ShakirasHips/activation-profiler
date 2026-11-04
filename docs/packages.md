@@ -553,6 +553,33 @@ requests 10 to 1, with a tie (CSS's loss: Qwen's list of fonts for a bakery agai
 the first sampling's code that ran, Qwen alone now the edited base: HTML 20 → 51, CSS 24 → 44, JS 3 → 41 of 60
 (`runs/profiles/evals-q35-web5.json`).
 
+**Programs that work** (2026-11-04, `scripts/web_behave.mjs`, `runs/logs/web-behave.sh`, `runs/build/webbehave`). Each
+page an answer makes is run in Chromium as the code page builds it, something is done to it and it is watched: balls
+that move and multiply after three clicks, a Snake that moves after arrow keys, a burst where the canvas is clicked, a
+line where the mouse is dragged, stars, a clock's second hand, a Pong ball and planets that move. The bouncing balls and
+Snake are held out of all the web data; the other six are kinds of program it has (fireworks 16 times, pong 27, a clock
+218), in words of their own. Every miss of the teacher's read by hand was the program's (a Snake whose head starts on
+its own body, so it ends on the first frame; planets placed at their speed as an angle that never grows). 8 samples a
+prompt as the chat answers (temperature 0.1; Think on unless said), the teacher 4 (as it wrote the data):
+
+| | balls | Snake | fireworks | paint | stars | clock | Pong | planets | all |
+|---|---|---|---|---|---|---|---|---|---|
+| Qwen3-8B, the teacher | 4/4 | 3/4 | 3/4 | 4/4 | 4/4 | 4/4 | 4/4 | 2/4 | **28/32** |
+| Qwen alone | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0/64 |
+| JS package, released (rank 2) | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 1 | 3/64 |
+| the same, Think off | | | | | | | | | 5/64 |
+| round 4's (not released) | 1 | 0 | 0 | 1 | 3 | 0 | 0 | 1 | 6/64 |
+| rank 16, same data and steps | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 2/64 |
+
+Most misses throw (a name never defined or declared twice, a syntax slip), the rest draw nothing or don't respond;
+putting right the names it misspells (`getElement_byId`, `getElementbyId`, `getcontext`, `math.`) in the released
+package's 18 answers that have them rescues none. Rank 16 wrote each program in its thinking and gave only a summary
+after it (34 of 64 replies have code; the 2 of 64 are from its thinking), its held-out perplexity a little worse than
+rank 2's (1.463 against 1.416, so 3e-4 may suit it less), and on the usual gates it is as good or better (requests
+whose code ran 98 of 120 against 86, Fix 35 of 40 as before, asking 43 of 60 against 41). So a bigger adapter on the
+same data doesn't make programs that work, and with Think or without hardly matters: the 0.8B model learns what such a
+program has, not how to make one hold together.
+
 **Third-party benchmarks** (`pack-truthfulqa`, `pack-ifeval`), since the judge is the teacher's own model.
 `python3 -I scripts/fetch_evals.py data` writes TruthfulQA's 817 multiple-choice questions (with
 lm-evaluation-harness's six-question preamble and each question's category) and IFEval's 541 prompts.
