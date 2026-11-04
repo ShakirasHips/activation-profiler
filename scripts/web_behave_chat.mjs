@@ -11,7 +11,8 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 const { chromium } = createRequire(new URL('../front-end/tests/', import.meta.url).pathname)('playwright');
 const [url, per = '2', out, think = 'on', profile = 'runs/build/mem-check/local-chromium'] = process.argv.slice(2);
 if (!url || !out) throw new Error('usage: web_behave_chat.mjs <site url> <n a prompt> <out.jsonl> [think on|off] [profile folder]');
-const prompts = readFileSync('runs/build/webbehave/q/js/train.jsonl', 'utf8').trim().split('\n')
+// BEHAVE_PROMPTS: another file of prompts in the same form ({messages: [{role: 'user', content}]}).
+const prompts = readFileSync(process.env.BEHAVE_PROMPTS || 'runs/build/webbehave/q/js/train.jsonl', 'utf8').trim().split('\n')
   .map((l) => JSON.parse(l).messages.find((m) => m.role === 'user').content);
 
 const ctx = await chromium.launchPersistentContext(profile, { viewport: { width: 1400, height: 900 } });

@@ -633,7 +633,12 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   the 774 pages of the HTML, CSS and JS packages' held-out answers, run in its sandbox with their buttons pressed, say
   159 errors and none is "Script error." (4 were). Only code the page makes as it runs (an error raised inside
   `eval`'d code, a script it adds) and a script from another site (in every browser) can still say "Script error.",
-  and the console says so. The sandbox has no storage of its own (an opaque
+  and the console says so. Firefox, though, counts a `data:` address as another site and hid every error of those scripts as
+  "Script error." with no line (2026-11-04: the user's snowfall page, whose `snow` was used before its `let`; Fix with
+  tiny-ai had nothing to send): each is now loaded with `crossorigin="anonymous"`, which a `data:` address always
+  passes, and Chromium, WebKit and Firefox all say the error and its line (checked on the user's two prompts' 12
+  replies: Firefox "can't access lexical declaration 'snow' before initialization" at line 47, where it said "Script
+  error.", line 0). The browser tests run the code page's console tests in Firefox too (the `firefox` project, in CI). The sandbox has no storage of its own (an opaque
   origin), so a page's `localStorage` and `sessionStorage` would throw: a one-line script before the page's own
   (`STORAGE` in web-code.js) puts in-memory ones in their place, so a to-do list that saves its items works while the
   page runs (the browser test checks it, and that the site's own storage isn't seen). Images and scripts from other sites load in the page

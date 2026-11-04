@@ -135,8 +135,11 @@ const BRIDGE = '<script>(()=>{'
 // those of a script loaded from a data: address. So, run with the bridge, each classic script of the page runs from
 // one: its text padded with blank lines so its lines are the page's, the tag on one line and the text's line breaks
 // after it, so everything after it keeps its lines too. (async and defer do nothing on an inline script, and would
-// on one with a src, so they go.)
-const fromData = (attrs, code, line) => `<script${attrs.replace(/\s(async|defer)(?=[\s=>]|$)(\s*=\s*("[^"]*"|'[^']*'|[^\s>]*))?/gi, '')} src="data:text/javascript;charset=utf-8,${encodeURIComponent('\n'.repeat(line - 1) + code)}"></script>${blank(code)}`;
+// on one with a src, so they go.) Firefox counts a data: address as another site and hides its scripts' errors
+// ("Script error.", line 0: the user's snowfall page, 2026-11-04) unless the script is fetched with CORS, which a
+// data: address always passes: crossorigin="anonymous" (the page's own crossorigin, if any, goes). Chromium, WebKit
+// and Firefox then all say the error and its line.
+const fromData = (attrs, code, line) => `<script${attrs.replace(/\s(async|defer|crossorigin)(?=[\s=>]|$)(\s*=\s*("[^"]*"|'[^']*'|[^\s>]*))?/gi, '')} crossorigin="anonymous" src="data:text/javascript;charset=utf-8,${encodeURIComponent('\n'.repeat(line - 1) + code)}"></script>${blank(code)}`;
 const classic = (attrs) => !/\bsrc\s*=/i.test(attrs) && (!/\btype\s*=/i.test(attrs) || /\btype\s*=\s*["']?(text\/javascript|application\/javascript|text\/ecmascript)["']?(\s|$)/i.test(attrs));
 function scriptsFromData(h) {
   return h.replace(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi, (t, attrs, code, at) =>

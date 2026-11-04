@@ -52,11 +52,12 @@ jobs:
       fail-fast: false
       matrix:
         site: [sources, built]
-        project: [desktop, phone, iphone]
+        # firefox runs only the code page's console tests (playwright.config.mjs), and has no screenshots.
+        project: [desktop, phone, iphone, firefox]
     env:
       # Updating screenshots needs only the sources' runs.
-      SKIP: ${{ inputs.update-screenshots && matrix.site == 'built' }}
-      BROWSER: ${{ matrix.project == 'iphone' && 'webkit' || 'chromium' }}
+      SKIP: ${{ inputs.update-screenshots && (matrix.site == 'built' || matrix.project == 'firefox') }}
+      BROWSER: ${{ matrix.project == 'iphone' && 'webkit' || matrix.project == 'firefox' && 'firefox' || 'chromium' }}
     defaults:
       run:
         working-directory: front-end/tests
@@ -109,11 +110,11 @@ jobs:
 
       # Each job's screenshots under their project's folder, merged into one `screenshots` artifact below.
       - name: New screenshots
-        if: inputs.update-screenshots && matrix.site == 'sources'
+        if: inputs.update-screenshots && matrix.site == 'sources' && matrix.project != 'firefox'
         run: mkdir -p ../../shots && cp -r __screenshots__/ci/${{ matrix.project }} ../../shots/
 
       - uses: actions/upload-artifact@v4
-        if: inputs.update-screenshots && matrix.site == 'sources'
+        if: inputs.update-screenshots && matrix.site == 'sources' && matrix.project != 'firefox'
         with:
           name: screenshots-${{ matrix.project }}
           path: shots/

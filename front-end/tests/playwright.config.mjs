@@ -28,6 +28,11 @@ export default defineConfig({
     ...(process.env.CI || process.env.WEBKIT
       ? [{ name: 'iphone', use: { ...devices['iPhone 14'], ...(/\//.test(process.env.WEBKIT ?? '') ? { launchOptions: { executablePath: process.env.WEBKIT } } : {}) } }]
       : []),
+    // Firefox, for what the code page's console says only (its errors and Fix with tiny-ai): it hid every error of
+    // the page's scripts as "Script error." until 2026-11-04 (web-code.js's fromData). In CI, or locally with FIREFOX=1.
+    ...(process.env.CI || process.env.FIREFOX
+      ? [{ name: 'firefox', grep: /in every browser|Fix with tiny-ai sends/, grepInvert: /narrow screen/, use: { ...devices['Desktop Firefox'], viewport: { width: 1280, height: 800 } } }]
+      : []),
   ],
   webServer: { command: `node serve.mjs`, env: { PORT: String(PORT), SITE: process.env.SITE ?? "" }, url: `http://127.0.0.1:${PORT}/robots.txt`, reuseExistingServer: !process.env.CI },
 });

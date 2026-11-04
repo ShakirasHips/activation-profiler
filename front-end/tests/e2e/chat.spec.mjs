@@ -937,7 +937,8 @@ test('Fix with tiny-ai sends the page\'s code and its errors back to the chat as
   await expect(asked).toContainText('This code gives an error. Please fix it');
   await expect(asked).toContainText('```html\n<!DOCTYPE html>');
   await expect(asked).toContainText('```js\nconsole.log("ready", { n: 1 });');
-  await expect(asked).toContainText('- Uncaught ReferenceError: missing is not defined (JS line 3)');
+  // Chromium says "Uncaught ReferenceError: ...", Firefox "ReferenceError: ...".
+  await expect(asked).toContainText(/- (Uncaught )?ReferenceError: missing is not defined \(JS line 3\)/);
   await expect(page.locator('.msg.bot .meta')).toHaveCount(2);
 });
 
