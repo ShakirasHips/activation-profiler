@@ -36,6 +36,8 @@ pub struct Settings {
     pub max_prompt: usize,
     /// Replies per prompt, each sampled on its own (prompts are otherwise answered once, repeats dropped).
     pub samples: usize,
+    /// Think first, at most this many tokens (`ThinkBudget`); the reply kept is the answer after the thinking.
+    pub think: Option<usize>,
 }
 
 /// The first user turn of each conversation in a JSONL file, at most `n`.
@@ -65,7 +67,12 @@ pub fn run(s: &Settings) -> Result<()> {
     let (wrap, stop) = template(&tok, &s.system, &s.common.model)?;
     // Qwen3 (and Qwen3.5) think first unless the reply starts with an empty thinking block, as their template does
     // with thinking off: the teacher's reply is what a package learns, so it answers straight away (Llama: no block).
-    let start = crate::pack::Template::of(&tok).reply_start;
+    // With `think`, it thinks first (the reply starts inside an open <think>), closed for it at the budget.
+    let think = match s.think {
+        Some(n) => Some(ThinkBudget { budget: n, ..ThinkBudget::page(&tok)? }),
+        None => None,
+    };
+    let start = if think.is_some() { "<think>\n" } else { crate::pack::Template::of(&tok).reply_start };
     let prompt = move |u: &str| format!("{}{start}", wrap(u));
     std::fs::create_dir_all(&s.out)?;
     for part in [true, false] {
@@ -98,11 +105,23 @@ pub fn run(s: &Settings) -> Result<()> {
         let (mut done, mut written, mut tokens, mut refused) = (0usize, 0usize, 0usize, 0usize);
         let t0 = std::time::Instant::now();
         for chunk in items.chunks(s.batch) {
-            let replies = generate(&model, chunk.iter().map(|c| c.1.as_slice()).collect(), &stop, s.max_tokens, s.temperature)?;
+            let replies: Vec<Option<Vec<u32>>> = match &think {
+                None => generate(&model, chunk.iter().map(|c| c.1.as_slice()).collect(), &stop, s.max_tokens, s.temperature)?,
+                Some(tb) => generate_dry(&model, &Masks::none(model.cfg.num_hidden_layers), chunk.iter().map(|c| c.1.as_slice()).collect(), &stop, s.max_tokens, s.temperature, None, Some(tb))?
+                    .into_iter()
+                    .map(|(r, ended)| ended.then_some(r))
+                    .collect(),
+            };
             for ((user, _), reply) in chunk.iter().zip(replies) {
                 tokens += reply.as_ref().map_or(s.max_tokens, Vec::len);
                 // A reply that didn't end within max_tokens is dropped: cut off, it would teach stopping mid-thought.
                 let Some(reply) = reply else { continue };
+                // After thinking, the reply is what follows </think>; the thinking goes beside it.
+                let (thought, reply) = match think.as_ref().and_then(|tb| reply.iter().position(|&t| t == tb.end)) {
+                    Some(at) => (Some(tok.decode(&reply[..at], true).map_err(anyhow::Error::msg)?.trim().to_string()), reply[at + 1..].to_vec()),
+                    None if think.is_some() => continue,
+                    None => (None, reply),
+                };
                 let text = tok.decode(&reply, true).map_err(anyhow::Error::msg)?.trim().to_string();
                 if text.is_empty() {
                     continue;
@@ -111,7 +130,11 @@ pub fn run(s: &Settings) -> Result<()> {
                     refused += 1;
                     continue;
                 }
-                writeln!(file, "{}", json!({ "messages": [{ "role": "user", "content": user }, { "role": "assistant", "content": text }] }))?;
+                let mut row = json!({ "messages": [{ "role": "user", "content": user }, { "role": "assistant", "content": text }] });
+                if let Some(t) = thought {
+                    row["thinking"] = json!(t);
+                }
+                writeln!(file, "{row}")?;
                 written += 1;
             }
             file.flush()?;

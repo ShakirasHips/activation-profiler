@@ -268,6 +268,11 @@ struct PackDistillArgs {
     /// Only download the teacher's weights.
     #[arg(long)]
     download_only: bool,
+    /// Let the teacher think first (Qwen3's thinking), at most this many tokens, closed for it there as the chat page
+    /// does; the reply kept is what follows the thinking (which is written beside it as `thinking`). --max-tokens counts
+    /// both.
+    #[arg(long)]
+    think: Option<usize>,
 }
 
 #[derive(Args)]
@@ -528,6 +533,10 @@ struct PackTrainArgs {
     /// Train against the base rounded to 4 bits, as the browser chat runs it.
     #[arg(long)]
     base_bits: Option<usize>,
+    /// Conversations longer than --seq-len aren't cut there: they are trained in pieces of --seq-len, each reading the
+    /// ones before it as context only, up to this many tokens in all (with --batch 1). 0: cut at --seq-len.
+    #[arg(long, default_value_t = 0)]
+    long: usize,
     /// Learn from this model's next-token distribution (same tokenizer as --model, e.g.
     /// HuggingFaceTB/SmolLM2-1.7B-Instruct for the 360M).
     #[arg(long)]
@@ -1747,7 +1756,7 @@ fn main() -> Result<()> {
         Cmd::WordScore(a) => word_score(a),
         Cmd::PackTrain(a) => {
             let domain = a.domain.clone().unwrap_or_else(|| a.data.file_name().map_or("domain".into(), |n| n.to_string_lossy().into_owned()));
-            let s = pack::TrainSettings { common: a.common, domain, data: a.data, rank: a.rank, steps: a.steps, batch: a.batch, lr: a.lr, eval_every: a.eval_every, out: a.out, base_bits: a.base_bits,
+            let s = pack::TrainSettings { common: a.common, domain, data: a.data, rank: a.rank, steps: a.steps, batch: a.batch, lr: a.lr, eval_every: a.eval_every, out: a.out, base_bits: a.base_bits, long: a.long,
                 teacher: a.teacher, kd: a.kd, text: a.text, text_share: a.text_share, save_every: a.save_every,
                 memory: (!a.mem_layers.is_empty()).then(|| pack::MemorySettings {
                     info: memory::MemoryInfo { layers: a.mem_layers, keys: a.mem_keys, heads: a.mem_heads, key_dim: a.mem_key_dim, value_dim: a.mem_value_dim, topk: a.mem_topk },
@@ -2015,7 +2024,7 @@ fn main() -> Result<()> {
             };
             let mut sources = parse(&a.train, true)?;
             sources.extend(parse(&a.eval, false)?);
-            distill_chat::run(&distill_chat::Settings { common: a.common, sources, system: a.system, out: a.out, batch: a.batch, max_tokens: a.max_tokens, temperature: a.temperature, max_prompt: a.max_prompt, samples: a.samples })
+            distill_chat::run(&distill_chat::Settings { common: a.common, sources, system: a.system, out: a.out, batch: a.batch, max_tokens: a.max_tokens, temperature: a.temperature, max_prompt: a.max_prompt, samples: a.samples, think: a.think })
         }
         Cmd::ChatExport(a) => chat_web::export(&chat_web::ExportSettings { model: a.model, out: a.out, context: a.context, packs: a.packs, eval: a.eval, gpu: a.gpu, selftest: a.selftest, embed_bits: a.embed_bits, input_stats: a.input_stats, rounded: a.rounded, keep_tokens: a.keep_tokens, rust_model: a.rust_model }),
         Cmd::PackPublish(a) => {
@@ -3312,6 +3321,44 @@ mod hf_tests {
             assert!(diff < 1e-2, "{key}: {diff}");
         }
     }
+    /// `pack-train --long` on Qwen3.5 (the page's weights, `Q35_MODEL` or runs/models/qwen35-page, on the CPU): a piece
+    /// read after 200 tokens of context (cached and detached, the DeltaNet layers' state carried) gives the logits one
+    /// pass gives, with a package's factors live, and its loss reaches attention's and DeltaNet's factors.
+    /// `cargo test --release qwen35_piece -- --ignored`
+    #[test]
+    #[ignore]
+    fn qwen35_piece_after_context_matches_one_pass() {
+        use crate::model::KvCache;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let folder = std::env::var("Q35_MODEL").map(PathBuf::from).unwrap_or(root.join("runs/models/qwen35-page"));
+        let common = Common { model: folder.display().to_string(), seq_len: 256, max_windows: None, gpu: false };
+        let (mut model, _) = load_as(&common, Some(DType::F32)).unwrap();
+        let (nl, dev) = (model.cfg.num_hidden_layers, model.device.clone());
+        let pack = pack::Package::new(&model, 2, &dev).unwrap();
+        for (_, b) in pack.factors.iter().flatten() {
+            b.set(&Tensor::randn(0f32, 0.02, b.shape(), &dev).unwrap()).unwrap();
+        }
+        let ids: Vec<u32> = (0..300u32).map(|i| 100 + (i * 7919) % 90_000).collect();
+        let row = |r: std::ops::Range<usize>| Tensor::new(&ids[r], &dev).unwrap().unsqueeze(0).unwrap();
+        let full = model.forward(&row(0..300), &pack.masks(nl, DType::F32).unwrap(), None).unwrap();
+        let mut cache = KvCache::new();
+        model.forward_cached(&row(0..200), &pack.masks_detached(nl, DType::F32).unwrap(), &mut cache).unwrap();
+        cache.detach().unwrap();
+        model.grad = true;
+        let piece = model.forward_cached(&row(200..300), &pack.masks(nl, DType::F32).unwrap(), &mut cache).unwrap();
+        model.grad = false;
+        let diff = (&piece - full.narrow(1, 200, 100).unwrap()).unwrap().abs().unwrap().flatten_all().unwrap().max(0).unwrap().to_scalar::<f32>().unwrap();
+        println!("largest logit difference {diff:e}");
+        assert!(diff < 2e-3, "{diff}");
+        let grads = piece.sqr().unwrap().mean_all().unwrap().backward().unwrap();
+        for want in ["k", "v", "qkv"] {
+            let reached = pack.factors.iter().zip(&pack.names).any(|(layer, names)| {
+                layer.iter().zip(names).any(|((a, _), n)| *n == want && grads.get(a).is_some_and(|g| g.abs().unwrap().sum_all().unwrap().to_scalar::<f32>().unwrap() > 0.0))
+            });
+            assert!(reached, "no gradient reached the {want} factors");
+        }
+    }
+
 
     /// Qwen3.5 as the page stores it (`chat-export --rust-model`, default runs/models/qwen35-page) against PyTorch on
     /// the same weights (`front-end/chat/chat-selftest-qwen3.5-0.8b.json`, `scripts/qwen35_reference.py`): the

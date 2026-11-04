@@ -176,6 +176,7 @@ pub fn run(s: &Settings) -> Result<()> {
             eval_every: 250.min(steps / 4).max(50),
             out: lora.clone(),
             base_bits: Some(4),
+            long: 0,
             teacher: None,
             kd: 1.0,
             text: None,

@@ -209,6 +209,7 @@ impl App {
             eval_every: (p.steps / 10).max(50),
             out: p.out().into(),
             base_bits: None,
+            long: 0,
             teacher: None,
             kd: 1.0,
             text: None,

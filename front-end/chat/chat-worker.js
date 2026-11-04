@@ -465,6 +465,9 @@ async function prepare({ chat, memo = null, packages = true, onDevice = false, p
 const CODE = new Set(['html', 'css', 'js']);
 const CODE_TEMPERATURE = 0.1;
 const CODE_AGAIN = 0.4;
+// A complete program runs past a reply's usual 1,000 tokens (the teacher's Snake with a score, game over and keyboard
+// controls is about 1,200, a to-do list that saves and escapes its text about 1,000), so code may run to CODE_TOKENS.
+const CODE_TOKENS = 2000;
 
 // A change asked for to a page with a script goes to the JavaScript package, whichever web package the router picks:
 // the HTML one (CSS's update in it too) kept the page's button and dropped its script ("Can you add a blue background
@@ -573,7 +576,9 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
     post({ type: 'route', id, off: true });
   }
   const unique = mixOf(picks);
-  if (picks.some((p) => p.lora && CODE.has(p.domain))) temperature = Math.min(temperature, again ? CODE_AGAIN : CODE_TEMPERATURE);
+  const code = picks.some((p) => p.lora && CODE.has(p.domain));
+  if (code) temperature = Math.min(temperature, again ? CODE_AGAIN : CODE_TEMPERATURE);
+  if (code && !spoken) maxTokens = Math.max(maxTokens, CODE_TOKENS);
   // Voice mode: the reply will be heard, not read.
   if (spoken) turns = [...turns.slice(0, -1), `${turns.at(-1)}${SPOKEN}`];
   const start = performance.now();

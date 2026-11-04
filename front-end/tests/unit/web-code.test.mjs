@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { groupsOf, handOver, highlight, kindOf, pageOf, takeOver } from '../../code/web-code.js';
+import { groupsOf, handOver, highlight, joinNames, kindOf, pageOf, takeOver } from '../../code/web-code.js';
 
 test("a block's kind comes from its fence's language, or an untagged block that is plainly HTML", () => {
   assert.equal(kindOf('html', 'x'), 'html');
@@ -25,6 +25,19 @@ test('each HTML block starts a page, with the CSS and JS after it; CSS or JS bef
   assert.deepEqual(groupsOf([b('css', 'p{}'), b('html', '<p>a</p>'), b('sh', 'ls')]), [{ parts: { html: '<p>a</p>', css: 'p{}', js: '' }, last: 1 }]);
   assert.deepEqual(groupsOf([b('js', 'a()'), b('js', 'b()')]), [{ parts: { html: '', css: '', js: 'a()\n\nb()' }, last: 1 }]);
   assert.deepEqual(groupsOf([b('python', 'print(1)')]), []);
+});
+
+test("a DOM method's name split at a token boundary is joined back, in HTML and JS but not CSS", () => {
+  assert.equal(joinNames('document.getElement ById("c"); el.querySelector All("p")'), 'document.getElementById("c"); el.querySelectorAll("p")');
+  assert.equal(joinNames('const getElementById = 1;'), 'const getElementById = 1;');
+  const [g] = groupsOf([
+    { lang: 'html', code: '<canvas id="c"></canvas><script>document.getElement ById("c")</script>' },
+    { lang: 'js', code: 'document.querySelector All("p")' },
+    { lang: 'css', code: '.getElement ById { color: red }' },
+  ]);
+  assert.match(g.parts.html, /getElementById/);
+  assert.equal(g.parts.js, 'document.querySelectorAll("p")');
+  assert.match(g.parts.css, /getElement ById/);
 });
 
 test('the code goes to the code page in storage under an id from the code, the last 20 kept', () => {

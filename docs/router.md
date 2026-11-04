@@ -288,5 +288,5 @@ mouse", "particle explosion where I click"), "explain closures with an example" 
 forEach" (the base), "how do you play mahjong" (now js), "how do I make a game in python with pygame" (js, as before),
 and "make it work on phones" after a contact form (tech). The test set's changes are swaps (a photo gallery grid and a
 pet adoption page now get the base; "make a snake game", a product card with a hover animation and three writing
-requests their package). Built into `runs/build/packs-q35-route2` (the live packages and this router), to ship with
-the web packages being retrained on the same test.
+requests their package). Built into `runs/build/packs-q35-route2`, and released with the web5 packages in
+`site-20261104-0207` (`runs/build/packs-q35-web5-final`, `docs/packages.md`, *Complete programs*).

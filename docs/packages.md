@@ -479,6 +479,70 @@ see), JS 81 of 120 (67%); Fix HTML 27 / CSS 10 / JS 34 (75% / 66% / 79% live); a
 45 of 60 (54 / 46 / 46). Read blind against Qwen alone on 12 held-out requests: better in 10, Qwen's in 1, a tie
 (`runs/build/web4-blind`). Released with the cards' numbers in `runs/profiles/evals-q35-web4.json`.
 
+**Complete programs: the user's seven prompts** (2026-11-03/04, `runs/logs/web5-*.sh`; the user: "questions like
+this perform better on base: Make a bouncing ball simulation on a canvas with gravity, friction, and click-to-add more
+balls", then seven prompts and "it should be able to do all of this"). *The benchmark* (`runs/build/webbench/
+prompts.json`, `scripts/web_bench.py`): a centred card for phone and desktop, a to-do list saved in localStorage, an
+operator-precedence bug (`"Clicked " + count + " time" + count > 1 ? "s" : ""`), a `var` loop's `setTimeout`, a
+toggle, tooltip and dropdown in CSS alone, the bouncing balls and Snake, each answered 4 times as the chat would
+(each web package, Think, temperature 0.1), checked in code for what each asks (saved and loaded, empty items refused,
+text escaped; "logs 3 three times" and `let` as the fix; gravity, friction, a click adding a ball; Snake's keys,
+score, game over, no reversing) and run (`web_check.mjs`). The live packages' bouncing balls ran 1 time in 18, Qwen
+alone's were cut off in 5 of 6.
+
+*Data* (`runs/build/web5`, not in git). The packages had seen 20 small topics a domain, answers under 60 lines.
+`new_domains.py seeds2` gives 146 JavaScript topics (canvas, games, simulations, forms, storage, timers, ...), 69
+HTML and 75 CSS, 5 situations each; Qwen3-8B wrote the requests and answered them under a careful system prompt
+(`system answer2`: one complete file, escape what people type, refuse empty input, ...) in up to 3,000 tokens, kept
+where the code ran: HTML 1,942, CSS 1,982, JS 2,725. Snake and bouncing balls are left out (`BENCH_LEAK`), so the
+benchmark shows whether the skill carries over. JavaScript also gets pitfalls (`scripts/web_concepts.py`: 50, from
+`var` closures to `0.1 + 0.2`, 5 situations each; Qwen3-8B wrote six requests with code for each and answered them,
+kept only when the answer says every line the code prints in Node: 843; the user's two snippets left out word for
+word). Such answers run to 2,000 tokens, past `pack-train`'s 512-token windows, and 1,536-token windows ran out of
+memory even with GPU paging, so `pack-train --long N` trains a conversation of up to N tokens in 512-token pieces,
+each read after the ones before it, which are run first as cached context with no gradient (`KvCache::detach`,
+`DeltaState::detached`; a test checks a piece after its context gives one pass's logits, within 2.4e-5).
+`pack-distill --think N` lets a Qwen3 teacher think first, up to N tokens (closed for it there, as the chat does),
+and keeps the reply after its thinking (the thinking beside it as `thinking`). On the benchmark the teacher passed
+as many checks without it under the careful system prompt (`runs/build/webbench/teacher`: card 75% against 81%
+thinking, the bug 62% against 50%, the rest within a check; the old prompt 56% and 62%), so the data was written
+without thinking.
+
+*Rounds* (each on the edited base, rank 2, `--long 2048`, 6,000 steps for HTML and CSS, 8,000 for JS; 16,000 did no
+better): 1, `runs/packs-web5`: the web4 data and the new answers. HTML and CSS asked for code not pasted far less
+(CSS 26 of 60, HTML 34): about 420 new requests a domain mention the person's own code without pasting it and were
+answered with a page the teacher made up. 2, `runs/packs-web5b`: those left out, half the asking conversations twice;
+asking came back. 3, `runs/packs-web5e`: the page-edit conversations twice, and the pitfalls for JavaScript; the
+chat kept a page through a change 20 times in 36 (HTML 9, CSS 6, JS 5), and CSS asked in 32 of 60. 4,
+`runs/packs-web5f`: also edits on web5's own pages of 200 to 900 tokens (`web_edit.py`'s `WEB_EDIT_*`); 21 of 36,
+and HTML asked in 19 of 60. Released: HTML and CSS from round 2 (HTML carrying CSS's update at half weight, as
+before) and JavaScript from round 3 (`runs/build/packs-q35-web5-final`), against the live ones, both on the edited
+base:
+
+| HTML / CSS / JS | live (web4) | released (web5) |
+|---|---|---|
+| Held-out requests whose code ran (2 samplings, 120 a domain) | 99 / 101 / 88 | 105 / 91 / 86 |
+| Fix with tiny-ai: the fixed code ran (40 / 14 / 40) | 23 / 11 / 34 | 29 / 12 / 35 |
+| Asks for code that wasn't pasted (60 a domain) | 52 / 42 / 41 | 48 / 45 / 41 |
+| The chat keeps a page through a change (12 a domain) | 10 / 8 / 10 | 9 / 5 / 9 |
+| Benchmark checks passed: card | 56 / 56 / 31% | 62 / 69 / 62% |
+| to-do list | 15 / 10 / 65% | 45 / 35 / 75% |
+| precedence bug / `var` closure | 0 / 0 / 38%, 33 / 8 / 0% | 0 / 12 / 0%, 0 / 0 / 33% |
+| CSS alone | 62 / 62 / 38% | 100 / 88 / 81% |
+| bouncing balls / Snake | 54 / 38 / 46%, 55 / 50 / 45% | 50 / 67 / 79%, 70 / 70 / 65% |
+
+CSS's 91 is fewer answers with code (94 against 105), which ran as often (97%). Keeping a page through a change is what
+fell, CSS most: of its 7 misses, 3 asked for code not pasted where a first page was wanted and 4 gave the page back
+unchanged; edit conversations given twice (round 3) and on longer pages (round 4) kept 20 and 21. The user chose to ship
+this combination for the rest. The JavaScript package's bouncing balls now have gravity, friction and click-to-add in 4
+of 4 and run in 3 of 4; its Snake has most parts but none of 4 ran (a slip each: `snake` declared twice, `math.floor`, a
+`KEYDOWN` never defined, and one cut off). No package finds the precedence bug: the JavaScript one blamed `innerText`
+twice and called the code correct twice (and wrote `getElement_byId`, a misspelling `joinNames` doesn't catch). Read
+blind by Claude, the round 1 packages' benchmark answers against the live ones' 5 to 2, and the released ones against
+Qwen alone on 12 held-out requests 10 to 1, with a tie (CSS's loss: Qwen's list of fonts for a bakery against a page in
+Georgia). The cards show the first sampling's code that ran, Qwen alone now the edited base: HTML 20 → 51, CSS 24 → 44,
+JS 3 → 41 of 60 (`runs/profiles/evals-q35-web5.json`).
+
 **Third-party benchmarks** (`pack-truthfulqa`, `pack-ifeval`), since the judge is the teacher's own model.
 `python3 -I scripts/fetch_evals.py data` writes TruthfulQA's 817 multiple-choice questions (with
 lm-evaluation-harness's six-question preamble and each question's category) and IFEval's 541 prompts.

@@ -38,15 +38,21 @@ export function blocksOf(text) {
  *  (before the next HTML) go with it, so three versions of a page are three pages and index.html, style.css and
  *  script.js are one; CSS or JS before the first HTML goes with that. Each page is { parts: { html, css, js },
  *  last }, `last` the index of its last block (where its Run goes). */
+// The 0.8B model sometimes writes a DOM method's name split at a token boundary ("getElement ById": 5 of the web5
+// packages' 84 benchmark answers, 2026-11-04), which is never valid JavaScript, so a page's code has those joined.
+const SPLIT_NAME = /\b(getElements?|querySelector)\s+(ById|ByClassName|ByTagName|ByName|All)\b/g;
+export const joinNames = (code) => code.replace(SPLIT_NAME, '$1$2');
+
 export function groupsOf(blocks) {
   const groups = [];
   blocks.forEach((b, i) => {
     const kind = kindOf(b.lang, b.code);
     if (!kind) return;
+    const code = kind === 'css' ? b.code : joinNames(b.code);
     const g = groups.at(-1);
-    if (!g || (kind === 'html' && g.blocks.some((x) => x.kind === 'html'))) groups.push({ blocks: [{ kind, code: b.code }], last: i });
+    if (!g || (kind === 'html' && g.blocks.some((x) => x.kind === 'html'))) groups.push({ blocks: [{ kind, code }], last: i });
     else {
-      g.blocks.push({ kind, code: b.code });
+      g.blocks.push({ kind, code });
       g.last = i;
     }
   });

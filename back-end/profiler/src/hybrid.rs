@@ -33,6 +33,13 @@ pub struct DeltaState {
     mem: Tensor,
 }
 
+impl DeltaState {
+    /// The state without the graph that made it (context read before a training step).
+    pub(crate) fn detached(&self) -> Self {
+        Self { conv: self.conv.detach(), mem: self.mem.detach() }
+    }
+}
+
 pub(crate) struct DeltaNet {
     qkv: Linear,
     z: Linear,

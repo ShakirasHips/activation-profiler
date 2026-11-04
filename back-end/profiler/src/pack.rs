@@ -67,6 +67,7 @@ struct Conversation {
 }
 
 /// A conversation as token ids, and which of them the loss counts (the assistant's replies and their end mark).
+#[derive(Clone)]
 pub struct Chat {
     pub ids: Vec<u32>,
     pub scored: Vec<bool>,
@@ -194,6 +195,20 @@ impl Package {
     /// The masks that apply this package (in `dtype`, the model's).
     pub fn masks(&self, n_layers: usize, dtype: DType) -> Result<Masks> {
         self.masks_traced(n_layers, dtype, false, false)
+    }
+
+    /// `masks` with the factors detached from their variables: for positions read only as context while training
+    /// (`--long`), so no graph is kept for them and their intermediates are freed as they go.
+    pub fn masks_detached(&self, n_layers: usize, dtype: DType) -> Result<Masks> {
+        let mut masks = self.masks_traced(n_layers, dtype, false, false)?;
+        for lora in masks.lora.iter_mut().flatten() {
+            for name in self.names.iter().flatten() {
+                if let Some(Some(l)) = lora.slot_mut(name).map(|s| s.as_mut()) {
+                    (l.a, l.b) = (l.a.detach(), l.b.detach());
+                }
+            }
+        }
+        Ok(masks)
     }
 
     /// The same, with the memories recording which slots they read if `trace` (see `MemoryVars::take_trace`), and
@@ -425,6 +440,9 @@ pub struct TrainSettings {
     /// Train against the base with its layers rounded to this many bits (4: as the browser chat runs it, see
     /// `rounded_base`), so the package learns to make up for the rounding too.
     pub base_bits: Option<usize>,
+    /// Conversations longer than a window (`seq_len`) trained in pieces of `seq_len`, each reading the pieces before
+    /// it as context only (no gradient goes back into them), up to this many tokens in all; 0: cut at `seq_len`.
+    pub long: usize,
     /// Learn from this model's next-token distribution (it must share the base's tokenizer, e.g.
     /// SmolLM2-1.7B-Instruct for the 360M) instead of from the training text's tokens alone.
     pub teacher: Option<String>,
@@ -508,9 +526,34 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
     let nl = model.cfg.num_hidden_layers;
     let seq = s.common.seq_len;
     let pad = tok.token_to_id("<|endoftext|>").unwrap_or(0);
-    let train = read_chats(&s.data.join("train.jsonl"), &tok, seq, None)?;
+    if s.long > seq && (s.batch != 1 || s.teacher.is_some() || s.memory.is_some()) {
+        bail!("--long trains one window a step (--batch 1), without a teacher or memory layers");
+    }
+    let train = read_chats(&s.data.join("train.jsonl"), &tok, seq.max(s.long), None)?;
     let train_tokens: usize = train.iter().map(|c| c.scored.iter().filter(|&&x| x).count()).sum();
-    let windows = pack_windows(&train, seq, pad);
+    // Conversations that fit a window are packed into windows as before; longer ones (with `long`) become pieces of
+    // `seq`, each with the tokens before it (`prefixes`), read as context when it is trained.
+    let (short, long): (Vec<Chat>, Vec<Chat>) = train.iter().cloned().partition(|c| c.ids.len() <= seq);
+    let mut windows = pack_windows(&short, seq, pad);
+    let mut prefixes: Vec<Vec<u32>> = vec![Vec::new(); windows.len()];
+    for c in &long {
+        for start in (0..c.ids.len()).step_by(seq) {
+            let end = (start + seq).min(c.ids.len());
+            // The loss scores next tokens from the window's second position on, so a piece needs a scored token there
+            // (one starting on a reply's last token, its end mark, would have none: 0/0, and every weight NaN).
+            if !c.scored[(start + 1).min(end)..end].iter().any(|&x| x) {
+                continue;
+            }
+            let (mut ids, mut scored) = (c.ids[start..end].to_vec(), c.scored[start..end].to_vec());
+            ids.resize(seq, pad);
+            scored.resize(seq, false);
+            windows.push(Chat { ids, scored });
+            prefixes.push(c.ids[..start].to_vec());
+        }
+    }
+    if !long.is_empty() {
+        on(format!("{} conversations longer than {seq} tokens (cut at {}) in {} pieces, each read after the ones before it", long.len(), s.long, windows.len() - pack_windows(&short, seq, pad).len()));
+    }
     let text = match &s.text {
         Some(p) => {
             let w = text_windows(p, &tok, seq, pad)?;
@@ -607,28 +650,48 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
         // Linear warm-up, then linear decay to a tenth.
         let lr = if step <= warm { s.lr * step as f64 / warm as f64 } else { s.lr * (1.0 - 0.9 * (step - warm) as f64 / (s.steps - warm).max(1) as f64) };
         opt.set_learning_rate(lr);
-        let pick: Vec<&Chat> = (0..s.batch)
+        let picked: Vec<(&Chat, &[u32])> = (0..s.batch)
             .map(|_| {
-                let from = if !text.is_empty() && (rng.next() as f64) < s.text_share { &text } else { &windows };
-                &from[(rng.next() * from.len() as f32) as usize % from.len()]
+                if !text.is_empty() && (rng.next() as f64) < s.text_share {
+                    (&text[(rng.next() * text.len() as f32) as usize % text.len()], &[][..])
+                } else {
+                    let i = (rng.next() * windows.len() as f32) as usize % windows.len();
+                    (&windows[i], prefixes[i].as_slice())
+                }
             })
             .collect();
+        let pick: Vec<&Chat> = picked.iter().map(|p| p.0).collect();
+        let prefix = picked[0].1;
         let ids = Tensor::new(pick.iter().map(|w| w.ids.clone()).collect::<Vec<_>>(), &dev)?;
         let scored = Tensor::new(pick.iter().map(|w| w.scored.iter().map(|&x| x as u8 as f32).collect::<Vec<_>>()).collect::<Vec<_>>(), &dev)?;
         // The step's graph and gradients are let go at the end of this block, before any check below runs (for
         // Qwen3.5 at 512 tokens they take most of a 24 GB GPU).
         let l = {
             let masks = on_base(pack.masks_traced(nl, COMPUTE, !pack.memory.is_empty(), false)?);
-            model.grad = true;
-            let logits = model.forward(&ids, &masks, None)?;
-            model.grad = false;
+            let logits = if prefix.is_empty() {
+                model.grad = true;
+                let l = model.forward(&ids, &masks, None)?;
+                model.grad = false;
+                l
+            } else {
+                // The pieces before this one, read as context only: their keys, values and DeltaNet states hold no
+                // graph, so the step costs what a window costs, and this piece's tokens are trained after them.
+                let mut cache = KvCache::new();
+                model.forward_cached(&Tensor::new(prefix, &dev)?.unsqueeze(0)?, &on_base(pack.masks_detached(nl, COMPUTE)?), &mut cache)?;
+                cache.detach()?;
+                model.grad = true;
+                let l = model.forward_cached(&ids, &masks, &mut cache)?;
+                model.grad = false;
+                l
+            };
             let (nll, n) = masked_nll(&logits, &ids, &scored)?;
             let loss = match &teacher {
                 Some(t) => {
                     let kl = masked_kl(&logits, &t.forward(&ids, &Masks::none(t.cfg.num_hidden_layers), None)?.detach(), &scored)?;
                     ((kl * s.kd)? + ((nll / n)? * (1.0 - s.kd))?)?
                 }
-                None => (nll / n)?,
+                // At least 1, so a window with nothing to score gives no loss rather than NaN.
+                None => (nll / n.maximum(1f32)?)?,
             };
             let grads = loss.backward()?;
             opt.step(&grads)?;
@@ -1001,6 +1064,38 @@ mod tests {
                     assert!(levels.len() <= 15);
                 }
             }
+        }
+    }
+
+    /// A long conversation's piece trained after the pieces before it (`--long`): read after cached, detached context,
+    /// its logits are those of the same positions in one pass over the whole, and its loss reaches the package's key
+    /// and value factors (which a cache written in place would cut off).
+    #[test]
+    fn a_piece_after_cached_context_matches_one_pass() {
+        let mut model = tiny_model();
+        let dev = Device::Cpu;
+        let nl = model.cfg.num_hidden_layers;
+        let pack = Package::new(&model, 2, &dev).unwrap();
+        for (_, b) in pack.factors.iter().flatten() {
+            b.set(&Tensor::randn(0f32, 0.3, b.shape(), &dev).unwrap()).unwrap();
+        }
+        let ids: Vec<u32> = (0..40u32).map(|i| (i * 7 + 3) % 50).collect();
+        let row = |r: std::ops::Range<usize>| Tensor::new(&ids[r], &dev).unwrap().unsqueeze(0).unwrap();
+        let full = model.forward(&row(0..40), &pack.masks(nl, DType::F32).unwrap(), None).unwrap();
+        let mut cache = KvCache::new();
+        model.forward_cached(&row(0..24), &pack.masks_detached(nl, DType::F32).unwrap(), &mut cache).unwrap();
+        cache.detach().unwrap();
+        model.grad = true;
+        let piece = model.forward_cached(&row(24..40), &pack.masks(nl, DType::F32).unwrap(), &mut cache).unwrap();
+        model.grad = false;
+        let d = max_diff(&piece, &full.narrow(1, 24, 16).unwrap());
+        assert!(d < 1e-4, "the piece's logits differ from one pass's by {d}");
+        let grads = piece.sqr().unwrap().mean_all().unwrap().backward().unwrap();
+        for want in ["k", "v"] {
+            let reached = pack.factors.iter().zip(&pack.names).any(|(layer, names)| {
+                layer.iter().zip(names).any(|((a, _), n)| *n == want && grads.get(a).is_some_and(|g| g.abs().unwrap().sum_all().unwrap().to_scalar::<f32>().unwrap() > 0.0))
+            });
+            assert!(reached, "no gradient reached the {want} factors");
         }
     }
 

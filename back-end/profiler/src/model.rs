@@ -673,6 +673,16 @@ impl KvBuf {
         buf.len += t;
         Ok((buf.k.narrow(2, 0, buf.len)?, buf.v.narrow(2, 0, buf.len)?))
     }
+
+    /// `append` by concatenation (new tensors, so gradients flow through them), for a training step after context.
+    fn join(slot: &mut KvSlot, k: &Tensor, v: &Tensor) -> Result<(Tensor, Tensor)> {
+        let (k, v) = match slot.as_ref().filter(|s| s.len > 0) {
+            Some(old) => (Tensor::cat(&[&old.k.narrow(2, 0, old.len)?, k], 2)?, Tensor::cat(&[&old.v.narrow(2, 0, old.len)?, v], 2)?),
+            None => (k.clone(), v.clone()),
+        };
+        *slot = Some(KvBuf { len: k.dim(2)?, k: k.clone(), v: v.clone() });
+        Ok((k, v))
+    }
 }
 
 /// Keys and values of earlier positions for every layer, so generation only has to run each new token.
@@ -716,6 +726,18 @@ impl KvCache {
         Ok(())
     }
 
+    /// Every tensor in the cache let go of the graph that made it: positions read only as context for a training
+    /// step (`pack::train`'s --long pieces).
+    pub fn detach(&mut self) -> Result<()> {
+        for s in self.slots.iter_mut().flatten() {
+            (s.k, s.v) = (s.k.narrow(2, 0, s.len)?.detach(), s.v.narrow(2, 0, s.len)?.detach());
+        }
+        for d in self.delta.iter_mut().flatten() {
+            *d = d.detached();
+        }
+        Ok(())
+    }
+
     /// Layer `l`'s DeltaNet state.
     fn delta_slot(&mut self, l: usize) -> &mut Option<crate::hybrid::DeltaState> {
         if self.delta.len() <= l {
@@ -752,6 +774,9 @@ pub fn attend(
     grad: bool,
 ) -> Result<Tensor> {
     let (k, v) = match cache {
+        // Training after cached context (`pack::train`'s --long pieces): the new keys and values are joined to the
+        // cached ones by concatenation, which carries their gradient (written into the buffer in place, it wouldn't).
+        Some(slot) if grad => KvBuf::join(slot, &k, &v)?,
         Some(slot) => KvBuf::append(slot, &k, &v)?,
         None => (k, v),
     };

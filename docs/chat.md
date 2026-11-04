@@ -507,6 +507,12 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   in 8 at 0.1; with the cap, at the slider's 0.7, 8 in 8 on the local site. Harder pages fail either way (a to-do
   list's code clears its box by an id that isn't there in 12 of 12 at 0.7 and 0.2): that is the packages' to fix, not
   the sampling's. Other replies keep the slider's 0.7: nothing measured says a lower one helps them.
+- **Complete programs** (2026-11-04, with the web5 packages, `docs/packages.md`, *Complete programs*): a reply with a
+  web package may run to 2,000 tokens (the worker's `CODE_TOKENS`; other replies keep the settings' length, and voice
+  mode its own): the teacher's Snake with a score, game over and keys is about 1,200 tokens, a to-do list that saves
+  and escapes its text about 1,000. And the code page joins a DOM method's name the model split at a token boundary
+  (`getElement ById`, `querySelector All`: 5 of the web5 packages' 84 benchmark answers; never valid JavaScript)
+  before a page runs and in its editor (`joinNames` in `front-end/code/web-code.js`; CSS is left as it is).
 - **A change to a page with a script goes to the JavaScript package** (2026-11-03, the worker's `keepScript`): when
   the reply before the question has a `<script>` or a JavaScript block and the router picks the HTML or CSS package,
   the JavaScript one answers instead. "Can you add a blue background to it" after the counter page went to the HTML

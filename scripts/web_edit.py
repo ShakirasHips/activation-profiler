@@ -20,6 +20,14 @@ import glob, json, os, random, re, sys
 
 MAX_ANSWER = 200
 WINDOW = 512
+# Longer pages (2026-11-04, the web5 packages: they write complete pages, and edits learnt on pages under 200 tokens
+# didn't carry over): WEB_EDIT_SRC (a folder with train.jsonl / eval.jsonl, default data/teacher/<domain>), pages
+# between WEB_EDIT_MIN and WEB_EDIT_MAX tokens (default 0 and 200), at most WEB_EDIT_PAGES of them, and conversations up
+# to WEB_EDIT_WINDOW tokens (default 512; pack-train --long trains longer ones in pieces).
+MIN_ANSWER = int(os.environ.get("WEB_EDIT_MIN", 0))
+MAX_ANSWER = int(os.environ.get("WEB_EDIT_MAX", MAX_ANSWER))
+WINDOW = int(os.environ.get("WEB_EDIT_WINDOW", WINDOW))
+PAGES = int(os.environ.get("WEB_EDIT_PAGES", 0))
 
 ASK_SYSTEM = (
     "You write the next message a person types to an AI chat assistant after it wrote them a web page or some code. "
@@ -60,8 +68,14 @@ def names(code):
 
 def asks(domain, out, per, held):
     tok = tokenizer()
-    rows = read(f"data/teacher/{domain}/{'eval' if held else 'train'}.jsonl")
-    pages = [r for r in rows if code_of(r["messages"][-1]["content"]) and len(tok.encode(r["messages"][-1]["content"]).ids) <= MAX_ANSWER]
+    src = os.environ.get("WEB_EDIT_SRC", f"data/teacher/{domain}")
+    rows = read(f"{src}/{'eval' if held else 'train'}.jsonl")
+    # One-turn answers only (an edit of an edit is a conversation of its own).
+    rows = [r for r in rows if len(r["messages"]) == 2]
+    pages = [r for r in rows if code_of(r["messages"][-1]["content"]) and MIN_ANSWER <= len(tok.encode(r["messages"][-1]["content"]).ids) <= MAX_ANSWER]
+    if PAGES:
+        random.Random(f"edit-pages-{domain}").shuffle(pages)
+        pages = pages[:PAGES]
     with open(out, "w") as f:
         for i, r in enumerate(pages):
             q, a = r["messages"][0]["content"], r["messages"][-1]["content"]

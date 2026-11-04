@@ -133,7 +133,7 @@ How each method works, and every result so far, is in `docs/`, one file per area
 A change that alters how something works, or adds a result, updates its area's file in the same change, and this
 file's "Current state" if that changes.
 
-## Current state (2026-11-03)
+## Current state (2026-11-04)
 
 - **Live** at tiny-ai.duckii.dev: the chat at `/`, the packages page at `/packages/` and an About page at `/about/`.
   The guesser's page was taken down on 2026-10-28 (its address goes to the chat).
@@ -178,8 +178,16 @@ file's "Current state" if that changes.
   pull in the css package with html"). Since the same evening the three are `runs/packs-web4`, trained also on pages
   changed after they were written (`scripts/web_edit.py`: a follow-up such as "make it blue" kept its page 15 → 28 of
   36 times in the chat, `scripts/web_edit_chat.mjs`, with the chat sending a change to a page with a script to the
-  JavaScript package), and code replies are written at temperature 0.1 at most. The 16 packages and the router are
-  published from `runs/build/packs-q35-web4`.
+  JavaScript package), and code replies are written at temperature 0.1 at most. Since 2026-11-04 (release
+  `site-20261104-0207`) the three write complete programs (the user's seven test prompts, `runs/build/webbench`: a
+  card, a to-do list in localStorage, a precedence bug, a `var` closure, CSS alone, bouncing balls on a canvas,
+  Snake): trained also on Qwen3-8B's careful answers to 290 broader topics (canvas, games, storage; Snake and the balls
+  left out), answers to 2,048 tokens in 512-token pieces (`pack-train --long`), and JavaScript pitfalls whose answers
+  say what Node prints. HTML and CSS are `runs/packs-web5b`, JavaScript `runs/packs-web5e`; the benchmark's checks
+  passed rose for the card, the to-do list, CSS alone, the balls (JavaScript 46% → 79%, running 3 of 4) and Snake
+  (none of whose 4 runs yet), the bug and the closure no better: no package finds the precedence bug, and the chat
+  keeps a page through a change 23 of 36 times (28 before). Code replies may run to 2,000 tokens. The 16 packages and
+  the router are published from `runs/build/packs-q35-web5-final`.
 - **Packages:** Qwen3.5's own since 2026-11-02: 13 (law, held back at first after reading its answers and a
   10-question fact check, went out in `site-20261101-2241`; the fact check on all 50 found that was noise), rank 2 on every matrix (0.80 MB at 4 bits), 2,000 steps on the
   teacher's answers with format instructions, no DPO yet (`runs/packs-q35`). On 550 typed questions they cut Qwen's
@@ -207,7 +215,10 @@ file's "Current state" if that changes.
   centroids alone 78.7%; it learnt from 2,547 teacher-written requests whose topic is another domain's (a landing page
   for a bakery: html). Chit-chat was left out on 2026-11-01 (`route-build --leave-out`): small talk goes to the
   smalltalk package, a talk domain (`--talk`), not to the base alone. 54 of the 56 must-route conversations go where
-  they must. `docs/router.md`.
+  they must. Since 2026-11-04 (release `site-20261104-0207`, with the web5 packages) it learnt also from 1,211
+  requests for games, canvas drawings and pasted code (`route-code.jsonl`), and pasted JavaScript, CSS or HTML goes to
+  its web package whatever its names (`pastedCode`): 349 of the 376 right, and 69 of 83 on the web test
+  (`route-test-web.jsonl`, 43 before). `docs/router.md`.
 - **Open work** is on the Feature Tracker (GitHub Project 2): the package maker for everyone (#8), the chat's speed and
   memory (#13), facts through notes (#17), SmolLM2-1.7B in the chat (#18), narrower packages (#20–#34, with #21:
   recording what each package was trained on) and routing near-misses (#35; the classifier of 2026-11-03 fixed most).
@@ -278,6 +289,7 @@ node front-end/chat/chat-selftest.mjs front-end/chat/chat-selftest-qwen3.5-0.8b.
 cargo test --release qwen35_matches_pytorch -- --ignored --nocapture
 $B pack-train --gpu --model runs/models/qwen35-page --data data/teacher-if/law --rank 2 --steps 4000 --batch 1 \
     --seq-len 512 --base-bits 4 --eval-every 500 --out runs/packs-q35/law-r2        # about 20 minutes a domain
+#   add --long 2048 to train conversations up to 2,048 tokens in 512-token pieces, each after the ones before it
 $B pack-answer --gpu --model runs/models/qwen35-page --packs runs/packs-q35 --data <folders> --system "..." --think ...
 # Steering edits (docs/chat.md, Thinking that goes round in circles): a direction from the model's own looping
 # thoughts (pack-answer --think --think-budget 8192 keeps them), scored on held-out loops, written into a checkpoint
