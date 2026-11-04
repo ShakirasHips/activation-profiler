@@ -1,4 +1,5 @@
-// The chat's model in the browser: a chat-tuned Llama (SmolLM2-360M-Instruct) in WebAssembly SIMD
+// The chat's model in the browser: Qwen3.5-0.8B (its Gated DeltaNet and gated attention layers; SmolLM2-360M until
+// 2026-11-01, whose path went on 2026-11-04) in WebAssembly SIMD
 // (guesser-wasm/), read from the file `activation-profiler chat-export` writes (back-end/profiler/src/chat_web.rs), with domain
 // packages (LoRA updates, `activation-profiler pack-publish`) added as a conversation needs them. Runs in a page,
 // a worker or Node. With `useGpu()`, the model runs with WebGPU instead (chat-gpu.js), from the same file.
@@ -12,8 +13,6 @@ import { readFile, Tokenizer } from '../guesser/guesser.js';
 import { ChatGpu } from './chat-gpu.js';
 import { applyDry, dryPenalties } from './dry.js';
 
-const MATRICES = ['self_attn.q_proj', 'self_attn.k_proj', 'self_attn.v_proj', 'self_attn.o_proj', 'mlp.gate_proj', 'mlp.up_proj', 'mlp.down_proj'];
-const PACK_MATRICES = ['q', 'k', 'v', 'o', 'gate', 'up', 'down'];
 // A hybrid model's package matrices in guesser-wasm's eight places a layer (`Lora`): an attention layer's seven and its
 // output gate; a DeltaNet layer's qkv, z and out in the first three, and gate, up and down as any layer's.
 const HYBRID_ATTN = ['q', 'k', 'v', 'o', 'gate', 'up', 'down', 'g'];
@@ -28,6 +27,7 @@ export const THINK_TOKENS = 3072;
 export const THINK_CLOSE = '\n\nConsidering the limited time by the user, I have to give the solution based on the thinking directly now.\n';
 // Prompt tokens run through the model per call: enough rows to use the 4-row kernels, little scratch memory.
 const CHUNK = 64;
+const NONE = 0xffffffff;
 // The rotary tables are built for MAX_CONTEXT positions (or the model's own limit); each conversation holds up to
 // `context` of them, which `setContext` changes, and a device may hold fewer (`limit`: the CPU's memory, the GPU's
 // buffers). A conversation's sequence starts with room for FIRST_CAP positions and doubles as it fills, so a long
@@ -39,6 +39,8 @@ export const FIRST_CAP = 2048;
 const CPU_MEMORY = 2 ** 31;
 // Helper threads the CPU model needs before replies draft with the MTP head (`useMtp`).
 const MTP_HELPERS = 3;
+// Guesses judged together, and tokens written without guesses when they weren't paying (`reply`).
+const DRAFT_WINDOW = 12, DRAFT_PAUSE = 8;
 // States a hybrid model's sequence keeps to go back to (`checkpoint`): where the latest turns began, which is where a
 // next turn, follow-up questions or voice mode's reading ahead go back to.
 const CHECKPOINTS = 3;
@@ -171,7 +173,7 @@ export class ChatModel {
    * the browser's cache) should the CPU be needed after all. With `file` ({ size, read(view, at) }, a model kept by
    * model-file.js) it is read from there in pieces instead, and `onChunk(chunk, at)` sees each piece of a download.
    */
-  static async load(url, { onProgress = () => {}, fetchFn = fetch, plain = false, helpers = helpersWanted(), maxContext, file = null, onChunk = null } = {}) {
+  static async load(url, { onProgress = () => {}, fetchFn = fetch, plain = false, helpers = helpersWanted(), maxContext, file = null, onChunk = null, mtpBytes = 0 } = {}) {
     // From a kept file (model-file.js): read in pieces where it goes, nothing held twice.
     if (file) {
       const wasm = plain ? null : await instantiateCpu(helpers);
@@ -190,11 +192,11 @@ export class ChatModel {
       if (plain) {
         const b = new ArrayBuffer(file.size);
         await read(b);
-        return new ChatModel({ plain: new Uint8Array(b), reload, source: file, helpers, maxContext });
+        return new ChatModel({ plain: new Uint8Array(b), reload, source: file, helpers, maxContext, mtpBytes });
       }
       const at = wasm.alloc(file.size);
       await read({ at, get buffer() { return wasm.memory.buffer; } });
-      return new ChatModel({ wasm, file: at, bytes: file.size, reload, source: file, helpers, maxContext });
+      return new ChatModel({ wasm, file: at, bytes: file.size, reload, source: file, helpers, maxContext, mtpBytes });
     }
     const res = await fetchFn(url);
     if (!res.ok) throw new Error(`loading ${url}: ${res.status} ${res.statusText}`);
@@ -229,13 +231,13 @@ export class ChatModel {
       }
     }
     const reload = async () => new Uint8Array(await (await fetchFn(url)).arrayBuffer());
-    return plain ? new ChatModel({ plain: new Uint8Array(dest.buffer, 0, got), reload, helpers, maxContext }) : new ChatModel({ wasm, file: dest.at, bytes: got, reload, helpers, maxContext });
+    return plain ? new ChatModel({ plain: new Uint8Array(dest.buffer, 0, got), reload, helpers, maxContext, mtpBytes }) : new ChatModel({ wasm, file: dest.at, bytes: got, reload, helpers, maxContext, mtpBytes });
   }
 
   /** From the file's bytes (Node, tests); `plain` as in load(). */
-  static fromBytes(bytes, { plain = false, maxContext } = {}) {
+  static fromBytes(bytes, { plain = false, maxContext, mtpBytes = 0 } = {}) {
     const b = new Uint8Array(bytes.buffer ?? bytes, bytes.byteOffset ?? 0, bytes.byteLength);
-    if (plain) return new ChatModel({ plain: b.slice(), reload: async () => b.slice(), maxContext });
+    if (plain) return new ChatModel({ plain: b.slice(), reload: async () => b.slice(), maxContext, mtpBytes });
     return ChatModel.inModule(instantiate(), b, { maxContext });
   }
 
@@ -264,6 +266,8 @@ export class ChatModel {
     // from there in place.
     this.source = src.source ?? null;
     this.helpers = src.helpers ?? 0;
+    // Room the GPU keeps for the MTP head's file (base.json's mtpBytes), which comes after the model is ready.
+    this.mtpReserve = src.mtpBytes ?? 0;
     // Whether the CPU model's 4-bit products take their inputs at 8 bits (guesser-wasm's relaxed-SIMD build, for a
     // hybrid model; `hybrid` is known once the file is read, below).
     this.relaxedModule = !!this.wasm?.relaxed?.();
@@ -298,12 +302,13 @@ export class ChatModel {
     // base.json's to say (`packages: false` where they aren't).
     this.hybrid = !!c.layer_types;
     this.inputs8 = this.relaxedModule && this.hybrid;
+    if (!this.hybrid) throw new Error("the chat runs Qwen3.5's hybrid model only (SmolLM2's path went on 2026-11-04)");
     // Keys and values a sequence keeps per position on the CPU: 12 KB for Qwen3.5-0.8B (halves; its 18 DeltaNet
-    // layers keep none), 80 KB for SmolLM2-360M (f32). They share the module's 2 GB with the model: a conversation may take
+    // layers keep none). They share the module's 2 GB with the model: a conversation may take
     // what is left beside the file and 512 MB of scratch, with room for a sequence growing (its old values alive
     // next to its new keys: 1.25 times the new size), in steps of 1,024 positions.
-    const runs = this.hybrid ? c.layer_types.filter((t) => t === 'full_attention').length : c.num_hidden_layers;
-    this.posBytes = 2 * runs * this.desc.kv * (this.hybrid ? 2 : 4);
+    const runs = c.layer_types.filter((t) => t === 'full_attention').length;
+    this.posBytes = 2 * runs * this.desc.kv * 2;
     this.cpuContext = Math.max(1024, Math.floor((CPU_MEMORY - this.fileBytes - 2 ** 29) / (1.25 * this.posBytes) / 1024) * 1024);
     this.context = Math.min(this.limit, DEFAULT_CONTEXT);
     // A system prompt instead of the file's (`setSystem`; base.json's `system`).
@@ -349,18 +354,7 @@ export class ChatModel {
       }
       this.put(Uint32Array.from(desc));
       this.wasm.init_hybrid();
-      return;
     }
-    const hd = c.head_dim ?? c.hidden_size / c.num_attention_heads;
-    const desc = [c.hidden_size, c.num_attention_heads, c.num_key_value_heads ?? c.num_attention_heads, hd, c.intermediate_size, this.vocab, this.layers, 1, this.maxContext, f32(c.rms_norm_eps), f32(c.rope_theta)];
-    desc.push(vec('model.norm.weight'), ...mat('model.embed_tokens.weight'), ...mat(c.tie_word_embeddings ? 'model.embed_tokens.weight' : 'lm_head.weight'));
-    for (let l = 0; l < this.layers; l++) {
-      const p = `model.layers.${l}.`;
-      desc.push(vec(`${p}input_layernorm.weight`), vec(`${p}post_attention_layernorm.weight`));
-      for (const m of MATRICES) desc.push(...mat(`${p}${m}.weight`));
-    }
-    this.put(Uint32Array.from(desc));
-    this.wasm.init();
   }
 
   /** The CPU model, made now if the model was loaded for the GPU (from the file still held, or reload()). */
@@ -391,7 +385,9 @@ export class ChatModel {
   async useGpu() {
     const { meta, blobs } = this.read();
     const [memory, file] = this.wasm ? [this.wasm.memory, this.file] : [{ buffer: this.plain.buffer }, this.plain.byteOffset];
-    this.gpu = await ChatGpu.create(memory, file, this.fileBytes, meta, blobs, this.maxContext);
+    this.gpu = await ChatGpu.create(memory, file, this.fileBytes, meta, blobs, this.maxContext, this.mtpReserve);
+    this.mtp = null;
+    if (this.mtpLoad) await this.useMtp(this.mtpLoad);
     this.gpuContext = this.gpu.context;
     this.plain = null;
     this.setContext(this.context);
@@ -551,13 +547,19 @@ export class ChatModel {
    */
   async useMtp(load) {
     this.mtpLoad = load;
-    if (this.wasm && this.hybrid && this.helpers >= MTP_HELPERS && !this.mtp) this.loadMtp(await load());
+    if (this.mtp) return true;
+    if (this.gpu || (this.wasm && this.hybrid && this.helpers >= MTP_HELPERS)) this.loadMtp(await load());
     return !!this.mtp;
   }
 
   /** The MTP head from its file's bytes, for the CPU model, which then drafts the token after next in replies
    *  (`ChatSession.reply`; docs/chat.md, *Drafting the token after next*). */
   loadMtp(bytes) {
+    if (this.gpu) {
+      if (!this.gpu.loadMtp(bytes)) return false;
+      this.mtp = { tokens: this.gpu.mtp.tokens };
+      return true;
+    }
     if (!this.wasm || !this.hybrid || !this.wasm.init_mtp) return false;
     const at = this.wasm.alloc(bytes.byteLength);
     new Uint8Array(this.wasm.memory.buffer, at, bytes.byteLength).set(bytes);
@@ -588,7 +590,30 @@ export class ChatModel {
 
   /** The MTP head starts afresh on `s` (a reply). */
   mtpBegin(s) {
-    this.wasm.mtp_begin(s.ptr);
+    if (s.gpu) s.gpu.mtpN = 0;
+    else this.wasm.mtp_begin(s.ptr);
+  }
+
+  /**
+   * A speculative step: the head drafts from `pairs` ([position, the token after it], positions the last forward
+   * ran) the token after `t`, and `t` and the draft (or `explicit`, the next closing word) run as two rows, the
+   * draft's DeltaNet updates held back for `accept` or `reject`. Resolves to { logits: [t's row's, the draft's],
+   * d: the draft }.
+   */
+  async stepDraft(s, t, pairs, explicit = null) {
+    if (s.len + 2 > s.cap) this.grow(s, s.len + 2);
+    if (s.gpu) {
+      const g = s.gpu;
+      g.len = s.len;
+      const idx = pairs.map(([pos, tok]) => [g.hidPos.indexOf(pos), tok]);
+      if (idx.some(([i]) => i < 0)) throw new Error('no hidden state kept for that position');
+      const r = await this.gpu.forward(g, [t, explicit ?? NONE], { sparse: true, draft: { pairs: idx, explicit } });
+      s.len += 2;
+      return { logits: r.logits, d: explicit ?? r.guess };
+    }
+    const guess = this.draft(s, pairs.flat());
+    const d = explicit ?? guess;
+    return { logits: this.forwardSpec(s, [t, d]), d };
   }
 
   /** The MTP head's guess at the token after next: `rows` [position, the token after it, ...], positions the last
@@ -611,22 +636,23 @@ export class ChatModel {
     return Array.from({ length: n }, (_, r) => new Float32Array(this.wasm.memory.buffer, at + 4 * r * this.vocab, this.vocab).slice());
   }
 
-  /** The draft was right: its updates are made. */
+  /** The draft was right: its updates are made (on the GPU with the next step). */
   accept(s) {
-    this.wasm.seq_commit(s.ptr);
+    if (!s.gpu) this.wasm.seq_commit(s.ptr);
   }
 
   /** The draft was wrong: the sequence goes on from the token before it. */
   reject(s) {
-    this.wasm.seq_discard(s.ptr);
+    if (s.gpu) this.gpu.discard(s.gpu);
+    else this.wasm.seq_discard(s.ptr);
     s.len -= 1;
   }
 
   /** Runs `tokens` on `s` from its position `s.len`; returns the logits after the last (a copy), or on the GPU a
    *  promise of them. */
-  forward(s, tokens) {
+  forward(s, tokens, { sparse = false } = {}) {
     if (s.len + tokens.length > s.cap) this.grow(s, s.len + tokens.length);
-    if (s.gpu) return this.forwardGpu(s, tokens);
+    if (s.gpu) return this.forwardGpu(s, tokens, sparse);
     let logits = null;
     for (let i = 0; i < tokens.length; i += CHUNK) {
       const part = tokens.slice(i, i + CHUNK), last = i + CHUNK >= tokens.length;
@@ -641,18 +667,17 @@ export class ChatModel {
     return logits;
   }
 
-  async forwardGpu(s, tokens) {
+  async forwardGpu(s, tokens, sparse = false) {
     let logits = null;
     // The GPU's sequence keeps its own position; s.len may have been moved back to reuse a prefix.
     s.gpu.len = s.len;
-    for (let i = 0; i < tokens.length; i += CHUNK) logits = await this.gpu.forward(s.gpu, tokens.slice(i, i + CHUNK));
+    for (let i = 0; i < tokens.length; i += CHUNK) logits = await this.gpu.forward(s.gpu, tokens.slice(i, i + CHUNK), { sparse: sparse && i + CHUNK >= tokens.length });
     s.len += tokens.length;
     return logits;
   }
 
   /** The matrices a package updates in layer `l`, in the places the model's code keeps them (null: none there). */
   packMatrices(l) {
-    if (!this.hybrid) return PACK_MATRICES;
     return this.config.layer_types[l] === 'full_attention' ? HYBRID_ATTN : HYBRID_DELTA;
   }
 
@@ -662,7 +687,7 @@ export class ChatModel {
     if (info.layers !== this.layers) throw new Error(`package for ${info.layers} layers, model has ${this.layers}`);
     if (info.memory) throw new Error("the page doesn't run memory layers");
     const t = readSafetensors(safetensors);
-    // A package for another base has other matrices (a SmolLM2 one none of a DeltaNet's).
+    // A package for another base has other matrices (SmolLM2's none of a DeltaNet's).
     const ms = Array.from({ length: this.layers }, (_, l) => this.packMatrices(l));
     if (info.rank > 0 && ms.some((names, l) => names.some((m) => m && !t[`layers.${l}.${m}.a`]))) throw new Error(`the package is for another base model (${info.base}), not ${this.meta.model}`);
     const facts = factBook(t, info);
@@ -790,7 +815,8 @@ export class ChatSession {
   /** Runs `tokens` on part `p` from where it is, saving the state first if they are prompt text (more than one). */
   async feed(p, tokens) {
     if (tokens.length > 1) this.model.checkpoint(p.seq);
-    const logits = await this.model.forward(p.seq, tokens);
+    // On the GPU only the logits sampling can use come back (-Infinity for the rest; chat-gpu.js's logit_pick).
+    const logits = await this.model.forward(p.seq, tokens, { sparse: true });
     p.ids.push(...tokens);
     return logits;
   }
@@ -877,32 +903,40 @@ export class ChatSession {
       return { t, end: false };
     };
     const room = (k) => n < maxTokens && ids.length + written + k <= m.context && !shouldStop();
-    if (this.speculate && m.mtp && !m.gpu && parts.length === 1) {
-      // One part on the CPU with the MTP head: each step runs the token decided and the head's guess at the one after
-      // it (or the closing words written next), and keeps the guess when sampling gives it: two tokens for one step
-      // of the model's weights where it was right (docs/chat.md, *Drafting the token after next*).
+    if (this.speculate && m.mtp && parts.length === 1) {
+      // One part with the MTP head: each step runs the token decided and the head's guess at the one after it (or
+      // the closing words written next), and keeps the guess when sampling gives it: two tokens for one step of
+      // the model's weights where it was right (docs/chat.md, *Drafting the token after next*).
       const { p } = parts[0], seq = p.seq;
       m.mtpBegin(seq);
       let { t, end: over } = decide(mixed([await this.feed(p, next[0])]));
       // Where the head's rows go on from: each a position and the token after it.
       let from = p.ids.length - 1;
+      // A guess pays only when it is kept often enough to cover the second row's cost (about 0.45 of a step on the
+      // GPU, 0.16-0.28 on the CPU): below that over the last DRAFT_WINDOW guesses, the reply goes without for
+      // DRAFT_PAUSE tokens, then the head starts afresh from where it is and tries again.
+      const enough = m.gpu ? 0.5 : 0.25;
+      let kept = [], pause = 0;
       while (!over && room(1)) {
-        if (!room(2)) {
-          // No room for a guess as well.
+        if (!room(2) || pause > 0) {
+          // No room for a guess as well, or guesses not paying.
           ({ t, end: over } = decide(mixed([await this.feed(p, [t])])));
+          if (pause > 0 && --pause === 0) {
+            m.mtpBegin(seq);
+            from = p.ids.length - 1;
+          }
           continue;
         }
         // The head has every row (it keeps only the last forward's hidden states), and its guess is the draft, unless
         // the closing words are written next: then the next of them is (a draft that can't be wrong).
-        const rows = [];
-        for (let at = from; at < p.ids.length; at++) rows.push(at, at + 1 < p.ids.length ? p.ids[at + 1] : t);
-        const guess = m.draft(seq, rows);
+        const pairs = [];
+        for (let at = from; at < p.ids.length; at++) pairs.push([at, at + 1 < p.ids.length ? p.ids[at + 1] : t]);
         from = p.ids.length;
-        const d = closing?.length ? closing[0] : guess;
-        const [l1, l2] = m.forwardSpec(seq, [t, d]);
+        const { logits: [l1, l2], d } = await m.stepDraft(seq, t, pairs, closing?.length ? closing[0] : null);
         p.ids.push(t, d);
         this.drafted = (this.drafted ?? 0) + 1;
         const u = decide(mixed([l1]), d);
+        kept.push(u.t === d ? 1 : 0);
         if (u.t === d) {
           m.accept(seq);
           this.accepted = (this.accepted ?? 0) + 1;
@@ -912,6 +946,10 @@ export class ChatSession {
           m.reject(seq);
           p.ids.pop();
           ({ t, end: over } = u);
+        }
+        if (kept.length >= DRAFT_WINDOW) {
+          if (kept.reduce((a, b) => a + b, 0) / kept.length < enough) pause = DRAFT_PAUSE;
+          kept = [];
         }
         await tick();
       }

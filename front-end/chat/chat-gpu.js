@@ -4,9 +4,353 @@
 // Used by ChatModel (chat-model.js) when the page asks for the GPU; the interface is ChatModel's sequences, with
 // `forward` async. A step runs at most ROWS tokens of one sequence, so the working memory is sized for that, not for
 // the context. Packages' factors are stored in f32 in the key/value pool.
-import { NONE, ROW, Ranges, SLOT, shader } from '../guesser/guesser-gpu.js';
+import { NONE, ROW, Ranges, SLOT } from '../guesser/guesser-gpu.js';
+import { readFile } from '../guesser/guesser.js';
+
+// The kernels this shares with the guesser (guesser-gpu.js: the bindings, matvec, gate_up, rms_norm, rope_store...),
+// its own copy since 2026-11-04 so they can change for Qwen3.5 alone; with a dispatch's parameters 32 words, and
+// matvec4.
+const common = /* wgsl */ `
+struct Params { v: array<vec4<u32>, 8> }
+@group(0) @binding(0) var<storage, read> file: array<u32>;
+@group(0) @binding(1) var<storage, read_write> work: array<f32>;
+@group(0) @binding(2) var<storage, read_write> kv: array<f32>;
+@group(0) @binding(3) var<storage, read> rows: array<u32>;
+@group(0) @binding(4) var<uniform> P: Params;
+
+const NONE = 0xffffffffu;
+fn prm(i: u32) -> u32 { return P.v[i / 4u][i % 4u]; }
+fn prmf(i: u32) -> f32 { return bitcast<f32>(prm(i)); }
+
+// One f16 of the scales starting at word s.
+fn scale16(s: u32, i: u32) -> f32 {
+  let w = unpack2x16float(file[s + i / 2u]);
+  return select(w.x, w.y, (i & 1u) == 1u);
+}
+
+// Lane lane of LANES' share of row o of a matrix (bits, weights q and scales s as word offsets, d columns)
+// times the d values at work[x]: every LANES-th word (int8) or group of 32 (4-bit).
+// 4-bit: in each group of 32 weights, byte j holds weight j (low four bits) and j + 16 (high four), each + 8.
+const LANES = 16u;
+fn dot_part(bits: u32, q: u32, s: u32, d: u32, o: u32, x: u32, lane: u32) -> f32 {
+  var acc = 0.0;
+  if (bits == 4u) {
+    let groups = d / 32u;
+    for (var g = lane; g < groups; g += LANES) {
+      let w0 = q + (o * (d / 2u) + g * 16u) / 4u;
+      var a = 0.0;
+      for (var t = 0u; t < 4u; t++) {
+        let w = file[w0 + t];
+        let xg = x + g * 32u + 4u * t;
+        for (var k = 0u; k < 4u; k++) {
+          let b = (w >> (8u * k)) & 255u;
+          a += (f32(b & 15u) - 8.0) * work[xg + k] + (f32(b >> 4u) - 8.0) * work[xg + 16u + k];
+        }
+      }
+      acc += a * scale16(s, o * groups + g);
+    }
+    return acc;
+  }
+  let w0 = q + o * (d / 4u);
+  for (var c = lane; c < d / 4u; c += LANES) {
+    let w = bitcast<i32>(file[w0 + c]);
+    let xc = x + 4u * c;
+    acc += f32(extractBits(w, 0u, 8u)) * work[xc] + f32(extractBits(w, 8u, 8u)) * work[xc + 1u]
+         + f32(extractBits(w, 16u, 8u)) * work[xc + 2u] + f32(extractBits(w, 24u, 8u)) * work[xc + 3u];
+  }
+  return acc * bitcast<f32>(file[s + o]);
+}
+
+// Weight (o, c) of a matrix.
+fn weight(bits: u32, q: u32, s: u32, d: u32, o: u32, c: u32) -> f32 {
+  if (bits == 4u) {
+    let g = c / 32u;
+    let k = c % 32u;
+    let i = o * (d / 2u) + g * 16u + k % 16u;
+    let b = (file[q + i / 4u] >> (8u * (i % 4u))) & 255u;
+    return (f32(select(b & 15u, b >> 4u, k >= 16u)) - 8.0) * scale16(s, o * (d / 32u) + g);
+  }
+  let i = o * d + c;
+  return f32(extractBits(bitcast<i32>(file[q + i / 4u]), 8u * (i % 4u), 8u)) * bitcast<f32>(file[s + o]);
+}
+
+// The embedding row of each row's token. Params: matrix (5), out.
+@compute @workgroup_size(64)
+fn embed(@builtin(global_invocation_id) id: vec3<u32>) {
+  let d = prm(4u);
+  if (id.x >= d) { return; }
+  // A row's token, or (NONE) the token the MTP head guessed, at work[prm 6]; rows from prm 7 (the head's own rows).
+  var tok = rows[(prm(7u) + id.y) * ${ROW}u];
+  if (tok == NONE) { tok = bitcast<u32>(work[prm(6u)]); }
+  work[prm(5u) + id.y * d + id.x] = weight(prm(0u), prm(1u), prm(2u), d, tok, id.x);
+}
+
+var<workgroup> red: array<f32, 64>;
+
+// The sum of v over each run of LANES threads, for all of them.
+fn reduce_lanes(t: u32, v: f32) -> f32 {
+  red[t] = v;
+  workgroupBarrier();
+  for (var s = LANES / 2u; s > 0u; s >>= 1u) {
+    if (t % LANES < s) { red[t] += red[t + s]; }
+    workgroupBarrier();
+  }
+  let r = red[t - t % LANES];
+  workgroupBarrier();
+  return r;
+}
+
+// out[r, o] = (out[r, o] if accumulating) + Σ_c W[o, c] · x[r, c]; row rec_row is also copied to rec. A workgroup
+// does four outputs of one row, LANES threads each. Params: matrix (bits, q, s, n, d), x, out, accumulate,
+// rec_row, rec.
+@compute @workgroup_size(64)
+fn matvec(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
+  let n = prm(3u);
+  let d = prm(4u);
+  let o = wg.x * 4u + t / LANES;
+  let r = wg.y;
+  var part = 0.0;
+  if (o < n) { part = dot_part(prm(0u), prm(1u), prm(2u), d, o, prm(5u) + r * d, t % LANES); }
+  var y = reduce_lanes(t, part);
+  if (o >= n || t % LANES != 0u) { return; }
+  let at = prm(6u) + r * n + o;
+  if (prm(7u) == 1u) { y += work[at]; }
+  work[at] = y;
+  if (r == prm(8u)) { work[prm(9u) + o] = y; }
+}
+
+// out[r, o] = SiLU(gate[o] · x[r]) · (up[o] · x[r]), laid out as matvec. Params: bits, gate q, gate s, up q,
+// up s, n, d, x, out, rec_row, rec.
+@compute @workgroup_size(64)
+fn gate_up(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
+  let n = prm(5u);
+  let d = prm(6u);
+  let o = wg.x * 4u + t / LANES;
+  let r = wg.y;
+  let x = prm(7u) + r * d;
+  var pg = 0.0;
+  var pu = 0.0;
+  if (o < n) {
+    pg = dot_part(prm(0u), prm(1u), prm(2u), d, o, x, t % LANES);
+    pu = dot_part(prm(0u), prm(3u), prm(4u), d, o, x, t % LANES);
+  }
+  let g = reduce_lanes(t, pg);
+  let u = reduce_lanes(t, pu);
+  if (o >= n || t % LANES != 0u) { return; }
+  let y = g / (1.0 + exp(-g)) * u;
+  work[prm(8u) + r * n + o] = y;
+  if (r == prm(9u)) { work[prm(10u) + o] = y; }
+}
+
+// Sum (or max) of every thread's v, for all of them.
+fn reduce(t: u32, v: f32, take_max: bool) -> f32 {
+  red[t] = v;
+  workgroupBarrier();
+  for (var s = 32u; s > 0u; s >>= 1u) {
+    if (t < s) { red[t] = select(red[t] + red[t + s], max(red[t], red[t + s]), take_max); }
+    workgroupBarrier();
+  }
+  let r = red[0];
+  workgroupBarrier();
+  return r;
+}
+
+// One row per workgroup: RMSNorm of x into out. Params: x, out, d, weights (word offset), eps, and where the rows
+// wanted are listed in rows[] (or NONE: every row in order).
+@compute @workgroup_size(64)
+fn rms_norm(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
+  let d = prm(2u);
+  var row = wg.x;
+  if (prm(5u) != NONE) { row = rows[prm(5u) + wg.x]; }
+  let x = prm(0u) + row * d;
+  let out = prm(1u) + wg.x * d;
+  var ss = 0.0;
+  for (var c = t; c < d; c += 64u) { ss += work[x + c] * work[x + c]; }
+  let inv = 1.0 / sqrt(reduce(t, ss, false) / f32(d) + prmf(4u));
+  for (var c = t; c < d; c += 64u) { work[out + c] = work[x + c] * inv * bitcast<f32>(file[prm(3u) + c]); }
+}
+
+// Rotates each row's queries and keys (rotary tables at work[cos], work[sin]; the first "rotated" dimensions of each
+// head, or all of them if 0), and stores its key and value at its position in its sequence. Params: q, k, v, heads,
+// kv heads, head size, run, runs, cos, sin, rotated.
+@compute @workgroup_size(64)
+fn rope_store(@builtin(global_invocation_id) id: vec3<u32>) {
+  let nh = prm(3u);
+  let nkv = prm(4u);
+  let hd = prm(5u);
+  let rot = select(prm(10u), hd, prm(10u) == 0u);
+  let half = rot / 2u;
+  let kvd = nkv * hd;
+  let r = id.y;
+  let pos = rows[r * ${ROW}u + 5u];
+  let cap = rows[r * ${ROW}u + 6u];
+  let slot = prm(6u) * cap + pos - rows[r * ${ROW}u + 4u];
+  let keys = rows[r * ${ROW}u + 1u];
+  let t = id.x;
+  if (t < (nh + nkv) * half) {
+    let is_q = t < nh * half;
+    let u = select(t - nh * half, t, is_q);
+    let head = u / half;
+    let i = u % half;
+    let at = select(prm(1u) + r * kvd, prm(0u) + r * nh * hd, is_q) + head * hd;
+    let cs = work[prm(8u) + pos * half + i];
+    let sn = work[prm(9u) + pos * half + i];
+    let a = work[at + i];
+    let b = work[at + half + i];
+    let ya = a * cs - b * sn;
+    let yb = b * cs + a * sn;
+    work[at + i] = ya;
+    work[at + half + i] = yb;
+    if (!is_q) {
+      let to = keys + slot * kvd + head * hd;
+      kv[to + i] = ya;
+      kv[to + half + i] = yb;
+    }
+  } else if (t < (nh + nkv) * half + kvd) {
+    let c = t - (nh + nkv) * half;
+    kv[keys + prm(7u) * cap * kvd + slot * kvd + c] = work[prm(2u) + r * kvd + c];
+  } else if (t < (nh + nkv) * half + kvd + nkv * (hd - rot)) {
+    // A key's dimensions past the rotated ones, stored as they are.
+    let u = t - (nh + nkv) * half - kvd;
+    let at = (u / (hd - rot)) * hd + rot + u % (hd - rot);
+    kv[keys + slot * kvd + at] = work[prm(1u) + r * kvd + at];
+  }
+}
+
+// Where position j's key is for row r in run l (its value is runs · capacity · kv_dim further on): the parent's
+// positions [0, start), then the row's own.
+fn key_at(r: u32, j: u32, l: u32, kvd: u32, runs: u32, value: bool) -> u32 {
+  let parent = rows[r * ${ROW}u + 2u];
+  let start = rows[r * ${ROW}u + 4u];
+  if (parent != NONE && j < start) {
+    let cap = rows[r * ${ROW}u + 7u];
+    return parent + select(0u, runs * cap * kvd, value) + (l * cap + j - rows[r * ${ROW}u + 3u]) * kvd;
+  }
+  let cap = rows[r * ${ROW}u + 6u];
+  return rows[r * ${ROW}u + 1u] + select(0u, runs * cap * kvd, value) + (l * cap + j - start) * kvd;
+}
+
+// Copies n values of the pool (a sequence forked). Params: from, to, n.
+@compute @workgroup_size(64)
+fn copy(@builtin(global_invocation_id) id: vec3<u32>) {
+  if (id.x < prm(2u)) { kv[prm(1u) + id.x] = kv[prm(0u) + id.x]; }
+}
+
+// A row's input in workgroup memory, RMSNormed with the weights at word nw (and eps) unless nw is NONE, with the same
+// sums as rms_norm; the first workgroup of each row also writes it to work[xn] (a package's LoRA steps read it there).
+var<workgroup> xs: array<f32, 2048>;
+fn stage_x(t: u32, x: u32, d: u32, nw: u32, eps: f32, xn: u32, first: bool) {
+  var inv = 1.0;
+  if (nw != NONE) {
+    var ss = 0.0;
+    for (var c = t; c < d; c += 64u) { ss += work[x + c] * work[x + c]; }
+    inv = 1.0 / sqrt(reduce(t, ss, false) / f32(d) + eps);
+  }
+  for (var c = t; c < d; c += 64u) {
+    var v = work[x + c];
+    if (nw != NONE) { v = v * inv * bitcast<f32>(file[nw + c]); }
+    xs[c] = v;
+    if (first) { work[xn + c] = v; }
+  }
+  workgroupBarrier();
+}
+
+// dot_part with the input from workgroup memory (stage_x).
+fn dot_xs(bits: u32, q: u32, s: u32, d: u32, o: u32, lane: u32) -> f32 {
+  var acc = 0.0;
+  if (bits == 4u) {
+    let groups = d / 32u;
+    for (var g = lane; g < groups; g += LANES) {
+      let w0 = q + (o * (d / 2u) + g * 16u) / 4u;
+      var a = 0.0;
+      for (var t = 0u; t < 4u; t++) {
+        let w = file[w0 + t];
+        let xg = g * 32u + 4u * t;
+        for (var k = 0u; k < 4u; k++) {
+          let b = (w >> (8u * k)) & 255u;
+          a += (f32(b & 15u) - 8.0) * xs[xg + k] + (f32(b >> 4u) - 8.0) * xs[xg + 16u + k];
+        }
+      }
+      acc += a * scale16(s, o * groups + g);
+    }
+    return acc;
+  }
+  let w0 = q + o * (d / 4u);
+  for (var c = lane; c < d / 4u; c += LANES) {
+    let w = bitcast<i32>(file[w0 + c]);
+    let xc = 4u * c;
+    acc += f32(extractBits(w, 0u, 8u)) * xs[xc] + f32(extractBits(w, 8u, 8u)) * xs[xc + 1u]
+         + f32(extractBits(w, 16u, 8u)) * xs[xc + 2u] + f32(extractBits(w, 24u, 8u)) * xs[xc + 3u];
+  }
+  return acc * bitcast<f32>(file[s + o]);
+}
+
+// Up to four matrices of one input in one dispatch (a DeltaNet layer's qkv, z, b and a; an attention layer's q, gate,
+// k and v), the input RMSNormed first (the layer's norm, folded in: stage_x): out_i[r, o] = Σ_c W_i[o, c] · xn[r, c].
+// Each matrix has its own run of workgroups, four outputs each, so a workgroup's outputs are all one matrix's. Params:
+// d (at most 2,048), x, matrices, norm weights (or NONE), eps, xn, then five words for each: bits, q, s, n, out.
+@compute @workgroup_size(64)
+fn matvec4(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
+  let d = prm(0u);
+  let r = wg.y;
+  stage_x(t, prm(1u) + r * d, d, prm(3u), prmf(4u), prm(5u) + r * d, wg.x == 0u);
+  var i = 0u;
+  var first = 0u;
+  for (; i + 1u < prm(2u); i++) {
+    let groups = (prm(6u + 5u * i + 3u) + 3u) / 4u;
+    if (wg.x < first + groups) { break; }
+    first += groups;
+  }
+  let p = 6u + 5u * i;
+  let n = prm(p + 3u);
+  let o = (wg.x - first) * 4u + t / LANES;
+  var part = 0.0;
+  if (o < n) { part = dot_xs(prm(p), prm(p + 1u), prm(p + 2u), d, o, t % LANES); }
+  let y = reduce_lanes(t, part);
+  if (o >= n || t % LANES != 0u) { return; }
+  work[prm(p + 4u) + r * n + o] = y;
+}
+
+// The FFN's first half with its norm folded in: out[r, o] = SiLU(gate[o] · xn[r]) · (up[o] · xn[r]), xn the RMSNorm of
+// x (stage_x). Params: bits, gate q, gate s, up q, up s, n, d (at most 2,048), x, out, norm weights, eps, xn.
+@compute @workgroup_size(64)
+fn gate_up_norm(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
+  let n = prm(5u);
+  let d = prm(6u);
+  let r = wg.y;
+  stage_x(t, prm(7u) + r * d, d, prm(9u), prmf(10u), prm(11u) + r * d, wg.x == 0u);
+  let o = wg.x * 4u + t / LANES;
+  var pg = 0.0;
+  var pu = 0.0;
+  if (o < n) {
+    pg = dot_xs(prm(0u), prm(1u), prm(2u), d, o, t % LANES);
+    pu = dot_xs(prm(0u), prm(3u), prm(4u), d, o, t % LANES);
+  }
+  let g = reduce_lanes(t, pg);
+  let u = reduce_lanes(t, pu);
+  if (o >= n || t % LANES != 0u) { return; }
+  work[prm(8u) + r * n + o] = g / (1.0 + exp(-g)) * u;
+}
+
+// rms_norm (in place) of two sets of rows in one dispatch: an attention layer's query heads, then its key heads.
+// Params: first rows' x, their count, their weights, second rows' x, their weights, d, eps.
+@compute @workgroup_size(64)
+fn rms_norm2(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
+  let d = prm(5u);
+  let second = wg.x >= prm(1u);
+  let x = select(prm(0u) + wg.x * d, prm(3u) + (wg.x - prm(1u)) * d, second);
+  let w = select(prm(2u), prm(4u), second);
+  var ss = 0.0;
+  for (var c = t; c < d; c += 64u) { ss += work[x + c] * work[x + c]; }
+  let inv = 1.0 / sqrt(reduce(t, ss, false) / f32(d) + prmf(6u));
+  for (var c = t; c < d; c += 64u) { work[x + c] = work[x + c] * inv * bitcast<f32>(file[w + c]); }
+}
+`;
 
 const ROWS = 64;
+const HEAD_ROWS = ROWS, LISTS = ROW * 2 * ROWS;
+// The MTP head's keys and values a sequence starts with room for (positions of the reply it drafts for).
+const MTP_CAP = 1024;
 // The largest LoRA rank the scratch space holds.
 const MAX_RANK = 64;
 
@@ -163,7 +507,8 @@ fn attn_part(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_ind
   let kvd = prm(5u);
   let l = prm(6u);
   let runs = prm(7u);
-  let n = rows[r * ${ROW}u + 5u] + 1u;
+  let rb = prm(11u) + r;
+  let n = rows[rb * ${ROW}u + 5u] + 1u;
   let j0 = wg.z * 128u;
   let kvh = (h / prm(3u)) * hd;
   let q = prm(0u) + (r * nh + h) * hd;
@@ -172,7 +517,7 @@ fn attn_part(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_ind
   for (var k = t; k < 128u; k += 64u) {
     var sc = -3.0e38;
     if (j0 + k < n) {
-      let key = key_at(r, j0 + k, l, kvd, runs, false) + kvh;
+      let key = key_at(rb, j0 + k, l, kvd, runs, false) + kvh;
       var a = 0.0;
       for (var c = 0u; c < hd; c++) { a += work[q + c] * kv[key + c]; }
       sc = a * prmf(8u);
@@ -191,7 +536,7 @@ fn attn_part(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_ind
   let cnt = select(0u, min(128u, n - j0), n > j0);
   for (var c = t; c < hd; c += 64u) {
     var acc = 0.0;
-    for (var k = 0u; k < cnt; k++) { acc += pp[k] * kv[key_at(r, j0 + k, l, kvd, runs, true) + kvh + c]; }
+    for (var k = 0u; k < cnt; k++) { acc += pp[k] * kv[key_at(rb, j0 + k, l, kvd, runs, true) + kvh + c]; }
     work[out + c] = acc;
   }
   if (t == 0u) {
@@ -220,7 +565,9 @@ fn attn_join(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_ind
       let at = base + s * (hd + 2u);
       acc += exp(work[at + hd] - mx) * work[at + c];
     }
-    work[prm(1u) + (r * nh + h) * hd + c] = acc / total;
+    // Times sigmoid of the head's output gate (at prm 5), as sigmoid_mul did after.
+    let i = (r * nh + h) * hd + c;
+    work[prm(1u) + i] = acc / total * (1.0 / (1.0 + exp(-work[prm(5u) + i])));
   }
 }
 
@@ -279,20 +626,255 @@ fn delta_rule(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_in
     workgroupBarrier();
   }
 }
+
+// A DeltaNet layer in one dispatch: delta_conv, delta_conv_keep and delta_rule, one workgroup per head, its rows in
+// order, the same arithmetic as the three (each thread the head's channel t of q, k and v: their convolutions over
+// the inputs saved (pool) or earlier in the step (work), then SiLU; the rule; then the head's channels of the saved
+// inputs become the last kernel − 1). Params: delta_rule's 0..11, then kernel, the convolution's weights, past, and
+// the projections x (each row's q, k, v of every head, before the convolution).
+@compute @workgroup_size(128)
+fn delta_layer(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
+  const D = 128u;
+  let i = wg.x;
+  let heads = prm(9u);
+  let cd = heads * 3u * D;
+  let mem = prm(5u) + i * D * D;
+  let rows_n = prm(10u);
+  let kk = prm(12u);
+  let past = prm(14u);
+  let xin = prm(15u);
+  // With pend (not NONE), the last row's update is kept back there (speculative decoding: the row is the MTP head's
+  // guess): its key, δ and decay for each head, then its convolution input; delta_commit makes it.
+  let pend = prm(16u);
+  let keep_n = select(rows_n, rows_n - 1u, pend != NONE);
+  for (var r = 0u; r < rows_n; r++) {
+    let held_back = pend != NONE && r + 1u == rows_n;
+    var cv = array<f32, 3>();
+    for (var part = 0u; part < 3u; part++) {
+      let c = part * heads * D + i * D + t;
+      let w = prm(13u) + c * kk;
+      var y = bitcast<f32>(file[w + kk - 1u]) * work[xin + r * cd + c];
+      for (var j = 0u; j + 1u < kk; j++) {
+        let back = kk - 1u - j;
+        var v = 0.0;
+        if (r >= back) { v = work[xin + (r - back) * cd + c]; } else { v = kv[past + (kk - 1u - (back - r)) * cd + c]; }
+        y += bitcast<f32>(file[w + j]) * v;
+      }
+      cv[part] = y / (1.0 + exp(-y));
+    }
+    let qt = cv[0];
+    let kt = cv[1];
+    let sq = reduce128(t, qt * qt);
+    let sk = reduce128(t, kt * kt);
+    dq[t] = qt * inverseSqrt(sq + 1e-6) / sqrt(f32(D));
+    dkey[t] = kt * inverseSqrt(sk + 1e-6);
+    workgroupBarrier();
+    let beta = 1.0 / (1.0 + exp(-work[prm(2u) + r * heads + i]));
+    let ax = work[prm(3u) + r * heads + i] + bitcast<f32>(file[prm(6u) + i]);
+    let decay = exp(bitcast<f32>(file[prm(7u) + i]) * select(log(1.0 + exp(ax)), ax, ax > 20.0));
+    var held = 0.0;
+    for (var j = 0u; j < D; j++) { held += dkey[j] * kv[mem + j * D + t]; }
+    let delta = (cv[2] - held * decay) * beta;
+    var o = 0.0;
+    for (var j = 0u; j < D; j++) {
+      let m = kv[mem + j * D + t] * decay + dkey[j] * delta;
+      if (!held_back) { kv[mem + j * D + t] = m; }
+      o += dq[j] * m;
+    }
+    if (held_back) {
+      let at = pend + i * (2u * D + 1u);
+      kv[at + t] = dkey[t];
+      kv[at + D + t] = delta;
+      if (t == 0u) { kv[at + 2u * D] = decay; }
+    }
+    let ss = reduce128(t, o * o);
+    let z = work[prm(1u) + (r * heads + i) * D + t];
+    work[prm(4u) + (r * heads + i) * D + t] = o * inverseSqrt(ss / f32(D) + prmf(11u)) * bitcast<f32>(file[prm(8u) + t]) * z / (1.0 + exp(-z));
+    workgroupBarrier();
+  }
+  // The head's channels of the saved inputs: the step's last rows (not one held back), or those saved before.
+  for (var part = 0u; part < 3u; part++) {
+    let c = part * heads * D + i * D + t;
+    for (var j = 0u; j + 1u < kk; j++) {
+      let back = kk - 1u - j;
+      if (keep_n >= back) { kv[past + j * cd + c] = work[xin + (keep_n - back) * cd + c]; } else { kv[past + j * cd + c] = kv[past + (j + keep_n) * cd + c]; }
+    }
+    if (pend != NONE) { kv[pend + heads * (2u * D + 1u) + c] = work[xin + keep_n * cd + c]; }
+  }
+}
+
+// Makes the updates delta_layer kept back, for every DeltaNet layer: one workgroup per (layer, head): M[j] =
+// decay · M[j] + k[j] · δ, as delta_layer writes it, and the held row's convolution input joins the saved ones.
+// Params: state (the memories), pend, floats a layer in pend, heads, kernel, conv_dim, past (the saved inputs),
+// memory floats a layer.
+@compute @workgroup_size(128)
+fn delta_commit(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
+  const D = 128u;
+  let heads = prm(3u);
+  let di = wg.x / heads;
+  let i = wg.x % heads;
+  let mem = prm(0u) + di * prm(7u) + i * D * D;
+  let at = prm(1u) + di * prm(2u) + i * (2u * D + 1u);
+  let delta = kv[at + D + t];
+  let decay = kv[at + 2u * D];
+  for (var j = 0u; j < D; j++) { kv[mem + j * D + t] = kv[mem + j * D + t] * decay + kv[at + j] * delta; }
+  let kk = prm(4u);
+  let cd = prm(5u);
+  let past = prm(6u) + di * (kk - 1u) * cd;
+  let x = prm(1u) + di * prm(2u) + heads * (2u * D + 1u);
+  for (var part = 0u; part < 3u; part++) {
+    let c = part * heads * D + i * D + t;
+    for (var j = 0u; j + 1u < kk; j++) {
+      if (j + 2u < kk) { kv[past + j * cd + c] = kv[past + (j + 1u) * cd + c]; } else { kv[past + j * cd + c] = kv[x + c]; }
+    }
+  }
+}
+
+// RMSNorm of n rows into out, with strides: row i of x is at x + idx(i) · xs (idx(i) = i, or rows[list + i · ROW]
+// when list isn't NONE: the MTP head's rows name the hidden state each goes on from), out at out + i · os. Params:
+// x, xs, list, out, os, d, weights, eps.
+@compute @workgroup_size(64)
+fn norm_rows(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
+  let d = prm(5u);
+  var row = wg.x;
+  if (prm(2u) != NONE) { row = rows[prm(2u) + wg.x * ${ROW}u]; }
+  let x = prm(0u) + row * prm(1u);
+  let out = prm(3u) + wg.x * prm(4u);
+  var ss = 0.0;
+  for (var c = t; c < d; c += 64u) { ss += work[x + c] * work[x + c]; }
+  let inv = 1.0 / sqrt(reduce(t, ss, false) / f32(d) + prmf(7u));
+  for (var c = t; c < d; c += 64u) { work[out + c] = work[x + c] * inv * bitcast<f32>(file[prm(6u) + c]); }
+}
+
+// The token the MTP head guesses: the index of the largest of its n draft logits (the first, among equals), as the
+// page id listed at word ids, into work[out] as bits. Params: logits, n, ids, out.
+var<workgroup> redi: array<u32, 64>;
+@compute @workgroup_size(64)
+fn draft_pick(@builtin(local_invocation_index) t: u32) {
+  let n = prm(1u);
+  var m = -3.0e38;
+  var mi = 0u;
+  for (var i = t; i < n; i += 64u) {
+    let l = work[prm(0u) + i];
+    if (l > m) { m = l; mi = i; }
+  }
+  red[t] = m;
+  redi[t] = mi;
+  workgroupBarrier();
+  for (var s = 32u; s > 0u; s >>= 1u) {
+    if (t < s) {
+      let better = red[t + s] > red[t] || (red[t + s] == red[t] && redi[t + s] < redi[t]);
+      if (better) { red[t] = red[t + s]; redi[t] = redi[t + s]; }
+    }
+    workgroupBarrier();
+  }
+  if (t == 0u) { work[prm(3u)] = bitcast<f32>(file[prm(2u) + redi[0]]); }
+}
+
+// The largest of n logits (one workgroup). Params: logits, n, out.
+@compute @workgroup_size(64)
+fn logit_max(@builtin(local_invocation_index) t: u32) {
+  let n = prm(1u);
+  var m = -3.0e38;
+  for (var i = t; i < n; i += 64u) { m = max(m, work[prm(0u) + i]); }
+  m = reduce(t, m, true);
+  if (t == 0u) { work[prm(2u) + 0u] = m; }
+}
+
+// The logits within "cut" of the largest, by chunks of 1,024 tokens (one workgroup each): into out, per chunk a
+// count then up to "slots" pairs (token as bits, logit); a count past the slots means the page reads every logit
+// instead. Params: logits, n, where the largest is, cut, out, slots.
+var<workgroup> found: atomic<u32>;
+@compute @workgroup_size(64)
+fn logit_pick(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
+  let n = prm(1u);
+  let floor = work[prm(2u)] - prmf(3u);
+  let slots = prm(5u);
+  let base = prm(4u) + wg.x * (1u + 2u * slots);
+  if (t == 0u) { atomicStore(&found, 0u); }
+  workgroupBarrier();
+  for (var i = wg.x * 1024u + t; i < min(n, (wg.x + 1u) * 1024u); i += 64u) {
+    let l = work[prm(0u) + i];
+    if (l >= floor) {
+      let k = atomicAdd(&found, 1u);
+      if (k < slots) {
+        work[base + 1u + 2u * k] = bitcast<f32>(i);
+        work[base + 2u + 2u * k] = l;
+      }
+    }
+  }
+  workgroupBarrier();
+  if (t == 0u) { work[base] = f32(atomicLoad(&found)); }
+}
+
+// An attention layer's rms_norm2 and rope_store in one dispatch: one workgroup per (row, head): a query head, or a
+// key head with its value. The head normed (its weights; the same sums as rms_norm), then its first "rotated"
+// dimensions rotated for the row's position, the key and value stored at the row's slot. Params: q, k, v, heads, kv
+// heads, head size, run, runs, cos, sin, rotated, query norm weights, key norm weights, eps, rows from (the head's).
+@compute @workgroup_size(64)
+fn norm_rope_store(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
+  let nh = prm(3u);
+  let nkv = prm(4u);
+  let hd = prm(5u);
+  let rot = select(prm(10u), hd, prm(10u) == 0u);
+  let half = rot / 2u;
+  let kvd = nkv * hd;
+  let r = wg.y;
+  let u = wg.x;
+  let is_q = u < nh;
+  let head = select(u - nh, u, is_q);
+  let at = select(prm(1u) + r * kvd, prm(0u) + r * nh * hd, is_q) + head * hd;
+  let w = select(prm(12u), prm(11u), is_q);
+  var ss = 0.0;
+  for (var c = t; c < hd; c += 64u) { ss += work[at + c] * work[at + c]; }
+  let inv = 1.0 / sqrt(reduce(t, ss, false) / f32(hd) + prmf(13u));
+  for (var c = t; c < hd; c += 64u) { work[at + c] = work[at + c] * inv * bitcast<f32>(file[w + c]); }
+  workgroupBarrier();
+  let rb = (prm(14u) + r) * ${ROW}u;
+  let pos = rows[rb + 5u];
+  let cap = rows[rb + 6u];
+  let slot = prm(6u) * cap + pos - rows[rb + 4u];
+  let keys = rows[rb + 1u];
+  // The position the rotation is for: the row's, or word 7 + 1 (the MTP head's rows, whose slots aren't positions).
+  var rpos = pos;
+  if (rows[rb + 7u] != 0u) { rpos = rows[rb + 7u] - 1u; }
+  let to = keys + slot * kvd + head * hd;
+  for (var i = t; i < half; i += 64u) {
+    let cs = work[prm(8u) + rpos * half + i];
+    let sn = work[prm(9u) + rpos * half + i];
+    let a = work[at + i];
+    let b = work[at + half + i];
+    let ya = a * cs - b * sn;
+    let yb = b * cs + a * sn;
+    work[at + i] = ya;
+    work[at + half + i] = yb;
+    if (!is_q) {
+      kv[to + i] = ya;
+      kv[to + half + i] = yb;
+    }
+  }
+  if (is_q) { return; }
+  // The key's dimensions past the rotated ones, as they are, and the value.
+  for (var c = rot + t; c < hd; c += 64u) { kv[to + c] = work[at + c]; }
+  for (var c = t; c < hd; c += 64u) { kv[keys + prm(7u) * cap * kvd + slot * kvd + head * hd + c] = work[prm(2u) + r * kvd + head * hd + c]; }
+}
 `;
 
-const KERNELS = ['embed', 'matvec', 'gate_up', 'rms_norm', 'rope_store', 'attention', 'lora_a', 'lora_b', 'silu_mul', 'fact_gate', 'fact_add', 'copy', 'zero', 'sigmoid_mul', 'delta_conv', 'delta_conv_keep', 'delta_rule', 'attn_part', 'attn_join'];
+const KERNELS = ['embed', 'matvec', 'matvec4', 'gate_up', 'gate_up_norm', 'rms_norm', 'rms_norm2', 'rope_store', 'lora_a', 'lora_b', 'silu_mul', 'fact_gate', 'fact_add', 'copy', 'zero', 'sigmoid_mul', 'delta_conv', 'delta_conv_keep', 'delta_rule', 'delta_layer', 'norm_rope_store', 'attn_part', 'attn_join', 'logit_max', 'logit_pick', 'delta_commit', 'norm_rows', 'draft_pick'];
 // Positions per attn_part workgroup.
 const CHUNK = 128;
 // The most workgroups one dispatch may have along x (WebGPU's least limit): longer copies go in pieces.
 const MAX_GROUPS = 65535;
+// Reading the logits back (logit_pick): tokens within CUT of the largest logit (sampling takes none under e^-3 of
+// the likeliest), at most SLOTS a chunk of 1,024 tokens (past that, every logit is read).
+const CUT = 4, SLOTS = 64;
 
 export class ChatGpu {
   /**
    * The model in `memory` (the WebAssembly module's, where ChatModel loaded the file at `file`, `bytes` long) on the
    * GPU, `blobs` being readFile's views of it. Throws where WebGPU or a suitable GPU is missing.
    */
-  static async create(memory, file, bytes, meta, blobs, context) {
+  static async create(memory, file, bytes, meta, blobs, context, reserve = 0) {
     const gpu = globalThis.navigator?.gpu;
     if (!gpu) throw new Error('this browser has no WebGPU');
     const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
@@ -306,19 +888,11 @@ export class ChatGpu {
     const kvDim = (c.num_key_value_heads ?? c.num_attention_heads) * (c.head_dim ?? c.hidden_size / c.num_attention_heads);
     const most = Math.min(adapter.limits.maxStorageBufferBindingSize, adapter.limits.maxBufferSize);
     context = Math.min(context, Math.max(1024, Math.floor((0.8 * most) / (4 * 2 * runs * kvDim) / 1024) * 1024));
-    // SmolLM2's attention keeps a score per position in workgroup memory, next to 64 floats for its sums: 16 KB
-    // (every adapter's least) holds 4,032 positions, so a longer context asks for more where the adapter has it. A
-    // hybrid model's runs in parts of 128 positions (attn_part, attn_join), so its context needs none of it.
-    const shared = adapter.limits.maxComputeWorkgroupStorageSize;
-    if (!hybrid) context = Math.min(context, Math.floor(shared / 4) - 64);
+    if (!hybrid) throw new Error("the chat's GPU kernels run Qwen3.5's model only");
     const device = await adapter.requestDevice({
-      requiredLimits: {
-        maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
-        maxBufferSize: adapter.limits.maxBufferSize,
-        maxComputeWorkgroupStorageSize: hybrid ? 16384 : Math.max(16384, 4 * (context + 64)),
-      },
+      requiredLimits: { maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize, maxBufferSize: adapter.limits.maxBufferSize },
     });
-    const m = new ChatGpu(device, memory, file, bytes, meta, blobs, context);
+    const m = new ChatGpu(device, memory, file, bytes, meta, blobs, context, reserve);
     device.pushErrorScope('validation');
     await m.compiling;
     const e = await device.popErrorScope();
@@ -331,7 +905,7 @@ export class ChatGpu {
     this.device.destroy();
   }
 
-  constructor(device, memory, file, bytes, meta, blobs, context) {
+  constructor(device, memory, file, bytes, meta, blobs, context, reserve = 0) {
     const c = meta.config;
     this.device = device;
     // The largest buffer the kernels can use (the key/value pool must stay within it).
@@ -365,6 +939,8 @@ export class ChatGpu {
       this.runs = c.layer_types.filter((t) => t === 'full_attention').length;
       this.nDelta = this.layers - this.runs;
       this.stateLen = this.nDelta * (this.memLen + (this.kernel - 1) * this.cd);
+      // What a speculative step holds back a DeltaNet layer: each head's key, δ and decay, then the convolution input.
+      this.pendLen = this.dh * (2 * 128 + 1) + this.cd;
     }
 
     const word = (blob) => {
@@ -404,7 +980,10 @@ export class ChatGpu {
 
     const S = GPUBufferUsage.STORAGE, D = GPUBufferUsage.COPY_DST, SRC = GPUBufferUsage.COPY_SRC;
     const size = Math.ceil(bytes / 4) * 4;
-    this.file = device.createBuffer({ size, usage: S | D });
+    // Room after the model for the MTP head's file (`loadMtp`), where base.json promises one.
+    this.headAt = size;
+    this.file = device.createBuffer({ size: size + Math.ceil(reserve / 4) * 4, usage: S | D });
+    this.mtp = null;
     // Straight from the module's memory, in pieces (some drivers limit one write).
     const PIECE = 1 << 26;
     for (let at = 0; at < bytes - (bytes % 4); at += PIECE) device.queue.writeBuffer(this.file, at, memory.buffer, file + at, Math.min(PIECE, bytes - (bytes % 4) - at));
@@ -420,11 +999,20 @@ export class ChatGpu {
     this.at = {
       cos: take(M * half), sin: take(M * half), x: take(ROWS * h), xn: take(ROWS * h), q: take(ROWS * this.nh * this.hd),
       k: take(ROWS * this.kvDim), v: take(ROWS * this.kvDim), att: take(ROWS * this.nh * this.hd), g: take(ROWS * this.inter),
-      u: take(ROWS * this.inter), t: take(ROWS * MAX_RANK), rows: take(h), logits: take(this.vocab), rec: take(1),
+      u: take(ROWS * this.inter), t: take(ROWS * MAX_RANK), rows: take(2 * h), logits: take(2 * this.vocab), rec: take(1),
       gate: take(hy ? ROWS * this.nh * this.hd : 0), qkv: take(hy ? ROWS * this.cd : 0), cv: take(hy ? ROWS * this.cd : 0),
       z: take(hy ? ROWS * this.dh * 128 : 0), b: take(hy ? ROWS * this.dh : 0), a: take(hy ? ROWS * this.dh : 0), core: take(hy ? ROWS * this.dh * 128 : 0),
       part: take(hy ? ROWS * this.nh * Math.ceil(M / CHUNK) * (this.hd + 2) : 0),
+      // What a step reads back: the MTP head's guess, then each of up to two rows' candidate logits.
+      lmax: take(2), guess: take(1), cand: take(2 * Math.ceil(this.vocab / 1024) * (1 + 2 * SLOTS)),
+      // The MTP head's working memory: its rows' input (normed embedding | normed hidden state), its residual
+      // stream and its draft logits.
+      cat: take(ROWS * 2 * h), mx: take(ROWS * h), dl: take(1 << 15),
+      // The last step's rows' final hidden states (`hidOwner` says whose), which the head's rows go on from.
+      hid: take(ROWS * h),
     };
+    this.chunks = Math.ceil(this.vocab / 1024);
+    this.candLen = this.chunks * (1 + 2 * SLOTS);
     this.work = device.createBuffer({ size: 4 * at, usage: S | D | SRC });
     const cos = new Float32Array(M * half), sin = new Float32Array(M * half);
     for (let i = 0; i < half; i++) {
@@ -437,8 +1025,10 @@ export class ChatGpu {
     }
     device.queue.writeBuffer(this.work, 4 * this.at.cos, cos);
     device.queue.writeBuffer(this.work, 4 * this.at.sin, sin);
-    this.rowsBuf = device.createBuffer({ size: 4 * (ROW * ROWS + 1), usage: S | D });
-    this.staging = device.createBuffer({ size: 4 * this.vocab, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    // Rows: a step's (up to ROWS), the MTP head's (up to ROWS, from HEAD_ROWS), then LISTS: the step's last row,
+    // the head's last row, and [0, 1] (a speculative step's two rows, both wanted).
+    this.rowsBuf = device.createBuffer({ size: 4 * (ROW * 2 * ROWS + 4), usage: S | D });
+    this.staging = device.createBuffer({ size: 4 * Math.max(2 * this.vocab, 1 + 2 * this.candLen), usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
     this.params = null;
     this.paramSlots = 0;
     this.kv = null;
@@ -446,16 +1036,14 @@ export class ChatGpu {
     this.pool = new Ranges(0, (n, need) => this.growPool(n, need));
     this.pool.alloc(1);
 
-    // The shared kernels' one-pass attention keeps a score per position in workgroup memory (`maxPos` of them); a
-    // hybrid model's attention runs in parts (attn_part, attn_join) instead, so its copy is made tiny.
-    const module = device.createShaderModule({ code: shader(hy ? 64 : M) + loraKernels + hybridKernels });
+    const module = device.createShaderModule({ code: common + loraKernels + hybridKernels });
     this.layout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
         { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
         { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
         { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
-        { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 64 } },
+        { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 128 } },
       ],
     });
     const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [this.layout] });
@@ -489,12 +1077,28 @@ export class ChatGpu {
    *  layers, then its DeltaNet state (`state`, zeroed), with copies of it saved by `saveState` (`saved`, by slot). */
   newSeq(cap) {
     const kv = 2 * this.runs * cap * this.kvDim, size = kv + (this.stateLen ?? 0);
-    const s = { base: this.pool.alloc(size), size, cap, len: 0, lora: null, state: 0, saved: [] };
+    const s = { base: this.pool.alloc(size), size, cap, len: 0, lora: null, state: 0, saved: [], hidPos: [], mk: 0, mkCap: 0, mtpN: 0, pend: 0, pending: false };
     if (this.hybrid) {
       s.state = s.base + kv;
       this.clearState(s);
     }
     return s;
+  }
+
+  /** The MTP head's buffers of `s`: its keys and values for `cap` of the reply's rows (grown as the reply goes), and
+   *  the updates a speculative step holds back. */
+  mtpRoom(s, cap) {
+    s.pend ||= this.pool.alloc(this.nDelta * this.pendLen);
+    if (cap <= s.mkCap) return;
+    const want = Math.max(cap, 2 * s.mkCap, MTP_CAP), size = 2 * want * this.kvDim;
+    const mk = this.pool.alloc(size);
+    if (s.mk) {
+      // The keys, then the values, each in the new room.
+      this.poolOp(s.mk, mk, s.mtpN * this.kvDim);
+      this.poolOp(s.mk + s.mkCap * this.kvDim, mk + want * this.kvDim, s.mtpN * this.kvDim);
+      this.pool.free(s.mk, 2 * s.mkCap * this.kvDim);
+    }
+    Object.assign(s, { mk, mkCap: want });
   }
 
   /** Room for `cap` positions in `s`, keeping its first `used` positions' keys and values and its DeltaNet state
@@ -532,8 +1136,17 @@ export class ChatGpu {
   freeSeq(s) {
     if (s.size) this.pool.free(s.base, s.size);
     for (const at of s.saved ?? []) if (at !== undefined) this.pool.free(at, this.stateLen);
-    s.size = 0;
-    s.saved = [];
+    if (s.pend) this.pool.free(s.pend, this.nDelta * this.pendLen);
+    if (s.mk) this.pool.free(s.mk, 2 * s.mkCap * this.kvDim);
+    if (this.hidOwner === s) this.hidOwner = null;
+    Object.assign(s, { size: 0, saved: [], pend: 0, mk: 0, mkCap: 0 });
+  }
+
+  /** The step that makes `s`'s held-back updates (delta_commit), if any are waiting. */
+  commitSteps(s) {
+    if (!s.pending) return [];
+    s.pending = false;
+    return [['delta_commit', [s.state, s.pend, this.pendLen, this.dh, this.kernel, this.cd, s.state + this.nDelta * this.memLen, this.memLen], this.nDelta * this.dh, 1]];
   }
 
   /** Copies (or with `from` null, zeroes) `n` values of the pool, on the queue after what came before. */
@@ -549,14 +1162,17 @@ export class ChatGpu {
   /** A hybrid model's sequence: its DeltaNet state kept in `slot`, put back from it, or that of position 0. */
   saveState(s, slot) {
     s.saved[slot] ??= this.pool.alloc(this.stateLen);
+    if (s.pending) this.run(this.commitSteps(s));
     this.poolOp(s.state, s.saved[slot], this.stateLen);
   }
 
   loadState(s, slot) {
+    s.pending = false;
     this.poolOp(s.saved[slot], s.state, this.stateLen);
   }
 
   clearState(s) {
+    s.pending = false;
     this.poolOp(null, s.state, this.stateLen);
   }
 
@@ -588,15 +1204,57 @@ export class ChatGpu {
     if (p.facts) for (const [at, n] of [p.facts.keys, p.facts.values, p.facts.limits, p.facts.gate]) this.pool.free(at, n);
   }
 
-  /** Runs `tokens` (at most ROWS) on `s` from position `s.len`; resolves to the logits after the last. */
-  async forward(s, tokens) {
+  /**
+   * The MTP head from its file's bytes (scripts/mtp_export.py), into the room reserved after the model: replies then
+   * draft the token after next (`forward` with `draft`). `ids` are the draft vocabulary's page ids.
+   */
+  loadMtp(bytes) {
+    if (!this.hybrid) return false;
+    if (this.headAt + bytes.byteLength > this.file.size) throw new Error('no room was reserved for the MTP head on the GPU');
+    this.device.queue.writeBuffer(this.file, this.headAt, bytes.buffer, bytes.byteOffset, bytes.byteLength - (bytes.byteLength % 4));
+    const { meta, blobs } = readFile(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), 0);
+    if (meta.kind !== 'mtp') throw new Error('not an MTP head file');
+    const word = (b) => {
+      if (b.byteOffset % 4) throw new Error('a blob of the MTP file is not 4-byte aligned');
+      return (this.headAt + b.byteOffset) / 4;
+    };
+    const vec = (name) => word(blobs[name]);
+    const mat = (name) => {
+      const q = blobs[name], sc = blobs[`${name}.scale`];
+      const four = sc instanceof Uint16Array;
+      return [four ? 4 : 8, word(q), word(sc), q.shape[0], q.shape[1]];
+    };
+    const p = 'mtp.';
+    this.mtp = {
+      fc: mat(`${p}fc.weight`), ne: vec(`${p}pre_fc_norm_embedding.weight`), nh: vec(`${p}pre_fc_norm_hidden.weight`), nf: vec(`${p}norm.weight`),
+      ln1: vec(`${p}input_layernorm.weight`), ln2: vec(`${p}post_attention_layernorm.weight`),
+      q: mat(`${p}self_attn.q_proj.weight`), g: mat(`${p}self_attn.gate_proj.weight`), k: mat(`${p}self_attn.k_proj.weight`), v: mat(`${p}self_attn.v_proj.weight`), o: mat(`${p}self_attn.o_proj.weight`),
+      qn: vec(`${p}self_attn.q_norm.weight`), kn: vec(`${p}self_attn.k_norm.weight`),
+      gate: mat(`${p}mlp.gate_proj.weight`), up: mat(`${p}mlp.up_proj.weight`), down: mat(`${p}mlp.down_proj.weight`),
+      head: mat(`${p}draft_head.weight`), ids: vec(`${p}draft_ids`), tokens: meta.draft_tokens,
+    };
+    if (this.mtp.tokens > (1 << 15)) throw new Error('more draft tokens than the GPU has room for');
+    return true;
+  }
+
+  /**
+   * Runs `tokens` (at most ROWS) on `s` from position `s.len`; resolves to the logits after the last, or with
+   * `sparse` only those sampling can use (-Infinity for the rest; logit_pick). With `draft` ({ pairs: [[hidden state
+   * index, the token after it], ...] for the MTP head's rows, explicit: a token or null }), a speculative step: the
+   * head runs first on its rows (the last forward kept its rows' hidden states, `s.hidPos` says whose), and the
+   * step's last token (NONE in `tokens`) is its guess, or `explicit`; that row's DeltaNet updates are held back
+   * until `commit` or `discard`; resolves to { logits: [each row's], guess }.
+   */
+  async forward(s, tokens, { sparse = false, draft = null } = {}) {
     if (this.lost) throw new Error(`GPU: ${this.lost}`);
     const R = tokens.length;
     if (R > ROWS) throw new Error(`more than ${ROWS} tokens a step`);
     if (s.len + R > s.cap) throw new Error(`more than ${s.cap} positions`);
-    const info = new Uint32Array(ROW * R + 1);
+    const info = new Uint32Array(LISTS + 4);
     tokens.forEach((t, r) => info.set([t, s.base, NONE, 0, 0, s.len + r, s.cap, 0], ROW * r));
-    info[ROW * R] = R - 1;
+    info[LISTS] = R - 1;
+    info[LISTS + 2] = 0;
+    info[LISTS + 3] = 1;
 
     const A = this.at, { h, nh, nkv, hd, inter, vocab, kvDim, layers } = this;
     const f32 = (v) => new Uint32Array(Float32Array.of(v).buffer)[0];
@@ -611,95 +1269,173 @@ export class ChatGpu {
       steps.push(['lora_a', [f.a[0], lora.rank, d, x, A.t], lora.rank, R]);
       steps.push(['lora_b', [f.b[0], lora.rank, n, A.t, out, f32(lora.scale)], wg(n), R]);
     };
-    steps.push(['embed', [...this.embed, A.x], wg(h), R]);
-    if (this.hybrid) this.hybridLayers(s, R, steps, addLora, !!lora);
-    else this.mats.forEach((L, l) => {
-      steps.push(['rms_norm', [A.x, A.xn, h, L.ln1, eps, NONE], R, 1]);
-      for (const [m, W, out] of [[0, L.q, A.q], [1, L.k, A.k], [2, L.v, A.v]]) {
-        steps.push(['matvec', [...W, A.xn, out, 0, NONE, 0], quads(W[3]), R]);
-        addLora(l, m, A.xn, h, out, W[3]);
+    steps.push(...this.commitSteps(s));
+    if (draft) {
+      if (!this.mtp) throw new Error('no MTP head on the GPU');
+      const n = draft.pairs.length;
+      if (!n || n > HEAD_ROWS || R !== 2) throw new Error('a speculative step is two rows after the head drafts from one or more');
+      if (this.hidOwner !== s) throw new Error("the last step was another sequence's: no hidden states to draft from");
+      this.mtpRoom(s, s.mtpN + n);
+      // The head's rows: its token, its keys, no parent; slot (as the position), room, and the hidden state's index
+      // (word 3) and the rotation's position + 1 (word 7).
+      draft.pairs.forEach(([hi, tok], i) => info.set([tok, s.mk, NONE, hi, 0, s.mtpN + i, s.mkCap, s.hidPos[hi] + 1], ROW * (HEAD_ROWS + i)));
+      info[LISTS + 1] = n - 1;
+      this.headSteps(s, n, steps);
+      s.mtpN += n;
+      info[ROW] = draft.explicit ?? NONE;
+    } else if (this.mtp) this.mtpRoom(s, 0);
+    steps.push(['embed', [...this.embed, A.x, A.guess, 0], wg(h), R]);
+    this.hybridLayers(s, R, steps, addLora, !!lora, draft ? s.pend : NONE);
+    if (this.mtp) {
+      // The rows' final hidden states, for the head.
+      steps.push(['rms_norm', [A.x, A.hid, h, this.norm, eps, NONE], R, 1]);
+      s.hidPos = tokens.map((_, r) => s.len + r);
+      this.hidOwner = s;
+    }
+    if (draft) {
+      // Both rows' logits: each sampling may reject the guess.
+      steps.push(['rms_norm', [A.x, A.rows, h, this.norm, eps, LISTS + 2], 2, 1]);
+      steps.push(['matvec', [...this.head, A.rows, A.logits, 0, NONE, 0], quads(vocab), 2]);
+      for (let r = 0; r < 2; r++) {
+        steps.push(['logit_max', [A.logits + r * vocab, vocab, A.lmax + r], 1, 1]);
+        steps.push(['logit_pick', [A.logits + r * vocab, vocab, A.lmax + r, f32(CUT), A.cand + r * this.candLen, SLOTS], this.chunks, 1]);
       }
-      steps.push(['rope_store', [A.q, A.k, A.v, nh, nkv, hd, l, layers, A.cos, A.sin], wg((nh + nkv) * (hd / 2) + kvDim), R]);
-      steps.push(['attention', [A.q, A.att, nh, nh / nkv, hd, kvDim, l, layers, f32(1 / Math.sqrt(hd)), NONE, A.rec], nh, R]);
-      steps.push(['matvec', [...L.o, A.att, A.x, 1, NONE, 0], quads(h), R]);
-      addLora(l, 3, A.att, nh * hd, A.x, h);
-      steps.push(['rms_norm', [A.x, A.xn, h, L.ln2, eps, NONE], R, 1]);
-      if (lora) {
-        steps.push(['matvec', [...L.gate, A.xn, A.g, 0, NONE, 0], quads(inter), R]);
-        addLora(l, 4, A.xn, h, A.g, inter);
-        steps.push(['matvec', [...L.up, A.xn, A.u, 0, NONE, 0], quads(inter), R]);
-        addLora(l, 5, A.xn, h, A.u, inter);
-        steps.push(['silu_mul', [A.g, A.u, inter], wg(inter), R]);
-      } else {
-        steps.push(['gate_up', [L.gate[0], L.gate[1], L.gate[2], L.up[1], L.up[2], inter, h, A.xn, A.g, NONE, A.rec], quads(inter), R]);
+      const bytes = 4 * (1 + 2 * this.candLen);
+      this.run(steps, info, [A.guess, bytes]);
+      s.len += R;
+      s.pending = true;
+      await this.staging.mapAsync(GPUMapMode.READ, 0, bytes);
+      const got = new Float32Array(this.staging.getMappedRange(0, bytes).slice(0));
+      this.staging.unmap();
+      const ids = new Uint32Array(got.buffer);
+      const logits = [];
+      for (let r = 0; r < 2; r++) {
+        const l = this.expand(got, ids, 1 + r * this.candLen);
+        logits.push(l ?? (await this.readLogits(r)));
       }
-      steps.push(['matvec', [...L.down, A.g, A.x, 1, NONE, 0], quads(h), R]);
-      addLora(l, 6, A.g, inter, A.x, h);
-      if (facts && facts.layer === l) {
-        // A.xn still holds the FFN's input.
-        steps.push(['fact_gate', [facts.keys[0], facts.limits[0], facts.n, h, A.xn, facts.gate[0]], facts.n, R]);
-        steps.push(['fact_add', [facts.values[0], facts.n, h, facts.gate[0], A.x], wg(h), R]);
-      }
-    });
-    steps.push(['rms_norm', [A.x, A.rows, h, this.norm, eps, ROW * R], 1, 1]);
+      return { logits, guess: ids[0] };
+    }
+    steps.push(['rms_norm', [A.x, A.rows, h, this.norm, eps, LISTS], 1, 1]);
     steps.push(['matvec', [...this.head, A.rows, A.logits, 0, NONE, 0], quads(vocab), 1]);
-    this.run(steps, info);
+    if (sparse) {
+      // Only the logits sampling can use come back (logit_pick), into a full array with -Infinity elsewhere.
+      steps.push(['logit_max', [A.logits, vocab, A.lmax], 1, 1]);
+      steps.push(['logit_pick', [A.logits, vocab, A.lmax, f32(CUT), A.cand, SLOTS], this.chunks, 1]);
+    }
+    const candBytes = 4 * this.candLen;
+    this.run(steps, info, sparse ? [A.cand, candBytes] : null);
     s.len += R;
-    await this.staging.mapAsync(GPUMapMode.READ);
-    const logits = new Float32Array(this.staging.getMappedRange().slice(0));
+    await this.staging.mapAsync(GPUMapMode.READ, 0, sparse ? candBytes : 4 * vocab);
+    const got = new Float32Array(this.staging.getMappedRange(0, sparse ? candBytes : 4 * vocab).slice(0));
+    this.staging.unmap();
+    if (!sparse) return got;
+    return this.expand(got, new Uint32Array(got.buffer), 0) ?? (await this.readLogits(0));
+  }
+
+  /** logit_pick's candidates read back (at `base` of `got`, `ids` its words) as every token's logit, or null where
+   *  a chunk had more than its slots. */
+  expand(got, ids, base) {
+    const logits = new Float32Array(this.vocab).fill(-Infinity);
+    for (let c = 0; c < this.chunks; c++) {
+      const at = base + c * (1 + 2 * SLOTS), n = got[at];
+      if (n > SLOTS) {
+        this.overflows = (this.overflows ?? 0) + 1;
+        return null;
+      }
+      for (let k = 0; k < n; k++) logits[ids[at + 1 + 2 * k]] = got[at + 2 + 2 * k];
+    }
+    return logits;
+  }
+
+  /** The MTP head's steps for `n` of its rows (HEAD_ROWS on in the rows buffer): fc over each row's normed embedding
+   *  and normed hidden state, its layer (keys and values in `s.mk`, after the reply's rows so far), the final norm of
+   *  its last row, the draft logits and the guess into work[A.guess]. */
+  headSteps(s, n, steps) {
+    const A = this.at, M = this.mtp, { h, nh, nkv, hd, inter, kvDim, rot } = this;
+    const f32 = (v) => new Uint32Array(Float32Array.of(v).buffer)[0];
+    const eps = f32(this.eps), wg = (x) => Math.ceil(x / 64), quads = (x) => Math.ceil(x / 4);
+    const chunks = Math.ceil((s.mtpN + n) / CHUNK);
+    steps.push(['embed', [...this.embed, A.mx, 0, HEAD_ROWS], wg(h), n]);
+    steps.push(['norm_rows', [A.mx, h, NONE, A.cat, 2 * h, h, M.ne, eps], n, 1]);
+    steps.push(['norm_rows', [A.hid, h, ROW * HEAD_ROWS + 3, A.cat + h, 2 * h, h, M.nh, eps], n, 1]);
+    steps.push(['matvec', [...M.fc, A.cat, A.mx, 0, NONE, 0], quads(h), n]);
+    const four = [[M.q, A.q], [M.g, A.gate], [M.k, A.k], [M.v, A.v]];
+    steps.push(['matvec4', [h, A.mx, 4, M.ln1, eps, A.xn, ...four.flatMap(([W, out]) => [W[0], W[1], W[2], W[3], out])], four.reduce((t, [W]) => t + quads(W[3]), 0), n]);
+    steps.push(['norm_rope_store', [A.q, A.k, A.v, nh, nkv, hd, 0, 1, A.cos, A.sin, rot, M.qn, M.kn, eps, HEAD_ROWS], nh + nkv, n]);
+    steps.push(['attn_part', [A.q, A.part, nh, nh / nkv, hd, kvDim, 0, 1, f32(1 / Math.sqrt(hd)), NONE, chunks, HEAD_ROWS], nh, n, chunks]);
+    steps.push(['attn_join', [A.part, A.att, nh, hd, chunks, A.gate], nh, n]);
+    steps.push(['matvec', [...M.o, A.att, A.mx, 1, NONE, 0], quads(h), n]);
+    steps.push(['gate_up_norm', [M.gate[0], M.gate[1], M.gate[2], M.up[1], M.up[2], inter, h, A.mx, A.g, M.ln2, eps, A.xn], quads(inter), n]);
+    steps.push(['matvec', [...M.down, A.g, A.mx, 1, NONE, 0], quads(h), n]);
+    steps.push(['rms_norm', [A.mx, A.rows, h, M.nf, eps, LISTS + 1], 1, 1]);
+    steps.push(['matvec', [...M.head, A.rows, A.dl, 0, NONE, 0], quads(M.head[3]), 1]);
+    steps.push(['draft_pick', [A.dl, M.head[3], M.ids, A.guess], 1, 1]);
+  }
+
+  /** The held-back row was wrong: its updates go, and the sequence goes on from the row before it. (Right: they stay
+   *  `pending`, and the next step's commitSteps make them.) */
+  discard(s) {
+    s.pending = false;
+    s.len -= 1;
+  }
+
+  /** Every logit of the last step (a chunk had more candidates than logit_pick's slots). */
+  async readLogits(row = 0) {
+    const e = this.device.createCommandEncoder();
+    e.copyBufferToBuffer(this.work, 4 * (this.at.logits + row * this.vocab), this.staging, 0, 4 * this.vocab);
+    this.device.queue.submit([e.finish()]);
+    await this.staging.mapAsync(GPUMapMode.READ, 0, 4 * this.vocab);
+    const logits = new Float32Array(this.staging.getMappedRange(0, 4 * this.vocab).slice(0));
     this.staging.unmap();
     return logits;
   }
 
   /** A hybrid model's layers for a step of `R` rows of `s`, into `steps`. */
-  hybridLayers(s, R, steps, addLora, withLora) {
+  hybridLayers(s, R, steps, addLora, withLora, pend = NONE) {
     const A = this.at, { h, nh, nkv, hd, inter, kvDim, cd, dh, kernel, memLen, nDelta, runs, rot } = this;
     const f32 = (v) => new Uint32Array(Float32Array.of(v).buffer)[0];
     const eps = f32(this.eps), wg = (x) => Math.ceil(x / 64), quads = (x) => Math.ceil(x / 4);
     // The attention's parts: CHUNK positions each, as many as the step's last row reads.
     const chunks = Math.ceil((s.len + R) / CHUNK);
+    // Matrices of the layer's normed input in one dispatch (matvec4, the norm `ln` folded in, its result also to
+    // A.xn for a package's steps): [[matrix, out], ...].
+    const four = (ln, list) => ['matvec4', [h, A.x, list.length, ln, eps, A.xn, ...list.flatMap(([W, out]) => [W[0], W[1], W[2], W[3], out])], list.reduce((n, [W]) => n + quads(W[3]), 0), R];
     let ai = 0, di = 0;
     // A package's places (chat-model.js's packMatrices): an attention layer's q 0, k 1, v 2, o 3, gate 4, up 5,
     // down 6 and output gate 7; a DeltaNet layer's qkv 0, z 1, out 2, and gate, up and down as any layer's.
     this.mats.forEach((L, l) => {
-      steps.push(['rms_norm', [A.x, A.xn, h, L.ln1, eps, NONE], R, 1]);
       if (L.delta) {
-        for (const [W, out] of [[L.qkv, A.qkv], [L.z, A.z], [L.b, A.b], [L.a, A.a]]) steps.push(['matvec', [...W, A.xn, out, 0, NONE, 0], quads(W[3]), R]);
+        steps.push(four(L.ln1, [[L.qkv, A.qkv], [L.z, A.z], [L.b, A.b], [L.a, A.a]]));
         addLora(l, 0, A.xn, h, A.qkv, cd);
         addLora(l, 1, A.xn, h, A.z, dh * 128);
         const past = s.state + nDelta * memLen + di * (kernel - 1) * cd;
-        steps.push(['delta_conv', [A.qkv, A.cv, cd, kernel, L.conv, past], wg(cd), R]);
-        steps.push(['delta_conv_keep', [A.qkv, R, cd, kernel, past], wg(cd), 1]);
-        steps.push(['delta_rule', [A.cv, A.z, A.b, A.a, A.core, s.state + di * memLen, L.dt, L.na, L.norm, dh, R, eps], dh, 1]);
+        steps.push(['delta_layer', [A.cv, A.z, A.b, A.a, A.core, s.state + di * memLen, L.dt, L.na, L.norm, dh, R, eps, kernel, L.conv, past, A.qkv, pend === NONE ? NONE : pend + di * this.pendLen], dh, 1]);
         steps.push(['matvec', [...L.out, A.core, A.x, 1, NONE, 0], quads(h), R]);
         addLora(l, 2, A.core, dh * 128, A.x, h);
         di++;
       } else {
-        for (const [W, out] of [[L.q, A.q], [L.g, A.gate], [L.k, A.k], [L.v, A.v]]) steps.push(['matvec', [...W, A.xn, out, 0, NONE, 0], quads(W[3]), R]);
+        steps.push(four(L.ln1, [[L.q, A.q], [L.g, A.gate], [L.k, A.k], [L.v, A.v]]));
         addLora(l, 0, A.xn, h, A.q, nh * hd);
         addLora(l, 7, A.xn, h, A.gate, nh * hd);
         addLora(l, 1, A.xn, h, A.k, kvDim);
         addLora(l, 2, A.xn, h, A.v, kvDim);
         // Each head's queries and keys normed in place (rows of hd), then rotated and stored.
-        steps.push(['rms_norm', [A.q, A.q, hd, L.qn, eps, NONE], R * nh, 1]);
-        steps.push(['rms_norm', [A.k, A.k, hd, L.kn, eps, NONE], R * nkv, 1]);
-        steps.push(['rope_store', [A.q, A.k, A.v, nh, nkv, hd, ai, runs, A.cos, A.sin, rot], wg((nh + nkv) * (rot / 2) + kvDim + nkv * (hd - rot)), R]);
+        steps.push(['norm_rope_store', [A.q, A.k, A.v, nh, nkv, hd, ai, runs, A.cos, A.sin, rot, L.qn, L.kn, eps], nh + nkv, R]);
         steps.push(['attn_part', [A.q, A.part, nh, nh / nkv, hd, kvDim, ai, runs, f32(1 / Math.sqrt(hd)), NONE, chunks], nh, R, chunks]);
-        steps.push(['attn_join', [A.part, A.att, nh, hd, chunks], nh, R]);
-        steps.push(['sigmoid_mul', [A.att, A.gate, nh * hd], wg(nh * hd), R]);
+        steps.push(['attn_join', [A.part, A.att, nh, hd, chunks, A.gate], nh, R]);
         steps.push(['matvec', [...L.o, A.att, A.x, 1, NONE, 0], quads(h), R]);
         addLora(l, 3, A.att, nh * hd, A.x, h);
         ai++;
       }
-      steps.push(['rms_norm', [A.x, A.xn, h, L.ln2, eps, NONE], R, 1]);
       if (withLora) {
+        steps.push(['rms_norm', [A.x, A.xn, h, L.ln2, eps, NONE], R, 1]);
         steps.push(['matvec', [...L.gate, A.xn, A.g, 0, NONE, 0], quads(inter), R]);
         addLora(l, 4, A.xn, h, A.g, inter);
         steps.push(['matvec', [...L.up, A.xn, A.u, 0, NONE, 0], quads(inter), R]);
         addLora(l, 5, A.xn, h, A.u, inter);
         steps.push(['silu_mul', [A.g, A.u, inter], wg(inter), R]);
       } else {
-        steps.push(['gate_up', [L.gate[0], L.gate[1], L.gate[2], L.up[1], L.up[2], inter, h, A.xn, A.g, NONE, A.rec], quads(inter), R]);
+        steps.push(['gate_up_norm', [L.gate[0], L.gate[1], L.gate[2], L.up[1], L.up[2], inter, h, A.x, A.g, L.ln2, eps, A.xn], quads(inter), R]);
       }
       steps.push(['matvec', [...L.down, A.g, A.x, 1, NONE, 0], quads(h), R]);
       addLora(l, 6, A.g, inter, A.x, h);
@@ -708,7 +1444,7 @@ export class ChatGpu {
 
   /** Encodes and submits `steps` ([kernel, params, x, y]); with `info` (a forward step's rows), also its rows and the
    *  copy of the logits out. */
-  run(steps, info = null) {
+  run(steps, info = null, readback = null) {
     const device = this.device;
     if (steps.length > this.paramSlots) {
       this.paramSlots = Math.max(steps.length, 2 * this.paramSlots);
@@ -719,7 +1455,7 @@ export class ChatGpu {
     this.bindGroup ??= device.createBindGroup({
       layout: this.layout,
       entries: [this.file, this.work, this.kv, this.rowsBuf].map((buffer, binding) => ({ binding, resource: { buffer } }))
-        .concat([{ binding: 4, resource: { buffer: this.params, size: 64 } }]),
+        .concat([{ binding: 4, resource: { buffer: this.params, size: 128 } }]),
     });
     const params = new Uint32Array((SLOT / 4) * steps.length);
     steps.forEach(([, p], i) => params.set(p, (SLOT / 4) * i));
@@ -733,7 +1469,10 @@ export class ChatGpu {
       pass.dispatchWorkgroups(x, y, z);
     });
     pass.end();
-    if (info) enc.copyBufferToBuffer(this.work, 4 * this.at.logits, this.staging, 0, 4 * this.vocab);
+    if (info) {
+      const [at, bytes] = readback ?? [this.at.logits, 4 * this.vocab];
+      enc.copyBufferToBuffer(this.work, 4 * at, this.staging, 0, bytes);
+    }
     device.queue.submit([enc.finish()]);
   }
 }

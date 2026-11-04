@@ -2,7 +2,7 @@
 // chat-export` wrote: the tokenizer, the prompt's tokens, the last position's logits without a package and with
 // each package, and a few greedy tokens. Also times it. Run from the repository:
 //
-//   node front-end/chat/chat-selftest.mjs [front-end/chat/chat-selftest.json] [runs/site] [--gpu <node_modules>]
+//   node front-end/chat/chat-selftest.mjs [front-end/chat/chat-selftest-qwen3.5-0.8b.json] [runs/site] [--gpu <node_modules>]
 //
 // For Qwen3.5, which Rust doesn't run, the cases' logits come from PyTorch (scripts/qwen35_reference.py):
 //
@@ -10,7 +10,7 @@
 //
 // With --gpu, the model runs on the GPU (chat-gpu.js) with WebGPU from Dawn's Node package, installed there with
 // `npm install --prefix <dir> webgpu`. With --mtp <file> (scripts/mtp_export.py's), greedy replies drafting with the
-// MTP head must be the same as without it, token for token (the CPU only). On the CPU it runs the module a page would (the relaxed-SIMD build where Node
+// MTP head must be the same as without it, token for token (on the CPU or the GPU). On the CPU it runs the module a page would (the relaxed-SIMD build where Node
 // has it, as Node 22 and later do; --plain for the other), and a hybrid model there, whose 4-bit products then take
 // their inputs at 8 bits, is checked against the cases' `logits8` and `greedy8` (qwen35_reference.py inputs8).
 import { readFileSync } from 'node:fs';
@@ -28,12 +28,13 @@ if (gpuAt > 0) {
   Object.assign(globalThis, webgpu.globals);
   Object.defineProperty(globalThis, 'navigator', { value: { gpu: webgpu.create([]) } });
 }
-const test = JSON.parse(readFileSync(args[0] ?? 'front-end/chat/chat-selftest.json', 'utf8'));
+const test = JSON.parse(readFileSync(args[0] ?? 'front-end/chat/chat-selftest-qwen3.5-0.8b.json', 'utf8'));
 const site = args[1] ?? 'runs/site';
 let t = performance.now();
 // On the GPU as the page loads it there: the file in a buffer of its own, let go once uploaded.
 const bytes = readFileSync(join(site, test.model));
-const m = gpuAt > 0 ? ChatModel.fromBytes(bytes, { plain: true }) : await ChatModel.fromBytesCpu(bytes, { relaxed: !plainCpu });
+const mtpFile = mtpAt > 0 ? readFileSync(process.argv[mtpAt + 1]) : null;
+const m = gpuAt > 0 ? ChatModel.fromBytes(bytes, { plain: true, mtpBytes: mtpFile?.byteLength ?? 0 }) : await ChatModel.fromBytesCpu(bytes, { relaxed: !plainCpu });
 if (gpuAt > 0) await m.useGpu();
 // The cases' logits and greedy tokens for what this model computes.
 const in8 = !m.gpu && m.inputs8;
@@ -172,8 +173,8 @@ await chat.reply([...turns, reply, 'Tell me a fun fact.'], [{ key: 'base', lora:
 console.log(`second turn: ${chat.parts.get('base').ids.length} positions kept, ${(performance.now() - t).toFixed(0)} ms for 20 tokens (first reply was ${tokens} tokens)`);
 
 // Drafting with the MTP head changes how a reply is run, never what it says: greedy replies the same token for token.
-if (mtpAt > 0 && !m.gpu) {
-  if (!m.loadMtp(readFileSync(process.argv[mtpAt + 1]))) fail('the MTP head did not load');
+if (mtpAt > 0) {
+  if (!m.loadMtp(mtpFile)) fail('the MTP head did not load');
   for (const q of ['Write a short story about a lighthouse keeper.', 'Make a counter page with a button, in HTML and JavaScript.']) {
     const text = {};
     let kept = '';

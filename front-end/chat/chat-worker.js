@@ -183,6 +183,8 @@ function load(gpu = false, context = null) {
         plain: gpu,
         // base.json may say the model reads more positions than its file does.
         maxContext: base.context,
+        // Room on the GPU for the MTP head (loaded once the model is ready).
+        mtpBytes: base.mtpBytes ?? 0,
       });
     } catch (e) {
       // A download that failed: what was kept of it goes (and the file is let go for the next try).
@@ -587,25 +589,33 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
   // Voice mode: the reply will be heard, not read.
   if (spoken) turns = [...turns.slice(0, -1), `${turns.at(-1)}${SPOKEN}`];
   const start = performance.now();
-  let n = 0;
+  // Answer tokens, thinking tokens, and when the first of either came (writing speed leaves out reading the prompt).
+  let n = 0, thought = 0, firstAt = 0;
   const [drafted, accepted] = [session.drafted, session.accepted];
   const text = await session.reply(turns, unique, {
     temperature,
     maxTokens,
     // Thinking first (a model that can, asked to; never a reply that will be heard): its thoughts as `thinking`.
     thinking: thinking && !spoken,
-    onThinking: (s) => post({ type: 'thinking', id, text: s }),
+    onThinking: (s) => {
+      thought++;
+      firstAt ||= performance.now();
+      post({ type: 'thinking', id, text: s });
+    },
     // The repetition guard (dry.js), on unless the page turns it off.
     dry: dry ? DRY : null,
     shouldStop: () => stop,
     onText: (s) => {
       n++;
+      firstAt ||= performance.now();
       post({ type: 'text', id, text: s });
     },
   });
   // How much of the context the conversation now takes.
-  // `drafts`: the MTP head's guesses this reply ran and how many were kept (none where it doesn't draft).
-  post({ type: 'done', id, text, tokens: n, ms: performance.now() - start, used: model.prompt([...turns, text]).length, context: model.context, drafts: [session.drafted - drafted, session.accepted - accepted] });
+  // `thought`: thinking tokens; `writeMs`: from the first token written (thought or answer) to the end; `drafts`: the
+  // MTP head's guesses this reply ran and how many were kept (none where it doesn't draft).
+  const end = performance.now();
+  post({ type: 'done', id, text, tokens: n, thought, writeMs: firstAt ? end - firstAt : 0, ms: end - start, used: model.prompt([...turns, text]).length, context: model.context, drafts: [session.drafted - drafted, session.accepted - accepted] });
   if (followUps && !stop && text) {
     suggesting = suggest(id, [...turns, text], unique)
       .catch(() => {})

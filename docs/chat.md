@@ -108,7 +108,44 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   cases): an 8-bit rounding flips with the least difference before it (half-precision keys and values, another
   order of sums), and each flip is as large as the rounding, so its logits are judged by KL (at most 0.01; 3e-5 to
   2.7e-3 on the four cases, PyTorch's 8-bit from its 16-bit 2e-4 to 2.4e-3) besides the likeliest and greedy tokens.
-- **Drafting the token after next** (2026-11-04, the CPU with three helpers or more): Qwen3.5's checkpoint has a
+- **The GPU: fewer dispatches, less read back, drafting** (2026-11-04). A token on the RTX 4090 moves 374 MB of
+  weights, 0.4 ms at its bandwidth, yet took 5.0 ms: the GPU is bound by the driver's cost per dispatch and the
+  sync that reads the logits back each token, not by its memory. Three changes in `chat-gpu.js`:
+  - *Fused kernels*: 309 -> 135 dispatches a token. `matvec4` runs up to four matrices of one input in one dispatch
+    (a DeltaNet layer's qkv, z, b, a; an attention layer's q, gate, k, v), the layer's RMSNorm folded in (`stage_x`
+    norms the row into workgroup memory, with the same sums as `rms_norm`, and writes it out for a package's
+    steps); `gate_up_norm` folds the FFN's norm in the same way; `delta_layer` is `delta_conv`, `delta_conv_keep` and
+    `delta_rule` in one (a workgroup per head, its rows in order: each thread's channel of q, k and v convolved,
+    the rule, then the head's channels of the saved inputs shifted); `norm_rope_store` is the query and key norms
+    and `rope_store` in one (a workgroup per head of a row); `attn_join` multiplies by the output gate itself. The
+    logits moved by 7.9e-6 at most (contraction differs), 1.8-2.2e-5 from PyTorch as before, going back exact, the
+    self-test's packages the same. A bare token (a forward with every logit read back) 5.50 -> 4.42 ms (1.24x).
+  - *Only the logits sampling can use come back* (`logit_max`, `logit_pick`): the largest logit, then by chunks of
+    1,024 tokens those within 4 of it (sampling takes none under a twentieth of the likeliest, e^-3; DRY only
+    lowers), each chunk's count and pairs into 64 slots; the page expands them into a logits array with -Infinity
+    elsewhere, so `pick`, DRY and the mix see the same distribution (every candidate's logit identical to the full
+    one over 240 positions, 8.9 candidates a position, 197 at most; a chunk past its slots has the page read every
+    logit, 0 times in those). 46 KB read back instead of 367 KB, and no exponential over 91,683 tokens in
+    JavaScript. Replies the same as before, greedy and sampled, on four prompts; a whole reply through `ChatSession`, this and the
+    fused kernels together, 6.11 -> 5.18 ms a token (1.18x; 164 -> 193 tokens/s).
+  - *Drafting* (the MTP head, below, on the GPU): the head's file goes into room reserved after the model in the
+    file buffer (base.json's `mtpBytes`, so the worker can reserve it before the head arrives); a sequence keeps the
+    head's keys and values in the pool (`mk`, grown as the reply goes), the updates a speculative step holds back
+    (`pend`), and the last step's final hidden states in the work buffer (`A.hid`, one sequence's at a time:
+    `hidOwner`). One submit a step: the head's rows (`headSteps`: fc over `norm_rows` of the next token's embedding
+    and the hidden state each row goes on from, its layer through the same fused kernels with the head's rows after
+    the step's in the rows buffer and the rotation's position in word 7, the final norm, the draft logits and
+    `draft_pick`'s guess into work memory), then the two rows, the second's token read from that guess by `embed`
+    (or the closing word), `delta_layer` holding the second row's update back in `pend` (its output from the memory
+    as it would be), both rows' candidate logits, and one readback of the guess with them. `delta_commit` makes the
+    held-back updates at the start of the next step (or before a state is saved); a rejection drops them. Greedy
+    replies the same with and without, with Think, a second turn and a package; guesses kept 36-72% as on the CPU
+    (`chat-selftest.mjs --gpu ... --mtp`). A second row costs about 0.45 of one (a step 3.9 -> 5.5 ms), so a guess pays only when kept
+    about half the time: with the pause rule (below) greedy replies on four prompts 5.74 -> 5.14 ms a token (1.12x: a
+    story with 37% of guesses kept 4.93 -> 4.95, a canvas page with 71% 4.70 -> 4.25, a Think reply 5.59 -> 4.50, the
+    law package 7.75 -> 6.88), sampled at 0.7 5.57 -> 5.27 (1.06x).
+- **Drafting the token after next** (2026-11-04, the CPU with three helpers or more; the GPU since the same evening,
+  above): Qwen3.5's checkpoint has a
   multi-token prediction head (`mtp.*`: fc over the normed embedding of the next token and the normed final hidden
   state, embedding first, after the model's final norm; one gated attention layer with its FFN; a final norm; the
   tied output layer), which guesses the token after next. Each step of a reply runs the token decided and the head's
@@ -141,7 +178,11 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   more (`MTP_HELPERS`; the worker fetches the file, keeping it in the Cache API, only then, after the model is ready).
   One part's reply samples from `likelihoods` (e^(l - largest) for the logits within 30 of the largest, unnormalised:
   `pick` and DRY only compare them) instead of a softmax over all 91,683 tokens, 12.26 -> 11.64 ms a token without
-  drafting. The worker's `done` message says how many guesses a reply ran and kept (`drafts`).
+  drafting. The worker's `done` message says how many guesses a reply ran and kept (`drafts`). A guess pays only
+  when it is kept often enough to cover the second row's cost, so (since the GPU's drafting) a reply judges its
+  guesses twelve at a time (`DRAFT_WINDOW`): kept less than half the time on the GPU, a quarter on the CPU
+  (`enough`, from the second row's cost on each), it writes the next eight tokens without (`DRAFT_PAUSE`), then
+  starts the head afresh from where it is and tries again.
 - **Keys and values at half precision** (2026-11-04, the CPU): a hybrid model's sequence keeps them as IEEE halves
   (`Seq::kh`, `vh`; `to_half` rounds to nearest, ties to even, and saturates at ±65,504; `unhalf8` widens eight
   exactly, subnormals too, in four SIMD operations per four: the same as `Math.f16round` on 4,000,032 values with
@@ -152,8 +193,15 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   (a near tie), mean KL 7.7e-8, the largest logit difference 8.6e-3; within 2.7-3.0e-3 of PyTorch on the self-test
   (1.0-1.6e-3 with f32), the reply the same, going back exact, any number of threads the same to the bit. Writing
   at 7 helpers on the CCD 82.8 -> 86.5 tokens/s on a short prompt and 62.0 -> 70.6 after 4,293 positions. The GPU
-  keeps f32 (its kernels are shared with SmolLM2 and the guesser, and its attention already takes the same time at
-  any length); halves there would halve its pool, which needs a store pass of its own (a pair of halves a word).
+  keeps f32 (its attention already takes the same time at any length); halves there would halve its pool, which
+  needs a store pass of its own (a pair of halves a word).
+- **The reply's stats line** (2026-11-04): "174 tokens (+512 thinking) in 9.6 s · writing 71.4/s · context 12%
+  full". Until then it said "174 tokens in 9.6 s (18.1/s)": the answer's tokens over the reply's whole time, which
+  holds the thinking (whose tokens it didn't count) and reading the conversation first, so with Think on it
+  understated the speed several times over (the user asked what the 18.1 meant). The worker's `done` now says the
+  thinking's tokens (`thought`) and the time from the first token written, thought or answer, to the last
+  (`writeMs`), and the line gives every token written over that time. A worker that doesn't say (the tests' stand-in)
+  gets the old line.
 - **Slow replies** (chat-app.js `speed`): the writing speed of each reply (first word to last, so reading a long
   conversation first doesn't count) is kept for the last three; when their median is under 8 tokens a second (about
   reading speed, and only just ahead of the voice), the reply's stats line and the talk screen suggest the other
@@ -324,11 +372,17 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     (`data-alone` and `data-thinks` on `<html>`, set in the head), as rewriting the lede once base.json came moved
     the whole page up a line 40-250 ms after it opened (a layout shift of 0.12-0.14 on the desktop; now 0 on a visit
     after the first).
-  - *Released*: `runs/site/models` holds it beside SmolLM2's file, and base.json names it; checked live in headless
-    Chromium, on the CPU and with WebGPU: "Qwen3.5-0.8B, 379 MB to download once", "0.8B parameters", each answer
-    "Packages off: the base model alone". Going back: `runs/build/base-smollm2.json` as `runs/site/models/base.json`,
-    `PUBLISH=0 sh deploy/bundle-site.sh`, Release back-end. `runs/site-q35` (`serve --site runs/site-q35`) is the
-    same site for trying exports locally.
+  - *Released*: `runs/site/models` holds it, and base.json names it; checked live in headless Chromium, on the CPU
+    and with WebGPU: "Qwen3.5-0.8B, 379 MB to download once", "0.8B parameters", each answer "Packages off: the base
+    model alone". `runs/site-q35` (`serve --site runs/site-q35`) is the same site for trying exports locally.
+  - *SmolLM2's path went* (2026-11-04, the user: "you can remove smollm stuff"): the chat runs Qwen3.5's hybrid model
+    only. `chat-model.js` refuses a model file without `layer_types` and no longer describes a Llama model to
+    guesser-wasm (whose `init` and Llama forward stay, for the guesser); `chat-gpu.js` has its own copy of the
+    shared WGSL (so its kernels can change for Qwen3.5 alone) without SmolLM2's one-pass attention, and refuses a
+    model that isn't hybrid; the About page no longer has the line for packages made for SmolLM2; the self-test's
+    default cases are Qwen3.5's; and SmolLM2's file left `runs/site` (to `runs/build/`; the bundle 1.2 GB -> 1.0 GB,
+    released in site-20261104-0629), so going back to it would mean its file, base.json and packages again. The
+    back end's tools still run Llama models (`pack-train --model HuggingFaceTB/SmolLM2-360M-Instruct` and the rest).
   - *In Rust* (2026-11-01, night): `model.rs` runs it too (`HybridConfig`; the Gated DeltaNet in `hybrid.rs`), from
     the page's own weights: `chat-export --rust-model runs/models/qwen35-page` writes every weight as the page computes
     with it (f32, 2.4 GB, with the cut tokenizer and the norms as stored), so `pack-train`, `pack-answer`, `pack-dpo`,

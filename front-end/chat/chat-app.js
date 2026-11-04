@@ -1446,7 +1446,12 @@ function onWorker({ data: m }) {
     const meta = (lastMeta = document.createElement('div'));
     meta.className = 'meta';
     const stats = document.createElement('span');
-    stats.textContent = `${m.tokens} tokens in ${(m.ms / 1000).toFixed(1)} s (${((1000 * m.tokens) / m.ms).toFixed(1)}/s)${m.used ? ` · context ${Math.min(100, Math.round((100 * m.used) / m.context))}% full` : ''}`;
+    // The answer's tokens (and the thinking's), the reply's whole time, and how fast it wrote: every token, thought or
+    // answer, from the first to the last, so reading the conversation first doesn't count (a worker that doesn't say,
+    // the answer's tokens over the whole time).
+    const written = m.tokens + (m.thought ?? 0);
+    const rate = m.writeMs > 0 && written > 1 ? `writing ${((1000 * (written - 1)) / m.writeMs).toFixed(1)}/s` : `(${((1000 * m.tokens) / m.ms).toFixed(1)}/s)`;
+    stats.textContent = `${m.tokens} tokens${m.thought ? ` (+${m.thought} thinking)` : ''} in ${(m.ms / 1000).toFixed(1)} s${m.writeMs > 0 ? ' · ' : ' '}${rate}${m.used ? ` · context ${Math.min(100, Math.round((100 * m.used) / m.context))}% full` : ''}`;
     meta.append(stats);
     if (m.text) meta.append(copyButton(m.text));
     const slow = speed.add(m.tokens, current.firstAt);

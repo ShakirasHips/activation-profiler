@@ -159,9 +159,6 @@
     chat.replaceChildren(Object.assign(document.createElement('span'), { className: 'label', textContent: 'Chat' }),
       Object.assign(document.createElement('a'), { href: '/', textContent: name }),
       `, stored at 4 bits: ${Math.round(b.bytes / 1e6)} MB, downloaded once.`);
-    if (b.packages !== false) return;
-    const packs = document.getElementById('about-packs');
-    packs.lastChild.textContent = ' of 0.72 MB for ten subjects, made for the smaller SmolLM2-360M; the chat answers without them for now.';
   }).catch(() => {});
 </script>
 <script type="module" src="/site.js"></script>

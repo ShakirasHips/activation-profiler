@@ -144,7 +144,8 @@ file's "Current state" if that changes.
   about 78 tokens/s in Chromium on the desktop CPU (69 after 4,293 positions, where it was 27; 2026-11-04, `docs/chat.md`,
   *Sharing more than the products*; where the browser has relaxed SIMD, the 4-bit products take their inputs at 8 bits,
   a third faster on one thread, KL 0.0009, *Inputs at 8 bits*; with three helpers or more it drafts the token after
-  next with Qwen3.5's MTP head, 1.1-1.3x, *Drafting the token after next*) and 138–141 on the GPU. Since 2026-11-02 (release
+  next with Qwen3.5's MTP head, 1.1-1.3x, *Drafting the token after next*) and on the GPU about 193 tokens/s, 1.1x more with drafting where its guesses are kept (138–141
+  before 2026-11-04's fused kernels, sparse readback and drafting there; *The GPU: fewer dispatches*). Since 2026-11-02 (release
   `site-20261101-2157`) it answers with its own packages (below), and Think (settings, on by default since 2026-11-02) has it think
   first. Since 2026-11-03 the model is Qwen3.5 with the "Weight-Space Programming" edit (two rank-one changes to
   layers 15 and 19's down_proj, `models/qwen3.5-0.8b-856ff9b9.bin`; the unedited file stays in `runs/site`, its
@@ -153,9 +154,9 @@ file's "Current state" if that changes.
   until they are retrained on it (`docs/chat.md`, *Thinking that goes round in circles*). A conversation reads up to
   64K tokens (16K by default, 8K on phones since 2026-11-03, 4K before; all 64K fit on the CPU since its keys and
   values went to half precision on 2026-11-04, about 40K before), its memory
-  growing with it (`docs/chat.md`, Context; base.json's `context` says what the model reads). SmolLM2's file is
-  still in `runs/site`, so going back is its base.json (`runs/build/base-smollm2.json`),
-  `pack-publish` from `runs/packs` (SmolLM2's packages), `PUBLISH=0` bundle and Release back-end. Rust runs Qwen3.5
+  growing with it (`docs/chat.md`, Context; base.json's `context` says what the model reads). The chat runs Qwen3.5
+  only since 2026-11-04 (SmolLM2's path and its file in `runs/site` went; `docs/chat.md`, *SmolLM2's path went*).
+  Rust runs Qwen3.5
   too (`runs/models/qwen35-page`, the page's exact weights), so every command works on it. Voice
   mode (Silero VAD and Moonshine tiny in our own WebAssembly, and a voice distilled from Kokoro, its files kept in
   the browser's cache) is a conversation, not turns (2026-11-01): it reads the question while it is said and
@@ -292,6 +293,7 @@ $P -I scripts/qwen35_reference.py Qwen/Qwen3.5-0.8B runs/site-q35/models/qwen3.5
 $P -I scripts/qwen35_reference.py inputs8 Qwen/Qwen3.5-0.8B runs/site-q35/models/qwen3.5-0.8b-<hash>.bin front-end/chat/chat-selftest-qwen3.5-0.8b.json   # the 8-bit inputs' reference
 $P -I scripts/mtp_export.py runs/site/models/qwen3.5-0.8b-<hash>.bin runs/site/models   # the MTP head's file (base.json's mtp)
 node front-end/chat/chat-selftest.mjs front-end/chat/chat-selftest-qwen3.5-0.8b.json runs/site --mtp runs/site/models/qwen3.5-0.8b-mtp-<hash>.bin
+node front-end/chat/chat-selftest.mjs front-end/chat/chat-selftest-qwen3.5-0.8b.json runs/site --gpu runs/build/dawn/node_modules --mtp runs/site/models/qwen3.5-0.8b-mtp-<hash>.bin   # the GPU (Dawn: npm install --prefix runs/build/dawn webgpu)
 node front-end/chat/chat-selftest.mjs front-end/chat/chat-selftest-qwen3.5-0.8b.json runs/site-q35
 # Qwen3.5 in Rust: chat-export's --rust-model writes the page's weights as a model folder every command loads
 # (add it to the export above), checked against PyTorch; then packages for it, as for SmolLM2 (docs/packages.md)
