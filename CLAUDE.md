@@ -142,7 +142,8 @@ file's "Current state" if that changes.
   several threads where the page is cross-origin isolated) or with WebGPU, checked against PyTorch
   (`scripts/qwen35_reference.py`); 379 MB (rounded by GPTQ, its vocabulary cut to the 91,683 tokens English uses),
   about 78 tokens/s in Chromium on the desktop CPU (69 after 4,293 positions, where it was 27; 2026-11-04, `docs/chat.md`,
-  *Sharing more than the products*) and 138–141 on the GPU. Since 2026-11-02 (release
+  *Sharing more than the products*; where the browser has relaxed SIMD, the 4-bit products take their inputs at 8 bits,
+  a third faster on one thread, KL 0.0009, *Inputs at 8 bits*) and 138–141 on the GPU. Since 2026-11-02 (release
   `site-20261101-2157`) it answers with its own packages (below), and Think (settings, on by default since 2026-11-02) has it think
   first. Since 2026-11-03 the model is Qwen3.5 with the "Weight-Space Programming" edit (two rank-one changes to
   layers 15 and 19's down_proj, `models/qwen3.5-0.8b-856ff9b9.bin`; the unedited file stays in `runs/site`, its
@@ -276,7 +277,8 @@ $B pack-judge --gpu --model Qwen/Qwen3-8B --dir runs/tests/law   # rubric and he
 ```sh
 # The browser chat's model file, and the page's model against Rust's (docs/chat.md)
 $B chat-export --packs runs/site/packs/law-r2-<hash> --eval data/domains/law/eval.jsonl   # -> runs/site/models/
-node front-end/chat/chat-selftest.mjs                                     # the page's model against Rust's, and its speed
+sh front-end/guesser/build-wasm.sh                                        # the CPU model's four modules (threaded or not, relaxed SIMD or not)
+node front-end/chat/chat-selftest.mjs                                     # the page's model against Rust's, and its speed (--plain: the module without relaxed SIMD)
 node front-end/chat/long-selftest.mjs [model] [positions] [--gpu <node_modules>]   # long conversations: growing sequences, recall
 # Qwen3.5-0.8B instead (PyTorch, from the voice venv, checks it, since Rust doesn't run its DeltaNet layers)
 P=runs/tts-venv312/bin/python
@@ -286,6 +288,7 @@ $P -I scripts/qwen35_reference.py vocab Qwen/Qwen3.5-0.8B runs/build/qwen35-voca
 $B chat-export --model Qwen/Qwen3.5-0.8B --out runs/site-q35 --rounded runs/build/qwen35-gptq.safetensors \
     --input-stats runs/build/qwen35-stats.safetensors --keep-tokens runs/build/qwen35-vocab.json
 $P -I scripts/qwen35_reference.py Qwen/Qwen3.5-0.8B runs/site-q35/models/qwen3.5-0.8b-<hash>.bin front-end/chat/chat-selftest-qwen3.5-0.8b.json
+$P -I scripts/qwen35_reference.py inputs8 Qwen/Qwen3.5-0.8B runs/site-q35/models/qwen3.5-0.8b-<hash>.bin front-end/chat/chat-selftest-qwen3.5-0.8b.json   # the 8-bit inputs' reference
 node front-end/chat/chat-selftest.mjs front-end/chat/chat-selftest-qwen3.5-0.8b.json runs/site-q35
 # Qwen3.5 in Rust: chat-export's --rust-model writes the page's weights as a model folder every command loads
 # (add it to the export above), checked against PyTorch; then packages for it, as for SmolLM2 (docs/packages.md)

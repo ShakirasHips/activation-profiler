@@ -180,6 +180,91 @@ unsafe fn matvec_rows_q<const T: usize>(m: &Mat, xq: *const i16, xs: *const f32,
     }
 }
 
+/// `matvec_rows_q` for 4-bit weights with `x` as i8 in groups of 32 (`xq`, `xs` its scales, `xc` each group's
+/// correction from `quantize8`; d a multiple of 128), with relaxed SIMD's i8 · i7 dot product: a weight's four bits as
+/// they are stored (0 to 15, so the i7 operand, and the result the same in every engine), sixteen products at once.
+/// Four groups go together: each one's sum is exact in i32 (8 · Σ x taken off for the + 8 the stored weights carry),
+/// the four are gathered into one vector, and their four scales are widened at once and applied together. Rounding x
+/// to 8 bits is the error (2⁻⁸ of its group's largest value): KL 0.0009 on Qwen3.5's answers.
+#[cfg(target_feature = "relaxed-simd")]
+unsafe fn matvec_rows_q8<const T: usize>(m: &Mat, xq: *const i8, xs: *const f32, xc: *const i32, r0: usize, out: *mut f32, o0: usize, o1: usize) {
+    let (n, d) = (m.n, m.d);
+    let groups = d / 32;
+    let xq: [*const v128; T] = core::array::from_fn(|i| unsafe { xq.add((r0 + i) * d) as *const v128 });
+    let xs: [*const f32; T] = core::array::from_fn(|i| unsafe { xs.add((r0 + i) * groups) });
+    let xc: [*const i32; T] = core::array::from_fn(|i| unsafe { xc.add((r0 + i) * groups) });
+    let (mask, zero) = (u8x16_splat(15), i32x4_splat(0));
+    unsafe {
+        for o in o0..o1 {
+            let w = m.q.add(o * (d / 2));
+            let s = (m.s as *const u16).add(o * groups);
+            let mut acc = [f32x4_splat(0.0); T];
+            for g in (0..groups).step_by(4) {
+                let sw = unhalf8(v128_load64_zero(s.add(g) as *const u64)).0;
+                // Byte j holds weight j in its low four bits and weight j + 16 in its high four, each + 8.
+                let wv: [(v128, v128); 4] = core::array::from_fn(|j| {
+                    let b = v128_load(w.add((g + j) * 16) as *const v128);
+                    (v128_and(b, mask), u8x16_shr(b, 4))
+                });
+                for i in 0..T {
+                    let x = xq[i].add(2 * g);
+                    let [d0, d1, d2, d3]: [v128; 4] = core::array::from_fn(|j| {
+                        let lo = i32x4_relaxed_dot_i8x16_i7x16_add(v128_load(x.add(2 * j)), wv[j].0, zero);
+                        i32x4_relaxed_dot_i8x16_i7x16_add(v128_load(x.add(2 * j + 1)), wv[j].1, lo)
+                    });
+                    // [Σd0, Σd1, Σd2, Σd3] by two rounds of pairing lanes.
+                    let s01 = i32x4_add(i32x4_shuffle::<0, 4, 1, 5>(d0, d1), i32x4_shuffle::<2, 6, 3, 7>(d0, d1));
+                    let s23 = i32x4_add(i32x4_shuffle::<0, 4, 1, 5>(d2, d3), i32x4_shuffle::<2, 6, 3, 7>(d2, d3));
+                    let sum = i32x4_add(i32x4_shuffle::<0, 1, 4, 5>(s01, s23), i32x4_shuffle::<2, 3, 6, 7>(s01, s23));
+                    let sum = i32x4_sub(sum, v128_load(xc[i].add(g) as *const v128));
+                    let sc = f32x4_mul(sw, v128_load(xs[i].add(g) as *const v128));
+                    acc[i] = f32x4_add(acc[i], f32x4_mul(f32x4_convert_i32x4(sum), sc));
+                }
+            }
+            for i in 0..T {
+                *out.add((r0 + i) * n + o) = hsum(acc[i]);
+            }
+        }
+    }
+}
+
+/// `x` [rows, d] (d a multiple of 32) as i8 in groups of 32, each scaled so its largest magnitude is 127 (rounded as
+/// `quantize` does), the scales, and per group what `matvec_rows_q8` takes off: 8 · Σ x.
+#[cfg(target_feature = "relaxed-simd")]
+fn quantize8(x: &[f32], rows: usize, d: usize, xq: &mut Vec<i8>, xs: &mut Vec<f32>, xc: &mut Vec<i32>) {
+    xq.resize(rows * d, 0);
+    xs.resize(rows * d / 32, 0.0);
+    xc.resize(rows * d / 32, 0);
+    for (g, (xg, qg)) in x[..rows * d].chunks_exact(32).zip(xq.chunks_exact_mut(32)).enumerate() {
+        unsafe {
+            let v: [v128; 8] = core::array::from_fn(|c| v128_load(xg.as_ptr().add(4 * c) as *const v128));
+            let m = v.iter().fold(f32x4_splat(0.0), |m, &v| f32x4_max(m, f32x4_abs(v)));
+            let max = f32x4_extract_lane::<0>(m).max(f32x4_extract_lane::<1>(m)).max(f32x4_extract_lane::<2>(m)).max(f32x4_extract_lane::<3>(m));
+            let (s, inv) = if max > 0.0 { (max / 127.0, 127.0 / max) } else { (0.0, 0.0) };
+            xs[g] = s;
+            let inv = f32x4_splat(inv);
+            let q = |c: usize| i32x4_trunc_sat_f32x4(round4(f32x4_mul(v[c], inv)));
+            let h = |c: usize| i16x8_narrow_i32x4(q(2 * c), q(2 * c + 1));
+            let (b0, b1) = (i8x16_narrow_i16x8(h(0), h(1)), i8x16_narrow_i16x8(h(2), h(3)));
+            v128_store(qg.as_mut_ptr() as *mut v128, b0);
+            v128_store(qg.as_mut_ptr().add(16) as *mut v128, b1);
+            let eight = i8x16_splat(8);
+            let c = i32x4_relaxed_dot_i8x16_i7x16_add(b1, eight, i32x4_relaxed_dot_i8x16_i7x16_add(b0, eight, i32x4_splat(0)));
+            xc[g] = i32x4_extract_lane::<0>(c) + i32x4_extract_lane::<1>(c) + i32x4_extract_lane::<2>(c) + i32x4_extract_lane::<3>(c);
+        }
+    }
+}
+
+/// Whether a hybrid model's 4-bit products take their inputs at 8 bits (`matvec_rows_q8`; set by `init_hybrid` in a
+/// build with relaxed SIMD). SmolLM2 and the guesser keep 16.
+static mut I8_INPUTS: bool = false;
+
+/// Which kernels this build has: 1 with relaxed SIMD's i8 dot product (a hybrid model's inputs at 8 bits), else 0.
+#[unsafe(no_mangle)]
+pub extern "C" fn relaxed() -> u32 {
+    cfg!(target_feature = "relaxed-simd") as u32
+}
+
 /// `x` [rows, d] (d a multiple of 32) as i16 in groups of 32, each scaled so its largest magnitude is 32,767
 /// (int8 weights reach ±127, so eight products of a lane stay far inside i32), and the scales.
 /// Rounded half away from zero, as `f32::round`, in four lanes: v − trunc(v) is exact.
@@ -214,6 +299,12 @@ fn quantize(x: &[f32], rows: usize, d: usize, xq: &mut Vec<i16>, xs: &mut Vec<f3
 /// Scratch for `quantize`, shared by every matvec (on the calling thread; helpers only read it).
 static mut XQ: Vec<i16> = Vec::new();
 static mut XS: Vec<f32> = Vec::new();
+#[cfg(target_feature = "relaxed-simd")]
+static mut XQ8: Vec<i8> = Vec::new();
+#[cfg(target_feature = "relaxed-simd")]
+static mut XS8: Vec<f32> = Vec::new();
+#[cfg(target_feature = "relaxed-simd")]
+static mut XC8: Vec<i32> = Vec::new();
 
 /// Work to share between threads: up to four matrix products of one input (`mats`, `outs`; the input as i16 in
 /// groups with their scales, from `quantize`, or as f32 when `q` is null) for `rows` rows, or, when `each` is set,
@@ -226,6 +317,14 @@ struct Job {
     k: usize,
     q: *const i16,
     s: *const f32,
+    /// The input also as i8, with its scales and each group's correction (`quantize8`), for the 4-bit products, when
+    /// not null.
+    #[cfg_attr(not(target_feature = "relaxed-simd"), allow(dead_code))]
+    q8: *const i8,
+    #[cfg_attr(not(target_feature = "relaxed-simd"), allow(dead_code))]
+    s8: *const f32,
+    #[cfg_attr(not(target_feature = "relaxed-simd"), allow(dead_code))]
+    c8: *const u8,
     x: *const f32,
     rows: usize,
     each: Option<unsafe fn(*const u8, usize)>,
@@ -240,6 +339,9 @@ impl Job {
         k: 0,
         q: core::ptr::null(),
         s: core::ptr::null(),
+        q8: core::ptr::null(),
+        s8: core::ptr::null(),
+        c8: core::ptr::null(),
         x: core::ptr::null(),
         rows: 0,
         each: None,
@@ -254,6 +356,21 @@ unsafe fn run(job: &Job, i: usize, o0: usize, o1: usize) {
     let (rows, out) = (job.rows, job.outs[i]);
     let mut r = 0;
     unsafe {
+        #[cfg(target_feature = "relaxed-simd")]
+        if !job.q8.is_null() && m.bits == 4 {
+            let (q, s, c) = (job.q8, job.s8, job.c8 as *const i32);
+            while r + 4 <= rows {
+                matvec_rows_q8::<4>(m, q, s, c, r, out, o0, o1);
+                r += 4;
+            }
+            match rows - r {
+                3 => matvec_rows_q8::<3>(m, q, s, c, r, out, o0, o1),
+                2 => matvec_rows_q8::<2>(m, q, s, c, r, out, o0, o1),
+                1 => matvec_rows_q8::<1>(m, q, s, c, r, out, o0, o1),
+                _ => {}
+            }
+            return;
+        }
         if !job.q.is_null() {
             let (q, s) = (job.q, job.s);
             while r + 4 <= rows {
@@ -297,7 +414,22 @@ fn matvecs(x: &[f32], rows: usize, products: &mut [(&Mat, &mut [f32])]) {
         (job.mats[i], job.outs[i]) = (*m as *const Mat, out.as_mut_ptr());
     }
     unsafe {
-        if d % 32 == 0 {
+        // 4-bit products of a hybrid model take the input at 8 bits where the build can; the rest at 16.
+        #[cfg(target_feature = "relaxed-simd")]
+        let (eight, sixteen) = if *(&raw const I8_INPUTS) && d % 128 == 0 {
+            (products.iter().any(|(m, _)| m.bits == 4), products.iter().any(|(m, _)| m.bits != 4))
+        } else {
+            (false, true)
+        };
+        #[cfg(not(target_feature = "relaxed-simd"))]
+        let sixteen = true;
+        #[cfg(target_feature = "relaxed-simd")]
+        if eight {
+            let (xq, xs, xc) = (&mut *(&raw mut XQ8), &mut *(&raw mut XS8), &mut *(&raw mut XC8));
+            quantize8(x, rows, d, xq, xs, xc);
+            (job.q8, job.s8, job.c8) = (xq.as_ptr(), xs.as_ptr(), xc.as_ptr() as *const u8);
+        }
+        if sixteen && d % 32 == 0 {
             let (xq, xs) = (&mut *(&raw mut XQ), &mut *(&raw mut XS));
             quantize(x, rows, d, xq, xs);
             (job.q, job.s) = (xq.as_ptr(), xs.as_ptr());
@@ -1660,6 +1792,7 @@ pub extern "C" fn input(words: usize) -> *mut u32 {
 pub extern "C" fn init() {
     let st = state();
     st.model = Some(Model::new(&st.input));
+    unsafe { *(&raw mut I8_INPUTS) = false };
 }
 
 /// Sets up a hybrid model (`Hybrid`, Qwen3.5) from the `input` buffer: hidden size, attention heads, KV heads, head
@@ -1673,6 +1806,7 @@ pub extern "C" fn init() {
 pub extern "C" fn init_hybrid() {
     let st = state();
     st.model = Some(Model::new_hybrid(&st.input));
+    unsafe { *(&raw mut I8_INPUTS) = cfg!(target_feature = "relaxed-simd") };
 }
 
 /// A sequence with room for `cap` positions of its own, in every layer (a hybrid model's: every attention layer, its

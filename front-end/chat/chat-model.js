@@ -8,7 +8,6 @@
 //   const chat = new ChatSession(m);
 //   await chat.reply(['My landlord kept my deposit…'], [{ key: 'law', lora: law, weight: 1 }], { onText });
 import { GUESSER_WASM } from '../guesser/guesser-wasm.js';
-import { GUESSER_WASM_MT } from '../guesser/guesser-wasm-mt.js';
 import { readFile, Tokenizer } from '../guesser/guesser.js';
 import { ChatGpu } from './chat-gpu.js';
 import { applyDry, dryPenalties } from './dry.js';
@@ -42,10 +41,29 @@ const CPU_MEMORY = 2 ** 31;
 // next turn, follow-up questions or voice mode's reading ahead go back to.
 const CHECKPOINTS = 3;
 
-function instantiate() {
-  const bytes = Uint8Array.from(atob(GUESSER_WASM), (c) => c.charCodeAt(0));
+const fromBase64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+function instantiate(source = GUESSER_WASM) {
+  const bytes = fromBase64(source);
   if (!WebAssembly.validate(bytes)) throw new Error('this browser lacks WebAssembly SIMD');
   return new WebAssembly.Instance(new WebAssembly.Module(bytes), {}).exports;
+}
+
+/** Whether this browser's WebAssembly has relaxed SIMD: a module of one function using its i8 dot product, validated.
+ *  Where it does, the CPU model is guesser-wasm's relaxed-SIMD build, whose Qwen3.5 products take their inputs at 8
+ *  bits (KL 0.0009 on its answers; a third faster on one thread, the same where reading the weights is what limits). */
+export const RELAXED_SIMD = (() => {
+  try {
+    return WebAssembly.validate(Uint8Array.from([0, 97, 115, 109, 1, 0, 0, 0, 1, 8, 1, 96, 3, 123, 123, 123, 1, 123, 3, 2, 1, 0, 10, 13, 1, 11, 0, 32, 0, 32, 1, 32, 2, 253, 147, 2, 11]));
+  } catch {
+    return false;
+  }
+})();
+
+/** The CPU model's module (base64): threaded or not, with relaxed SIMD where `relaxed`. Only the one used is loaded. */
+async function cpuModule(threaded, relaxed = RELAXED_SIMD) {
+  if (threaded) return relaxed ? (await import('../guesser/guesser-wasm-mt-rx.js')).GUESSER_WASM_MT_RX : (await import('../guesser/guesser-wasm-mt.js')).GUESSER_WASM_MT;
+  return relaxed ? (await import('../guesser/guesser-wasm-rx.js')).GUESSER_WASM_RX : GUESSER_WASM;
 }
 
 // Helper threads for the CPU model: one per core beyond two (one runs the model, one is left for the page and voice
@@ -63,11 +81,11 @@ export function helpersWanted() {
  * an instance of the same module on one shared memory, which share every matrix product; or, with none, or if that
  * fails, the single-threaded one. Its memory is the shared one (up to 2 GB, the most the build allows).
  */
-async function instantiateCpu(helpers = helpersWanted()) {
+async function instantiateCpu(helpers = helpersWanted(), relaxed = RELAXED_SIMD) {
   if (helpers > 0) {
     const started = [];
     try {
-      const module = await WebAssembly.compile(Uint8Array.from(atob(GUESSER_WASM_MT), (c) => c.charCodeAt(0)));
+      const module = await WebAssembly.compile(fromBase64(await cpuModule(true, relaxed)));
       const memory = new WebAssembly.Memory({ initial: 17, maximum: 32768, shared: true });
       const { exports } = await WebAssembly.instantiate(module, { env: { memory } });
       const wasm = Object.assign({}, exports, { memory, helpers });
@@ -90,7 +108,7 @@ async function instantiateCpu(helpers = helpersWanted()) {
       console.warn(`the chat model runs on one thread: ${e.message ?? e}`);
     }
   }
-  return Object.assign({}, instantiate(), { helpers: 0 });
+  return Object.assign({}, instantiate(await cpuModule(false, relaxed)), { helpers: 0 });
 }
 
 function fromHalf(h) {
@@ -216,7 +234,17 @@ export class ChatModel {
   static fromBytes(bytes, { plain = false, maxContext } = {}) {
     const b = new Uint8Array(bytes.buffer ?? bytes, bytes.byteOffset ?? 0, bytes.byteLength);
     if (plain) return new ChatModel({ plain: b.slice(), reload: async () => b.slice(), maxContext });
-    const wasm = instantiate();
+    return ChatModel.inModule(instantiate(), b, { maxContext });
+  }
+
+  /** fromBytes on one thread with the module a page would use (`relaxed`: the relaxed-SIMD build, where the
+   *  browser or Node has it), as the self-test checks it. */
+  static async fromBytesCpu(bytes, { relaxed = RELAXED_SIMD, maxContext } = {}) {
+    const b = new Uint8Array(bytes.buffer ?? bytes, bytes.byteOffset ?? 0, bytes.byteLength);
+    return ChatModel.inModule(instantiate(await cpuModule(false, relaxed)), b, { maxContext });
+  }
+
+  static inModule(wasm, b, { maxContext }) {
     const file = wasm.alloc(b.byteLength);
     new Uint8Array(wasm.memory.buffer, file, b.byteLength).set(b);
     return new ChatModel({ wasm, file, bytes: b.byteLength, maxContext });
@@ -234,6 +262,9 @@ export class ChatModel {
     // from there in place.
     this.source = src.source ?? null;
     this.helpers = src.helpers ?? 0;
+    // Whether the CPU model's 4-bit products take their inputs at 8 bits (guesser-wasm's relaxed-SIMD build, for a
+    // hybrid model; `hybrid` is known once the file is read, below).
+    this.relaxedModule = !!this.wasm?.relaxed?.();
     this.gpu = null;
     this.gpuContext = null;
     // Views of the module's memory last only until it grows: take addresses, and copy what is kept.
@@ -264,6 +295,7 @@ export class ChatModel {
     // page's weights) update its own matrices (`packMatrices`). Whether the published packages are for this model is
     // base.json's to say (`packages: false` where they aren't).
     this.hybrid = !!c.layer_types;
+    this.inputs8 = this.relaxedModule && this.hybrid;
     // Keys and values a sequence keeps per position on the CPU: 12 KB for Qwen3.5-0.8B (halves; its 18 DeltaNet
     // layers keep none), 80 KB for SmolLM2-360M (f32). They share the module's 2 GB with the model: a conversation may take
     // what is left beside the file and 512 MB of scratch, with room for a sequence growing (its old values alive

@@ -14,6 +14,8 @@
 
 /front-end/guesser/guesser-wasm/target
 /front-end/guesser/guesser-wasm/target-mt
+/front-end/guesser/guesser-wasm/target-rx
+/front-end/guesser/guesser-wasm/target-mt-rx
 /front-end/chat/voice-wasm/target
 /front-end/chat/voice-wasm/target-mt
 /front-end/dist

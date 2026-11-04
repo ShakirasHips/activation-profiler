@@ -9,14 +9,17 @@
 //   node front-end/chat/chat-selftest.mjs front-end/chat/chat-selftest-qwen3.5-0.8b.json runs/site-q35
 //
 // With --gpu, the model runs on the GPU (chat-gpu.js) with WebGPU from Dawn's Node package, installed there with
-// `npm install --prefix <dir> webgpu`.
+// `npm install --prefix <dir> webgpu`. On the CPU it runs the module a page would (the relaxed-SIMD build where Node
+// has it, as Node 22 and later do; --plain for the other), and a hybrid model there, whose 4-bit products then take
+// their inputs at 8 bits, is checked against the cases' `logits8` and `greedy8` (qwen35_reference.py inputs8).
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { ChatModel, ChatSession } from './chat-model.js';
 
 const gpuAt = process.argv.indexOf('--gpu');
-const args = process.argv.slice(2).filter((_, i) => gpuAt < 0 || (i + 2 !== gpuAt && i + 2 !== gpuAt + 1));
+const plainCpu = process.argv.includes('--plain');
+const args = process.argv.slice(2).filter((a, i) => a !== '--plain' && (gpuAt < 0 || (i + 2 !== gpuAt && i + 2 !== gpuAt + 1)));
 if (gpuAt > 0) {
   const webgpu = createRequire(join(process.argv[gpuAt + 1], 'x.js'))('webgpu');
   Object.assign(globalThis, webgpu.globals);
@@ -26,9 +29,14 @@ const test = JSON.parse(readFileSync(args[0] ?? 'front-end/chat/chat-selftest.js
 const site = args[1] ?? 'runs/site';
 let t = performance.now();
 // On the GPU as the page loads it there: the file in a buffer of its own, let go once uploaded.
-const m = ChatModel.fromBytes(readFileSync(join(site, test.model)), { plain: gpuAt > 0 });
+const bytes = readFileSync(join(site, test.model));
+const m = gpuAt > 0 ? ChatModel.fromBytes(bytes, { plain: true }) : await ChatModel.fromBytesCpu(bytes, { relaxed: !plainCpu });
 if (gpuAt > 0) await m.useGpu();
-console.log(`loaded ${test.model} in ${(performance.now() - t).toFixed(0)} ms${m.gpu ? ', on the GPU' : ''}`);
+// The cases' logits and greedy tokens for what this model computes.
+const in8 = !m.gpu && m.inputs8;
+const want = (c) => ({ logits: in8 ? c.logits8 : c.logits, greedy: in8 ? c.greedy8 : c.greedy });
+if (in8 && !test.cases[0].logits8) throw new Error('the cases have no logits8: qwen35_reference.py inputs8 writes them');
+console.log(`loaded ${test.model} in ${(performance.now() - t).toFixed(0)} ms${m.gpu ? ', on the GPU' : in8 ? ', inputs at 8 bits (relaxed SIMD)' : m.relaxedModule ? ' (relaxed-SIMD build)' : ''}`);
 let failed = 0;
 const fail = (msg) => {
   failed++;
@@ -46,6 +54,23 @@ const pack = (dir) => {
   return packs.get(dir);
 };
 const maxDiff = (a, b) => a.reduce((d, x, i) => Math.max(d, Math.abs(x - b[i])), 0);
+const logSoftmax = (l) => {
+  let m = -Infinity;
+  for (const x of l) m = Math.max(m, x);
+  let s = 0;
+  for (const x of l) s += Math.exp(x - m);
+  const z = m + Math.log(s);
+  return Array.from(l, (x) => x - z);
+};
+// KL of the distribution of logits `b` from that of `a`.
+const kl = (a, b) => {
+  const p = logSoftmax(a), q = logSoftmax(b);
+  return p.reduce((d, x, i) => d + Math.exp(x) * (x - q[i]), 0);
+};
+// With 8-bit inputs a product's rounding flips with the smallest difference before it (the keys and values are
+// halves, sums go in another order), and each flip is as large as the rounding itself, so logits move by up to 0.5
+// and are judged by KL (PyTorch's 8-bit inputs are 1e-3 from its 16-bit ones) besides the likeliest and greedy tokens.
+const KL_8 = 1e-2;
 const argmax = (l) => l.reduce((b, x, i) => (x > l[b] ? i : b), 0);
 const greedy = async (lora, ids, n) => {
   const s = m.newSeq();
@@ -70,19 +95,32 @@ for (const [i, c] of test.cases.entries()) {
   const logits = await m.forward(s, c.ids);
   const prefill = performance.now() - t;
   m.freeSeq(s);
-  const d = maxDiff(logits, c.logits);
-  worst = Math.max(worst, d);
-  if (argmax(logits) !== argmax(c.logits)) fail(`case ${i + 1}: likeliest token ${argmax(logits)} vs ${argmax(c.logits)}`);
+  const w = want(c);
+  const d = maxDiff(logits, w.logits);
+  if (in8) {
+    const k = kl(w.logits, logits);
+    if (k > KL_8) fail(`case ${i + 1}: KL ${k} from PyTorch's 8-bit inputs`);
+    console.log(`case ${i + 1}: KL ${k.toExponential(2)} from PyTorch with 8-bit inputs`);
+  } else worst = Math.max(worst, d);
+  if (argmax(logits) !== argmax(w.logits)) fail(`case ${i + 1}: likeliest token ${argmax(logits)} vs ${argmax(w.logits)}`);
   console.log(`case ${i + 1}: ${c.ids.length} tokens in ${prefill.toFixed(0)} ms (${((1000 * c.ids.length) / prefill).toFixed(1)}/s), largest logit difference ${d.toExponential(2)}`);
-  const g = await greedy(null, c.ids, c.greedy.length);
-  if (g.join() !== c.greedy.join()) fail(`case ${i + 1}: greedy ${JSON.stringify(m.decode(g))} vs ${JSON.stringify(m.decode(c.greedy))}`);
-  for (const p of c.packs) {
+  const g = await greedy(null, c.ids, w.greedy.length);
+  if (g.join() !== w.greedy.join()) fail(`case ${i + 1}: greedy ${JSON.stringify(m.decode(g))} vs ${JSON.stringify(m.decode(w.greedy))}`);
+  for (const p0 of c.packs) {
+    if (in8 && !p0.logits8) {
+      console.log(`  with ${p0.pack}: not checked (no logits8 for 8-bit inputs)`);
+      continue;
+    }
+    const p = in8 ? { ...p0, logits: p0.logits8, greedy: p0.greedy8 } : p0;
     const s = m.newSeq();
     m.setLora(s, pack(p.pack));
     const l = await m.forward(s, c.ids);
     m.freeSeq(s);
     const d = maxDiff(l, p.logits);
-    worst = Math.max(worst, d);
+    if (in8) {
+      const k = kl(p.logits, l);
+      if (k > KL_8) fail(`case ${i + 1} with ${p.pack}: KL ${k} from PyTorch's 8-bit inputs`);
+    } else worst = Math.max(worst, d);
     console.log(`  with ${p.pack}: largest logit difference ${d.toExponential(2)}, base vs package ${maxDiff(logits, l).toFixed(2)}`);
     if (argmax(l) !== argmax(p.logits)) fail(`case ${i + 1} with ${p.pack}: likeliest token differs`);
     if (p.greedy) {

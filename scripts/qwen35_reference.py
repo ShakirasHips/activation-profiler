@@ -10,7 +10,12 @@ The page's file (`chat_web.rs`'s `export_hybrid`) stores the zero-centred norms 
 q_proj split into its queries and gate, A_log as -exp(A_log) and the embedding cut to the tokenizer's vocabulary;
 this undoes each, so the model here computes with exactly the page's matrices.
 
-Two more uses:
+More uses:
+
+    ... qwen35_reference.py inputs8 Qwen/Qwen3.5-0.8B <page file> <self-test file>
+        adds `logits8` and `greedy8` to each case: the page's model with every 4-bit matrix's input rounded to 8 bits
+        in groups of 32 as guesser-wasm's relaxed-SIMD build does (`quantize8`), which chat-selftest.mjs checks that
+        build against
 
     ... qwen35_reference.py stats Qwen/Qwen3.5-0.8B runs/build/qwen35-stats.safetensors
         the mean square of each layer matrix's input per column on teacher conversations (their training halves),
@@ -417,7 +422,43 @@ def evaluate(model_id, page_path, domains=None):
           + (f"; {skipped} conversations with tokens left out skipped" if skipped else ""))
 
 
+def inputs8(model_id, page_path, test_path):
+    """Each case's last logits and greedy tokens with the 4-bit matrices' inputs at 8 bits, as `quantize8` rounds them:
+    groups of 32, x · (127 / largest) in f32, half away from zero. The 8-bit matrices (the output layer and each
+    DeltaNet layer's b and a) keep their inputs, as the page's 16-bit inputs are within 2e-5 of them."""
+    torch.set_num_threads(8)
+    meta, page = read_page(page_path)
+    vocab = meta["config"]["vocab_size"]
+    pm = build(model_id, vocab, page_state(meta, page))
+    del page
+
+    def rounded(mod, args):
+        x = args[0].float()
+        g = x.reshape(*x.shape[:-1], x.shape[-1] // 32, 32)
+        top = g.abs().amax(-1, keepdim=True)
+        inv = torch.where(top > 0, 127.0 / torch.where(top > 0, top, torch.ones_like(top)), torch.zeros_like(top))
+        v = g * inv
+        q = torch.sign(v) * torch.floor(v.abs() + 0.5)
+        s = top / 127.0
+        return ((q * s).reshape(x.shape).to(args[0].dtype),) + args[1:]
+
+    for name, mod in pm.named_modules():
+        if isinstance(mod, torch.nn.Linear) and name != "lm_head" and not name.endswith(("in_proj_b", "in_proj_a")):
+            mod.register_forward_pre_hook(rounded)
+    test = json.load(open(test_path))
+    for i, c in enumerate(test["cases"]):
+        lp = last_logits(pm, c["ids"])
+        c["logits8"] = [round(float(x), 5) for x in lp]
+        c["greedy8"] = greedy(pm, c["ids"], GREEDY)
+        same = sum(a == b for a, b in zip(c["greedy8"], c["greedy"]))
+        print(f"case {i + 1}: 8-bit inputs against 16: largest logit difference {max(abs(a - b) for a, b in zip(c['logits8'], c['logits'])):.3f}, greedy the same for {same}/{GREEDY}")
+    json.dump(test, open(test_path, "w"))
+    print(f"wrote {test_path}")
+
+
 def main():
+    if sys.argv[1] == "inputs8":
+        return inputs8(*sys.argv[2:5])
     if sys.argv[1] == "stats":
         return stats(*sys.argv[2:4])
     if sys.argv[1] == "eval":

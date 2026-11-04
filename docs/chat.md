@@ -81,9 +81,33 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   Unpinned in Chromium on all 32 cores, short and after 4,293 positions: 3 helpers 55 → 62 and 24 → 41, 7 helpers 62
   → 78 and 27 → 69, 12 helpers 75 → 94 and 26 → 67. A reply through `ChatSession` (softmax, DRY and sampling in
   JavaScript, about 1 ms a token) writes about 80 tokens/s at 7 helpers on the CCD. What is left is mostly reading
-  the weights: 333 MB a token (4.5 bits a weight; the output layer 53 MB of it), and the output layer alone runs at
-  34 GB/s with 8 threads against 47 GB/s that native code reads from a CCD, so writing is about 80% bound by memory
-  on this desktop (its floor about 7 ms a token, 140 tokens/s), and a device with fewer cores by the kernels.
+  the weights: 374 MB a token (the layers' 4-bit matrices 280 MB with their scales, the output layer, which is the
+  embedding, 94 MB at 8 bits; 333 and 53 MB said here at first were wrong), and the output layer alone runs at about
+  57 GB/s with 8 threads (47 GB/s is what a simple native read from a CCD measured), so writing is about 80% bound by
+  memory on this desktop (its floor about 8 ms a token), and a device with fewer cores by the kernels.
+- **Inputs at 8 bits** (2026-11-04, where the browser has relaxed SIMD): `build-wasm.sh` also builds both modules
+  with relaxed SIMD (`guesser-wasm-rx.js`, `guesser-wasm-mt-rx.js`), and `chat-model.js` loads one of them where a
+  module using the i8 dot product validates (`RELAXED_SIMD`; Firefox 158, Chromium 156, the local WebKit and Node 26
+  all have it), the others otherwise; only the module used is loaded (the build makes each a chunk of its own, kept
+  for offline use as every asset is). There Qwen3.5's 4-bit products take their inputs at 8 bits (`quantize8`, as
+  `quantize` but to ±127; the 8-bit matrices, the output layer and each DeltaNet layer's b and a, keep 16) and
+  multiply them with `i32x4_relaxed_dot_i8x16_i7x16_add`: a weight's four bits as stored (0 to 15, the i7 operand,
+  so every engine gives the same) by sixteen inputs at once, 8 · Σ x taken off for the + 8 the stored values carry,
+  four groups gathered into one vector and their four scales widened and applied together (`matvec_rows_q8`; the
+  scalar work per group, an f16 scale converted and two scales multiplied, had cost as much as the SIMD). It gives
+  exactly an f64 sum of its rounded inputs (1.6e-7 relative, 1 to 9 rows). SmolLM2 and the guesser keep 16-bit
+  inputs (`I8_INPUTS` is set by `init_hybrid`) and give what they gave bit for bit in either module. Quality, in
+  PyTorch on 5,427 held-out assistant tokens (the page's weights, every product's input rounded as here): KL from
+  16-bit inputs 0.0009, the same likeliest token 98.6%, perplexity 4.930 -> 4.934 (the 4-bit weights cost KL 0.068
+  from the original; with 8-bit inputs 0.069); in the page on the eight prompts above, the likeliest token differs
+  at 1.1% of positions, mean KL 9.8e-4. One thread on the CCD writes 23.1 -> 30.1 tokens/s, two 31.7 -> 37.9, four
+  55.3 -> 60.7, eight the same (82, memory); Firefox 34.4 -> 43.6 on one helper, 86.8 -> 90.2 on seven, reading a
+  prompt 166 -> 253 tokens/s. A second row in a step costs 1.16 times one row at 7 helpers (1.20 before), 1.28 at 3.
+  `chat-selftest.mjs` runs the module a page would (`--plain` for the other) and checks a hybrid model with 8-bit
+  inputs against PyTorch with the same rounding (`qwen35_reference.py inputs8` adds `logits8` and `greedy8` to the
+  cases): an 8-bit rounding flips with the least difference before it (half-precision keys and values, another
+  order of sums), and each flip is as large as the rounding, so its logits are judged by KL (at most 0.01; 3e-5 to
+  2.7e-3 on the four cases, PyTorch's 8-bit from its 16-bit 2e-4 to 2.4e-3) besides the likeliest and greedy tokens.
 - **Keys and values at half precision** (2026-11-04, the CPU): a hybrid model's sequence keeps them as IEEE halves
   (`Seq::kh`, `vh`; `to_half` rounds to nearest, ties to even, and saturates at ±65,504; `unhalf8` widens eight
   exactly, subnormals too, in four SIMD operations per four: the same as `Math.f16round` on 4,000,032 values with
