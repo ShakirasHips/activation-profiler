@@ -148,7 +148,7 @@ file's "Current state" if that changes.
   before 2026-11-04's fused kernels, sparse readback and drafting there; *The GPU: fewer dispatches*). Since 2026-11-02 (release
   `site-20261101-2157`) it answers with its own packages (below), and Think (settings, on by default since 2026-11-02) has it think
   first. Since 2026-11-03 the model is Qwen3.5 with the "Weight-Space Programming" edit (two rank-one changes to
-  layers 15 and 19's down_proj, `models/qwen3.5-0.8b-856ff9b9.bin`; the unedited file stays in `runs/site`, its
+  layers 15 and 19's down_proj, `models/qwen3.5-0.8b-856ff9b9.bin`; the unedited file is in `runs/build/q35-sizes/unedited-08b`, its
   base.json `runs/build/wsp/base-before-wsp.json`): its thinking no longer goes round in circles, so Think gets 3,072
   tokens (was 1,024) and the judge rates Qwen alone with Think +0.29 above before; packages without Think -0.16
   until they are retrained on it (`docs/chat.md`, *Thinking that goes round in circles*). A conversation reads up to
@@ -167,6 +167,19 @@ file's "Current state" if that changes.
   tab's memory (loading peaked at 1.8–2.3 GB in WebKit, 0.74 GB from the file; the user's iPhone crashed). Local
   WebKit for the tests: `WEBKIT=runs/build/webkit-libs/pw/pw_run.sh npx playwright test` (Ubuntu's ICU 74, libxml2 and
   flite unpacked beside it). `docs/chat.md`.
+- **Other sizes** (2026-11-05, released that day; `docs/chat.md`, *Other sizes*): Qwen3.5-2B went through the 0.8B's export
+  (966 MB, KL from its original 0.044 against the 0.8B's 0.060, perplexity of the teacher's answers 3.83 → 3.89 against
+  4.74 → 4.93; in the chat page on the desktop the CPU writes 43–51 tokens/s where the 0.8B writes 95–101, the GPU 130–133
+  where the 0.8B writes 182–190) and is in `runs/site` as one of base.json's `others`: the chat's settings now have a
+  **model** menu, and a chosen model answers without packages. The 4B (2,251 MB, KL 0.032, perplexity 3.44 → 3.48;
+  the CPU writes 19–25 tokens/s, the GPU 73–78) runs too, in `runs/site` beside it: its DeltaNet has 32 value heads
+  for 16 key heads (grouped key heads in Rust, the WebAssembly and the WebGPU kernels now), the module's memory is
+  4 GB, the GPU binds the file in two 2 GB windows, and a kernel's staged input is sized by the hidden size (a fixed
+  2,048 broke it). A site bundle is split under GitHub's 2 GB asset limit. Studies on the live 0.8B
+  (`scripts/qwen35_study.py`, `runs/profiles/chat-models.json`): each group's scale as a byte into a table of 256 per
+  matrix costs nothing (15.5 MB less; the format would have to change), 3 bits on any matrix kind costs too much
+  (attention alone KL 0.060 → 0.080), and healing the 4-bit weights toward the original recovers a tenth of the
+  rounding's cost (KL 0.0597 → 0.0540 in 1,500 steps, 4 minutes; short of text, not steps).
 - **The code page** (2026-11-02, `front-end/code/`, `docs/chat.md`): Run under a reply's HTML, CSS and JavaScript (one
   Run per page they make) opens them in a panel that slides in on the chat's right (a sheet over the chat on a phone): the
   code in an editor, coloured, beside the page it makes in a sandboxed frame, with its console; the chat's code
@@ -299,6 +312,16 @@ $B chat-export --model Qwen/Qwen3.5-0.8B --out runs/site-q35 --rounded runs/buil
 $P -I scripts/qwen35_reference.py Qwen/Qwen3.5-0.8B runs/site-q35/models/qwen3.5-0.8b-<hash>.bin front-end/chat/chat-selftest-qwen3.5-0.8b.json
 $P -I scripts/qwen35_reference.py inputs8 Qwen/Qwen3.5-0.8B runs/site-q35/models/qwen3.5-0.8b-<hash>.bin front-end/chat/chat-selftest-qwen3.5-0.8b.json   # the 8-bit inputs' reference
 $P -I scripts/mtp_export.py runs/site/models/qwen3.5-0.8b-<hash>.bin runs/site/models   # the MTP head's file (base.json's mtp)
+# Another size offered in the chat's settings (base.json's `others`; docs/chat.md, Other sizes): the 2B and 4B go
+# through the same steps on the GPU (Q35_DEVICE=cuda; Q35_HESS=cpu keeps the 4B's input moments in RAM), the 2B
+# then as one of the site's other models, and its MTP head's path and bytes into its entry by hand
+Q35_DEVICE=cuda $P -I scripts/qwen35_reference.py gptq Qwen/Qwen3.5-2B runs/build/q35-sizes/2b-gptq.safetensors
+$B chat-export --gpu --model Qwen/Qwen3.5-2B --out runs/site --as-other --context 262144 --rounded runs/build/q35-sizes/2b-gptq.safetensors \
+    --keep-tokens runs/build/qwen35-vocab.json --rust-model runs/models/qwen35-2b-page --selftest runs/build/q35-sizes/chat-selftest-qwen3.5-2b.json
+Q35_DEVICE=cuda $P -I scripts/qwen35_reference.py eval Qwen/Qwen3.5-2B runs/site/models/qwen3.5-2b-<hash>.bin
+# What else the compression could give (docs/chat.md, Other sizes): scales at 8 bits, 3-bit matrices, healing
+Q35_DEVICE=cuda $P -I scripts/qwen35_study.py scales8 runs/models/qwen35-wsp-hf runs/site/models/qwen3.5-0.8b-<hash>.bin log256
+Q35_DEVICE=cuda $P -I scripts/qwen35_study.py heal runs/models/qwen35-wsp-hf runs/site/models/qwen3.5-0.8b-<hash>.bin runs/build/healed.safetensors 300 2e-5
 node front-end/chat/chat-selftest.mjs front-end/chat/chat-selftest-qwen3.5-0.8b.json runs/site --mtp runs/site/models/qwen3.5-0.8b-mtp-<hash>.bin
 node front-end/chat/chat-selftest.mjs front-end/chat/chat-selftest-qwen3.5-0.8b.json runs/site --gpu runs/build/dawn/node_modules --mtp runs/site/models/qwen3.5-0.8b-mtp-<hash>.bin   # the GPU (Dawn: npm install --prefix runs/build/dawn webgpu)
 node front-end/chat/chat-selftest.mjs front-end/chat/chat-selftest-qwen3.5-0.8b.json runs/site-q35

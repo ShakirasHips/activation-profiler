@@ -481,7 +481,7 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     thinking ends by itself on 447 of 550 (median 2,207 tokens) and the judge gives 6.16, +0.29 [+0.18, +0.40] above
     the live chat (+0.11 [0.00, +0.21] above the edited model at 1,024), for about 9 s more a reply at the median on
     the page's GPU (25 on the CPU). Released (the user's call, the 379 MB downloaded again by everyone being worth it)
-    as `models/qwen3.5-0.8b-856ff9b9.bin` (bundle `site-20261103-0855`; the unedited file stays in `runs/site`; going
+    as `models/qwen3.5-0.8b-856ff9b9.bin` (bundle `site-20261103-0855`; the unedited file stayed in `runs/site` until 2026-11-05; going
     back is base.json's `path`, `runs/build/wsp/base-before-wsp.json`), with `THINK_TOKENS` 3,072 and phones at an
     8K context. The real chat in WebKit at iPhone size with the 8K context, Think on and no package (the page
     process's dirty memory, as for the model file below): 674 MB loading the model from its file, 705 MB thinking
@@ -559,6 +559,82 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   the same 379,234,164 bytes as the file (SHA-256), going on from the byte it got to, in Node (1.5 s from localhost)
   and headless Chromium (1.2 s, 340.7 MB over the network); not run in WebKit (Playwright's needs ICU 74 here).
   `tests/unit/unzip.test.mjs`.
+- **Other sizes: Qwen3.5-2B and 4B in the settings** (2026-11-05, released that day, `scripts/qwen35_reference.py`,
+  `chat-export --as-other`, `runs/profiles/chat-models.json`). The Qwen3.5 small series is 0.8B, 2B, 4B and 9B, all
+  the page's design (DeltaNet and gated attention layers), the same tokenizer (so `runs/build/qwen35-vocab.json`,
+  the tokens English uses, serves each). The 2B and 4B went through the 0.8B's export: GPTQ rounding, now on the GPU
+  (`Q35_DEVICE=cuda`; the 0.8B's CPU path takes hours on them) with the rounded matrices stored as the page's codes
+  (u8, a quarter of the f32 values; `chat-export --rounded` reads either), the input moments in RAM where the GPU
+  can't hold them with the model (`Q35_HESS=cpu`, 16 GB for the 4B), the model built on the device and filled a
+  tensor at a time (a 4B is 16 GB in f32, and the first try, which copied it in RAM, ran the machine out), and the
+  checkpoint's files mapped rather than read whole in `chat-export`. `eval` runs the original and then the page's
+  model, one on the device at a time.
+  - *Qwen3.5-2B*: 965.8 MB (the layers at 4 bits 779 MB, the int8 embedding 188 MB; gzipped 866 MB), its own MTP
+    head 79.9 MB (`mtp_export.py` now names the file by the page file's model: its first run made the 0.8B's head
+    for it). On the 30 held-out teacher conversations KL from its original 0.0440, the same likeliest token 89.8%,
+    perplexity 3.83 -> 3.89 (the 0.8B 4.74 -> 4.93: the bigger model predicts the teacher's answers better by a
+    point, and loses less to 4 bits). The page runs it as it is: the self-test against PyTorch passes on the GPU
+    (logits within 2.3e-5) and the plain CPU module (within 3.6e-3), greedy replies the same with drafting (18 of 42
+    and 23 of 36 guesses kept on the CPU, 13 of 30 on the GPU); with relaxed SIMD the KL from PyTorch's 8-bit inputs
+    is 1e-4 but one near-tied greedy token of case 3 flips ("ingredients" for "chicken"), the tie the comment on
+    `KL_8` describes. In the chat page (headless Chromium, two replies of 330-474 tokens, no thinking): the CPU
+    writes 43-51 tokens/s where the 0.8B writes 95-101, the GPU 130-133 where the 0.8B writes 182-190. Offered in
+    the chat's settings (below), not live.
+  - *Qwen3.5-4B*: 32 DeltaNet value heads for 16 key heads (each key head's query and key serve two value heads in
+    a row, `transformers`' repeat_interleave), which `chat-export` refused, and at 2,251 MB its file was over the 2 GB
+    the CPU module and a GPU binding hold. It runs everywhere now (the same evening): the Rust model
+    (`HybridConfig.linear_num_key_heads`, `hybrid.rs`'s `shared`), the WebAssembly (`Hybrid.key_heads`, the
+    description's word 26; each key head's query and key are normed once, before the value heads' pass, and the
+    value heads in a row read them: the same sums for the 0.8B and 2B), the WebGPU kernels (`delta_layer`,
+    `delta_commit` and `delta_rule` take the key heads, `delta_channel` places q, k and v; the first value head of a
+    group saves the shared channels). The module's memory is 4 GB (`build-wasm.sh --max-memory`, `CPU_MEMORY`, the
+    shared memory's 65,536 pages), so pointers past 2 GB, which the module returns as i32, come back through
+    `unsigned` (chat-model.js), and chat-selftest.mjs reads a file over 2 GiB in pieces (readFileSync refuses). On
+    the GPU the file stays one buffer (1 TB allowed) but a storage binding is 2 GB at most, so the kernels bind it in
+    two windows: window 0 from the file's start, for the embedding (the first blobs: `embed` and the output layer's
+    matvec, a step's sixth element), and window 1 from the embedding's end (`shift`, aligned to 256; the MTP head's
+    room after the model as far as the window allows, 131 MB for the 4B, so its head is at 4 bits, 91.5 MB) for all
+    else, with those blobs' offsets rebased. And the staged input of `matvec4` and `gate_up_norm` (`xs`) was a fixed
+    2,048 floats, which the 4B's 2,560-wide hidden state overflowed (the first GPU run was wrong by logits of 15: a
+    kernel bug, not the windows); it is as wide as the model's hidden size now (`commonSrc`). Self-test: GPU logits
+    within 4.1e-5 of PyTorch, the plain CPU module 5.1e-3, relaxed SIMD KL 1.4e-4 from PyTorch's 8-bit inputs,
+    drafting the same (20 of 39 guesses kept on the GPU, 21 of 38 on the CPU). In the chat page on the desktop: the
+    CPU writes 19-25 tokens/s, the GPU 73-78. Its file (`runs/build/q35-sizes/site-4b`,
+    2251.1 MB, gzipped 2,032 MB; the rounding 25 minutes with the input moments in RAM): KL from its original
+    0.0321, the same likeliest token 91.9%, perplexity 3.44 -> 3.48, so each size up loses less to 4 bits (0.060,
+    0.044, 0.032) and predicts the teacher better (4.74, 3.83, 3.44). The Rust model with grouped key heads
+    (`runs/models/qwen35-4b-page`) gives PyTorch's logits within 5.7e-5 on the self-test's cases, greedy the same, so
+    packages could be trained for it now. Offered in the chat's settings with the 2B. A site bundle with the three
+    is 3.6 GB, so `bundle-site.sh` splits the tar into parts under GitHub's 2 GB limit per asset, which the back-end
+    workflow joins; the unedited 0.8B's file left `runs/site` for `runs/build/q35-sizes/unedited-08b` (it stays on
+    the site's bucket).
+  - *A model chosen in the settings* (`base.json`'s `others`): `chat-export --as-other` writes a model into
+    `models/` and adds `{ model, path, bytes, packages: false }` to base.json's `others` instead of making it the
+    chat's model; `deploy-backend.sh` makes each its gzip copy and names it in its entry; an entry's `mtp` and
+    `mtpBytes` are written by hand as the site's. The page's init tells the worker the choice (`chat-model-path` in
+    localStorage), the worker takes that entry's path, bytes, gzip copy, MTP head and `packages` in place of the
+    site's (the system prompt and context stay the site's; `chosen`, and the site's own in `site`, `sitePath`,
+    `siteBytes`, go back to the page), and the settings show a **model** menu of the site's model and the others
+    with their sizes ("no packages" where they aren't for it); choosing one starts the page again with it, since the
+    worker and all the page knows of the model are the one it loaded. The test's fake worker does the same
+    (`chosen`), and chat.spec.mjs has the choice. The About page names the others.
+  - *What else the 0.8B's compression could give* (`scripts/qwen35_study.py`, the live file against its edited
+    original, the same 30 conversations; `runs/profiles/chat-models.json`):
+    - *Scales at 8 bits* (`scales8`): each group's f16 scale as a byte into a table of 256 scales per matrix, spaced
+      evenly in the log (or fitted by Lloyd's algorithm, the same): KL 0.0597 -> 0.0598, the likeliest token 87.9 ->
+      88.0%, 15.5 MB less (the 31 MB of scales halved). As an e4m3 float instead, 0.0694: 12.5% steps are too
+      coarse. Nothing lost, so worth doing when the format next changes (a table per matrix, the kernels' scale
+      read a byte and a lookup).
+    - *3 bits* (`gptq3`, `eval-rounded`; GPTQ at -3 to 3): attention's q, k, v and o alone (6 of 24 layers, 8% of
+      the layer bytes) KL 0.0801; with the DeltaNet projections 0.1555; everything 0.2894 (75.7%). The 0.8B is at
+      the edge at 4 bits: no matrix kind takes 3 for a saving worth having.
+    - *Healing* (`heal`): the 4-bit matrices' values train through their rounding (straight through, each group's
+      scale fixed as the page's) to match the original's next-token distribution on teacher conversations, and the
+      healed codes go out in `gptq`'s format for `chat-export --rounded`. 300 steps at lr 2e-5 (49 s on the 4090):
+      KL 0.0597 -> 0.0581, 87.9 -> 88.3%, perplexity 4.93 -> 4.91; 1,500 steps (4 minutes) 0.0540, 88.9%, 4.89,
+      with its training KL down to 0.019 on the 400 conversations it trains on, so it is short of text, not of steps;
+      lr 5e-5 diverged. A tenth of the rounding's cost, not half of it: GPTQ already leaves little a short fine-tune
+      recovers, and a healed file means every package retrained and everyone downloading 379 MB again.
 - **The first visit** (2026-11-02, `chat/intro.js`): with nothing of the chat's in localStorage and motion not
   reduced (or `?intro` in the address; `?intro=1.5` plays it at 1.5 times the length), the head sets `data-intro`, and
   the heading decodes out of noise: a band of flickering characters sweeps along the duck, the heading line, the

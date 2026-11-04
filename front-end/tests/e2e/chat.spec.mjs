@@ -321,6 +321,28 @@ test('a model the packages aren\'t for answers alone: no router line or packages
   expect(await page.evaluate(() => window.shifts_)).toBeLessThan(0.01);
 });
 
+test('another of the site\'s models can be chosen in the settings, and the page starts again with it', async ({ page }) => {
+  const others = [{ model: 'Qwen/Qwen3.5-2B', path: 'models/two.bin', bytes: 965821524, packages: false }];
+  await openChat(page, '/', { base: { others } });
+  await openSettings(page);
+  const sel = page.locator('#model');
+  await expect(sel).toBeVisible();
+  await expect(sel.locator('option')).toHaveText(['SmolLM2-360M-Instruct (226 MB)', 'Qwen3.5-2B (966 MB, no packages)']);
+  await expect(sel).toHaveValue('');
+  await expect(page.locator('#model-text')).toContainText('SmolLM2-360M-Instruct, 226 MB to download');
+  await sel.selectOption('models/two.bin');
+  await page.waitForLoadState('load');
+  await expect(page.locator('#model-text')).toContainText('Qwen3.5-2B, 966 MB to download');
+  await openSettings(page);
+  await expect(page.locator('#model')).toHaveValue('models/two.bin');
+  // Its packages aren't for it: it answers alone.
+  await expect(page.locator('#packages-l')).toBeHidden();
+  await expect(page.locator('.kicker')).toHaveText('2B parameters \u00b7 in your browser');
+  await page.locator('#model').selectOption('');
+  await page.waitForLoadState('load');
+  await expect(page.locator('#model-text')).toContainText('SmolLM2-360M-Instruct, 226 MB to download');
+});
+
 test('on a phone the switches fold away behind Settings', async ({ page, isMobile }) => {
   test.skip(!isMobile, 'a phone layout');
   await openChat(page);

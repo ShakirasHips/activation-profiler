@@ -3,7 +3,7 @@ the token after next and check it with the model (speculative decoding; docs/cha
 
     runs/tts-venv312/bin/python -I scripts/mtp_export.py <page model file> <out folder> [draft tokens, default 16384]
 
-Writes <out folder>/qwen3.5-0.8b-mtp-<hash>.bin in the page model file's format (TNYG, a JSON header, the blobs):
+Writes <out folder>/<model>-mtp-<hash>.bin (the page file's model, such as qwen3.5-0.8b) in the page model file's format (TNYG, a JSON header, the blobs):
 
 - the head's one decoder layer (gated attention: q and its output gate apart, as the page stores them, k, v, o, the
   query and key norms; the FFN's gate, up and down; its two norms), fc [hidden, 2 hidden], and its three norms
@@ -35,6 +35,7 @@ from transformers import AutoConfig, AutoTokenizer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import qwen35_reference as ref  # noqa: E402
 
+# The page model's checkpoint (its file's `model`), set in main.
 MODEL = "Qwen/Qwen3.5-0.8B"
 # The bits of the head's layer and fc (MTP_BITS=4 or 8; the draft output layer is always 4): rounded to nearest at 4,
 # its drafts were kept 7 points less often than in f32 (56.6% against 63.5% on six replies); at 8, as often.
@@ -91,6 +92,8 @@ def main():
     k = int(sys.argv[3]) if len(sys.argv) > 3 else 16384
     meta, _ = ref.read_page(page_path)
     keep = meta["original_ids"]
+    global MODEL
+    MODEL = meta["model"]
     cfg = AutoConfig.from_pretrained(MODEL).text_config
     h, nh, hd = cfg.hidden_size, cfg.num_attention_heads, cfg.head_dim
     d = snapshot_download(MODEL)
@@ -159,7 +162,7 @@ def main():
         out[base + o : base + o + len(b)] = b
     digest = hashlib.sha256(out).hexdigest()[:8]
     os.makedirs(out_dir, exist_ok=True)
-    path = os.path.join(out_dir, f"qwen3.5-0.8b-mtp-{digest}.bin")
+    path = os.path.join(out_dir, f"{MODEL.rsplit('/', 1)[-1].lower()}-mtp-{digest}.bin")
     with open(path, "wb") as f:
         f.write(out)
     print(f"wrote {path} ({len(out) / 1e6:.1f} MB)")

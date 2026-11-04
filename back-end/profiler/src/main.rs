@@ -315,6 +315,9 @@ struct ChatExportArgs {
     /// --model <folder>).
     #[arg(long)]
     rust_model: Option<PathBuf>,
+    /// Write the model as one of the site's other models (base.json's `others`, offered in the chat's settings) rather than the one the chat starts with; the published packages aren't for it
+    #[arg(long)]
+    as_other: bool,
 }
 
 #[derive(Args)]
@@ -2026,7 +2029,7 @@ fn main() -> Result<()> {
             sources.extend(parse(&a.eval, false)?);
             distill_chat::run(&distill_chat::Settings { common: a.common, sources, system: a.system, out: a.out, batch: a.batch, max_tokens: a.max_tokens, temperature: a.temperature, max_prompt: a.max_prompt, samples: a.samples, think: a.think })
         }
-        Cmd::ChatExport(a) => chat_web::export(&chat_web::ExportSettings { model: a.model, out: a.out, context: a.context, packs: a.packs, eval: a.eval, gpu: a.gpu, selftest: a.selftest, embed_bits: a.embed_bits, input_stats: a.input_stats, rounded: a.rounded, keep_tokens: a.keep_tokens, rust_model: a.rust_model }),
+        Cmd::ChatExport(a) => chat_web::export(&chat_web::ExportSettings { model: a.model, out: a.out, context: a.context, packs: a.packs, eval: a.eval, gpu: a.gpu, selftest: a.selftest, embed_bits: a.embed_bits, input_stats: a.input_stats, rounded: a.rounded, keep_tokens: a.keep_tokens, rust_model: a.rust_model, as_other: a.as_other }),
         Cmd::PackPublish(a) => {
             let evals = judge::CatalogSources { answers_base: a.answers_base, answers_packs: a.answers_packs, mmlu: a.mmlu, ifeval: a.ifeval, truthfulqa: a.truthfulqa, evals: a.evals };
             router::publish(&a.packs, &a.out, &evals, a.allow_worse, &mut |m| eprintln!("{m}"))

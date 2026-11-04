@@ -36,7 +36,7 @@ export const MAX_CONTEXT = 65536;
 export const DEFAULT_CONTEXT = 16384;
 export const FIRST_CAP = 2048;
 // The module's memory on the CPU (guesser-wasm's --max-memory), shared by the model file and every sequence.
-const CPU_MEMORY = 2 ** 31;
+const CPU_MEMORY = 2 ** 32;
 // Helper threads the CPU model needs before replies draft with the MTP head (`useMtp`).
 const MTP_HELPERS = 3;
 // Guesses judged together, and tokens written without guesses when they weren't paying (`reply`).
@@ -83,16 +83,25 @@ export function helpersWanted() {
 /**
  * The CPU model's module: the threaded build (guesser-wasm-mt.js) with `helpers` helper threads (chat-thread.js), each
  * an instance of the same module on one shared memory, which share every matrix product; or, with none, or if that
- * fails, the single-threaded one. Its memory is the shared one (up to 2 GB, the most the build allows).
+ * fails, the single-threaded one. Its memory is the shared one (up to 4 GB, the most the build allows).
  */
+// The exports that return a pointer, as an unsigned number: the module gives them as i32, so a pointer past 2 GB
+// (where the 4B's file reaches in the 4 GB memory) would come back negative, and a typed array can't start there.
+const POINTERS = ['alloc', 'input', 'seq_new', 'lora_new', 'forward', 'forward_spec', 'record', 'head_logits'];
+function unsigned(exports) {
+  const out = Object.assign({}, exports);
+  for (const name of POINTERS) if (typeof exports[name] === 'function') out[name] = (...a) => exports[name](...a) >>> 0;
+  return out;
+}
+
 async function instantiateCpu(helpers = helpersWanted(), relaxed = RELAXED_SIMD) {
   if (helpers > 0) {
     const started = [];
     try {
       const module = await WebAssembly.compile(fromBase64(await cpuModule(true, relaxed)));
-      const memory = new WebAssembly.Memory({ initial: 17, maximum: 32768, shared: true });
+      const memory = new WebAssembly.Memory({ initial: 17, maximum: 65536, shared: true });
       const { exports } = await WebAssembly.instantiate(module, { env: { memory } });
-      const wasm = Object.assign({}, exports, { memory, helpers });
+      const wasm = Object.assign(unsigned(exports), { memory, helpers });
       const STACK = 1 << 20;
       await Promise.all(Array.from({ length: helpers }, () => {
         const w = new Worker(new URL('./chat-thread.js', import.meta.url), { type: 'module' });
@@ -112,7 +121,7 @@ async function instantiateCpu(helpers = helpersWanted(), relaxed = RELAXED_SIMD)
       console.warn(`the chat model runs on one thread: ${e.message ?? e}`);
     }
   }
-  return Object.assign({}, instantiate(await cpuModule(false, relaxed)), { helpers: 0 });
+  return Object.assign(unsigned(instantiate(await cpuModule(false, relaxed))), { helpers: 0 });
 }
 
 function fromHalf(h) {
@@ -245,7 +254,7 @@ export class ChatModel {
    *  browser or Node has it), as the self-test checks it. */
   static async fromBytesCpu(bytes, { relaxed = RELAXED_SIMD, maxContext } = {}) {
     const b = new Uint8Array(bytes.buffer ?? bytes, bytes.byteOffset ?? 0, bytes.byteLength);
-    return ChatModel.inModule(instantiate(await cpuModule(false, relaxed)), b, { maxContext });
+    return ChatModel.inModule(unsigned(instantiate(await cpuModule(false, relaxed))), b, { maxContext });
   }
 
   static inModule(wasm, b, { maxContext }) {
@@ -304,7 +313,7 @@ export class ChatModel {
     this.inputs8 = this.relaxedModule && this.hybrid;
     if (!this.hybrid) throw new Error("the chat runs Qwen3.5's hybrid model only (SmolLM2's path went on 2026-11-04)");
     // Keys and values a sequence keeps per position on the CPU: 12 KB for Qwen3.5-0.8B (halves; its 18 DeltaNet
-    // layers keep none). They share the module's 2 GB with the model: a conversation may take
+    // layers keep none). They share the module's 4 GB with the model: a conversation may take
     // what is left beside the file and 512 MB of scratch, with room for a sequence growing (its old values alive
     // next to its new keys: 1.25 times the new size), in steps of 1,024 positions.
     const runs = c.layer_types.filter((t) => t === 'full_attention').length;
@@ -339,7 +348,7 @@ export class ChatModel {
       // As guesser-wasm's `init_hybrid` reads it.
       const desc = [c.hidden_size, c.num_attention_heads, c.num_key_value_heads, c.head_dim, c.intermediate_size, this.vocab, this.layers, c.rotary_dim, this.maxContext, f32(c.rms_norm_eps), f32(c.rope_theta)];
       desc.push(vec('model.norm.weight'), ...mat('model.embed_tokens.weight'), ...mat('model.embed_tokens.weight'));
-      desc.push(c.linear_num_heads, c.linear_key_head_dim, c.linear_value_head_dim, c.linear_conv_kernel_dim);
+      desc.push(c.linear_num_heads, c.linear_key_head_dim, c.linear_value_head_dim, c.linear_conv_kernel_dim, c.linear_num_key_heads ?? c.linear_num_heads);
       for (let l = 0; l < this.layers; l++) {
         const p = `model.layers.${l}.`, attn = c.layer_types[l] === 'full_attention';
         desc.push(attn ? 0 : 1, vec(`${p}input_layernorm.weight`), vec(`${p}post_attention_layernorm.weight`));

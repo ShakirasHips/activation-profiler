@@ -13,7 +13,7 @@
 // MTP head must be the same as without it, token for token (on the CPU or the GPU). On the CPU it runs the module a page would (the relaxed-SIMD build where Node
 // has it, as Node 22 and later do; --plain for the other), and a hybrid model there, whose 4-bit products then take
 // their inputs at 8 bits, is checked against the cases' `logits8` and `greedy8` (qwen35_reference.py inputs8).
-import { readFileSync } from 'node:fs';
+import { readFileSync, openSync, fstatSync, readSync, closeSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { ChatModel, ChatSession } from './chat-model.js';
@@ -31,8 +31,17 @@ if (gpuAt > 0) {
 const test = JSON.parse(readFileSync(args[0] ?? 'front-end/chat/chat-selftest-qwen3.5-0.8b.json', 'utf8'));
 const site = args[1] ?? 'runs/site';
 let t = performance.now();
-// On the GPU as the page loads it there: the file in a buffer of its own, let go once uploaded.
-const bytes = readFileSync(join(site, test.model));
+// On the GPU as the page loads it there: the file in a buffer of its own, let go once uploaded. Read in pieces:
+// readFileSync refuses a file over 2 GiB (the 4B's is 2.25 GB).
+const bytes = readWhole(join(site, test.model));
+function readWhole(path) {
+  const fd = openSync(path, 'r');
+  const size = fstatSync(fd).size;
+  const out = new Uint8Array(size);
+  for (let at = 0; at < size; ) at += readSync(fd, out, at, Math.min(1 << 30, size - at), at);
+  closeSync(fd);
+  return out;
+}
 const mtpFile = mtpAt > 0 ? readFileSync(process.argv[mtpAt + 1]) : null;
 const m = gpuAt > 0 ? ChatModel.fromBytes(bytes, { plain: true, mtpBytes: mtpFile?.byteLength ?? 0 }) : await ChatModel.fromBytesCpu(bytes, { relaxed: !plainCpu });
 if (gpuAt > 0) await m.useGpu();

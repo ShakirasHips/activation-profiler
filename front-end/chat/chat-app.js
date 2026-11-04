@@ -13,8 +13,13 @@ import { Voice } from './voice.js';
 const $ = (id) => document.getElementById(id);
 const server = new URLSearchParams(location.search).get('server') ?? location.origin;
 const worker = new Worker(new URL('./chat-worker.js', import.meta.url), { type: 'module' });
-// First, before anything below can fail: the worker learns where the model is.
-worker.postMessage({ type: 'init', server });
+// First, before anything below can fail: the worker learns where the model is, and which of the site's models was
+// chosen in the settings (`chat-model-path`; the site's own when none).
+let modelChoice = null;
+try {
+  modelChoice = localStorage.getItem('chat-model-path');
+} catch {}
+worker.postMessage({ type: 'init', server, model: modelChoice });
 
 // Voice mode (voice.js): what it is doing, shown on the question box and on the talk screen (talk-screen.js) that
 // opens with it; what was heard is asked as if typed, and talking over a reply stops it.
@@ -1320,6 +1325,7 @@ function onWorker({ data: m }) {
   if (m.type === 'base') {
     base = m;
     describeModel(m);
+    offerModels(m);
     if (m.cached) startLoad();
     // A browser that offers less room than the model (a private window, a full disk) is told so before it downloads.
     // `download` is what comes over the network (its gzip copy); `bytes` what the browser keeps.
@@ -1591,6 +1597,30 @@ $('new').onclick = () => {
   if (!busy) clearChat();
 };
 $('temp').oninput = () => ($('temp-v').textContent = $('temp').value);
+// The site's models (base.json's `others` beside its own): a choice in the settings, remembered in this browser, and
+// the page starts again with it, since the worker and everything the page knows of the model are the one it loaded.
+function offerModels(b) {
+  const others = b.others ?? [];
+  $('model-l').hidden = others.length === 0;
+  if (others.length === 0) return;
+  const own = { model: b.chosen ? b.site : b.model, path: b.chosen ? b.sitePath : b.path, bytes: b.chosen ? b.siteBytes : b.bytes };
+  const sel = $('model');
+  sel.replaceChildren(...[own, ...others].map((o, i) => {
+    const el = document.createElement('option');
+    el.value = i === 0 ? '' : o.path;
+    el.textContent = `${o.model.split('/').pop()} (${mb(o.bytes)}${o.packages === false ? ', no packages' : ''})`;
+    return el;
+  }));
+  sel.value = b.chosen ?? '';
+  if (sel.value !== (b.chosen ?? '')) sel.value = '';
+  sel.onchange = () => {
+    try {
+      if (sel.value) localStorage.setItem('chat-model-path', sel.value);
+      else localStorage.removeItem('chat-model-path');
+    } catch {}
+    location.reload();
+  };
+}
 // The GPU switch shows where WebGPU exists, on unless turned off before (remembered in this browser).
 if (navigator.gpu) {
   $('gpu-l').hidden = false;

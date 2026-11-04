@@ -65,9 +65,11 @@ jobs:
             exit 1
           fi
           echo "Deploying bundle $TAG"
-          gh release download "$TAG" --pattern site.tar --dir "$RUNNER_TEMP"
+          # One site.tar (bundles before 2026-11-05), or its parts (site.tar.aa, .ab, ...: under 2 GB each).
+          gh release download "$TAG" --pattern 'site.tar*' --dir "$RUNNER_TEMP"
           mkdir -p runs/site
-          tar -xf "$RUNNER_TEMP/site.tar" -C runs/site
+          if [ -f "$RUNNER_TEMP/site.tar" ]; then tar -xf "$RUNNER_TEMP/site.tar" -C runs/site; else cat "$RUNNER_TEMP"/site.tar.* | tar -xf - -C runs/site; fi
+          rm -f "$RUNNER_TEMP"/site.tar*
           echo "### Bundle \`$TAG\` at ${GITHUB_SHA::7}" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: aws-actions/configure-aws-credentials@v4

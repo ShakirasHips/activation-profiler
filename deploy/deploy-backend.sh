@@ -92,6 +92,21 @@ BASE_TMP=$(mktemp)
 node -e 'const fs = require("fs"), [, file, path, bytes, out] = process.argv; const b = JSON.parse(fs.readFileSync(file));
   fs.writeFileSync(out, JSON.stringify({ ...b, gzip: { path, bytes: Number(bytes) } }, null, 2) + "\n");' \
   "$SITE/models/base.json" "$GZ" "$GZ_BYTES" "$BASE_TMP"
+# The site's other models (base.json's `others`, chosen in the chat's settings): each its gzip copy too, named in its entry.
+for OTHER in $(node -e 'for (const o of JSON.parse(require("fs").readFileSync(process.argv[1])).others ?? []) console.log(o.path)' "$BASE_TMP"); do
+  OGZ="$OTHER.gz"
+  if ! OGZ_BYTES=$(aws s3api head-object --bucket "$BUCKET" --key "$OGZ" --region "$REGION" --query ContentLength --output text 2> /dev/null); then
+    GZ_TMP=$(mktemp)
+    gzip -9 -n -c "$SITE/$OTHER" > "$GZ_TMP"
+    aws s3 cp "$GZ_TMP" "s3://$BUCKET/$OGZ" --region "$REGION" --content-type application/octet-stream --cache-control "$KEEP" --only-show-errors
+    OGZ_BYTES=$(wc -c < "$GZ_TMP")
+    rm -f "$GZ_TMP"
+    echo "Uploaded $OGZ"
+  fi
+  node -e 'const fs = require("fs"), [, file, model, path, bytes] = process.argv; const b = JSON.parse(fs.readFileSync(file));
+    b.others = b.others.map((o) => (o.path === model ? { ...o, gzip: { path, bytes: Number(bytes) } } : o));
+    fs.writeFileSync(file, JSON.stringify(b, null, 2) + "\n");' "$BASE_TMP" "$OTHER" "$OGZ" "$OGZ_BYTES"
+done
 # Clients read router.json and the embedder (named by its contents, so cached for good) through CloudFront; the
 # function has its own copy of router.json and the centroids. router.json last, since it names the others.
 for f in $(cd "$SITE/router" && ls | grep -v '^router.json$'); do

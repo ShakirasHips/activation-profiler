@@ -660,6 +660,10 @@ self.onmessage = async ({ data: m }) => {
         const res = await fetch(url('models/base.json'), { cache: 'no-cache' });
         if (!res.ok) throw new Error(`no model on the server (${res.status})`);
         base = await res.json();
+        // Another of the site's models, chosen in the settings (`others`: each with its own path, bytes, gzip copy,
+        // MTP head and whether the packages are for it; the system prompt and context are the site's).
+        const other = m.model && base.others?.find((o) => o.path === m.model);
+        if (other) base = { ...base, gzip: null, mtp: null, mtpBytes: 0, packages: true, ...other, chosen: other.path, site: base.model, sitePath: base.path, siteBytes: base.bytes };
       })().then(gotBase.resolve, gotBase.reject);
       await baseReady;
       // `download`: what a download of the model costs (its gzip copy, where this browser will take that).

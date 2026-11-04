@@ -119,8 +119,11 @@ pub struct HybridConfig {
     /// "linear_attention" (a DeltaNet) or "full_attention", per layer.
     pub layer_types: Vec<String>,
     pub rotary_dim: usize,
-    /// DeltaNet heads (as many for keys as for values), their key and value sizes, and the convolution's width.
+    /// DeltaNet value heads, their key and value sizes, and the convolution's width; `linear_num_key_heads` where
+    /// the keys (and queries) have fewer heads, each shared by value heads in a row (the 4B: 16 for 32), else as many.
     pub linear_num_heads: usize,
+    #[serde(default)]
+    pub linear_num_key_heads: Option<usize>,
     pub linear_key_head_dim: usize,
     pub linear_value_head_dim: usize,
     pub linear_conv_kernel_dim: usize,
@@ -200,10 +203,16 @@ impl Config {
         self.hybrid.as_ref().map_or(self.head_dim(), |h| h.rotary_dim)
     }
 
-    /// A DeltaNet's (heads, key size, value size, convolution width).
+    /// A DeltaNet's (value heads, key size, value size, convolution width).
     pub fn delta_dims(&self) -> (usize, usize, usize, usize) {
         let h = self.hybrid.as_ref().expect("a Qwen3.5 config");
         (h.linear_num_heads, h.linear_key_head_dim, h.linear_value_head_dim, h.linear_conv_kernel_dim)
+    }
+
+    /// A DeltaNet's key heads (as many as its value heads unless the config says fewer).
+    pub fn delta_key_heads(&self) -> usize {
+        let h = self.hybrid.as_ref().expect("a Qwen3.5 config");
+        h.linear_num_key_heads.unwrap_or(h.linear_num_heads)
     }
 
     pub fn n_kv_heads(&self) -> usize {

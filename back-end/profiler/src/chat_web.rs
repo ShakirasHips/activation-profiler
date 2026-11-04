@@ -36,7 +36,7 @@ pub struct ExportSettings {
     /// For a hybrid model: the mean square of each layer matrix's input per column, on calibration text
     /// (`scripts/qwen35_reference.py stats`), which its 4-bit scales are chosen by.
     pub input_stats: Option<PathBuf>,
-    /// For a hybrid model: layer matrices already rounded to 4 bits (`name` f32 and `name.scale` f16 per group;
+    /// For a hybrid model: layer matrices already rounded to 4 bits (`name` f32, or u8 codes, and `name.scale` f16 per group;
     /// `scripts/qwen35_reference.py gptq`), stored as they are.
     pub rounded: Option<PathBuf>,
     /// For a hybrid model: the tokens to keep (`{"keep": [original ids]}`, `scripts/qwen35_reference.py vocab`); the
@@ -45,6 +45,9 @@ pub struct ExportSettings {
     /// For a hybrid model: also write it as the page stores it (every weight as the page computes with it, the
     /// vocabulary as cut) to this folder, as a model the Rust tools load (`pack-train --model <folder>`).
     pub rust_model: Option<PathBuf>,
+    /// Write the model as one of the site's other models (base.json's `others`, offered in the chat's settings)
+    /// rather than the one the chat starts with; the published packages aren't for it.
+    pub as_other: bool,
 }
 
 const CHATS: [&[&str]; 4] = [
@@ -270,8 +273,11 @@ fn export_hybrid(s: &ExportSettings, raw: &Value) -> Result<()> {
     if types.len() != layers || types.iter().any(|t| t != "linear_attention" && t != "full_attention") {
         bail!("{}: layer types the page doesn't know: {types:?}", s.model);
     }
+    if lk > lv || lv % lk != 0 {
+        bail!("{}: {lk} DeltaNet key heads for {lv} value heads; each key head serves a whole number of value heads", s.model);
+    }
     if lk != lv {
-        bail!("{}: {lk} DeltaNet key heads for {lv} value heads; the page needs as many of each", s.model);
+        eprintln!("{}: {lk} DeltaNet key heads for {lv} value heads (each shared by {}): the Rust model runs it; the page doesn't yet", s.model, lv / lk);
     }
     if c["attn_output_gate"] != true || c["tie_word_embeddings"] != true || c["attention_bias"] == true || !c["mlp_only_layers"].as_array().is_none_or(|a| a.is_empty()) {
         bail!("{}: the page runs gated attention without biases and tied embeddings, every layer with its mixer", s.model);
@@ -305,12 +311,10 @@ fn export_hybrid(s: &ExportSettings, raw: &Value) -> Result<()> {
     let (byte_ids, merges) = web::bpe_tables_wide(&tj)?;
     let vocab = tok.get_vocab_size(true);
 
-    let mut all = HashMap::new();
-    for f in crate::weight_files(&s.model)? {
-        all.extend(candle_core::safetensors::load(f, &Device::Cpu)?);
-    }
+    // The files mapped, each tensor read when wanted (a 4B's are 8 GB, and its f32 copy below 16 GB).
+    let all = unsafe { candle_core::safetensors::MmapedSafetensors::multi(&crate::weight_files(&s.model)?)? };
     let get = |name: &str| -> Result<Tensor> {
-        Ok(all.get(&format!("model.language_model.{name}")).with_context(|| format!("{} has no {name}", s.model))?.to_dtype(DType::F32)?)
+        Ok(all.load(&format!("model.language_model.{name}"), &Device::Cpu).with_context(|| format!("{} has no {name}", s.model))?.to_dtype(DType::F32)?)
     };
     let mut w: HashMap<String, Tensor> = HashMap::new();
     if original.len() != vocab {
@@ -367,7 +371,12 @@ fn export_hybrid(s: &ExportSettings, raw: &Value) -> Result<()> {
     for (name, [_, cols], packed, scales) in q.q4.iter_mut() {
         if let (Some(v), Some(sc)) = (rounded.get(name.as_str()), rounded.get(&format!("{name}.scale"))) {
             *scales = sc.to_dtype(DType::F32)?.flatten_all()?.to_vec1::<f32>()?.into_iter().map(half::f16::from_f32).collect();
-            *packed = web::pack4(&v.to_dtype(DType::F32)?.flatten_all()?.to_vec1::<f32>()?, scales).with_context(|| format!("{name} in {}", s.rounded.as_ref().unwrap().display()))?;
+            // The values (f32), or their codes (u8: value / scale + 8).
+            *packed = match v.dtype() {
+                DType::U8 => web::pack4_codes(&v.flatten_all()?.to_vec1::<u8>()?),
+                _ => web::pack4(&v.to_dtype(DType::F32)?.flatten_all()?.to_vec1::<f32>()?, scales),
+            }
+            .with_context(|| format!("{name} in {}", s.rounded.as_ref().unwrap().display()))?;
             given += 1;
             continue;
         }
@@ -426,6 +435,7 @@ fn export_hybrid(s: &ExportSettings, raw: &Value) -> Result<()> {
         "weight_bits": 4,
         "layer_types": types.clone(),
         "linear_num_heads": lv,
+        "linear_num_key_heads": lk,
         "linear_key_head_dim": dk,
         "linear_value_head_dim": dv,
         "linear_conv_kernel_dim": conv,
@@ -446,9 +456,17 @@ fn export_hybrid(s: &ExportSettings, raw: &Value) -> Result<()> {
     std::fs::write(s.out.join(&path), &file)?;
     let base_json = s.out.join("models/base.json");
     let mut base: serde_json::Map<String, Value> = std::fs::read(&base_json).ok().and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default();
-    base.insert("model".into(), json!(s.model));
-    base.insert("path".into(), json!(path));
-    base.insert("bytes".into(), json!(file.len()));
+    if s.as_other {
+        let entry = json!({ "model": s.model, "path": path, "bytes": file.len(), "packages": false });
+        let mut others: Vec<Value> = base.get("others").and_then(|o| serde_json::from_value(o.clone()).ok()).unwrap_or_default();
+        others.retain(|o| o["model"] != entry["model"]);
+        others.push(entry);
+        base.insert("others".into(), Value::Array(others));
+    } else {
+        base.insert("model".into(), json!(s.model));
+        base.insert("path".into(), json!(path));
+        base.insert("bytes".into(), json!(file.len()));
+    }
     std::fs::write(&base_json, serde_json::to_string_pretty(&Value::Object(base))?)?;
     eprintln!("Wrote {} ({:.1} MB)", s.out.join(&path).display(), file.len() as f64 / 1e6);
     // `model::Config` with Qwen3.5's layers (`HybridConfig`): norms as stored (1 + w), each attention layer's queries
@@ -469,7 +487,7 @@ fn export_hybrid(s: &ExportSettings, raw: &Value) -> Result<()> {
         "max_position_embeddings": num("max_position_embeddings")?.min(32768),
         "tie_word_embeddings": true,
         "qk_norm": true,
-        "hybrid": { "layer_types": types, "rotary_dim": rotary, "linear_num_heads": lv, "linear_key_head_dim": dk, "linear_value_head_dim": dv, "linear_conv_kernel_dim": conv },
+        "hybrid": { "layer_types": types, "rotary_dim": rotary, "linear_num_heads": lv, "linear_num_key_heads": lk, "linear_key_head_dim": dk, "linear_value_head_dim": dv, "linear_conv_kernel_dim": conv },
     });
     if let Some(dir) = &s.rust_model {
         std::fs::create_dir_all(dir)?;

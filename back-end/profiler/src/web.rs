@@ -142,6 +142,22 @@ pub(crate) fn pack4(w: &[f32], scales: &[half::f16]) -> Result<Vec<u8>> {
     Ok(packed)
 }
 
+/// Rows already as 4-bit codes (each 1 to 15: the value over its group's scale, plus 8) packed as `quantize4` packs
+/// them (`qwen35_reference.py gptq` writes them so, a quarter the size of the values).
+pub(crate) fn pack4_codes(codes: &[u8]) -> Result<Vec<u8>> {
+    const G: usize = tiny::Q4_GROUP;
+    let mut packed = Vec::with_capacity(codes.len() / 2);
+    for g in codes.chunks(G) {
+        if g.len() != G || g.iter().any(|&c| !(1..=15).contains(&c)) {
+            bail!("a group of {} codes, or one outside 1 to 15", g.len());
+        }
+        for j in 0..G / 2 {
+            packed.push(g[j] | g[j + G / 2] << 4);
+        }
+    }
+    Ok(packed)
+}
+
 pub(crate) fn quantize(weights: &HashMap<String, Tensor>, bits4: bool) -> Result<Quantized> {
     let mut names: Vec<&String> = weights.keys().collect();
     names.sort();

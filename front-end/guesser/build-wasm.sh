@@ -18,7 +18,7 @@ RUSTFLAGS="-C target-feature=+simd128,+relaxed-simd" cargo build --release --qui
 out target-rx/wasm32-unknown-unknown/release/guesser_wasm.wasm guesser-wasm-rx.js GUESSER_WASM_RX ' (relaxed SIMD)'
 if rustc +nightly --version > /dev/null 2>&1; then
   MT="-C target-feature=+atomics,+bulk-memory,+mutable-globals,+simd128 -C link-arg=--shared-memory -C link-arg=--import-memory \
--C link-arg=--max-memory=2147483648 -C link-arg=--export=__stack_pointer"
+-C link-arg=--max-memory=4294967296 -C link-arg=--export=__stack_pointer"
   RUSTFLAGS="$MT" cargo +nightly build --release --quiet -Z build-std=std,panic_abort --target wasm32-unknown-unknown --target-dir target-mt
   out target-mt/wasm32-unknown-unknown/release/guesser_wasm.wasm guesser-wasm-mt.js GUESSER_WASM_MT ' (threaded: atomics, shared memory)'
   RUSTFLAGS="$MT -C target-feature=+relaxed-simd" cargo +nightly build --release --quiet -Z build-std=std,panic_abort --target wasm32-unknown-unknown --target-dir target-mt-rx

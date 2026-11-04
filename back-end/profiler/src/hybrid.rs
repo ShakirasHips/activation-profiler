@@ -2,7 +2,8 @@
 //!
 //! A DeltaNet layer keeps a memory `[key dim, value dim]` per head instead of keys and values per position: each
 //! token's input goes through a causal depthwise convolution (width 4) and SiLU, is split into a query, key and value
-//! per head (query and key L2-normed, the query divided by √dk), the memory decays by `exp(g)` (`g = −exp(A_log) ·
+//! per head (query and key L2-normed, the query divided by √dk; where there are fewer key heads than value heads,
+//! each key head's query and key serve the value heads in a row that share it), the memory decays by `exp(g)` (`g = −exp(A_log) ·
 //! softplus(a + dt_bias)`, kept as `neg_a` = −exp(A_log)) and moves toward the value by β = sigmoid(b): with `held`
 //! what it holds for the key, `M += k ⊗ β(v − held)`. The output, the memory read by the query, is RMS-normed per head,
 //! times the norm's weights and SiLU(z), and projected back.
@@ -54,6 +55,8 @@ pub(crate) struct DeltaNet {
     /// `[dv]`, f32.
     norm: Tensor,
     heads: usize,
+    /// Key (and query) heads: `heads`, or fewer, each shared by `heads / key_heads` value heads in a row.
+    key_heads: usize,
     dk: usize,
     dv: usize,
     width: usize,
@@ -64,7 +67,8 @@ impl DeltaNet {
     pub(crate) fn load(cfg: &Config, vb: VarBuilder) -> Result<Self> {
         let h = cfg.hidden_size;
         let (heads, dk, dv, width) = cfg.delta_dims();
-        let cd = 2 * heads * dk + heads * dv;
+        let key_heads = cfg.delta_key_heads();
+        let cd = 2 * key_heads * dk + heads * dv;
         let f32 = |shape: usize, name: &str| vb.get_with_hints_dtype(shape, name, Default::default(), DType::F32);
         Ok(Self {
             qkv: proj(h, cd, vb.pp("qkv_proj"))?,
@@ -77,6 +81,7 @@ impl DeltaNet {
             neg_a: f32(heads, "neg_a")?,
             norm: f32(dv, "norm.weight")?,
             heads,
+            key_heads,
             dk,
             dv,
             width,
@@ -94,8 +99,8 @@ impl DeltaNet {
     /// adds nothing to the convolution or the memory, so each row starts as if alone.
     pub(crate) fn forward(&self, x: &Tensor, lora: Option<&LayerLora>, state: Option<&mut Option<DeltaState>>, valid: Option<&Tensor>) -> Result<Tensor> {
         let (b, t, _) = x.dims3()?;
-        let (nh, dk, dv, w) = (self.heads, self.dk, self.dv, self.width);
-        let cd = 2 * nh * dk + nh * dv;
+        let (nh, kh, dk, dv, w) = (self.heads, self.key_heads, self.dk, self.dv, self.width);
+        let cd = 2 * kh * dk + nh * dv;
         let up = |f: fn(&LayerLora) -> &Option<Lora>| lora.and_then(|l| f(l).as_ref());
         let keep = |y: Tensor| -> Result<Tensor> {
             match valid {
@@ -128,9 +133,17 @@ impl DeltaNet {
         }
         let y = candle_nn::ops::silu(&y)?.to_dtype(DType::F32)?;
         let l2 = |x: Tensor, s: f64| -> Result<Tensor> { x.broadcast_div(&(x.sqr()?.sum_keepdim(D::Minus1)? + 1e-6)?.sqrt()?)? * s };
-        let q = l2(y.narrow(2, 0, nh * dk)?.reshape((b, t, nh, dk))?, 1.0 / (dk as f64).sqrt())?;
-        let k = l2(y.narrow(2, nh * dk, nh * dk)?.reshape((b, t, nh, dk))?, 1.0)?;
-        let v = y.narrow(2, 2 * nh * dk, nh * dv)?.reshape((b, t, nh, dv))?;
+        // Each key head's query and key, repeated for the value heads in a row that share it (as `transformers`'
+        // repeat_interleave over the heads).
+        let shared = |x: Tensor| -> Result<Tensor> {
+            if kh == nh {
+                return Ok(x);
+            }
+            x.unsqueeze(3)?.expand((b, t, kh, nh / kh, dk))?.reshape((b, t, nh, dk))
+        };
+        let q = shared(l2(y.narrow(2, 0, kh * dk)?.reshape((b, t, kh, dk))?, 1.0 / (dk as f64).sqrt())?)?;
+        let k = shared(l2(y.narrow(2, kh * dk, kh * dk)?.reshape((b, t, kh, dk))?, 1.0)?)?;
+        let v = y.narrow(2, 2 * kh * dk, nh * dv)?.reshape((b, t, nh, dv))?;
         let beta = keep(candle_nn::ops::sigmoid(&bb)?)?;
         // softplus(a + dt_bias), as log(1 + e^x) without overflow.
         let xa = aa.broadcast_add(&self.dt_bias)?;

@@ -10,7 +10,8 @@ import { readFile } from '../guesser/guesser.js';
 // The kernels this shares with the guesser (guesser-gpu.js: the bindings, matvec, gate_up, rms_norm, rope_store...),
 // its own copy since 2026-11-04 so they can change for Qwen3.5 alone; with a dispatch's parameters 32 words, and
 // matvec4.
-const common = /* wgsl */ `
+// The kernels shared with every model, with `xs` (a row's staged input) as wide as the model's hidden size.
+const commonSrc = (XS) => /* wgsl */ `
 struct Params { v: array<vec4<u32>, 8> }
 @group(0) @binding(0) var<storage, read> file: array<u32>;
 @group(0) @binding(1) var<storage, read_write> work: array<f32>;
@@ -238,7 +239,8 @@ fn copy(@builtin(global_invocation_id) id: vec3<u32>) {
 
 // A row's input in workgroup memory, RMSNormed with the weights at word nw (and eps) unless nw is NONE, with the same
 // sums as rms_norm; the first workgroup of each row also writes it to work[xn] (a package's LoRA steps read it there).
-var<workgroup> xs: array<f32, 2048>;
+// As wide as the hidden size (2,048 at least): 2,560 floats for the 4B, within the 16 KB every device allows.
+var<workgroup> xs: array<f32, ${XS}>;
 fn stage_x(t: u32, x: u32, d: u32, nw: u32, eps: f32, xn: u32, first: bool) {
   var inv = 1.0;
   if (nw != NONE) {
@@ -590,19 +592,23 @@ fn reduce128(t: u32, v: f32) -> f32 {
 // One DeltaNet head per workgroup, a thread per value dimension (128 of each), over the step's rows in order: the
 // query and key to unit length (the query then over √dk); the memory M [dk, dv] (pool) decays by
 // exp(−exp(A_log) · softplus(a + dt_bias)) and moves toward v by β = sigmoid(b) (δ = β (v − Mᵀk), M += k δᵀ); the
-// output Mᵀq is normed (RMS, the norm's weights) and times SiLU(z). Params: conv out (each head's q, then k, then v),
-// z, b, a, out, memory (pool: this layer's [head, dk, dv]), dt_bias, −exp(A_log), norm (file), heads, rows, eps.
+// output Mᵀq is normed (RMS, the norm's weights) and times SiLU(z). Params: conv out (each key head's q, then each
+// key head's k, then each value head's v), z, b, a, out, memory (pool: this layer's [head, dk, dv]), dt_bias,
+// −exp(A_log), norm (file), heads (value heads), rows, eps, key heads (as many, or fewer: each key head's q and k
+// serve the value heads in a row that share it).
 @compute @workgroup_size(128)
 fn delta_rule(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
   const D = 128u;
   let i = wg.x;
   let heads = prm(9u);
-  let cd = heads * 3u * D;
+  let kh = prm(12u);
+  let g = i / (heads / kh);
+  let cd = (2u * kh + heads) * D;
   let mem = prm(5u) + i * D * D;
   for (var r = 0u; r < prm(10u); r++) {
     let x = prm(0u) + r * cd;
-    let qt = work[x + i * D + t];
-    let kt = work[x + heads * D + i * D + t];
+    let qt = work[x + g * D + t];
+    let kt = work[x + (kh + g) * D + t];
     let sq = reduce128(t, qt * qt);
     let sk = reduce128(t, kt * kt);
     dq[t] = qt * inverseSqrt(sq + 1e-6) / sqrt(f32(D));
@@ -613,7 +619,7 @@ fn delta_rule(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_in
     let decay = exp(bitcast<f32>(file[prm(7u) + i]) * select(log(1.0 + exp(ax)), ax, ax > 20.0));
     var held = 0.0;
     for (var j = 0u; j < D; j++) { held += dkey[j] * kv[mem + j * D + t]; }
-    let delta = (work[x + 2u * heads * D + i * D + t] - held * decay) * beta;
+    let delta = (work[x + (2u * kh + i) * D + t] - held * decay) * beta;
     var o = 0.0;
     for (var j = 0u; j < D; j++) {
       let m = kv[mem + j * D + t] * decay + dkey[j] * delta;
@@ -630,14 +636,19 @@ fn delta_rule(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_in
 // A DeltaNet layer in one dispatch: delta_conv, delta_conv_keep and delta_rule, one workgroup per head, its rows in
 // order, the same arithmetic as the three (each thread the head's channel t of q, k and v: their convolutions over
 // the inputs saved (pool) or earlier in the step (work), then SiLU; the rule; then the head's channels of the saved
-// inputs become the last kernel − 1). Params: delta_rule's 0..11, then kernel, the convolution's weights, past, and
-// the projections x (each row's q, k, v of every head, before the convolution).
+// inputs become the last kernel − 1). Params: delta_rule's 0..11, then kernel, the convolution's weights, past, the
+// projections x (each row's q, k, v of every head, before the convolution), pend, and the key heads: with fewer than
+// value heads, the value heads in a row sharing a key head each convolve its q and k channels (the same sums), and
+// the first of them saves them.
 @compute @workgroup_size(128)
 fn delta_layer(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
   const D = 128u;
   let i = wg.x;
   let heads = prm(9u);
-  let cd = heads * 3u * D;
+  let kh = prm(17u);
+  let rep = heads / kh;
+  let g = i / rep;
+  let cd = (2u * kh + heads) * D;
   let mem = prm(5u) + i * D * D;
   let rows_n = prm(10u);
   let kk = prm(12u);
@@ -651,7 +662,7 @@ fn delta_layer(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_i
     let held_back = pend != NONE && r + 1u == rows_n;
     var cv = array<f32, 3>();
     for (var part = 0u; part < 3u; part++) {
-      let c = part * heads * D + i * D + t;
+      let c = delta_channel(part, kh, g, i, t);
       let w = prm(13u) + c * kk;
       var y = bitcast<f32>(file[w + kk - 1u]) * work[xin + r * cd + c];
       for (var j = 0u; j + 1u < kk; j++) {
@@ -694,7 +705,8 @@ fn delta_layer(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_i
   }
   // The head's channels of the saved inputs: the step's last rows (not one held back), or those saved before.
   for (var part = 0u; part < 3u; part++) {
-    let c = part * heads * D + i * D + t;
+    if (part < 2u && i % rep != 0u) { continue; }
+    let c = delta_channel(part, kh, g, i, t);
     for (var j = 0u; j + 1u < kk; j++) {
       let back = kk - 1u - j;
       if (keep_n >= back) { kv[past + j * cd + c] = work[xin + (keep_n - back) * cd + c]; } else { kv[past + j * cd + c] = kv[past + (j + keep_n) * cd + c]; }
@@ -706,13 +718,16 @@ fn delta_layer(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_i
 // Makes the updates delta_layer kept back, for every DeltaNet layer: one workgroup per (layer, head): M[j] =
 // decay · M[j] + k[j] · δ, as delta_layer writes it, and the held row's convolution input joins the saved ones.
 // Params: state (the memories), pend, floats a layer in pend, heads, kernel, conv_dim, past (the saved inputs),
-// memory floats a layer.
+// memory floats a layer, key heads.
 @compute @workgroup_size(128)
 fn delta_commit(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
   const D = 128u;
   let heads = prm(3u);
+  let kh = prm(8u);
+  let rep = heads / kh;
   let di = wg.x / heads;
   let i = wg.x % heads;
+  let g = i / rep;
   let mem = prm(0u) + di * prm(7u) + i * D * D;
   let at = prm(1u) + di * prm(2u) + i * (2u * D + 1u);
   let delta = kv[at + D + t];
@@ -723,11 +738,19 @@ fn delta_commit(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_
   let past = prm(6u) + di * (kk - 1u) * cd;
   let x = prm(1u) + di * prm(2u) + heads * (2u * D + 1u);
   for (var part = 0u; part < 3u; part++) {
-    let c = part * heads * D + i * D + t;
+    if (part < 2u && i % rep != 0u) { continue; }
+    let c = delta_channel(part, kh, g, i, t);
     for (var j = 0u; j + 1u < kk; j++) {
       if (j + 2u < kk) { kv[past + j * cd + c] = kv[past + (j + 1u) * cd + c]; } else { kv[past + j * cd + c] = kv[x + c]; }
     }
   }
+}
+
+// A DeltaNet projection's channel: thread t of key head g's query (part 0) or key (1), or of value head i's value
+// (2): the layout is every key head's q, then every key head's k, then every value head's v, 128 each.
+fn delta_channel(part: u32, kh: u32, g: u32, i: u32, t: u32) -> u32 {
+  if (part == 2u) { return (2u * kh + i) * 128u + t; }
+  return (part * kh + g) * 128u + t;
 }
 
 // RMSNorm of n rows into out, with strides: row i of x is at x + idx(i) · xs (idx(i) = i, or rows[list + i · ROW]
@@ -879,7 +902,6 @@ export class ChatGpu {
     if (!gpu) throw new Error('this browser has no WebGPU');
     const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
     if (!adapter) throw new Error('no GPU available to WebGPU');
-    if (adapter.limits.maxStorageBufferBindingSize < bytes) throw new Error(`the GPU can't hold a ${(bytes / 1e6).toFixed(0)} MB buffer`);
     // Every sequence's keys and values are in one pool, a storage buffer: a conversation may take 80% of the most
     // one can hold (the rest for other sequences, packages and saved states), in steps of 1,024 positions. Most
     // desktop GPUs allow 2 GB, so Qwen3.5 (24 KB a position) gets 64K there.
@@ -931,10 +953,13 @@ export class ChatGpu {
     this.rot = this.hybrid ? c.rotary_dim : this.hd;
     this.runs = this.layers;
     if (this.hybrid) {
+      // Value heads, and key heads (as many, or fewer, each shared by the value heads in a row: the 4B's 16 for 32).
       this.dh = c.linear_num_heads;
+      this.kh = c.linear_num_key_heads ?? this.dh;
+      if (this.dh % this.kh) throw new Error(`${this.kh} DeltaNet key heads for ${this.dh} value heads`);
       this.kernel = c.linear_conv_kernel_dim;
       if (c.linear_key_head_dim !== 128 || c.linear_value_head_dim !== 128) throw new Error("the GPU kernels run DeltaNet heads of 128 only");
-      this.cd = 3 * this.dh * 128;
+      this.cd = (2 * this.kh + this.dh) * 128;
       this.memLen = this.dh * 128 * 128;
       this.runs = c.layer_types.filter((t) => t === 'full_attention').length;
       this.nDelta = this.layers - this.runs;
@@ -943,8 +968,17 @@ export class ChatGpu {
       this.pendLen = this.dh * (2 * 128 + 1) + this.cd;
     }
 
-    const word = (blob) => {
-      const at = blob.byteOffset - file;
+    // The kernels bind the file in two windows of at most `most` bytes each (a storage binding is 2 GB at most on
+    // desktop GPUs, and the 4B's file is 2.25 GB): window 0 from the file's start, for the embedding (its first
+    // blobs, read by `embed` and the output layer's matvec), and window 1 from the embedding's end (`shift`, aligned
+    // to 256) to the end of the buffer, the MTP head's room included, for everything else; a step names its window
+    // and its file offsets are words from that window's start.
+    const emb = blobs['model.embed_tokens.weight'], embS = blobs['model.embed_tokens.weight.scale'];
+    const embEnd = Math.max(emb.byteOffset + emb.byteLength, embS.byteOffset + embS.byteLength) - file;
+    if (embEnd > this.most) throw new Error(`the GPU can't hold a ${(embEnd / 1e6).toFixed(0)} MB embedding in one binding`);
+    this.shift = Math.floor(embEnd / 256) * 256;
+    const word = (blob, win = 1) => {
+      const at = blob.byteOffset - file - (win ? this.shift : 0);
       if (at % 4) throw new Error('a blob of the model file is not 4-byte aligned');
       return at / 4;
     };
@@ -955,7 +989,8 @@ export class ChatGpu {
       const four = s instanceof Uint16Array;
       const [n, d] = four ? q.shape : [s.length, q.length / s.length];
       if (four ? d % 32 : d % 4) throw new Error(`${name} has ${d} columns, which the GPU kernels can't read`);
-      return [four ? 4 : 8, word(q), word(s), n, d];
+      const win = name === 'model.embed_tokens.weight' || name === 'lm_head.weight' ? 0 : 1;
+      return [four ? 4 : 8, word(q, win), word(s, win), n, d];
     };
     this.embed = mat('model.embed_tokens.weight');
     this.head = c.tie_word_embeddings ? this.embed : mat('lm_head.weight');
@@ -980,13 +1015,17 @@ export class ChatGpu {
 
     const S = GPUBufferUsage.STORAGE, D = GPUBufferUsage.COPY_DST, SRC = GPUBufferUsage.COPY_SRC;
     const size = Math.ceil(bytes / 4) * 4;
-    // Room after the model for the MTP head's file (`loadMtp`), where base.json promises one.
+    if (size - this.shift > this.most) throw new Error(`the GPU can't hold ${((size - this.shift) / 1e6).toFixed(0)} MB of layers in one binding`);
+    // Room after the model for the MTP head's file (`loadMtp`), where base.json promises one, as far as window 1
+    // has room for it (the 4B's layers leave 131 MB).
     this.headAt = size;
-    this.file = device.createBuffer({ size: size + Math.ceil(reserve / 4) * 4, usage: S | D });
+    reserve = Math.min(Math.ceil(reserve / 4) * 4, this.most - (size - this.shift));
+    this.file = device.createBuffer({ size: size + reserve, usage: S | D });
     this.mtp = null;
     // Straight from the module's memory, in pieces (some drivers limit one write).
     const PIECE = 1 << 26;
-    for (let at = 0; at < bytes - (bytes % 4); at += PIECE) device.queue.writeBuffer(this.file, at, memory.buffer, file + at, Math.min(PIECE, bytes - (bytes % 4) - at));
+    // Each piece as a view (a data offset past 2 GB, as the 4B's second half is, isn't carried right everywhere).
+    for (let at = 0; at < bytes - (bytes % 4); at += PIECE) device.queue.writeBuffer(this.file, at, new Uint8Array(memory.buffer, file + at, Math.min(PIECE, bytes - (bytes % 4) - at)));
     if (bytes % 4) {
       const tail = new Uint8Array(4);
       tail.set(new Uint8Array(memory.buffer, file + bytes - (bytes % 4), bytes % 4));
@@ -1032,11 +1071,12 @@ export class ChatGpu {
     this.params = null;
     this.paramSlots = 0;
     this.kv = null;
-    this.bindGroup = null;
+    this.bindGroups = null;
     this.pool = new Ranges(0, (n, need) => this.growPool(n, need));
     this.pool.alloc(1);
 
-    const module = device.createShaderModule({ code: common + loraKernels + hybridKernels });
+    if (4 * Math.max(2048, this.h) + 256 > device.limits.maxComputeWorkgroupStorageSize) throw new Error(`the GPU kernels can't stage a row of ${this.h} floats`);
+    const module = device.createShaderModule({ code: commonSrc(Math.max(2048, this.h)) + loraKernels + hybridKernels });
     this.layout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
@@ -1069,7 +1109,7 @@ export class ChatGpu {
       this.device.queue.onSubmittedWorkDone().then(() => old.destroy());
     }
     this.kv = kv;
-    this.bindGroup = null;
+    this.bindGroups = null;
     return size;
   }
 
@@ -1146,7 +1186,7 @@ export class ChatGpu {
   commitSteps(s) {
     if (!s.pending) return [];
     s.pending = false;
-    return [['delta_commit', [s.state, s.pend, this.pendLen, this.dh, this.kernel, this.cd, s.state + this.nDelta * this.memLen, this.memLen], this.nDelta * this.dh, 1]];
+    return [['delta_commit', [s.state, s.pend, this.pendLen, this.dh, this.kernel, this.cd, s.state + this.nDelta * this.memLen, this.memLen, this.kh], this.nDelta * this.dh, 1]];
   }
 
   /** Copies (or with `from` null, zeroes) `n` values of the pool, on the queue after what came before. */
@@ -1216,7 +1256,7 @@ export class ChatGpu {
     if (meta.kind !== 'mtp') throw new Error('not an MTP head file');
     const word = (b) => {
       if (b.byteOffset % 4) throw new Error('a blob of the MTP file is not 4-byte aligned');
-      return (this.headAt + b.byteOffset) / 4;
+      return (this.headAt - this.shift + b.byteOffset) / 4;
     };
     const vec = (name) => word(blobs[name]);
     const mat = (name) => {
@@ -1284,7 +1324,7 @@ export class ChatGpu {
       s.mtpN += n;
       info[ROW] = draft.explicit ?? NONE;
     } else if (this.mtp) this.mtpRoom(s, 0);
-    steps.push(['embed', [...this.embed, A.x, A.guess, 0], wg(h), R]);
+    steps.push(['embed', [...this.embed, A.x, A.guess, 0], wg(h), R, 1, 0]);
     this.hybridLayers(s, R, steps, addLora, !!lora, draft ? s.pend : NONE);
     if (this.mtp) {
       // The rows' final hidden states, for the head.
@@ -1295,7 +1335,7 @@ export class ChatGpu {
     if (draft) {
       // Both rows' logits: each sampling may reject the guess.
       steps.push(['rms_norm', [A.x, A.rows, h, this.norm, eps, LISTS + 2], 2, 1]);
-      steps.push(['matvec', [...this.head, A.rows, A.logits, 0, NONE, 0], quads(vocab), 2]);
+      steps.push(['matvec', [...this.head, A.rows, A.logits, 0, NONE, 0], quads(vocab), 2, 1, 0]);
       for (let r = 0; r < 2; r++) {
         steps.push(['logit_max', [A.logits + r * vocab, vocab, A.lmax + r], 1, 1]);
         steps.push(['logit_pick', [A.logits + r * vocab, vocab, A.lmax + r, f32(CUT), A.cand + r * this.candLen, SLOTS], this.chunks, 1]);
@@ -1316,7 +1356,7 @@ export class ChatGpu {
       return { logits, guess: ids[0] };
     }
     steps.push(['rms_norm', [A.x, A.rows, h, this.norm, eps, LISTS], 1, 1]);
-    steps.push(['matvec', [...this.head, A.rows, A.logits, 0, NONE, 0], quads(vocab), 1]);
+    steps.push(['matvec', [...this.head, A.rows, A.logits, 0, NONE, 0], quads(vocab), 1, 1, 0]);
     if (sparse) {
       // Only the logits sampling can use come back (logit_pick), into a full array with -Infinity elsewhere.
       steps.push(['logit_max', [A.logits, vocab, A.lmax], 1, 1]);
@@ -1355,7 +1395,7 @@ export class ChatGpu {
     const f32 = (v) => new Uint32Array(Float32Array.of(v).buffer)[0];
     const eps = f32(this.eps), wg = (x) => Math.ceil(x / 64), quads = (x) => Math.ceil(x / 4);
     const chunks = Math.ceil((s.mtpN + n) / CHUNK);
-    steps.push(['embed', [...this.embed, A.mx, 0, HEAD_ROWS], wg(h), n]);
+    steps.push(['embed', [...this.embed, A.mx, 0, HEAD_ROWS], wg(h), n, 1, 0]);
     steps.push(['norm_rows', [A.mx, h, NONE, A.cat, 2 * h, h, M.ne, eps], n, 1]);
     steps.push(['norm_rows', [A.hid, h, ROW * HEAD_ROWS + 3, A.cat + h, 2 * h, h, M.nh, eps], n, 1]);
     steps.push(['matvec', [...M.fc, A.cat, A.mx, 0, NONE, 0], quads(h), n]);
@@ -1409,7 +1449,7 @@ export class ChatGpu {
         addLora(l, 0, A.xn, h, A.qkv, cd);
         addLora(l, 1, A.xn, h, A.z, dh * 128);
         const past = s.state + nDelta * memLen + di * (kernel - 1) * cd;
-        steps.push(['delta_layer', [A.cv, A.z, A.b, A.a, A.core, s.state + di * memLen, L.dt, L.na, L.norm, dh, R, eps, kernel, L.conv, past, A.qkv, pend === NONE ? NONE : pend + di * this.pendLen], dh, 1]);
+        steps.push(['delta_layer', [A.cv, A.z, A.b, A.a, A.core, s.state + di * memLen, L.dt, L.na, L.norm, dh, R, eps, kernel, L.conv, past, A.qkv, pend === NONE ? NONE : pend + di * this.pendLen, this.kh], dh, 1]);
         steps.push(['matvec', [...L.out, A.core, A.x, 1, NONE, 0], quads(h), R]);
         addLora(l, 2, A.core, dh * 128, A.x, h);
         di++;
@@ -1450,22 +1490,27 @@ export class ChatGpu {
       this.paramSlots = Math.max(steps.length, 2 * this.paramSlots);
       this.params?.destroy();
       this.params = device.createBuffer({ size: SLOT * this.paramSlots, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-      this.bindGroup = null;
+      this.bindGroups = null;
     }
-    this.bindGroup ??= device.createBindGroup({
+    // One bind group per window of the file (the embedding's, and the rest).
+    this.bindGroups ??= [
+      { buffer: this.file, offset: 0, size: Math.min(this.file.size, this.most) },
+      { buffer: this.file, offset: this.shift, size: this.file.size - this.shift },
+    ].map((win) => device.createBindGroup({
       layout: this.layout,
-      entries: [this.file, this.work, this.kv, this.rowsBuf].map((buffer, binding) => ({ binding, resource: { buffer } }))
+      entries: [{ binding: 0, resource: win }]
+        .concat([this.work, this.kv, this.rowsBuf].map((buffer, i) => ({ binding: i + 1, resource: { buffer } })))
         .concat([{ binding: 4, resource: { buffer: this.params, size: 128 } }]),
-    });
+    }));
     const params = new Uint32Array((SLOT / 4) * steps.length);
     steps.forEach(([, p], i) => params.set(p, (SLOT / 4) * i));
     device.queue.writeBuffer(this.params, 0, params);
     if (info) device.queue.writeBuffer(this.rowsBuf, 0, info);
     const enc = device.createCommandEncoder();
     const pass = enc.beginComputePass();
-    steps.forEach(([kernel, , x, y, z = 1], i) => {
+    steps.forEach(([kernel, , x, y, z = 1, win = 1], i) => {
       pass.setPipeline(this.pipelines[kernel]);
-      pass.setBindGroup(0, this.bindGroup, [SLOT * i]);
+      pass.setBindGroup(0, this.bindGroups[win], [SLOT * i]);
       pass.dispatchWorkgroups(x, y, z);
     });
     pass.end();

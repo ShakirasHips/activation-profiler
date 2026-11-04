@@ -10,7 +10,7 @@ export const ISOLATED = { 'cross-origin-embedder-policy': 'require-corp', 'cross
  *  changes what models/base.json says (`packages: false`, or `cached: true` for a model kept by the browser). */
 export async function openChat(page, path = '/', { thinks = false, base = null } = {}) {
   let body = thinks ? fake.replace('const THINKS = false;', 'const THINKS = true;') : fake;
-  if (base) body = body.replace("cached: false });", `cached: false, ...${JSON.stringify(base)} });`);
+  if (base) body = body.replace("cached: false }, m.model));", `cached: false, ...${JSON.stringify(base)} }, m.model));`);
   // chat/chat-worker.js, or assets/chat-worker-<hash>.js in the built site.
   await page.route(/\/chat-worker[-.\w]*\.js$/, (r) => r.fulfill({ contentType: 'text/javascript', headers: ISOLATED, body }));
   // The same "random" order every run (the starter questions are shuffled), so screenshots compare.

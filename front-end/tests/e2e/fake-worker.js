@@ -40,8 +40,14 @@ function load(n) {
   return loading;
 }
 
+// As chat-worker.js: one of base.json's `others` chosen in the settings takes the site's model's place.
+function chosen(b, model) {
+  const other = model && b.others?.find((o) => o.path === model);
+  return other ? { ...b, packages: true, ...other, chosen: other.path, site: b.model, sitePath: b.path, siteBytes: b.bytes } : b;
+}
+
 self.onmessage = async ({ data: m }) => {
-  if (m.type === 'init') post({ type: 'base', bytes: 225561224, model: 'HuggingFaceTB/SmolLM2-360M-Instruct', path: 'models/test-model.bin', cached: false });
+  if (m.type === 'init') post(chosen({ type: 'base', bytes: 225561224, model: 'HuggingFaceTB/SmolLM2-360M-Instruct', path: 'models/test-model.bin', cached: false }, m.model));
   else if (m.type === 'load') load(m.context);
   else if (m.type === 'context') {
     context = m.context;

@@ -49,6 +49,15 @@ from transformers import AutoConfig
 from transformers.models.qwen3_5.modeling_qwen3_5 import Qwen3_5ForCausalLM
 
 GREEDY = 12
+# Where the models compute (Q35_DEVICE=cuda for the 2B and 4B: the 0.8B's CPU path takes hours on them). The
+# original's tensors are read in the checkpoint's bf16 and widened to f32 on the device, so a 4B holds 8 GB of RAM
+# and 16 GB of the GPU at a time. Q35_HESS=cpu keeps GPTQ's input moments in RAM (16 GB for the 4B).
+DEV = torch.device(os.environ.get("Q35_DEVICE", "cpu"))
+HESS = torch.device(os.environ.get("Q35_HESS", str(DEV)))
+
+
+def ids_t(ids):
+    return torch.tensor([ids], device=DEV)
 
 
 def read_page(path):
@@ -99,7 +108,7 @@ def original(model_id):
         with safe_open(f, "pt") as s:
             for k in s.keys():
                 if k.startswith("model.language_model."):
-                    out["model." + k[len("model.language_model.") :]] = s.get_tensor(k).float()
+                    out["model." + k[len("model.language_model.") :]] = s.get_tensor(k)
     return out
 
 
@@ -138,17 +147,24 @@ def build(model_id, vocab, sd):
     cfg = AutoConfig.from_pretrained(model_id).text_config
     cfg.vocab_size = vocab
     cfg._attn_implementation = "eager"
-    m = Qwen3_5ForCausalLM(cfg).float().eval()
-    missing, unexpected = m.load_state_dict(sd, strict=False)
-    missing = [k for k in missing if k != "lm_head.weight"]
+    # Built on the device and filled a tensor at a time, so the given tensors (bf16, or the page's f32) are the only
+    # copy in RAM: a 4B is 16 GB in f32.
+    with torch.device(DEV):
+        m = Qwen3_5ForCausalLM(cfg).float().eval()
+    own = m.state_dict()
+    unexpected = [k for k in sd if k not in own]
+    missing = [k for k in own if k not in sd and k != "lm_head.weight"]
     assert not missing and not unexpected, (missing, unexpected)
+    with torch.no_grad():
+        for k, v in sd.items():
+            own[k].copy_(v)
     m.tie_weights()
     return m
 
 
 @torch.no_grad()
 def last_logits(m, ids):
-    return m(input_ids=torch.tensor([ids])).logits[0, -1].float()
+    return m(input_ids=ids_t(ids)).logits[0, -1].float().cpu()
 
 
 @torch.no_grad()
@@ -156,14 +172,14 @@ def greedy(m, ids, n, keep=None):
     """n tokens written greedily; with `keep` (page id → the model's id), m is the original model, read and
     written in page ids, choosing among the kept tokens only."""
     to = (lambda t: t) if keep is None else (lambda t: int(keep[t]))
-    out, past, x = [], None, torch.tensor([[to(t) for t in ids]])
+    out, past, x = [], None, ids_t([to(t) for t in ids])
     for _ in range(n):
         r = m(input_ids=x, past_key_values=past, use_cache=True)
         past = r.past_key_values
         logits = r.logits[0, -1] if keep is None else r.logits[0, -1, torch.from_numpy(keep)]
         t = int(logits.argmax())
         out.append(t)
-        x = torch.tensor([[to(t)]])
+        x = ids_t([to(t)])
     return out
 
 
@@ -202,7 +218,7 @@ def stats(model_id, out_path):
     def hook(name):
         def f(mod, inp, out):
             x = inp[0].detach().float().reshape(-1, inp[0].shape[-1])
-            sq[name] = sq.get(name, 0) + (x * x).sum(0)
+            sq[name] = sq.get(name, 0) + (x * x).sum(0).cpu()
             n[name] = n.get(name, 0) + x.shape[0]
         return f
 
@@ -211,7 +227,7 @@ def stats(model_id, out_path):
             mod.register_forward_hook(hook(name))
     with torch.no_grad():
         for ids, _ in conversations(tok, "train", 4, 512):
-            m(input_ids=torch.tensor([ids]))
+            m(input_ids=ids_t(ids))
     page_names = {"in_proj_qkv": ["qkv_proj"], "in_proj_z": ["z_proj"], "q_proj": ["q_proj", "gate_proj"]}
     out = {}
     for name, s in sq.items():
@@ -227,13 +243,14 @@ def stats(model_id, out_path):
 ALPHAS = torch.linspace(1.0, 0.5, 21)
 
 
-def group_scale(w):
-    """The f16 scale of each row's group of 32 (w [rows, 32]) among largest / 7 · α, by the squared error it leaves."""
+def group_scale(w, levels=7):
+    """The f16 scale of each row's group of 32 (w [rows, 32]) among largest / levels · α, by the squared error it
+    leaves (levels 7: the page's 4 bits, −7 to 7; 3: 3 bits)."""
     amax = w.abs().amax(1, keepdim=True)
     best, best_e = None, None
     for a in ALPHAS:
-        s = (amax * a / 7).half().float().clamp(min=1e-30)
-        e = ((torch.clamp(torch.round(w / s), -7, 7) * s - w) ** 2).sum(1, keepdim=True)
+        s = (amax * a / levels).half().float().clamp(min=1e-30)
+        e = ((torch.clamp(torch.round(w / s), -levels, levels) * s - w) ** 2).sum(1, keepdim=True)
         if best is None:
             best, best_e = s, e
         else:
@@ -242,19 +259,19 @@ def group_scale(w):
     return best
 
 
-def gptq(w, h, block=128, damp=0.01):
-    """GPTQ rounding of w [rows, cols] (f32) to 4 bits in groups of 32 along each row, with h [cols, cols] = Σ x xᵀ of
-    its inputs. Returns the rounded values and the scales [rows, cols / 32]."""
-    w = w.clone()
+def gptq(w, h, block=128, damp=0.01, levels=7):
+    """GPTQ rounding of w [rows, cols] (f32) to 4 bits (`levels` 7; 3 at 3 bits) in groups of 32 along each row, with
+    h [cols, cols] = Σ x xᵀ of its inputs. Returns the rounded values and the scales [rows, cols / 32]."""
+    w = w.to(DEV).clone()
     rows, cols = w.shape
-    h = h.clone()
+    h = h.to(DEV).clone()
     dead = torch.diag(h) == 0
     h[dead, dead] = 1
     w[:, dead] = 0
-    h += damp * torch.mean(torch.diag(h)) * torch.eye(cols)
+    h += damp * torch.mean(torch.diag(h)) * torch.eye(cols, device=DEV)
     hinv = torch.linalg.cholesky(torch.cholesky_inverse(torch.linalg.cholesky(h)), upper=True)
     q = torch.zeros_like(w)
-    scales = torch.zeros(rows, cols // 32)
+    scales = torch.zeros(rows, cols // 32, device=DEV)
     for i1 in range(0, cols, block):
         i2 = min(i1 + block, cols)
         w1 = w[:, i1:i2].clone()
@@ -263,20 +280,22 @@ def gptq(w, h, block=128, damp=0.01):
         s = None
         for i in range(i2 - i1):
             if (i1 + i) % 32 == 0:
-                s = group_scale(w1[:, i : i + 32])
+                s = group_scale(w1[:, i : i + 32], levels)
                 scales[:, (i1 + i) // 32] = s[:, 0]
             col = w1[:, i]
-            qc = torch.clamp(torch.round(col / s[:, 0]), -7, 7) * s[:, 0]
+            qc = torch.clamp(torch.round(col / s[:, 0]), -levels, levels) * s[:, 0]
             q[:, i1 + i] = qc
             e = (col - qc) / h1[i, i]
             w1[:, i:] -= e[:, None] * h1[i, i:][None, :]
             err1[:, i] = e
         w[:, i2:] -= err1 @ hinv[i1:i2, i2:]
-    return q, scales
+    return q.cpu(), scales.cpu()
 
 
 @torch.no_grad()
-def gptq_all(model_id, out_path):
+def gptq_all(model_id, out_path, levels_for=None):
+    """Every layer matrix rounded by GPTQ at 4 bits, stored as codes; with `levels_for` (a matrix's name -> levels),
+    at those levels and stored as values (a study: the page has no 3-bit path)."""
     from safetensors.torch import save_file
     from transformers import AutoTokenizer
 
@@ -287,7 +306,7 @@ def gptq_all(model_id, out_path):
     def hook(name):
         def f(mod, inp, out):
             x = inp[0].detach().float().reshape(-1, inp[0].shape[-1])
-            hs[name] = hs.get(name, 0) + x.T @ x
+            hs[name] = hs.get(name, 0) + (x.T @ x).to(HESS)
         return f
 
     linears = {n: mod for n, mod in m.named_modules() if isinstance(mod, torch.nn.Linear) and n.startswith("model.layers.")}
@@ -296,14 +315,17 @@ def gptq_all(model_id, out_path):
             mod.register_forward_hook(hook(n))
     calib = conversations(tok, "train", 8, 512)
     for i, (ids, _) in enumerate(calib):
-        m(input_ids=torch.tensor([ids]))
+        m(input_ids=ids_t(ids))
     print(f"inputs of {len(hs)} matrices from {len(calib)} conversations", flush=True)
     nh, hd = m.config.num_attention_heads, m.config.head_dim
     out = {}
     for n, mod in linears.items():
         if n not in hs:
             continue
-        q, sc = gptq(mod.weight.float(), hs.pop(n))
+        q, sc = gptq(mod.weight.float(), hs.pop(n), levels=7 if levels_for is None else levels_for(n))
+        if levels_for is None:
+            # Stored as the page's codes (value / scale + 8, 1 to 15) with the f16 scales: a quarter of the f32 values.
+            q = (torch.round(q / sc.repeat_interleave(32, 1).clamp(min=1e-30)) + 8).to(torch.uint8)
         prefix, last = n.rsplit(".", 1)
         if last == "q_proj":
             # Each head's rows: its queries, then its gate (the page's q_proj and gate_proj).
@@ -394,32 +416,37 @@ def evaluate(model_id, page_path, domains=None):
     tok = AutoTokenizer.from_pretrained(model_id)
     meta, page = read_page(page_path)
     vocab, keep = meta["config"]["vocab_size"], meta["original_ids"]
-    pm = build(model_id, vocab, page_state(meta, page))
-    del page
-    om = original_model(model_id, len(tok))
     to_page = {int(o): i for i, o in enumerate(keep)}
     kl, same, n, nll_o, nll_p, cut, skipped = 0.0, 0, 0, 0.0, 0.0, 0.0, 0
-    test = conversations(tok, "eval", 3 if domains is None else 10, 400, domains and domains.split(","))
+    test = [c for c in conversations(tok, "eval", 3 if domains is None else 10, 400, domains and domains.split(",")) if all(i in to_page for i in c[0])]
+    # The original first (its log-probabilities over the page's tokens kept, f32 in RAM), then the page's model, so
+    # one model at a time is on the device (a 4B is 16 GB in f32).
+    om = original_model(model_id, len(tok))
+    keep_t = torch.from_numpy(keep).to(DEV)
+    los = []
     for ids, s in test:
-        if any(i not in to_page for i in ids):
-            skipped += 1
-            continue
-        full = torch.log_softmax(om(input_ids=torch.tensor([ids])).logits[0, s - 1 : -1].float(), -1)
+        full = torch.log_softmax(om(input_ids=ids_t(ids)).logits[0, s - 1 : -1].float(), -1)
         # The original's distribution over the page's tokens (what it puts on the others is reported).
-        cut += (1 - full[:, torch.from_numpy(keep)].exp().sum(-1)).sum().item()
-        lo = torch.log_softmax(full[:, torch.from_numpy(keep)], -1)
+        cut += (1 - full[:, keep_t].exp().sum(-1)).sum().item()
+        los.append(torch.log_softmax(full[:, keep_t], -1).cpu())
+    del om
+    if DEV.type == "cuda":
+        torch.cuda.empty_cache()
+    pm = build(model_id, vocab, page_state(meta, page))
+    del page
+    for (ids, s), lo in zip(test, los):
         ids = [to_page[i] for i in ids]
-        lp = torch.log_softmax(pm(input_ids=torch.tensor([ids])).logits[0, s - 1 : -1].float(), -1)
+        lp = torch.log_softmax(pm(input_ids=ids_t(ids)).logits[0, s - 1 : -1].float(), -1).cpu()
         kl += (lo.exp() * (lo - lp)).sum().item()
         same += (lo.argmax(-1) == lp.argmax(-1)).sum().item()
         y = torch.tensor(ids[s:])
         nll_o -= lo.gather(1, y[:, None]).sum().item()
         nll_p -= lp.gather(1, y[:, None]).sum().item()
         n += lo.shape[0]
-    print(f"{page_path}: on {n} assistant tokens of {len(test) - skipped} held-out teacher conversations, KL from the original {kl / n:.4f}, "
+    print(f"{page_path}: on {n} assistant tokens of {len(test)} held-out teacher conversations, KL from the original {kl / n:.4f}, "
           f"the same likeliest token {same / n:.1%}, perplexity of the answers {np.exp(nll_o / n):.2f} -> {np.exp(nll_p / n):.2f}"
           + (f"; the original's chance on tokens the page leaves out {cut / n:.2e}" if len(keep) < len(tok) else "")
-          + (f"; {skipped} conversations with tokens left out skipped" if skipped else ""))
+          )
 
 
 def inputs8(model_id, page_path, test_path):
@@ -473,20 +500,28 @@ def main():
     meta, page = read_page(page_path)
     vocab, keep = meta["config"]["vocab_size"], meta["original_ids"]
     test = json.load(open(test_path))
+    # The page's model first, then the original, so one is on the device at a time (a 4B is 16 GB in f32).
     pm = build(model_id, vocab, page_state(meta, page))
     del page
-    om = original_model(model_id, int(keep.max()) + 1)
-    for i, c in enumerate(test["cases"]):
+    lps = []
+    for c in test["cases"]:
         t0 = time.time()
         lp = last_logits(pm, c["ids"])
-        lo = last_logits(om, [int(keep[t]) for t in c["ids"]])[torch.from_numpy(keep)]
         c["logits"] = [round(float(x), 5) for x in lp]
         c["greedy"] = greedy(pm, c["ids"], GREEDY)
+        lps.append((lp, time.time() - t0))
+    del pm
+    if DEV.type == "cuda":
+        torch.cuda.empty_cache()
+    om = original_model(model_id, int(keep.max()) + 1)
+    for i, (c, (lp, took)) in enumerate(zip(test["cases"], lps)):
+        t0 = time.time()
+        lo = last_logits(om, [int(keep[t]) for t in c["ids"]])[torch.from_numpy(keep)]
         g0 = greedy(om, c["ids"], GREEDY, keep)
         kl = torch.sum(torch.softmax(lo, 0) * (torch.log_softmax(lo, 0) - torch.log_softmax(lp, 0))).item()
         same = sum(a == b for a, b in zip(c["greedy"], g0))
         print(f"case {i + 1}: {len(c['ids'])} tokens; 4-bit page against the original: KL {kl:.4f}, top-1 {'same' if lp.argmax() == lo.argmax() else 'differs'}, "
-              f"greedy agrees on {same}/{GREEDY} ({time.time() - t0:.1f} s)")
+              f"greedy agrees on {same}/{GREEDY} ({took + time.time() - t0:.1f} s)")
     json.dump(test, open(test_path, "w"))
     print(f"wrote {test_path}")
 

@@ -983,7 +983,7 @@ unsafe fn unfold(hd: usize, run: *const f32, out: *mut f32) {
 // ------------------------------------------------------------------------------------------- model
 
 /// `init_hybrid`'s description: words before the first layer's, and each layer's.
-const HYBRID_HEADER: usize = 26;
+const HYBRID_HEADER: usize = 27;
 const HYBRID_LAYER: usize = 47;
 
 #[derive(Clone, Copy)]
@@ -1163,8 +1163,10 @@ struct HybridLayer {
 /// [dk, dv] in its sequence instead of keys and values. No packages, fact books or parent sequences.
 struct Hybrid {
     layers: Vec<HybridLayer>,
-    /// DeltaNet heads (as many for keys as for values) and their key and value sizes, and its convolution's width.
+    /// DeltaNet value heads, its key heads (as many, or fewer, each shared by `heads / key_heads` value heads in a
+    /// row: the 4B's 16 for 32), their key and value sizes, and its convolution's width.
     heads: usize,
+    key_heads: usize,
     dk: usize,
     dv: usize,
     kernel: usize,
@@ -1196,7 +1198,7 @@ struct Hybrid {
 
 impl Hybrid {
     fn conv_dim(&self) -> usize {
-        self.heads * (2 * self.dk + self.dv)
+        2 * self.key_heads * self.dk + self.heads * self.dv
     }
 
     /// A sequence's DeltaNet state: every layer's memory, then every layer's convolution inputs.
@@ -1534,6 +1536,7 @@ impl Model {
             dk: at(23),
             dv: at(24),
             kernel: at(25),
+            key_heads: at(26),
             n_attn,
             n_delta,
             qkv: Vec::new(),
@@ -1887,15 +1890,23 @@ impl Model {
                     hy.mems.extend((0..rows).map(|r| unsafe { &mut *row(r).1 }.delta[di * mem_len..].as_mut_ptr()));
                     let (conv, core, read, mems) = (hy.conv.as_mut_ptr(), hy.core.as_mut_ptr(), hy.mem.as_mut_ptr(), hy.mems.as_ptr());
                     let (b, a, z) = (&hy.b, &hy.a, &hy.z);
+                    // Each key head's query and key to unit length first (the query then over √dk): with fewer key
+                    // heads than value heads, the value heads in a row that share one read them as they are.
+                    let (kh, rep) = (hy.key_heads, heads / hy.key_heads);
+                    each(kh, |i| unsafe {
+                        for r in 0..rows {
+                            let x = conv.add(r * cd);
+                            l2_norm(core::slice::from_raw_parts_mut(x.add(i * dk), dk), 1.0 / (dk as f32).sqrt());
+                            l2_norm(core::slice::from_raw_parts_mut(x.add((kh + i) * dk), dk), 1.0);
+                        }
+                    });
                     each(heads, |i| unsafe {
                         let read = core::slice::from_raw_parts_mut(read.add(i * dv), dv);
                         for r in 0..rows {
                             let x = conv.add(r * cd);
-                            let q = core::slice::from_raw_parts_mut(x.add(i * dk), dk);
-                            let k = core::slice::from_raw_parts_mut(x.add((heads + i) * dk), dk);
-                            let v = core::slice::from_raw_parts(x.add(2 * heads * dk + i * dv), dv);
-                            l2_norm(q, 1.0 / (dk as f32).sqrt());
-                            l2_norm(k, 1.0);
+                            let q = core::slice::from_raw_parts(x.add((i / rep) * dk), dk);
+                            let k = core::slice::from_raw_parts(x.add((kh + i / rep) * dk), dk);
+                            let v = core::slice::from_raw_parts(x.add(2 * kh * dk + i * dv), dv);
                             let beta = 1.0 / (1.0 + (-b[r * heads + i]).exp());
                             let x = a[r * heads + i] + dt_bias[i];
                             let decay = (neg_a[i] * if x > 20.0 { x } else { x.exp().ln_1p() }).exp();

@@ -344,6 +344,7 @@
       <label title="After each reply, suggest a few questions to ask next (the model writes them on your device)"><input id="followups" type="checkbox" checked> Follow-ups</label>
       <label id="think-l" hidden title="Let the model think the question through before it answers: slower, and its thinking shows above the reply"><input id="think" type="checkbox"> Think</label>
       <label id="gpu-l" hidden title="Run the model on your graphics card with WebGPU"><input id="gpu" type="checkbox"> GPU</label>
+      <label id="model-l" hidden title="Which model answers: a bigger one knows more and is slower, downloads once too, and answers without packages"><select id="model"></select> model</label>
       <label title="How many tokens of the conversation the model reads; older exchanges are dropped past it. Longer takes more memory and is slower"><select id="context"><option value="1024">1K</option><option value="2048">2K</option><option value="4096">4K</option><option value="8192">8K</option><option value="16384" selected>16K</option><option value="32768">32K</option><option value="65536">64K</option></select> context</label>
       <label title="How much the reply varies (a reply with the HTML, CSS or JavaScript package is written at 0.1 at most, 0.4 on Retry: its code works more often)">Temp <input id="temp" type="range" min="0" max="1.2" step="0.1" value="0.7"> <span id="temp-v">0.7</span></label>
     </span>

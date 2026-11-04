@@ -102,6 +102,24 @@
   </section>
 
   <section>
+    <h2>The models</h2>
+    <p>Each is Qwen3.5, stored at 4 bits with its vocabulary cut to the tokens English uses. The first is what the
+    chat starts with; the others can be chosen in its settings. Speed is the writing speed of a reply on one desktop
+    (a Ryzen CPU with seven helper threads, or an RTX 4090 with WebGPU); phones are slower.</p>
+    <div class="table"><table id="models-table">
+      <thead><tr><th>Model</th><th>Download</th><th>How close to the full model</th><th>Tokens per second</th></tr></thead>
+      <tbody>
+        <tr><td>Qwen3.5-0.8B</td><td>379 MB (341 gzipped)</td><td>same next word 88%, perplexity 4.74&nbsp;&rarr;&nbsp;4.93</td><td>CPU 95&ndash;101, GPU 182&ndash;190</td></tr>
+        <tr><td>Qwen3.5-2B</td><td>966 MB (866 gzipped)</td><td>same next word 90%, perplexity 3.83&nbsp;&rarr;&nbsp;3.89</td><td>CPU 43&ndash;51, GPU 130&ndash;133</td></tr>
+        <tr><td>Qwen3.5-4B <span class="muted">(desktops)</span></td><td>2,251 MB (2,032 gzipped)</td><td>same next word 92%, perplexity 3.44&nbsp;&rarr;&nbsp;3.48</td><td>CPU 19&ndash;25, GPU 73&ndash;78</td></tr>
+      </tbody>
+    </table></div>
+    <p class="muted small">"How close" compares each 4-bit model with its own full-precision weights on held-out answers
+    from a much bigger model: how often both pick the same next word, and the perplexity of those answers before and after
+    rounding (lower is better; the 2B predicts them better than the 0.8B by a point).</p>
+  </section>
+
+  <section>
     <h2>Privacy</h2>
     <ul class="plain">
       <li>Your text never leaves your device. The router gets vectors, not words.</li>
@@ -156,9 +174,12 @@
     if (!b) return;
     const name = b.model.split('/').pop();
     const chat = document.getElementById('about-chat');
+    // The site's other models (base.json's `others`), offered in the chat's settings.
+    const others = (b.others ?? []).map((o) => `${o.model.split('/').pop()} (${Math.round(o.bytes / 1e6)} MB)`);
     chat.replaceChildren(Object.assign(document.createElement('span'), { className: 'label', textContent: 'Chat' }),
       Object.assign(document.createElement('a'), { href: '/', textContent: name }),
-      `, stored at 4 bits: ${Math.round(b.bytes / 1e6)} MB, downloaded once.`);
+      `, stored at 4 bits: ${Math.round(b.bytes / 1e6)} MB, downloaded once.`,
+      ...(others.length ? [` In the settings also ${others.join(', ')}: bigger, slower, no packages.`] : []));
   }).catch(() => {});
 </script>
 <script type="module" src="/site.js"></script>
