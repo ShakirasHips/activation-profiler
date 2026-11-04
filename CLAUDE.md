@@ -197,8 +197,9 @@ file's "Current state" if that changes.
   `ball.Radius`, `getElement_byId`), most of why the programs failed (`docs/packages.md`, *The repetition guard and
   code*), and JavaScript is `runs/packs-web6`, trained on the teacher's programs in one shape
   (`scripts/web_programs.py`): of the 8 behaviour prompts' 64 answers, run and used in Chromium
-  (`scripts/web_behave.mjs`), 17-18 work (the package before 3, 13 with the new guard; the teacher 28 of 32), its
-  bouncing balls 8 of 8, Snake and the clock none. The 16 packages and the router are published from
+  (`scripts/web_behave.mjs`), 17-18 show something and change when used (the package before 3, 13 with the new guard;
+  the teacher 28 of 32), Snake and the clock none; but that check isn't the request: of its 8 bouncing-ball programs
+  that pass it, 1 does what was asked (gravity multiplied instead of added, no bounce, a ball added every frame). The 16 packages and the router are published from
   `runs/build/packs-q35-web6`.
 - **Packages:** Qwen3.5's own since 2026-11-02: 13 (law, held back at first after reading its answers and a
   10-question fact check, went out in `site-20261101-2241`; the fact check on all 50 found that was noise), rank 2 on every matrix (0.80 MB at 4 bits), 2,000 steps on the

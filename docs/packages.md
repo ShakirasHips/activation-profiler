@@ -635,8 +635,14 @@ used: 1,808 of 3,269. The JavaScript data with its single-answer canvas programs
 | one shape, Think on | 1 | 0 | 3–5 | 0 | 7 | 0 | 0 | 5 | 16–18/64 |
 | one shape, published at 4 bits, Think off | 7 | 0 | 1 | 1 | 7 | 0 | 0 | 0 | 16/64 |
 
-Its bouncing balls fall, settle along the floor and gain a falling ball at each click (screenshots read by hand, 8 of
-8 different programs); its fireworks without Think add one particle a click, not a burst. In the chat itself, its real
+Its bouncing balls pass the check 8 of 8, but read against the request (gravity, friction, a bounce, a click adding a
+ball) **1 of 8 is right** (2026-11-04, after the user: "the one mine produces is buggy and not to spec"): two multiply
+the vertical speed by "gravity" (0.5) instead of adding it and never bounce, one's "bounce" never reverses, and four
+leave `clickToAdd = true`, which adds a ball on the floor every frame (the row of balls along the floor in the
+screenshots, which I first read as balls that had fallen and settled). The behaviour check says a program shows
+something and changes when used, not that it does what was asked, so every "works" in this section and the one
+before it is an upper bound on programs to the request. Its fireworks without Think add one particle a click, not a
+burst. In the chat itself, its real
 model in headless Chromium (`scripts/web_behave_chat.mjs`, the router picking the JavaScript package all 32 times): 7
 of 32 with Think and 8 of 32 without (balls 5 of 8, stars 5 of 8); the live packages with the new rule 2 of 16. On 100
 of the new data's held-out requests (the looser check, Think as above) 35 did something against the released one's
