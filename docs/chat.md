@@ -33,7 +33,8 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   `ChatSession` keeps one sequence per part of the mix (the base, or a package), runs only what is new since the
   last turn, and mixes the parts' next-token distributions by weight, sampling as `pack::reply` does. Each sequence
   starts with room for 2,048 positions and grows with the conversation up to the page's context (keys and values:
-  80 KB a position for SmolLM2-360M, 24 KB for Qwen3.5-0.8B); those not in the current mix are freed.
+  80 KB a position for SmolLM2-360M, 24 KB for Qwen3.5-0.8B, 12 KB on the CPU since 2026-11-04, where they are kept
+  at half precision); those not in the current mix are freed.
 - **Threads** (2026-10-31): the CPU model's matrix products are shared between threads. `sh
   front-end/guesser/build-wasm.sh` also builds `guesser-wasm-mt.js` with nightly Rust (atomics and a shared memory,
   the standard library rebuilt with them: `rustup toolchain install nightly --component rust-src --target
@@ -83,6 +84,18 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   the weights: 333 MB a token (4.5 bits a weight; the output layer 53 MB of it), and the output layer alone runs at
   34 GB/s with 8 threads against 47 GB/s that native code reads from a CCD, so writing is about 80% bound by memory
   on this desktop (its floor about 7 ms a token, 140 tokens/s), and a device with fewer cores by the kernels.
+- **Keys and values at half precision** (2026-11-04, the CPU): a hybrid model's sequence keeps them as IEEE halves
+  (`Seq::kh`, `vh`; `to_half` rounds to nearest, ties to even, and saturates at ±65,504; `unhalf8` widens eight
+  exactly, subnormals too, in four SIMD operations per four: the same as `Math.f16round` on 4,000,032 values with
+  ties, subnormals and the edges), 12 KB a position instead of 24, so the CPU holds all of the menu's 64K (79,872
+  positions fit; 39,936 before). Attention reads a KV head's block once for every head of its group
+  (`attend_group`), widening each key and value once. Against f32 keys and values on eight prompts (two of 2,800
+  tokens) with the f32 build's greedy replies fed to both, the likeliest next token differs at 1 of 1,096 positions
+  (a near tie), mean KL 7.7e-8, the largest logit difference 8.6e-3; within 2.7-3.0e-3 of PyTorch on the self-test
+  (1.0-1.6e-3 with f32), the reply the same, going back exact, any number of threads the same to the bit. Writing
+  at 7 helpers on the CCD 82.8 -> 86.5 tokens/s on a short prompt and 62.0 -> 70.6 after 4,293 positions. The GPU
+  keeps f32 (its kernels are shared with SmolLM2 and the guesser, and its attention already takes the same time at
+  any length); halves there would halve its pool, which needs a store pass of its own (a pair of halves a word).
 - **Slow replies** (chat-app.js `speed`): the writing speed of each reply (first word to last, so reading a long
   conversation first doesn't count) is kept for the last three; when their median is under 8 tokens a second (about
   reading speed, and only just ahead of the voice), the reply's stats line and the talk screen suggest the other
@@ -101,8 +114,8 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   guesser-wasm's `seq_grow` and `ChatGpu.growSeq` keep its keys and values, its DeltaNet state and the states it
   saved), so a long context costs nothing until a conversation is long. What a device holds (`limit`; larger sizes
   are greyed out): on the CPU what fits beside the model in the module's 2 GB, with room for a sequence growing
-  (39,936 positions for Qwen3.5; 64K there would need the module's memory at 4 GB, past which the page's pointers
-  aren't safe yet, or keys and values at half precision); on the GPU 80% of the largest buffer it allows, the
+  (39,936 positions for Qwen3.5 until 2026-11-04; since its keys and values are kept at half precision there, 79,872,
+  so all of the menu's 64K); on the GPU 80% of the largest buffer it allows, the
   key/value pool's limit (65,536 on a desktop GPU that binds 2 GB; past it the pool throws rather than letting
   WebGPU make an unusable buffer without a word). SmolLM2's one-pass attention keeps a score per position in
   workgroup memory, so its GPU context still stops where that runs out (4,032 positions in WebGPU's least 16 KB; the
@@ -362,7 +375,7 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     process's dirty memory, as for the model file below): 674 MB loading the model from its file, 705 MB thinking
     (624 words), 882 MB at most answering, 843 MB after; a reply thinking all 3,072 tokens late in a long
     conversation grows the sequence past 4,096 positions, about 100-150 MB more (24 KB a position, and the old copy
-    while it grows), still far under the 1.8-2.3 GB that crashed the user's iPhone.
+    while it grows; on the CPU half that since 2026-11-04), still far under the 1.8-2.3 GB that crashed the user's iPhone.
   - *A system prompt* (base.json's `system`, given to the model as `setSystem`; the model file is named by its
     contents, so a prompt there would mean downloading the whole model again). See *Compared* below for the ones
     tried.

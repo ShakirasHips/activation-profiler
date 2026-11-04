@@ -657,78 +657,105 @@ const BLOCK: usize = 128;
 const MAX_HD: usize = 256;
 const MAX_GROUP: usize = 8;
 
-/// One head's attention to positions j0..j0 + p.len() (`at(j)`: where position j's key and value are) for one row:
-/// the scores of query `q` in `p`, and into `part` [o (hd), m, s] their largest m, s = Σ e^(score − m) and
-/// o = Σ e^(score − m) · value (`fold` puts a row's blocks together).
+/// `x` as IEEE half precision (rounded to nearest, ties to even), saturating at ±65,504 (a NaN too): a hybrid
+/// model's keys and values are kept this way.
+fn to_half(x: f32) -> u16 {
+    let b = x.to_bits();
+    let (sign, a) = (((b >> 16) & 0x8000) as u16, b & 0x7fff_ffff);
+    if a > 0x477f_e000 {
+        return sign | 0x7bff;
+    }
+    if a < 0x3880_0000 {
+        // Below 2^-14: a subnormal half, m · 2^-24 (m = 1,024 is the least normal one, as it should be).
+        return sign | (f32::from_bits(a) * 16_777_216.0).round_ties_even() as u16;
+    }
+    let (e, m) = ((a >> 23) - 112, a & 0x7f_ffff);
+    let (h, rest) = ((e << 10) | (m >> 13), m & 0x1fff);
+    // A carry out of the mantissa moves to the next exponent, as it should.
+    sign | (h + (rest > 0x1000 || (rest == 0x1000 && h & 1 == 1)) as u32) as u16
+}
+
+/// Eight halves (`to_half`) as two f32x4, exactly (subnormals too): each moved to the top of a lane, shifted so its
+/// exponent and mantissa sit where an f32's do (the sign stays), then times 2^112 for the exponents' bias.
 #[inline(always)]
-unsafe fn attend_block_v<const V: usize>(q: *const f32, at: impl Fn(usize) -> (*const f32, *const f32), j0: usize, scale: f32, p: &mut [f32], part: *mut f32) {
+fn unhalf8(h: v128) -> (v128, v128) {
+    let z = i32x4_splat(0);
+    let lo = i8x16_shuffle::<16, 16, 0, 1, 16, 16, 2, 3, 16, 16, 4, 5, 16, 16, 6, 7>(h, z);
+    let hi = i8x16_shuffle::<16, 16, 8, 9, 16, 16, 10, 11, 16, 16, 12, 13, 16, 16, 14, 15>(h, z);
+    let f = |w: v128| f32x4_mul(v128_and(i32x4_shr(w, 3), i32x4_splat(0x8fff_e000u32 as i32)), f32x4_splat(f32::from_bits(0x7780_0000)));
+    (f(lo), f(hi))
+}
+
+/// The attention of the `G` heads that share a KV head (`qs`: each one's query) to positions j0..j0 + n (`at(j)`:
+/// where position j's key and value are, as halves, 8 · `V8` of each) for one row: each key and value is read and
+/// widened once for the group. Per head e, its scores in `p[e]`, and into `parts[e]` [o (hd), m, s] their largest m,
+/// s = Σ e^(score − m) and o = Σ e^(score − m) · value (`fold` puts a row's blocks together).
+#[inline(never)]
+unsafe fn attend_group<const V8: usize, const G: usize>(qs: &[*const f32; MAX_GROUP], at: &dyn Fn(usize) -> (*const u16, *const u16), j0: usize, n: usize, scale: f32, p: &mut [[f32; BLOCK]; MAX_GROUP], parts: &[*mut f32; MAX_GROUP]) {
     unsafe {
-        let qv: [v128; V] = core::array::from_fn(|c| v128_load(q.add(4 * c) as *const v128));
-        let dot = |k: *const f32| {
-            let mut a = f32x4_splat(0.0);
-            for c in 0..V {
-                a = f32x4_add(a, f32x4_mul(qv[c], v128_load(k.add(4 * c) as *const v128)));
+        for j in 0..n {
+            let k = at(j0 + j).0;
+            let mut acc = [f32x4_splat(0.0); G];
+            for c in 0..V8 {
+                let (k0, k1) = unhalf8(v128_load(k.add(8 * c) as *const v128));
+                for e in 0..G {
+                    let q = qs[e].add(8 * c);
+                    acc[e] = f32x4_add(f32x4_add(acc[e], f32x4_mul(v128_load(q as *const v128), k0)), f32x4_mul(v128_load(q.add(4) as *const v128), k1));
+                }
             }
-            a
-        };
-        let n = p.len();
-        let sc = f32x4_splat(scale);
-        let mut j = 0;
-        while j + 4 <= n {
-            let [a0, a1, a2, a3] = [dot(at(j0 + j).0), dot(at(j0 + j + 1).0), dot(at(j0 + j + 2).0), dot(at(j0 + j + 3).0)];
-            // [Σa0, Σa1, Σa2, Σa3] by two rounds of pairing lanes.
-            let s01 = f32x4_add(i32x4_shuffle::<0, 4, 1, 5>(a0, a1), i32x4_shuffle::<2, 6, 3, 7>(a0, a1));
-            let s23 = f32x4_add(i32x4_shuffle::<0, 4, 1, 5>(a2, a3), i32x4_shuffle::<2, 6, 3, 7>(a2, a3));
-            let s = f32x4_add(i32x4_shuffle::<0, 1, 4, 5>(s01, s23), i32x4_shuffle::<2, 3, 6, 7>(s01, s23));
-            v128_store(p[j..].as_mut_ptr() as *mut v128, f32x4_mul(s, sc));
-            j += 4;
-        }
-        for j in j..n {
-            p[j] = hsum(dot(at(j0 + j).0)) * scale;
-        }
-        let m = p.iter().fold(f32::NEG_INFINITY, |m, &v| m.max(v));
-        let mv = f32x4_splat(m);
-        map4(p, |v| exp4(f32x4_sub(v, mv)));
-        let mut o = [f32x4_splat(0.0); V];
-        for (j, &pj) in p.iter().enumerate() {
-            let (pv, v) = (f32x4_splat(pj), at(j0 + j).1);
-            for c in 0..V {
-                o[c] = f32x4_add(o[c], f32x4_mul(pv, v128_load(v.add(4 * c) as *const v128)));
+            for e in 0..G {
+                p[e][j] = hsum(acc[e]) * scale;
             }
         }
-        for c in 0..V {
-            v128_store(part.add(4 * c) as *mut v128, o[c]);
+        let mut pv = [f32x4_splat(0.0); G];
+        for e in 0..G {
+            let p = &mut p[e][..n];
+            let m = p.iter().fold(f32::NEG_INFINITY, |m, &v| m.max(v));
+            let mv = f32x4_splat(m);
+            map4(p, |v| exp4(f32x4_sub(v, mv)));
+            *parts[e].add(8 * V8) = m;
+            *parts[e].add(8 * V8 + 1) = p.iter().sum::<f32>();
+            core::slice::from_raw_parts_mut(parts[e], 8 * V8).fill(0.0);
         }
-        *part.add(4 * V) = m;
-        *part.add(4 * V + 1) = p.iter().sum::<f32>();
+        for j in 0..n {
+            let v = at(j0 + j).1;
+            for e in 0..G {
+                pv[e] = f32x4_splat(p[e][j]);
+            }
+            for c in 0..V8 {
+                let (v0, v1) = unhalf8(v128_load(v.add(8 * c) as *const v128));
+                for e in 0..G {
+                    let o = parts[e].add(8 * c) as *mut v128;
+                    v128_store(o, f32x4_add(v128_load(o), f32x4_mul(pv[e], v0)));
+                    v128_store(o.add(1), f32x4_add(v128_load(o.add(1)), f32x4_mul(pv[e], v1)));
+                }
+            }
+        }
     }
 }
 
-/// `attend_block_v` for any head size `hd` (in registers for the sizes it has them for).
+/// `attend_group` for `g` heads of size `hd` (sizes `hybrid_attention` allows).
 #[inline(always)]
-unsafe fn attend_block(hd: usize, q: *const f32, at: impl Fn(usize) -> (*const f32, *const f32), j0: usize, scale: f32, p: &mut [f32], part: *mut f32) {
-    unsafe {
-        match hd {
-            32 => attend_block_v::<8>(q, at, j0, scale, p, part),
-            64 => attend_block_v::<16>(q, at, j0, scale, p, part),
-            128 => attend_block_v::<32>(q, at, j0, scale, p, part),
-            256 => attend_block_v::<64>(q, at, j0, scale, p, part),
-            _ => {
-                for (j, pj) in p.iter_mut().enumerate() {
-                    *pj = dot(q, at(j0 + j).0, hd) * scale;
-                }
-                let m = p.iter().fold(f32::NEG_INFINITY, |m, &v| m.max(v));
-                let mv = f32x4_splat(m);
-                map4(p, |v| exp4(f32x4_sub(v, mv)));
-                core::slice::from_raw_parts_mut(part, hd).fill(0.0);
-                for (j, &pj) in p.iter().enumerate() {
-                    axpy(pj, at(j0 + j).1, part, hd);
-                }
-                *part.add(hd) = m;
-                *part.add(hd + 1) = p.iter().sum::<f32>();
+unsafe fn attend_block(hd: usize, g: usize, qs: &[*const f32; MAX_GROUP], at: &dyn Fn(usize) -> (*const u16, *const u16), j0: usize, n: usize, scale: f32, p: &mut [[f32; BLOCK]; MAX_GROUP], parts: &[*mut f32; MAX_GROUP]) {
+    macro_rules! go {
+        ($($hd:literal => $v8:literal),*) => {
+            match (hd, g) {
+                $(
+                    ($hd, 1) => attend_group::<$v8, 1>(qs, at, j0, n, scale, p, parts),
+                    ($hd, 2) => attend_group::<$v8, 2>(qs, at, j0, n, scale, p, parts),
+                    ($hd, 4) => attend_group::<$v8, 4>(qs, at, j0, n, scale, p, parts),
+                    ($hd, 8) => attend_group::<$v8, 8>(qs, at, j0, n, scale, p, parts),
+                )*
+                _ => unreachable!("checked by hybrid_attention"),
             }
-        }
+        };
     }
+    unsafe { go!(64 => 8, 128 => 16, 256 => 32) }
+}
+
+/// Whether `attend_block` has a kernel for heads of size `hd`, `g` to a KV head.
+fn hybrid_attention(hd: usize, g: usize) -> bool {
+    [64, 128, 256].contains(&hd) && [1, 2, 4, 8].contains(&g)
 }
 
 /// e^x for one value, as `exp4`.
@@ -794,6 +821,9 @@ pub struct Seq {
     cap: usize,
     k: Vec<f32>,
     v: Vec<f32>,
+    /// A hybrid model's keys and values instead, as halves (`to_half`), [run, position, kv_dim] each.
+    kh: Vec<u16>,
+    vh: Vec<u16>,
     lora: *const Lora,
     delta: Vec<f32>,
     saved: Vec<Vec<f32>>,
@@ -952,9 +982,10 @@ struct Hybrid {
     conv: Vec<f32>,
     core: Vec<f32>,
     mem: Vec<f32>,
-    /// Per row, where its sequence's DeltaNet memory, or keys and values, are (for the helper threads, which share a
-    /// layer's heads).
-    at: Vec<(*mut f32, *const f32)>,
+    /// Per row, where its sequence's DeltaNet memory, and its keys and values, are in the layer (for the helper
+    /// threads, which share a layer's heads).
+    mems: Vec<*mut f32>,
+    kvs: Vec<(*const u16, *const u16)>,
     /// Attention blocks' parts, [row, KV head, block, head of the group, hd + 2] (`attend_block`).
     parts: Vec<f32>,
     /// Each DeltaNet layer's convolution weights as [kernel, conv_dim], for four channels at a time.
@@ -1267,7 +1298,7 @@ impl Model {
             };
             layers.push(HybridLayer { ln1: ptr(1), ln2: ptr(2), mixer, gate: mat(b + 3), up: mat(b + 8), down: mat(b + 13) });
         }
-        assert!(hd <= MAX_HD && nh / nkv <= MAX_GROUP, "attention heads wider than {MAX_HD}, or more than {MAX_GROUP} to a KV head");
+        assert!(hybrid_attention(hd, nh / nkv), "no attention kernel for heads of {hd}, {} to a KV head", nh / nkv);
         let (cos, sin) = rope_tables(rot, theta, max_pos);
         let mut hybrid = Hybrid {
             layers,
@@ -1285,7 +1316,8 @@ impl Model {
             conv: Vec::new(),
             core: Vec::new(),
             mem: Vec::new(),
-            at: Vec::new(),
+            mems: Vec::new(),
+            kvs: Vec::new(),
             parts: Vec::new(),
             conv_t: Vec::new(),
         };
@@ -1398,22 +1430,27 @@ impl Model {
                         self.k = k;
                         let s = unsafe { &mut *s };
                         let at = (ai * s.cap + pos) * kv;
-                        s.k[at..at + kv].copy_from_slice(&self.k[r * kv..(r + 1) * kv]);
-                        s.v[at..at + kv].copy_from_slice(&self.v[r * kv..(r + 1) * kv]);
+                        for (d, &x) in s.kh[at..at + kv].iter_mut().zip(&self.k[r * kv..(r + 1) * kv]) {
+                            *d = to_half(x);
+                        }
+                        for (d, &x) in s.vh[at..at + kv].iter_mut().zip(&self.v[r * kv..(r + 1) * kv]) {
+                            *d = to_half(x);
+                        }
                     }
-                    // Each row's attention by blocks of BLOCK positions: a block of a KV head for each head of its
-                    // group in turn (their keys and values read from memory once), then the blocks folded in order.
-                    hy.at.clear();
-                    hy.at.extend((0..rows).map(|r| {
+                    // Each row's attention by blocks of BLOCK positions, a KV head's block for all the heads of its
+                    // group at once (each key and value read and widened once), then the blocks folded in order.
+                    hy.kvs.clear();
+                    hy.kvs.extend((0..rows).map(|r| {
                         let s = unsafe { &*row(r).1 };
-                        (s.k[ai * s.cap * kv..].as_ptr() as *mut f32, s.v[ai * s.cap * kv..].as_ptr())
+                        (s.kh[ai * s.cap * kv..].as_ptr(), s.vh[ai * s.cap * kv..].as_ptr())
                     }));
                     let (nkv, w) = (self.nkv, hd + 2);
-                    let (q, out, at) = (self.q.as_ptr(), self.att.as_mut_ptr(), hy.at.as_ptr());
+                    let (q, out, kvs) = (self.q.as_ptr(), self.att.as_mut_ptr(), hy.kvs.as_ptr());
                     let kv_at = move |r: usize, g: usize| {
-                        let (ks, vs) = unsafe { *at.add(r) };
-                        move |j: usize| unsafe { (ks.add(j * kv + g * hd) as *const f32, vs.add(j * kv + g * hd)) }
+                        let (ks, vs) = unsafe { *kvs.add(r) };
+                        move |j: usize| unsafe { (ks.add(j * kv + g * hd), vs.add(j * kv + g * hd)) }
                     };
+                    let queries = |r: usize, g: usize| core::array::from_fn(|e| if e < rep { unsafe { q.add((r * nh + g * rep + e) * hd) } } else { q });
                     if rows * nkv < 8 {
                         // Few rows (a reply's next token): every block of each by itself, then each head's in order.
                         let blocks = (0..rows).map(|r| (row(r).2 + 1).div_ceil(BLOCK)).max().unwrap_or(0);
@@ -1425,12 +1462,9 @@ impl Model {
                             if j0 >= n {
                                 return;
                             }
-                            let mut p = [0f32; BLOCK];
-                            let p = &mut p[..(n - j0).min(BLOCK)];
-                            for e in 0..rep {
-                                let hh = g * rep + e;
-                                attend_block(hd, q.add((r * nh + hh) * hd), kv_at(r, g), j0, scale, p, parts.add((i * rep + e) * w));
-                            }
+                            let mut p = [[0f32; BLOCK]; MAX_GROUP];
+                            let ps = core::array::from_fn(|e| parts.add((i * rep + e.min(rep - 1)) * w));
+                            attend_block(hd, rep, &queries(r, g), &kv_at(r, g), j0, (n - j0).min(BLOCK), scale, &mut p, &ps);
                         });
                         each(rows * nh, |i| unsafe {
                             let (r, hh) = (i / nh, i % nh);
@@ -1446,17 +1480,17 @@ impl Model {
                         each(rows * nkv, |i| unsafe {
                             let (r, g) = (i / nkv, i % nkv);
                             let n = row(r).2 + 1;
-                            let (mut p, mut part) = ([0f32; BLOCK], [0f32; MAX_HD + 2]);
+                            let mut p = [[0f32; BLOCK]; MAX_GROUP];
                             let mut run = [[0f32; MAX_HD + 2]; MAX_GROUP];
+                            let mut part = [[0f32; MAX_HD + 2]; MAX_GROUP];
+                            let (qs, at) = (queries(r, g), kv_at(r, g));
                             for j0 in (0..n).step_by(BLOCK) {
-                                let p = &mut p[..(n - j0).min(BLOCK)];
-                                for (e, run) in run[..rep].iter_mut().enumerate() {
-                                    let qh = q.add((r * nh + g * rep + e) * hd);
-                                    if j0 == 0 {
-                                        attend_block(hd, qh, kv_at(r, g), j0, scale, p, run.as_mut_ptr());
-                                    } else {
-                                        attend_block(hd, qh, kv_at(r, g), j0, scale, p, part.as_mut_ptr());
-                                        fold(hd, run.as_mut_ptr(), part.as_ptr());
+                                let to = if j0 == 0 { &mut run } else { &mut part };
+                                let ps = core::array::from_fn(|e| to[e].as_mut_ptr());
+                                attend_block(hd, rep, &qs, &at, j0, (n - j0).min(BLOCK), scale, &mut p, &ps);
+                                if j0 > 0 {
+                                    for e in 0..rep {
+                                        fold(hd, run[e].as_mut_ptr(), part[e].as_ptr());
                                     }
                                 }
                             }
@@ -1514,9 +1548,9 @@ impl Model {
                         map4(y, silu);
                     }
                     // Each head of every row, the heads shared between threads (a head's rows in order).
-                    hy.at.clear();
-                    hy.at.extend((0..rows).map(|r| (unsafe { &mut *row(r).1 }.delta[di * mem_len..].as_mut_ptr(), core::ptr::null())));
-                    let (conv, core, read, at) = (hy.conv.as_mut_ptr(), hy.core.as_mut_ptr(), hy.mem.as_mut_ptr(), hy.at.as_ptr());
+                    hy.mems.clear();
+                    hy.mems.extend((0..rows).map(|r| unsafe { &mut *row(r).1 }.delta[di * mem_len..].as_mut_ptr()));
+                    let (conv, core, read, mems) = (hy.conv.as_mut_ptr(), hy.core.as_mut_ptr(), hy.mem.as_mut_ptr(), hy.mems.as_ptr());
                     let (b, a, z) = (&hy.b, &hy.a, &hy.z);
                     each(heads, |i| unsafe {
                         let read = core::slice::from_raw_parts_mut(read.add(i * dv), dv);
@@ -1530,7 +1564,7 @@ impl Model {
                             let beta = 1.0 / (1.0 + (-b[r * heads + i]).exp());
                             let x = a[r * heads + i] + dt_bias[i];
                             let decay = (neg_a[i] * if x > 20.0 { x } else { x.exp().ln_1p() }).exp();
-                            let mem = core::slice::from_raw_parts_mut((*at.add(r)).0.add(i * dk * dv), dk * dv);
+                            let mem = core::slice::from_raw_parts_mut((*mems.add(r)).add(i * dk * dv), dk * dv);
                             // The memory decays; what it holds for k: Σ k[j] · M[j].
                             read.fill(0.0);
                             for (j, m) in mem.chunks_exact_mut(dv).enumerate() {
@@ -1641,29 +1675,48 @@ pub extern "C" fn init_hybrid() {
     st.model = Some(Model::new_hybrid(&st.input));
 }
 
-/// A sequence with room for `cap` positions of its own, in every layer (a hybrid model's: every attention layer,
-/// and its DeltaNet state from position 0).
+/// A sequence with room for `cap` positions of its own, in every layer (a hybrid model's: every attention layer, its
+/// keys and values as halves, and its DeltaNet state from position 0).
 #[unsafe(no_mangle)]
 pub extern "C" fn seq_new(cap: usize) -> *mut Seq {
     let m = model();
     let (runs, delta) = m.hybrid.as_ref().map_or((m.layers.len(), 0), |hy| (hy.n_attn, hy.state_len()));
     let n = runs * cap * m.kv;
-    Box::into_raw(Box::new(Seq { cap, k: vec![0.0; n], v: vec![0.0; n], lora: core::ptr::null(), delta: vec![0.0; delta], saved: Vec::new() }))
+    let (f, h) = if m.hybrid.is_some() { (0, n) } else { (n, 0) };
+    Box::into_raw(Box::new(Seq { cap, k: vec![0.0; f], v: vec![0.0; f], kh: vec![0; h], vh: vec![0; h], lora: core::ptr::null(), delta: vec![0.0; delta], saved: Vec::new() }))
+}
+
+/// The first `used` positions of each run of `src` (`src_cap` positions a run) into `dst` (`dst_cap` a run).
+fn copy_runs<T: Copy>(dst: &mut [T], dst_cap: usize, src: &[T], src_cap: usize, used: usize, kv: usize) {
+    if src.is_empty() {
+        return;
+    }
+    for l in 0..src.len() / (src_cap * kv) {
+        let (a, b) = (l * dst_cap * kv, l * src_cap * kv);
+        dst[a..a + used * kv].copy_from_slice(&src[b..b + used * kv]);
+    }
+}
+
+/// `old`, with room for `cap` positions a run instead of `old_cap`, keeping each run's first `used`.
+fn grow_runs<T: Copy + Default>(old: &mut Vec<T>, old_cap: usize, cap: usize, used: usize, kv: usize) {
+    if old.is_empty() {
+        return;
+    }
+    let mut new = vec![T::default(); old.len() / old_cap * cap];
+    copy_runs(&mut new, cap, old, old_cap, used, kv);
+    *old = new;
 }
 
 /// Copies the first `used` positions of `src` into `dst` (for a hybrid model, with `src`'s DeltaNet state, which is
 /// as of its last position: `used` should be all it has run).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seq_copy(dst: *mut Seq, src: *const Seq, used: usize) {
-    let m = model();
-    let kv = m.kv;
+    let kv = model().kv;
     let (dst, src) = unsafe { (&mut *dst, &*src) };
-    let runs = m.hybrid.as_ref().map_or(m.layers.len(), |hy| hy.n_attn);
-    for l in 0..runs {
-        let (a, b) = (l * dst.cap * kv, l * src.cap * kv);
-        dst.k[a..a + used * kv].copy_from_slice(&src.k[b..b + used * kv]);
-        dst.v[a..a + used * kv].copy_from_slice(&src.v[b..b + used * kv]);
-    }
+    copy_runs(&mut dst.k, dst.cap, &src.k, src.cap, used, kv);
+    copy_runs(&mut dst.v, dst.cap, &src.v, src.cap, used, kv);
+    copy_runs(&mut dst.kh, dst.cap, &src.kh, src.cap, used, kv);
+    copy_runs(&mut dst.vh, dst.cap, &src.vh, src.cap, used, kv);
     dst.delta.copy_from_slice(&src.delta);
 }
 
@@ -1672,26 +1725,18 @@ pub unsafe extern "C" fn seq_copy(dst: *mut Seq, src: *const Seq, used: usize) {
 /// only once a conversation is long.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seq_grow(s: *mut Seq, cap: usize, used: usize) {
-    let m = model();
-    let kv = m.kv;
+    let kv = model().kv;
     let s = unsafe { &mut *s };
     if cap <= s.cap {
         return;
     }
-    let runs = m.hybrid.as_ref().map_or(m.layers.len(), |hy| hy.n_attn);
     let (old_cap, used) = (s.cap, used.min(s.cap));
     // Keys, then values: the old keys are freed before the new values are made, so at most one old and one new
     // array more than the sequence held are alive at once.
-    let grow = |old: &mut Vec<f32>| {
-        let mut new = vec![0.0; runs * cap * kv];
-        for l in 0..runs {
-            let (a, b) = (l * cap * kv, l * old_cap * kv);
-            new[a..a + used * kv].copy_from_slice(&old[b..b + used * kv]);
-        }
-        *old = new;
-    };
-    grow(&mut s.k);
-    grow(&mut s.v);
+    grow_runs(&mut s.k, old_cap, cap, used, kv);
+    grow_runs(&mut s.v, old_cap, cap, used, kv);
+    grow_runs(&mut s.kh, old_cap, cap, used, kv);
+    grow_runs(&mut s.vh, old_cap, cap, used, kv);
     s.cap = cap;
 }
 

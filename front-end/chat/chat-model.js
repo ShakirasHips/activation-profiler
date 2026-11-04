@@ -264,12 +264,12 @@ export class ChatModel {
     // page's weights) update its own matrices (`packMatrices`). Whether the published packages are for this model is
     // base.json's to say (`packages: false` where they aren't).
     this.hybrid = !!c.layer_types;
-    // Keys and values a sequence keeps per position (f32): 24 KB for Qwen3.5-0.8B, whose 18 DeltaNet layers keep
-    // none, 80 KB for SmolLM2-360M. On the CPU they share the module's 2 GB with the model: a conversation may take
+    // Keys and values a sequence keeps per position on the CPU: 12 KB for Qwen3.5-0.8B (halves; its 18 DeltaNet
+    // layers keep none), 80 KB for SmolLM2-360M (f32). They share the module's 2 GB with the model: a conversation may take
     // what is left beside the file and 512 MB of scratch, with room for a sequence growing (its old values alive
     // next to its new keys: 1.25 times the new size), in steps of 1,024 positions.
     const runs = this.hybrid ? c.layer_types.filter((t) => t === 'full_attention').length : c.num_hidden_layers;
-    this.posBytes = 2 * runs * this.desc.kv * 4;
+    this.posBytes = 2 * runs * this.desc.kv * (this.hybrid ? 2 : 4);
     this.cpuContext = Math.max(1024, Math.floor((CPU_MEMORY - this.fileBytes - 2 ** 29) / (1.25 * this.posBytes) / 1024) * 1024);
     this.context = Math.min(this.limit, DEFAULT_CONTEXT);
     // A system prompt instead of the file's (`setSystem`; base.json's `system`).

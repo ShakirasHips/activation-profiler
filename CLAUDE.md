@@ -149,7 +149,8 @@ file's "Current state" if that changes.
   base.json `runs/build/wsp/base-before-wsp.json`): its thinking no longer goes round in circles, so Think gets 3,072
   tokens (was 1,024) and the judge rates Qwen alone with Think +0.29 above before; packages without Think -0.16
   until they are retrained on it (`docs/chat.md`, *Thinking that goes round in circles*). A conversation reads up to
-  64K tokens (16K by default, 8K on phones since 2026-11-03, 4K before; about 40K fit on the CPU), its memory
+  64K tokens (16K by default, 8K on phones since 2026-11-03, 4K before; all 64K fit on the CPU since its keys and
+  values went to half precision on 2026-11-04, about 40K before), its memory
   growing with it (`docs/chat.md`, Context; base.json's `context` says what the model reads). SmolLM2's file is
   still in `runs/site`, so going back is its base.json (`runs/build/base-smollm2.json`),
   `pack-publish` from `runs/packs` (SmolLM2's packages), `PUBLISH=0` bundle and Release back-end. Rust runs Qwen3.5
