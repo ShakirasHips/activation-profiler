@@ -211,7 +211,9 @@ function say(text) {
 function startLoad() {
   if (ready || dl.phase) return;
   const now = performance.now();
-  Object.assign(dl, { phase: base?.cached ? 'cache' : 'download', got: 0, total: base?.bytes ?? 0, seen: [], at: now, lastAt: now, wrote: 0, quarter: 0 });
+  // A download is counted in what comes over the network (the model's gzip copy, where the worker takes that).
+  const phase = base?.cached ? 'cache' : 'download';
+  Object.assign(dl, { phase, got: 0, total: (phase === 'download' ? base?.download : null) ?? base?.bytes ?? 0, seen: [], at: now, lastAt: now, wrote: 0, quarter: 0 });
   say(dl.phase === 'cache' ? 'Loading the model.' : `Downloading the model, ${mb(dl.total)}.`);
   // Once a second, so the time left keeps up with a download that slows or stops.
   dl.tick = setInterval(() => showLoad(true), 1000);
@@ -1320,9 +1322,10 @@ function onWorker({ data: m }) {
     describeModel(m);
     if (m.cached) startLoad();
     // A browser that offers less room than the model (a private window, a full disk) is told so before it downloads.
+    // `download` is what comes over the network (its gzip copy); `bytes` what the browser keeps.
     else if (m.room !== null && m.room !== undefined && m.room < m.bytes * 1.05) {
-      setModel(`${m.model.split('/').pop()}, ${mb(m.bytes)} to download. This browser offers only ${mb(Math.max(0, m.room))} of room, so it may not keep it, and would download it again next time.`, { button: 'Download' });
-    } else setModel(`${m.model.split('/').pop()}, ${mb(m.bytes)} to download once, then kept by your browser.${onMobileData()}`, { button: 'Download' });
+      setModel(`${m.model.split('/').pop()}, ${mb(m.download ?? m.bytes)} to download. This browser offers only ${mb(Math.max(0, m.room))} of room, so it may not keep it, and would download it again next time.`, { button: 'Download' });
+    } else setModel(`${m.model.split('/').pop()}, ${mb(m.download ?? m.bytes)} to download once, then kept by your browser.${onMobileData()}`, { button: 'Download' });
   } else if (m.type === 'progress') {
     // The status rows are scrolled away once a question is asked, so its reply shows the download too.
     loadProgress(m.got, m.total);

@@ -31,6 +31,7 @@ import { SUMMARY_TOKENS, compactFrom, summaryRequest, transcript, userQuotes, wi
 import { GIVE_NOTES, NOTE_K, NOTE_MIN, Notes, withNotes } from './notes.js';
 import { resumable } from './resume.js';
 import { cacheReadable, modelFile } from './model-file.js';
+import { canGunzip, gunzipped } from './unzip.js';
 
 const CACHE = 'tiny-ai-chat-v1';
 // `base` is models/base.json, and `baseReady` settles once it is read: it exists from the start, so a message that
@@ -84,6 +85,23 @@ const url = (path) => `${server}/${path}`;
 const storing = new Map();
 const name = (path) => path.split('/').pop();
 
+/** The model's gzip copy (base.json's `gzip`: { path, bytes }) where there is one and this browser can undo it
+ *  (unzip.js), else null and the model file itself is downloaded. */
+const zipped = () => (base?.gzip && canGunzip() ? base.gzip : null);
+
+/** `path` from the server, a download that picks up where it stopped if the connection drops (resume.js). The model
+ *  comes as its gzip copy where there is one, undone as it arrives: the response is the model file's, with
+ *  `download` counting the network's bytes. A copy the server hasn't got is passed over for the file. */
+async function network(path) {
+  const z = path === base?.path ? zipped() : null;
+  if (z) {
+    const res = await fetch(url(z.path));
+    if (res.ok) return gunzipped(resumable(url(z.path), res), base.bytes);
+    res.body?.cancel().catch(() => {});
+  }
+  return resumable(url(path), await fetch(url(path)));
+}
+
 /** The model from the Cache API (where it is worth reading back, model-file.js) or the network, for keeping as a
  *  file: no copy goes into the Cache API. */
 async function fromCacheOrNetwork(path) {
@@ -93,7 +111,7 @@ async function fromCacheOrNetwork(path) {
     if (hit && cacheReadable()) return { res: hit, fresh: false };
     if (hit) await c.delete(url(path));
   } catch {}
-  const res = resumable(url(path), await fetch(url(path)));
+  const res = await network(path);
   if (!res.ok) throw new Error(`${path}: ${res.status}`);
   return { res, fresh: true };
 }
@@ -106,7 +124,7 @@ async function cached(path) {
     const c = await caches.open(CACHE);
     const hit = await c.match(url(path));
     if (hit) return { res: hit, fresh: false };
-    const res = resumable(url(path), await fetch(url(path)));
+    const res = await network(path);
     if (!res.ok) throw new Error(`${path}: ${res.status}`);
     // The cache's copy fills as the download is read, so progress follows the network.
     const put = c.put(url(path), res.clone());
@@ -115,7 +133,7 @@ async function cached(path) {
     return { res, fresh: true };
   } catch (e) {
     if (e.message?.startsWith(path)) throw e;
-    const res = resumable(url(path), await fetch(url(path)));
+    const res = await network(path);
     if (!res.ok) throw new Error(`${path}: ${res.status}`);
     // No cache to keep it in (a private window may refuse it): it won't be kept.
     const none = Promise.reject(e);
@@ -179,7 +197,8 @@ function load(gpu = false, context = null) {
         file: store?.complete ? { size: base.bytes, read: store.read } : null,
         onChunk: keep?.write,
         fetchFn: async () => first ?? (await cached(base.path)).res,
-        onProgress: (got, total) => post({ type: 'progress', got, total: base.bytes || total }),
+        // A gzip download is counted in the bytes that came over the network (unzip.js), as the page said it would be.
+        onProgress: (got, total) => post({ type: 'progress', ...(res?.download ?? { got, total: base.bytes || total }) }),
         plain: gpu,
         // base.json may say the model reads more positions than its file does.
         maxContext: base.context,
@@ -643,7 +662,8 @@ self.onmessage = async ({ data: m }) => {
         base = await res.json();
       })().then(gotBase.resolve, gotBase.reject);
       await baseReady;
-      post({ type: 'base', ...base, cached: await isCached(base.path), room: await room() });
+      // `download`: what a download of the model costs (its gzip copy, where this browser will take that).
+      post({ type: 'base', ...base, download: zipped()?.bytes ?? base.bytes, cached: await isCached(base.path), room: await room() });
     } else if (m.type === 'load') {
       await load(m.gpu, m.context);
     } else if (m.type === 'device') {

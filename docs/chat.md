@@ -540,6 +540,25 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   it in memory and never finished), and the status row then says it will download again next time. A browser that
   offers less room than the model (`navigator.storage.estimate()`, sent with `base`) is told so before downloading
   (Chromium's private windows still report gigabytes, so only the check after catches those).
+- **The model downloaded gzipped** (2026-11-04, `chat/unzip.js`): the model went out as it is, 379.2 MB with no
+  Content-Encoding (CloudFront compresses neither octet-streams nor files over 10 MB, and `deploy-backend.sh`
+  uploaded `models/` as they were). Gzipped it is 340.7 MB, 38.5 MB less for every first visit; little more is to be
+  had without changing the weights: brotli -q 11 gives 335.2 MB, zstd -19 339.6, and the bytes' own entropy is about
+  335 MB (the 4-bit codes 3.64 bits of 4, the int8 embedding 7.15 of 8, the f16 scales 10.9 of 16 with a table per
+  matrix; a code or scale given its neighbour, or a code given its group's scale, is no easier to tell). It isn't
+  served with Content-Encoding, which would cost two things: `resume.js` can't carry on an encoded body (a range
+  counts the bytes as sent), and `ChatModel.load` would keep every piece and copy them in at the end instead of
+  writing each where it belongs (not knowing the length). So `deploy-backend.sh` uploads `<model>.bin.gz` (`gzip -9
+  -n`, once, named by the model's contents as the file is) as plain bytes beside the file and adds `gzip: { path,
+  bytes }` to the base.json it uploads; the worker (`network`) downloads that through `resume.js` and undoes it with
+  `DecompressionStream` (`gunzipped`), a response of the file's own length with nothing encoded, so the rest is as
+  before. The page says the copy's size ("340.7 MB to download") and counts the download in the network's bytes
+  (`download`); the room asked for and what is kept stay the file's. Without a copy (base.json from before, or the
+  copy missing on the server) or `DecompressionStream` (Safari before 16.4) it downloads the file as before, so
+  either release can go first. Checked with the real copy against a server that cut the first download at 150 MB:
+  the same 379,234,164 bytes as the file (SHA-256), going on from the byte it got to, in Node (1.5 s from localhost)
+  and headless Chromium (1.2 s, 340.7 MB over the network); not run in WebKit (Playwright's needs ICU 74 here).
+  `tests/unit/unzip.test.mjs`.
 - **The first visit** (2026-11-02, `chat/intro.js`): with nothing of the chat's in localStorage and motion not
   reduced (or `?intro` in the address; `?intro=1.5` plays it at 1.5 times the length), the head sets `data-intro`, and
   the heading decodes out of noise: a band of flickering characters sweeps along the duck, the heading line, the

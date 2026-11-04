@@ -46,7 +46,7 @@ flowchart LR
     cf1["CloudFront<br/>+ folder-index function"]
     fn["Lambda router, Rust<br/>router-server's axum app via lambda_http<br/>provided.al2023 arm64, max 10 at once<br/>router files inside its zip"]
     furl["Function URL"]
-    s3a[("S3 bucket<br/>chat/ packages/ about/ code/ (pages)<br/>assets/ (Vite build, hashed names)<br/>models/ (chat model, voice models, voice.json)<br/>packs/ router/ lambda/<br/>packages.json, 404.html, robots.txt")]
+    s3a[("S3 bucket<br/>chat/ packages/ about/ code/ (pages)<br/>assets/ (Vite build, hashed names)<br/>models/ (chat model and its gzip copy, voice models, voice.json)<br/>packs/ router/ lambda/<br/>packages.json, 404.html, robots.txt")]
     logs[("CloudWatch logs<br/>14 days")]
     cf1 -- "POST /route<br/>uncached" --> furl --> fn
     cf1 -- "everything else<br/>cached, via OAC" --> s3a

@@ -74,6 +74,24 @@ for f in $(cd "$SITE" && find packs models -type f ! -name base.json ! -name voi
   echo "Uploaded $f"
 done
 rm -f "$NOTES_TMP"
+# The chat's model also as a gzip copy, <model>.bin.gz (340.7 MB for Qwen3.5's 379.2), which the page downloads and
+# undoes as it comes (front-end/chat/unzip.js); the file itself stays for browsers that can't. Plain bytes, not
+# Content-Encoding, so a dropped download carries on from the byte it got to (resume.js). Named by the model's
+# contents as the file is, so made and uploaded once; the base.json uploaded below names it ("gzip": path, bytes).
+MODEL=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1])).path)' "$SITE/models/base.json")
+GZ="$MODEL.gz"
+if ! GZ_BYTES=$(aws s3api head-object --bucket "$BUCKET" --key "$GZ" --region "$REGION" --query ContentLength --output text 2> /dev/null); then
+  GZ_TMP=$(mktemp)
+  gzip -9 -n -c "$SITE/$MODEL" > "$GZ_TMP"
+  aws s3 cp "$GZ_TMP" "s3://$BUCKET/$GZ" --region "$REGION" --content-type application/octet-stream --cache-control "$KEEP" --only-show-errors
+  GZ_BYTES=$(wc -c < "$GZ_TMP")
+  rm -f "$GZ_TMP"
+  echo "Uploaded $GZ"
+fi
+BASE_TMP=$(mktemp)
+node -e 'const fs = require("fs"), [, file, path, bytes, out] = process.argv; const b = JSON.parse(fs.readFileSync(file));
+  fs.writeFileSync(out, JSON.stringify({ ...b, gzip: { path, bytes: Number(bytes) } }, null, 2) + "\n");' \
+  "$SITE/models/base.json" "$GZ" "$GZ_BYTES" "$BASE_TMP"
 # Clients read router.json and the embedder (named by its contents, so cached for good) through CloudFront; the
 # function has its own copy of router.json and the centroids. router.json last, since it names the others.
 for f in $(cd "$SITE/router" && ls | grep -v '^router.json$'); do
@@ -98,8 +116,9 @@ echo "Router function updated ($KEY)"
 aws s3 cp "$SITE/router/router.json" "s3://$BUCKET/router/router.json" --region "$REGION" --content-type application/json --cache-control "public, no-cache" --only-show-errors
 echo "Uploaded the router"
 
-# Which model the chat loads, and the packages page's list: checked on every load.
-aws s3 cp "$SITE/models/base.json" "s3://$BUCKET/models/base.json" --region "$REGION" --content-type application/json --cache-control "$CHECK" --only-show-errors
+# Which model the chat loads (with its gzip copy, above), and the packages page's list: checked on every load.
+aws s3 cp "$BASE_TMP" "s3://$BUCKET/models/base.json" --region "$REGION" --content-type application/json --cache-control "$CHECK" --only-show-errors
+rm -f "$BASE_TMP"
 # Which voice models voice mode loads (scripts/fetch_voice.py), if there are any.
 if [ -f "$SITE/models/voice.json" ]; then
   aws s3 cp "$SITE/models/voice.json" "s3://$BUCKET/models/voice.json" --region "$REGION" --content-type application/json --cache-control "$CHECK" --only-show-errors
