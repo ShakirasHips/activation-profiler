@@ -143,7 +143,8 @@ file's "Current state" if that changes.
   (`scripts/qwen35_reference.py`); 379 MB (rounded by GPTQ, its vocabulary cut to the 91,683 tokens English uses),
   about 78 tokens/s in Chromium on the desktop CPU (69 after 4,293 positions, where it was 27; 2026-11-04, `docs/chat.md`,
   *Sharing more than the products*; where the browser has relaxed SIMD, the 4-bit products take their inputs at 8 bits,
-  a third faster on one thread, KL 0.0009, *Inputs at 8 bits*) and 138–141 on the GPU. Since 2026-11-02 (release
+  a third faster on one thread, KL 0.0009, *Inputs at 8 bits*; with three helpers or more it drafts the token after
+  next with Qwen3.5's MTP head, 1.1-1.3x, *Drafting the token after next*) and 138–141 on the GPU. Since 2026-11-02 (release
   `site-20261101-2157`) it answers with its own packages (below), and Think (settings, on by default since 2026-11-02) has it think
   first. Since 2026-11-03 the model is Qwen3.5 with the "Weight-Space Programming" edit (two rank-one changes to
   layers 15 and 19's down_proj, `models/qwen3.5-0.8b-856ff9b9.bin`; the unedited file stays in `runs/site`, its
@@ -289,6 +290,8 @@ $B chat-export --model Qwen/Qwen3.5-0.8B --out runs/site-q35 --rounded runs/buil
     --input-stats runs/build/qwen35-stats.safetensors --keep-tokens runs/build/qwen35-vocab.json
 $P -I scripts/qwen35_reference.py Qwen/Qwen3.5-0.8B runs/site-q35/models/qwen3.5-0.8b-<hash>.bin front-end/chat/chat-selftest-qwen3.5-0.8b.json
 $P -I scripts/qwen35_reference.py inputs8 Qwen/Qwen3.5-0.8B runs/site-q35/models/qwen3.5-0.8b-<hash>.bin front-end/chat/chat-selftest-qwen3.5-0.8b.json   # the 8-bit inputs' reference
+$P -I scripts/mtp_export.py runs/site/models/qwen3.5-0.8b-<hash>.bin runs/site/models   # the MTP head's file (base.json's mtp)
+node front-end/chat/chat-selftest.mjs front-end/chat/chat-selftest-qwen3.5-0.8b.json runs/site --mtp runs/site/models/qwen3.5-0.8b-mtp-<hash>.bin
 node front-end/chat/chat-selftest.mjs front-end/chat/chat-selftest-qwen3.5-0.8b.json runs/site-q35
 # Qwen3.5 in Rust: chat-export's --rust-model writes the page's weights as a model folder every command loads
 # (add it to the export above), checked against PyTorch; then packages for it, as for SmolLM2 (docs/packages.md)

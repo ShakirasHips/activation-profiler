@@ -9,7 +9,8 @@
 //   node front-end/chat/chat-selftest.mjs front-end/chat/chat-selftest-qwen3.5-0.8b.json runs/site-q35
 //
 // With --gpu, the model runs on the GPU (chat-gpu.js) with WebGPU from Dawn's Node package, installed there with
-// `npm install --prefix <dir> webgpu`. On the CPU it runs the module a page would (the relaxed-SIMD build where Node
+// `npm install --prefix <dir> webgpu`. With --mtp <file> (scripts/mtp_export.py's), greedy replies drafting with the
+// MTP head must be the same as without it, token for token (the CPU only). On the CPU it runs the module a page would (the relaxed-SIMD build where Node
 // has it, as Node 22 and later do; --plain for the other), and a hybrid model there, whose 4-bit products then take
 // their inputs at 8 bits, is checked against the cases' `logits8` and `greedy8` (qwen35_reference.py inputs8).
 import { readFileSync } from 'node:fs';
@@ -19,7 +20,9 @@ import { ChatModel, ChatSession } from './chat-model.js';
 
 const gpuAt = process.argv.indexOf('--gpu');
 const plainCpu = process.argv.includes('--plain');
-const args = process.argv.slice(2).filter((a, i) => a !== '--plain' && (gpuAt < 0 || (i + 2 !== gpuAt && i + 2 !== gpuAt + 1)));
+const mtpAt = process.argv.indexOf('--mtp');
+const skip = new Set([gpuAt, gpuAt + 1, mtpAt, mtpAt + 1].filter((i) => i > 0));
+const args = process.argv.slice(2).filter((a, i) => a !== '--plain' && !skip.has(i + 2));
 if (gpuAt > 0) {
   const webgpu = createRequire(join(process.argv[gpuAt + 1], 'x.js'))('webgpu');
   Object.assign(globalThis, webgpu.globals);
@@ -167,5 +170,23 @@ t = performance.now();
 const tokens = m.encode(reply).length;
 await chat.reply([...turns, reply, 'Tell me a fun fact.'], [{ key: 'base', lora: null, weight: 1 }], { temperature: 0, maxTokens: 20 });
 console.log(`second turn: ${chat.parts.get('base').ids.length} positions kept, ${(performance.now() - t).toFixed(0)} ms for 20 tokens (first reply was ${tokens} tokens)`);
+
+// Drafting with the MTP head changes how a reply is run, never what it says: greedy replies the same token for token.
+if (mtpAt > 0 && !m.gpu) {
+  if (!m.loadMtp(readFileSync(process.argv[mtpAt + 1]))) fail('the MTP head did not load');
+  for (const q of ['Write a short story about a lighthouse keeper.', 'Make a counter page with a button, in HTML and JavaScript.']) {
+    const text = {};
+    let kept = '';
+    for (const speculate of [false, true]) {
+      const c = new ChatSession(m);
+      c.speculate = speculate;
+      text[speculate] = await c.reply([q], [{ key: 'base', lora: null, weight: 1 }], { temperature: 0, maxTokens: 60 });
+      if (speculate) kept = `${c.accepted}/${c.drafted}`;
+      c.close();
+    }
+    if (text.true !== text.false) fail(`drafting changed a greedy reply: ${JSON.stringify(text.false)} vs ${JSON.stringify(text.true)}`);
+    else console.log(`drafting: the same greedy reply, ${kept} guesses kept`);
+  }
+}
 console.log(failed ? `${failed} failed` : 'all passed');
 process.exit(failed ? 1 : 0);

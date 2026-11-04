@@ -108,6 +108,40 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   cases): an 8-bit rounding flips with the least difference before it (half-precision keys and values, another
   order of sums), and each flip is as large as the rounding, so its logits are judged by KL (at most 0.01; 3e-5 to
   2.7e-3 on the four cases, PyTorch's 8-bit from its 16-bit 2e-4 to 2.4e-3) besides the likeliest and greedy tokens.
+- **Drafting the token after next** (2026-11-04, the CPU with three helpers or more): Qwen3.5's checkpoint has a
+  multi-token prediction head (`mtp.*`: fc over the normed embedding of the next token and the normed final hidden
+  state, embedding first, after the model's final norm; one gated attention layer with its FFN; a final norm; the
+  tied output layer), which guesses the token after next. Each step of a reply runs the token decided and the head's
+  guess at the one after it (`forward_spec`), and keeps the guess when sampling gives it, so a step of the model's
+  weights writes two tokens where the head was right. In PyTorch (`mtp_accept.py`-style checks, greedy, the head's
+  guess against the model's own next token): the original model 73.6% with the head attending to the whole
+  conversation, 70.5% to the reply only (65.9% sampled at 0.7); the page's 4-bit edited model 63.5% to the reply only;
+  the head's layer rounded to 4 bits 56.6%, at 8 bits 64.0%; a draft vocabulary of the 16,384 tokens most frequent in
+  the teacher's answers (97.8% of their tokens) at 4 bits 59.4%. So `scripts/mtp_export.py` writes the head at 8 bits
+  with that draft output layer at 4 (30 MB, `models/qwen3.5-0.8b-mtp-<hash>.bin`, base.json's `mtp`; the full
+  output layer would read 94 MB a guess). In guesser-wasm (`Mtp`, `init_mtp`, `mtp_begin`, `mtp_draft`): the head's
+  keys and values are the sequence's own (`Seq::mk`), for the reply's rows only (`mtp_begin` at a reply's start, so
+  nothing about saved states or going back concerns it); a forward keeps its rows' final hidden states
+  (`Seq::hid`) for the head's next rows, each a position and the token after it. A speculative forward's last row
+  (the guess) keeps its DeltaNet updates back (`Seq::pending`: each head's key, δ and decay, and the row's convolution
+  input; its output computed from the memory as it would be, `delta_peek`) until `seq_commit` makes them, as an
+  ordinary forward would have, bit for bit (`delta_apply`), or `seq_discard` drops them; its keys and values are
+  written where its position is, which the next row run there writes over. The attention layer is shared with the
+  model's (`gated_attention`: each row's rotation position, slot and keys and values). In `ChatSession.reply`, one
+  `decide` step serves both ways (the closing words written for it, DRY, the stop rules, sampling, the reply's text or
+  thinking), and `pick` takes the draft with exactly the chance its distribution gives it, otherwise a token from the
+  rest renormalised, so every token comes as often as without drafting (`tests/unit/pick.test.mjs`), and greedy replies
+  are the same token for token (with Think, its budget's closing words, a second turn and packages:
+  `chat-selftest.mjs --mtp <file>`). The head runs every step, its guess replaced by the closing words when they come
+  next (a guess that can't be wrong). One part only (a mix of packages runs as before), and not on the GPU, where a
+  second row costs 1.28 times one (1 row 5.0 ms, 2 rows 6.3-6.7 ms on the RTX 4090). Guesses kept and writing, 7
+  helpers on the CCD (a reply through `ChatSession`, DRY on): greedy 44-74%, 12.26 -> 10.29 ms a token (1.19x; then
+  9.67 with `likelihoods`); sampled at 0.7 45-62%, 1.15x; the law package at 0.7 about half, 1.10x; the HTML package
+  at 0.1 (code) 80-83%, 1.28x. With three helpers 1.11-1.14x, with one 1.03x, so the page drafts only with three or
+  more (`MTP_HELPERS`; the worker fetches the file, keeping it in the Cache API, only then, after the model is ready).
+  One part's reply samples from `likelihoods` (e^(l - largest) for the logits within 30 of the largest, unnormalised:
+  `pick` and DRY only compare them) instead of a softmax over all 91,683 tokens, 12.26 -> 11.64 ms a token without
+  drafting. The worker's `done` message says how many guesses a reply ran and kept (`drafts`).
 - **Keys and values at half precision** (2026-11-04, the CPU): a hybrid model's sequence keeps them as IEEE halves
   (`Seq::kh`, `vh`; `to_half` rounds to nearest, ties to even, and saturates at ±65,504; `unhalf8` widens eight
   exactly, subnormals too, in four SIMD operations per four: the same as `Math.f16round` on 4,000,032 values with

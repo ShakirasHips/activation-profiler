@@ -890,6 +890,60 @@ fn hybrid_attention(hd: usize, g: usize) -> bool {
     [64, 128, 256].contains(&hd) && [1, 2, 4, 8].contains(&g)
 }
 
+/// A DeltaNet head's memory read for key `k` after it decays: `read` = Σ_j k[j] · (decay · M[j]) over its rows M[j]
+/// (dv wide; the same sums as the forward's, which stores decay · M[j] first), the memory left as it is.
+#[inline(always)]
+unsafe fn delta_read(mem: *const f32, k: &[f32], decay: f32, dv: usize, read: *mut f32) {
+    unsafe {
+        let dc = f32x4_splat(decay);
+        for c in (0..dv).step_by(4) {
+            v128_store(read.add(c) as *mut v128, f32x4_splat(0.0));
+        }
+        for (j, &kj) in k.iter().enumerate() {
+            let (m, kv) = (mem.add(j * dv), f32x4_splat(kj));
+            for c in (0..dv).step_by(4) {
+                let o = read.add(c) as *mut v128;
+                v128_store(o, f32x4_add(v128_load(o), f32x4_mul(kv, f32x4_mul(v128_load(m.add(c) as *const v128), dc))));
+            }
+        }
+    }
+}
+
+/// A DeltaNet head's output for query `q` from its memory as it would be after an update (decay · M[j] + k[j] · δ),
+/// the memory left as it is: `out` = Σ_j q[j] · that, the same sums as the forward's.
+#[inline(always)]
+unsafe fn delta_peek(mem: *const f32, k: &[f32], decay: f32, delta: *const f32, q: &[f32], dv: usize, out: *mut f32) {
+    unsafe {
+        let dc = f32x4_splat(decay);
+        for c in (0..dv).step_by(4) {
+            v128_store(out.add(c) as *mut v128, f32x4_splat(0.0));
+        }
+        for j in 0..k.len() {
+            let (m, kv, qv) = (mem.add(j * dv), f32x4_splat(k[j]), f32x4_splat(q[j]));
+            for c in (0..dv).step_by(4) {
+                let nm = f32x4_add(f32x4_mul(v128_load(m.add(c) as *const v128), dc), f32x4_mul(kv, v128_load(delta.add(c) as *const v128)));
+                let o = out.add(c) as *mut v128;
+                v128_store(o, f32x4_add(v128_load(o), f32x4_mul(qv, nm)));
+            }
+        }
+    }
+}
+
+/// A DeltaNet head's memory updated: M[j] = decay · M[j] + k[j] · δ, as the forward computes it.
+#[inline(always)]
+unsafe fn delta_apply(mem: *mut f32, k: &[f32], decay: f32, delta: *const f32, dv: usize) {
+    unsafe {
+        let dc = f32x4_splat(decay);
+        for (j, &kj) in k.iter().enumerate() {
+            let (m, kv) = (mem.add(j * dv), f32x4_splat(kj));
+            for c in (0..dv).step_by(4) {
+                let mp = m.add(c) as *mut v128;
+                v128_store(mp, f32x4_add(f32x4_mul(v128_load(mp), dc), f32x4_mul(kv, v128_load(delta.add(c) as *const v128))));
+            }
+        }
+    }
+}
+
 /// e^x for one value, as `exp4`.
 fn exp1(x: f32) -> f32 {
     f32x4_extract_lane::<0>(exp4(f32x4_splat(x)))
@@ -959,6 +1013,17 @@ pub struct Seq {
     lora: *const Lora,
     delta: Vec<f32>,
     saved: Vec<Vec<f32>>,
+    /// The last forward's rows' final hidden states (after the final norm) and their positions, for the MTP head.
+    hid: Vec<f32>,
+    hid_pos: Vec<usize>,
+    /// The MTP head's keys and values (halves) for the rows it has drafted from since `mtp_begin`, and how many.
+    mk: Vec<u16>,
+    mv: Vec<u16>,
+    mtp_n: usize,
+    /// A speculative forward's last row's DeltaNet updates, kept back until `seq_commit` (or dropped by
+    /// `seq_discard`): per DeltaNet layer, each head's normed key, δ and decay, then the row's convolution input.
+    pending: Vec<f32>,
+    has_pending: bool,
 }
 
 /// A LoRA update of every layer's q, k, v, o, gate, up and down: per matrix, A [rank, in] and B [out, rank] (f32,
@@ -1117,7 +1182,12 @@ struct Hybrid {
     /// Per row, where its sequence's DeltaNet memory, and its keys and values, are in the layer (for the helper
     /// threads, which share a layer's heads).
     mems: Vec<*mut f32>,
-    kvs: Vec<(*const u16, *const u16)>,
+    kvs: Vec<(*mut u16, *mut u16)>,
+    /// Per row of an attention layer: the position its rotation is for, and the slot of its key and value (and so
+    /// how many it attends to: slot + 1).
+    slots: Vec<(usize, usize)>,
+    /// The MTP head's input rows, [row, normed embedding | normed hidden state].
+    cat: Vec<f32>,
     /// Attention blocks' parts, [row, KV head, block, head of the group, hd + 2] (`attend_block`).
     parts: Vec<f32>,
     /// Each DeltaNet layer's convolution weights as [kernel, conv_dim], for four channels at a time.
@@ -1135,7 +1205,32 @@ impl Hybrid {
     }
 }
 
+/// Qwen3.5's multi-token prediction head (`init_mtp`, from `scripts/mtp_export.py`'s file): from the model's final
+/// hidden state at a position (after the final norm) and the next token's embedding, each normed and the two put
+/// together (fc), one gated attention layer with its FFN, a final norm and a draft output layer over the most frequent
+/// tokens (`ids`, their page ids) guess the token after it. Its keys and values are each sequence's own, for the rows
+/// of the reply it is drafting for (`Seq::mk`).
+#[derive(Clone, Copy)]
+struct Mtp {
+    fc: Mat,
+    norm_e: *const f32,
+    norm_h: *const f32,
+    norm: *const f32,
+    ln1: *const f32,
+    ln2: *const f32,
+    attn: GatedAttn,
+    gate: Mat,
+    up: Mat,
+    down: Mat,
+    head: Mat,
+    ids: *const u32,
+}
+
+/// Whether the forward running is speculative (`forward_spec`): its last row's DeltaNet updates are kept back.
+static mut SPEC: bool = false;
+
 struct Model {
+    mtp: Option<Mtp>,
     h: usize,
     nh: usize,
     nkv: usize,
@@ -1203,6 +1298,7 @@ impl Model {
         }
         let (cos, sin) = rope_tables(hd, theta, max_pos);
         Model {
+            mtp: None,
             h,
             nh,
             nkv,
@@ -1450,6 +1546,8 @@ impl Model {
             mem: Vec::new(),
             mems: Vec::new(),
             kvs: Vec::new(),
+            slots: Vec::new(),
+            cat: Vec::new(),
             parts: Vec::new(),
             conv_t: Vec::new(),
         };
@@ -1461,6 +1559,7 @@ impl Model {
             }
         }
         Model {
+            mtp: None,
             h,
             nh,
             nkv,
@@ -1494,6 +1593,178 @@ impl Model {
         }
     }
 
+    /// A gated attention layer for `rows` rows whose queries, output gates, keys and values are in `q`, `hy.gate`,
+    /// `k` and `v`: each head's queries and keys normed, then rotated (for `hy.slots[r].0`), every row's key and value
+    /// stored as halves (at slot `hy.slots[r].1` of `hy.kvs[r]`) before any row attends (rows of one sequence read
+    /// each other's), each row's attention to its slots 0..=slot, and the heads' output times sigmoid(gate), in `att`.
+    unsafe fn gated_attention(&mut self, hy: &mut Hybrid, a: &GatedAttn, rows: usize) {
+        let (nh, hd, kv, eps) = (self.nh, self.hd, self.kv, self.eps);
+        let (rep, scale) = (nh / self.nkv, 1.0 / (hd as f32).sqrt());
+        let one = f32x4_splat(1.0);
+        let (qn, kn) = (slice(a.q_norm, hd), slice(a.k_norm, hd));
+        for r in 0..rows {
+            let (pos, slot) = hy.slots[r];
+            let mut q = std::mem::take(&mut self.q);
+            for y in q[r * nh * hd..(r + 1) * nh * hd].chunks_exact_mut(hd) {
+                norm_in_place(y, qn, eps);
+                self.rope(y, pos);
+            }
+            self.q = q;
+            let mut k = std::mem::take(&mut self.k);
+            for y in k[r * kv..(r + 1) * kv].chunks_exact_mut(hd) {
+                norm_in_place(y, kn, eps);
+                self.rope(y, pos);
+            }
+            self.k = k;
+            let (ks, vs) = hy.kvs[r];
+            for c in 0..kv {
+                unsafe {
+                    *ks.add(slot * kv + c) = to_half(self.k[r * kv + c]);
+                    *vs.add(slot * kv + c) = to_half(self.v[r * kv + c]);
+                }
+            }
+        }
+        // Each row's attention by blocks of BLOCK positions, a KV head's block for all the heads of its group at once
+        // (each key and value read and widened once), then the blocks folded in order.
+        let (nkv, w) = (self.nkv, hd + 2);
+        let (q, out, kvs, slots) = (self.q.as_ptr(), self.att.as_mut_ptr(), hy.kvs.as_ptr(), hy.slots.as_ptr());
+        let n = |r: usize| unsafe { (*slots.add(r)).1 + 1 };
+        let kv_at = move |r: usize, g: usize| {
+            let (ks, vs) = unsafe { *kvs.add(r) };
+            move |j: usize| unsafe { (ks.add(j * kv + g * hd) as *const u16, vs.add(j * kv + g * hd) as *const u16) }
+        };
+        let queries = |r: usize, g: usize| core::array::from_fn(|e| if e < rep { unsafe { q.add((r * nh + g * rep + e) * hd) } } else { q });
+        if rows * nkv < 8 {
+            // Few rows (a reply's next token): every block of each by itself, then each head's in order.
+            let blocks = (0..rows).map(|r| n(r).div_ceil(BLOCK)).max().unwrap_or(0);
+            hy.parts.resize(rows * nkv * blocks * rep * w, 0.0);
+            let parts = hy.parts.as_mut_ptr();
+            each(rows * nkv * blocks, |i| unsafe {
+                let (r, g, b) = (i / (nkv * blocks), i / blocks % nkv, i % blocks);
+                let (n, j0) = (n(r), b * BLOCK);
+                if j0 >= n {
+                    return;
+                }
+                let mut p = [[0f32; BLOCK]; MAX_GROUP];
+                let ps = core::array::from_fn(|e| parts.add((i * rep + e.min(rep - 1)) * w));
+                attend_block(hd, rep, &queries(r, g), &kv_at(r, g), j0, (n - j0).min(BLOCK), scale, &mut p, &ps);
+            });
+            each(rows * nh, |i| unsafe {
+                let (r, hh) = (i / nh, i % nh);
+                let (g, e) = (hh / rep, hh % rep);
+                let part = |b: usize| parts.add((((r * nkv + g) * blocks + b) * rep + e) * w);
+                for b in 1..n(r).div_ceil(BLOCK) {
+                    fold(hd, part(0), part(b));
+                }
+                unfold(hd, part(0), out.add(i * hd));
+            });
+        } else {
+            // Many rows (a prompt): each row's KV heads by themselves, folding their blocks as they go.
+            each(rows * nkv, |i| unsafe {
+                let (r, g) = (i / nkv, i % nkv);
+                let n = n(r);
+                let mut p = [[0f32; BLOCK]; MAX_GROUP];
+                let mut run = [[0f32; MAX_HD + 2]; MAX_GROUP];
+                let mut part = [[0f32; MAX_HD + 2]; MAX_GROUP];
+                let (qs, at) = (queries(r, g), kv_at(r, g));
+                for j0 in (0..n).step_by(BLOCK) {
+                    let to = if j0 == 0 { &mut run } else { &mut part };
+                    let ps = core::array::from_fn(|e| to[e].as_mut_ptr());
+                    attend_block(hd, rep, &qs, &at, j0, (n - j0).min(BLOCK), scale, &mut p, &ps);
+                    if j0 > 0 {
+                        for e in 0..rep {
+                            fold(hd, run[e].as_mut_ptr(), part[e].as_ptr());
+                        }
+                    }
+                }
+                for (e, run) in run[..rep].iter().enumerate() {
+                    unfold(hd, run.as_ptr(), out.add((r * nh + g * rep + e) * hd));
+                }
+            });
+        }
+        // The heads' output times sigmoid(gate).
+        map4(&mut hy.gate[..rows * nh * hd], |g| f32x4_div(one, f32x4_add(one, exp4(f32x4_neg(g)))));
+        for (x, g) in self.att[..rows * nh * hd].iter_mut().zip(&hy.gate) {
+            *x *= g;
+        }
+    }
+
+    /// The MTP head on the rows `pairs` (position, the token after it; positions whose final hidden states the last
+    /// forward of `s` kept), its keys and values after those of the rows before since `mtp_begin`: the page id of its
+    /// guess for the token after the last row's token.
+    unsafe fn mtp_draft(&mut self, s: *mut Seq, pairs: &[u32]) -> u32 {
+        let mtp = self.mtp.expect("init_mtp first");
+        let mut hy = self.hybrid.take().expect("a hybrid model");
+        let (h, nh, hd, kv, inter, eps) = (self.h, self.nh, self.hd, self.kv, self.inter, self.eps);
+        let rows = pairs.len() / 2;
+        let s = unsafe { &mut *s };
+        unsafe { commit(&hy, s) };
+        for (buf, n) in [
+            (&mut self.x, h),
+            (&mut self.xn, h),
+            (&mut self.q, nh * hd),
+            (&mut self.k, kv),
+            (&mut self.v, kv),
+            (&mut self.att, nh * hd),
+            (&mut self.o, h),
+            (&mut self.g, inter),
+            (&mut self.u, inter),
+            (&mut hy.gate, nh * hd),
+            (&mut hy.cat, 2 * h),
+        ] {
+            buf.resize(rows * n, 0.0);
+        }
+        let need = (s.mtp_n + rows) * kv;
+        if s.mk.len() < need {
+            let room = need.next_power_of_two().max(256 * kv);
+            s.mk.resize(room, 0);
+            s.mv.resize(room, 0);
+        }
+        let mut e = vec![0f32; h];
+        for r in 0..rows {
+            let (pos, tok) = (pairs[2 * r] as usize, pairs[2 * r + 1] as usize);
+            let at = s.hid_pos.iter().position(|&p| p == pos).expect("no hidden state kept for that position");
+            mat_row(&self.embed, tok, &mut e);
+            let row = &mut hy.cat[r * 2 * h..(r + 1) * 2 * h];
+            rms_norm(&e, 1, h, slice(mtp.norm_e, h), eps, &mut row[..h]);
+            rms_norm(&s.hid[at * h..(at + 1) * h], 1, h, slice(mtp.norm_h, h), eps, &mut row[h..]);
+        }
+        matvec(&mtp.fc, &hy.cat, rows, &mut self.x);
+        rms_norm(&self.x, rows, h, slice(mtp.ln1, h), eps, &mut self.xn);
+        let a = mtp.attn;
+        matvecs(&self.xn, rows, &mut [(&a.q, &mut self.q), (&a.g, &mut hy.gate), (&a.k, &mut self.k), (&a.v, &mut self.v)]);
+        hy.kvs.clear();
+        hy.slots.clear();
+        for r in 0..rows {
+            hy.kvs.push((s.mk.as_mut_ptr(), s.mv.as_mut_ptr()));
+            hy.slots.push((pairs[2 * r] as usize, s.mtp_n + r));
+        }
+        unsafe { self.gated_attention(&mut hy, &a, rows) };
+        matvec(&a.o, &self.att, rows, &mut self.o);
+        for (x, o) in self.x.iter_mut().zip(&self.o) {
+            *x += o;
+        }
+        rms_norm(&self.x, rows, h, slice(mtp.ln2, h), eps, &mut self.xn);
+        matvecs(&self.xn, rows, &mut [(&mtp.gate, &mut self.g), (&mtp.up, &mut self.u)]);
+        let one = f32x4_splat(1.0);
+        map4(&mut self.g, |x| f32x4_div(x, f32x4_add(one, exp4(f32x4_neg(x)))));
+        for (g, u) in self.g.iter_mut().zip(&self.u) {
+            *g *= u;
+        }
+        matvec(&mtp.down, &self.g, rows, &mut self.o);
+        for (x, o) in self.x.iter_mut().zip(&self.o) {
+            *x += o;
+        }
+        s.mtp_n += rows;
+        self.rows.resize(h, 0.0);
+        rms_norm(&self.x[(rows - 1) * h..rows * h], 1, h, slice(mtp.norm, h), eps, &mut self.rows);
+        self.logits.resize(mtp.head.n, 0.0);
+        matvec(&mtp.head, &self.rows, 1, &mut self.logits);
+        let best = (0..mtp.head.n).fold(0, |b, i| if self.logits[i] > self.logits[b] { i } else { b });
+        self.hybrid = Some(hy);
+        unsafe { *mtp.ids.add(best) }
+    }
+
     /// `forward` for a hybrid model: one token per row as there (a sequence's rows in order of position, from its
     /// start; no parent sequences, fact books or records).
     unsafe fn forward_hybrid(&mut self, args: &[u32], want: &[u32]) -> &[f32] {
@@ -1502,7 +1773,6 @@ impl Model {
         let (heads, dk, dv, kernel, cd) = (hy.heads, hy.dk, hy.dv, hy.kernel, hy.conv_dim());
         let rows = args.len() / 6;
         let row = |r: usize| (args[6 * r] as usize, args[6 * r + 1] as *mut Seq, args[6 * r + 5] as usize);
-        let (rep, scale) = (nh / self.nkv, 1.0 / (hd as f32).sqrt());
         for (buf, n) in [
             (&mut self.x, h),
             (&mut self.xn, h),
@@ -1525,8 +1795,19 @@ impl Model {
         }
         hy.mem.resize(heads * dv, 0.0);
         for r in 0..rows {
+            unsafe { commit(&hy, &mut *row(r).1) };
             mat_row(&self.embed, row(r).0, &mut self.x[r * h..(r + 1) * h]);
         }
+        // A speculative forward's last row keeps its DeltaNet updates back (`Seq::pending`).
+        let spec = unsafe { *(&raw const SPEC) } && rows > 0;
+        let per = heads * (dk + dv + 1) + cd;
+        let pend = if spec {
+            let s = unsafe { &mut *row(rows - 1).1 };
+            s.pending.resize(hy.n_delta * per, 0.0);
+            s.pending.as_mut_ptr()
+        } else {
+            core::ptr::null_mut()
+        };
         let mem_len = heads * dk * dv;
         let one = f32x4_splat(1.0);
         let silu = |x: v128| f32x4_div(x, f32x4_add(one, exp4(f32x4_neg(x))));
@@ -1543,99 +1824,16 @@ impl Model {
                         lora_rows(args, l, LORA_K, &self.xn, h, &mut self.k, kv);
                         lora_rows(args, l, LORA_V, &self.xn, h, &mut self.v, kv);
                     }
-                    let (qn, kn) = (slice(a.q_norm, hd), slice(a.k_norm, hd));
-                    // Each head's queries and keys normed, then rotated; every row's key and value stored before
-                    // any row attends (rows of one sequence read each other's).
-                    for r in 0..rows {
-                        let (_, s, pos) = row(r);
-                        let mut q = std::mem::take(&mut self.q);
-                        for y in q[r * nh * hd..(r + 1) * nh * hd].chunks_exact_mut(hd) {
-                            norm_in_place(y, qn, eps);
-                            self.rope(y, pos);
-                        }
-                        self.q = q;
-                        let mut k = std::mem::take(&mut self.k);
-                        for y in k[r * kv..(r + 1) * kv].chunks_exact_mut(hd) {
-                            norm_in_place(y, kn, eps);
-                            self.rope(y, pos);
-                        }
-                        self.k = k;
-                        let s = unsafe { &mut *s };
-                        let at = (ai * s.cap + pos) * kv;
-                        for (d, &x) in s.kh[at..at + kv].iter_mut().zip(&self.k[r * kv..(r + 1) * kv]) {
-                            *d = to_half(x);
-                        }
-                        for (d, &x) in s.vh[at..at + kv].iter_mut().zip(&self.v[r * kv..(r + 1) * kv]) {
-                            *d = to_half(x);
-                        }
-                    }
-                    // Each row's attention by blocks of BLOCK positions, a KV head's block for all the heads of its
-                    // group at once (each key and value read and widened once), then the blocks folded in order.
                     hy.kvs.clear();
-                    hy.kvs.extend((0..rows).map(|r| {
-                        let s = unsafe { &*row(r).1 };
-                        (s.kh[ai * s.cap * kv..].as_ptr(), s.vh[ai * s.cap * kv..].as_ptr())
-                    }));
-                    let (nkv, w) = (self.nkv, hd + 2);
-                    let (q, out, kvs) = (self.q.as_ptr(), self.att.as_mut_ptr(), hy.kvs.as_ptr());
-                    let kv_at = move |r: usize, g: usize| {
-                        let (ks, vs) = unsafe { *kvs.add(r) };
-                        move |j: usize| unsafe { (ks.add(j * kv + g * hd), vs.add(j * kv + g * hd)) }
-                    };
-                    let queries = |r: usize, g: usize| core::array::from_fn(|e| if e < rep { unsafe { q.add((r * nh + g * rep + e) * hd) } } else { q });
-                    if rows * nkv < 8 {
-                        // Few rows (a reply's next token): every block of each by itself, then each head's in order.
-                        let blocks = (0..rows).map(|r| (row(r).2 + 1).div_ceil(BLOCK)).max().unwrap_or(0);
-                        hy.parts.resize(rows * nkv * blocks * rep * w, 0.0);
-                        let parts = hy.parts.as_mut_ptr();
-                        each(rows * nkv * blocks, |i| unsafe {
-                            let (r, g, b) = (i / (nkv * blocks), i / blocks % nkv, i % blocks);
-                            let (n, j0) = (row(r).2 + 1, b * BLOCK);
-                            if j0 >= n {
-                                return;
-                            }
-                            let mut p = [[0f32; BLOCK]; MAX_GROUP];
-                            let ps = core::array::from_fn(|e| parts.add((i * rep + e.min(rep - 1)) * w));
-                            attend_block(hd, rep, &queries(r, g), &kv_at(r, g), j0, (n - j0).min(BLOCK), scale, &mut p, &ps);
-                        });
-                        each(rows * nh, |i| unsafe {
-                            let (r, hh) = (i / nh, i % nh);
-                            let (g, e) = (hh / rep, hh % rep);
-                            let part = |b: usize| parts.add((((r * nkv + g) * blocks + b) * rep + e) * w);
-                            for b in 1..(row(r).2 + 1).div_ceil(BLOCK) {
-                                fold(hd, part(0), part(b));
-                            }
-                            unfold(hd, part(0), out.add(i * hd));
-                        });
-                    } else {
-                        // Many rows (a prompt): each row's KV heads by themselves, folding their blocks as they go.
-                        each(rows * nkv, |i| unsafe {
-                            let (r, g) = (i / nkv, i % nkv);
-                            let n = row(r).2 + 1;
-                            let mut p = [[0f32; BLOCK]; MAX_GROUP];
-                            let mut run = [[0f32; MAX_HD + 2]; MAX_GROUP];
-                            let mut part = [[0f32; MAX_HD + 2]; MAX_GROUP];
-                            let (qs, at) = (queries(r, g), kv_at(r, g));
-                            for j0 in (0..n).step_by(BLOCK) {
-                                let to = if j0 == 0 { &mut run } else { &mut part };
-                                let ps = core::array::from_fn(|e| to[e].as_mut_ptr());
-                                attend_block(hd, rep, &qs, &at, j0, (n - j0).min(BLOCK), scale, &mut p, &ps);
-                                if j0 > 0 {
-                                    for e in 0..rep {
-                                        fold(hd, run[e].as_mut_ptr(), part[e].as_ptr());
-                                    }
-                                }
-                            }
-                            for (e, run) in run[..rep].iter().enumerate() {
-                                unfold(hd, run.as_ptr(), out.add((r * nh + g * rep + e) * hd));
-                            }
-                        });
+                    hy.slots.clear();
+                    for r in 0..rows {
+                        let (_, sq, pos) = row(r);
+                        let sq = unsafe { &mut *sq };
+                        let at = ai * sq.cap * kv;
+                        hy.kvs.push((sq.kh[at..].as_mut_ptr(), sq.vh[at..].as_mut_ptr()));
+                        hy.slots.push((pos, pos));
                     }
-                    // The heads' output times sigmoid(gate).
-                    map4(&mut hy.gate, |g| f32x4_div(one, f32x4_add(one, exp4(f32x4_neg(g)))));
-                    for (x, g) in self.att.iter_mut().zip(&hy.gate) {
-                        *x *= g;
-                    }
+                    unsafe { self.gated_attention(&mut hy, &a, rows) };
                     matvec(&a.o, &self.att, rows, &mut self.o);
                     unsafe { lora_rows(args, l, LORA_O, &self.att, nh * hd, &mut self.o, h) };
                     ai += 1;
@@ -1675,8 +1873,13 @@ impl Model {
                             }
                             y[c] = t;
                         }
-                        past.copy_within(cd.., 0);
-                        past[(kernel - 2) * cd..].copy_from_slice(x);
+                        if spec && r == rows - 1 {
+                            // Kept back: the input joins the past ones only when the row is committed.
+                            unsafe { core::slice::from_raw_parts_mut(pend.add(di * per + heads * (dk + dv + 1)), cd) }.copy_from_slice(x);
+                        } else {
+                            past.copy_within(cd.., 0);
+                            past[(kernel - 2) * cd..].copy_from_slice(x);
+                        }
                         map4(y, silu);
                     }
                     // Each head of every row, the heads shared between threads (a head's rows in order).
@@ -1697,6 +1900,25 @@ impl Model {
                             let x = a[r * heads + i] + dt_bias[i];
                             let decay = (neg_a[i] * if x > 20.0 { x } else { x.exp().ln_1p() }).exp();
                             let mem = core::slice::from_raw_parts_mut((*mems.add(r)).add(i * dk * dv), dk * dv);
+                            if spec && r == rows - 1 {
+                                // The same sums, the memory left as it is: its update kept back (`commit` makes it).
+                                let keep = pend.add(di * per + i * (dk + dv + 1));
+                                delta_read(mem.as_ptr(), k, decay, dv, read.as_mut_ptr());
+                                for (c, &vc) in v.iter().enumerate() {
+                                    *keep.add(dk + c) = (vc - read[c]) * beta;
+                                }
+                                core::slice::from_raw_parts_mut(keep, dk).copy_from_slice(k);
+                                *keep.add(dk + dv) = decay;
+                                let out = core.add((r * heads + i) * dv);
+                                delta_peek(mem.as_ptr(), k, decay, keep.add(dk), q, dv, out);
+                                let out = core::slice::from_raw_parts_mut(out, dv);
+                                let z = &z[(r * heads + i) * dv..(r * heads + i + 1) * dv];
+                                let inv = 1.0 / (dot(out.as_ptr(), out.as_ptr(), dv) / dv as f32 + eps).sqrt();
+                                for c in 0..dv {
+                                    out[c] = out[c] * inv * norm[c] * z[c];
+                                }
+                                continue;
+                            }
                             // The memory decays; what it holds for k: Σ k[j] · M[j].
                             read.fill(0.0);
                             for (j, m) in mem.chunks_exact_mut(dv).enumerate() {
@@ -1745,9 +1967,50 @@ impl Model {
                 *x += o;
             }
         }
+        if spec {
+            unsafe { (*row(rows - 1).1).has_pending = true };
+        }
+        // The rows' final hidden states, for the MTP head.
+        if self.mtp.is_some() {
+            for r in 0..rows {
+                let (_, sq, pos) = row(r);
+                let sq = unsafe { &mut *sq };
+                if r == 0 || row(r - 1).1 != row(r).1 {
+                    sq.hid.clear();
+                    sq.hid_pos.clear();
+                }
+                let at = sq.hid.len();
+                sq.hid.resize(at + h, 0.0);
+                rms_norm(&self.x[r * h..(r + 1) * h], 1, h, slice(self.norm, h), eps, &mut sq.hid[at..]);
+                sq.hid_pos.push(pos);
+            }
+        }
         self.hybrid = Some(hy);
         self.head_rows(want)
     }
+}
+
+/// Makes `s`'s kept-back DeltaNet updates (a speculative forward's last row, `Seq::pending`): each layer's memories
+/// M[j] = decay · M[j] + k[j] · δ, as an ordinary forward would have, and the row's convolution input joins the past.
+unsafe fn commit(hy: &Hybrid, s: &mut Seq) {
+    if !s.has_pending {
+        return;
+    }
+    let (heads, dk, dv, kernel, cd) = (hy.heads, hy.dk, hy.dv, hy.kernel, hy.conv_dim());
+    let (per, mem_len) = (heads * (dk + dv + 1) + cd, heads * dk * dv);
+    let (mems, pend) = (s.delta.as_mut_ptr(), s.pending.as_ptr());
+    each(hy.n_delta * heads, |i| unsafe {
+        let (di, h) = (i / heads, i % heads);
+        let keep = pend.add(di * per + h * (dk + dv + 1));
+        delta_apply(mems.add(di * mem_len + h * dk * dv), core::slice::from_raw_parts(keep, dk), *keep.add(dk + dv), keep.add(dk), dv);
+    });
+    let convs = hy.n_delta * mem_len;
+    for di in 0..hy.n_delta {
+        let past = &mut s.delta[convs + di * (kernel - 1) * cd..][..(kernel - 1) * cd];
+        past.copy_within(cd.., 0);
+        past[(kernel - 2) * cd..].copy_from_slice(&s.pending[di * per + heads * (dk + dv + 1)..][..cd]);
+    }
+    s.has_pending = false;
 }
 
 // ------------------------------------------------------------------------------------------- exports
@@ -1817,7 +2080,23 @@ pub extern "C" fn seq_new(cap: usize) -> *mut Seq {
     let (runs, delta) = m.hybrid.as_ref().map_or((m.layers.len(), 0), |hy| (hy.n_attn, hy.state_len()));
     let n = runs * cap * m.kv;
     let (f, h) = if m.hybrid.is_some() { (0, n) } else { (n, 0) };
-    Box::into_raw(Box::new(Seq { cap, k: vec![0.0; f], v: vec![0.0; f], kh: vec![0; h], vh: vec![0; h], lora: core::ptr::null(), delta: vec![0.0; delta], saved: Vec::new() }))
+    Box::into_raw(Box::new(Seq {
+        cap,
+        k: vec![0.0; f],
+        v: vec![0.0; f],
+        kh: vec![0; h],
+        vh: vec![0; h],
+        lora: core::ptr::null(),
+        delta: vec![0.0; delta],
+        saved: Vec::new(),
+        hid: Vec::new(),
+        hid_pos: Vec::new(),
+        mk: Vec::new(),
+        mv: Vec::new(),
+        mtp_n: 0,
+        pending: Vec::new(),
+        has_pending: false,
+    }))
 }
 
 /// The first `used` positions of each run of `src` (`src_cap` positions a run) into `dst` (`dst_cap` a run).
@@ -1845,6 +2124,9 @@ fn grow_runs<T: Copy + Default>(old: &mut Vec<T>, old_cap: usize, cap: usize, us
 /// as of its last position: `used` should be all it has run).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seq_copy(dst: *mut Seq, src: *const Seq, used: usize) {
+    if let Some(hy) = model().hybrid.as_ref() {
+        unsafe { commit(hy, &mut *(src as *mut Seq)) };
+    }
     let kv = model().kv;
     let (dst, src) = unsafe { (&mut *dst, &*src) };
     copy_runs(&mut dst.k, dst.cap, &src.k, src.cap, used, kv);
@@ -1877,6 +2159,9 @@ pub unsafe extern "C" fn seq_grow(s: *mut Seq, cap: usize, used: usize) {
 /// Keeps a copy of a hybrid model's sequence's DeltaNet state (as of its last position) in its `slot`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seq_save(s: *mut Seq, slot: usize) {
+    if let Some(hy) = model().hybrid.as_ref() {
+        unsafe { commit(hy, &mut *s) };
+    }
     let Seq { delta, saved, .. } = unsafe { &mut *s };
     if saved.len() <= slot {
         saved.resize_with(slot + 1, Vec::new);
@@ -1889,6 +2174,7 @@ pub unsafe extern "C" fn seq_save(s: *mut Seq, slot: usize) {
 /// up to there must not have been written over since).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seq_load(s: *mut Seq, slot: usize) {
+    unsafe { (*s).has_pending = false };
     let Seq { delta, saved, .. } = unsafe { &mut *s };
     delta.copy_from_slice(&saved[slot]);
 }
@@ -1896,6 +2182,7 @@ pub unsafe extern "C" fn seq_load(s: *mut Seq, slot: usize) {
 /// The DeltaNet state of position 0 (nothing read yet).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seq_clear(s: *mut Seq) {
+    unsafe { (*s).has_pending = false };
     unsafe { (*s).delta.fill(0.0) };
 }
 
@@ -1943,6 +2230,62 @@ pub extern "C" fn forward(rows: usize, rec_row: i32) -> *const f32 {
     let (args, want) = st.input.split_at(6 * rows);
     let m = st.model.as_mut().expect("init first");
     unsafe { m.forward(args, want, rec_row).as_ptr() }
+}
+
+/// `forward` with its last row's DeltaNet updates kept back (speculative: the row is a draft the next token's
+/// logits may reject), until `seq_commit` makes them or `seq_discard` drops them. Its keys and values are written
+/// where its position is, which the next row run there writes over.
+#[unsafe(no_mangle)]
+pub extern "C" fn forward_spec(rows: usize) -> *const f32 {
+    unsafe { *(&raw mut SPEC) = true };
+    let out = forward(rows, -1);
+    unsafe { *(&raw mut SPEC) = false };
+    out
+}
+
+/// Makes the DeltaNet updates a speculative forward kept back (its last row was right).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seq_commit(s: *mut Seq) {
+    if let Some(hy) = model().hybrid.as_ref() {
+        unsafe { commit(hy, &mut *s) };
+    }
+}
+
+/// Drops them (its last row was wrong: the sequence goes on from the row before it).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seq_discard(s: *mut Seq) {
+    unsafe { (*s).has_pending = false };
+}
+
+/// Sets up the MTP head (`Mtp`) from the `input` buffer: fc, then the addresses of its embedding, hidden and final
+/// norms and its layer's two, then its attention's q, gate, k, v and o, the query and key norms, its FFN's gate, up and
+/// down, the draft output layer, and the address of the draft tokens' page ids (u32). Matrices as `init`'s.
+#[unsafe(no_mangle)]
+pub extern "C" fn init_mtp() {
+    let st = state();
+    let w = &st.input;
+    let mat = |i: usize| Mat { bits: w[i], q: w[i + 1] as *const u8, s: w[i + 2] as *const u8, n: w[i + 3] as usize, d: w[i + 4] as usize };
+    let ptr = |i: usize| w[i] as *const f32;
+    let attn = GatedAttn { q: mat(10), g: mat(15), k: mat(20), v: mat(25), o: mat(30), q_norm: ptr(35), k_norm: ptr(36) };
+    let mtp = Mtp { fc: mat(0), norm_e: ptr(5), norm_h: ptr(6), norm: ptr(7), ln1: ptr(8), ln2: ptr(9), attn, gate: mat(37), up: mat(42), down: mat(47), head: mat(52), ids: w[57] as *const u32 };
+    let m = st.model.as_mut().expect("init_hybrid first");
+    assert!(m.hybrid.is_some(), "an MTP head is for a hybrid model");
+    m.mtp = Some(mtp);
+}
+
+/// The MTP head starts afresh on `s` (a reply): it attends only to the rows it drafts from after this.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtp_begin(s: *mut Seq) {
+    unsafe { (*s).mtp_n = 0 };
+}
+
+/// The MTP head on `n` rows from the `input` buffer (position, the token after it; positions the last forward of `s`
+/// ran): the page id of its guess for the token after the last row's token.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mtp_draft(s: *mut Seq, n: usize) -> u32 {
+    let st = state();
+    let pairs = st.input[..2 * n].to_vec();
+    unsafe { st.model.as_mut().expect("init first").mtp_draft(s, &pairs) }
 }
 
 /// Where `forward` recorded its `rec_row`.

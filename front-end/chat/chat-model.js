@@ -37,6 +37,8 @@ export const DEFAULT_CONTEXT = 16384;
 export const FIRST_CAP = 2048;
 // The module's memory on the CPU (guesser-wasm's --max-memory), shared by the model file and every sequence.
 const CPU_MEMORY = 2 ** 31;
+// Helper threads the CPU model needs before replies draft with the MTP head (`useMtp`).
+const MTP_HELPERS = 3;
 // States a hybrid model's sequence keeps to go back to (`checkpoint`): where the latest turns began, which is where a
 // next turn, follow-up questions or voice mode's reading ahead go back to.
 const CHECKPOINTS = 3;
@@ -377,7 +379,11 @@ export class ChatModel {
       new Uint8Array(wasm.memory.buffer, file, b.byteLength).set(b);
       Object.assign(this, { wasm, file, fileBytes: b.byteLength, plain: null });
     }
+    this.relaxedModule = !!wasm.relaxed?.();
+    this.inputs8 = this.relaxedModule && this.hybrid;
+    this.mtp = null;
     this.initCpu();
+    if (this.mtpLoad) await this.useMtp(this.mtpLoad);
   }
 
   /** Moves the model to the GPU (WebGPU): sequences and packages made after this run there. Throws where it can't.
@@ -538,6 +544,84 @@ export class ChatModel {
     s.lora = lora;
   }
 
+  /**
+   * Drafting with Qwen3.5's MTP head where it pays: on the CPU with at least MTP_HELPERS helper threads (a second row
+   * in a step costs 1.16 times one row with seven, 1.28 with three; with one, drafting gained nothing). `load()` gives
+   * the head's file (`scripts/mtp_export.py`) and is asked only then, and again should the CPU model be made anew.
+   */
+  async useMtp(load) {
+    this.mtpLoad = load;
+    if (this.wasm && this.hybrid && this.helpers >= MTP_HELPERS && !this.mtp) this.loadMtp(await load());
+    return !!this.mtp;
+  }
+
+  /** The MTP head from its file's bytes, for the CPU model, which then drafts the token after next in replies
+   *  (`ChatSession.reply`; docs/chat.md, *Drafting the token after next*). */
+  loadMtp(bytes) {
+    if (!this.wasm || !this.hybrid || !this.wasm.init_mtp) return false;
+    const at = this.wasm.alloc(bytes.byteLength);
+    new Uint8Array(this.wasm.memory.buffer, at, bytes.byteLength).set(bytes);
+    const { meta, blobs } = readFile(this.wasm.memory.buffer, at);
+    if (meta.kind !== 'mtp') throw new Error('not an MTP head file');
+    const vec = (name) => {
+      if (!blobs[name]) throw new Error(`the MTP file has no ${name}`);
+      return blobs[name].byteOffset;
+    };
+    const mat = (name) => {
+      const q = blobs[name], sc = blobs[`${name}.scale`];
+      if (!q || !sc) throw new Error(`the MTP file has no ${name}`);
+      return sc instanceof Uint16Array ? [4, q.byteOffset, sc.byteOffset, q.shape[0], q.shape[1]] : [8, q.byteOffset, sc.byteOffset, q.shape[0], q.shape[1]];
+    };
+    const p = 'mtp.';
+    // As guesser-wasm's `init_mtp` reads it.
+    const desc = [...mat(`${p}fc.weight`)];
+    for (const v of ['pre_fc_norm_embedding', 'pre_fc_norm_hidden', 'norm', 'input_layernorm', 'post_attention_layernorm']) desc.push(vec(`${p}${v}.weight`));
+    for (const m of ['q_proj', 'gate_proj', 'k_proj', 'v_proj', 'o_proj']) desc.push(...mat(`${p}self_attn.${m}.weight`));
+    desc.push(vec(`${p}self_attn.q_norm.weight`), vec(`${p}self_attn.k_norm.weight`));
+    for (const m of ['gate_proj', 'up_proj', 'down_proj']) desc.push(...mat(`${p}mlp.${m}.weight`));
+    desc.push(...mat(`${p}draft_head.weight`), vec(`${p}draft_ids`));
+    this.put(Uint32Array.from(desc));
+    this.wasm.init_mtp();
+    this.mtp = { tokens: meta.draft_tokens };
+    return true;
+  }
+
+  /** The MTP head starts afresh on `s` (a reply). */
+  mtpBegin(s) {
+    this.wasm.mtp_begin(s.ptr);
+  }
+
+  /** The MTP head's guess at the token after next: `rows` [position, the token after it, ...], positions the last
+   *  forward of `s` ran (the head's rows since `mtpBegin` that it hasn't had). */
+  draft(s, rows) {
+    this.put(Uint32Array.from(rows));
+    return this.wasm.mtp_draft(s.ptr, rows.length / 2);
+  }
+
+  /** Runs `tokens` on `s` as `forward` does, the last a draft whose DeltaNet updates wait for `accept` or `reject`;
+   *  returns each row's logits. */
+  forwardSpec(s, tokens) {
+    if (s.len + tokens.length > s.cap) this.grow(s, s.len + tokens.length);
+    const n = tokens.length, args = new Uint32Array(7 * n);
+    tokens.forEach((t, r) => args.set([t, s.ptr, 0, 0, 0, s.len + r], 6 * r));
+    for (let r = 0; r < n; r++) args[6 * n + r] = r;
+    this.put(args);
+    const at = this.wasm.forward_spec(n);
+    s.len += n;
+    return Array.from({ length: n }, (_, r) => new Float32Array(this.wasm.memory.buffer, at + 4 * r * this.vocab, this.vocab).slice());
+  }
+
+  /** The draft was right: its updates are made. */
+  accept(s) {
+    this.wasm.seq_commit(s.ptr);
+  }
+
+  /** The draft was wrong: the sequence goes on from the token before it. */
+  reject(s) {
+    this.wasm.seq_discard(s.ptr);
+    s.len -= 1;
+  }
+
   /** Runs `tokens` on `s` from its position `s.len`; returns the logits after the last (a copy), or on the GPU a
    *  promise of them. */
   forward(s, tokens) {
@@ -605,22 +689,29 @@ export class ChatModel {
 }
 
 /** Sampling as `pack::reply` does: among tokens at least a twentieth as likely as the best, by p^(1/temperature). */
-function pick(probs, temperature, rand) {
+export function pick(probs, temperature, rand, draft = null) {
   let best = 0;
   for (let i = 1; i < probs.length; i++) if (probs[i] > probs[best]) best = i;
   if (temperature <= 0) return best;
   const floor = probs[best] / 20, w = [];
-  let sum = 0;
+  let sum = 0, wd = 0;
   for (let i = 0; i < probs.length; i++) {
     if (probs[i] >= floor) {
       const x = probs[i] ** (1 / temperature);
       w.push([i, x]);
       sum += x;
+      if (i === draft) wd = x;
     }
   }
+  // A token already run after this one (speculative decoding) is taken with the chance this distribution gives it,
+  // and otherwise a token from the rest of it: every token comes with the same chance as without the draft.
+  if (draft !== null) {
+    if (rand() * sum < wd) return draft;
+    sum -= wd;
+  }
   let r = rand() * sum;
-  for (const [i, x] of w) if ((r -= x) <= 0) return i;
-  return w[w.length - 1][0];
+  for (const [i, x] of w) if (i !== draft && (r -= x) <= 0) return i;
+  return w.findLast(([i]) => i !== draft)?.[0] ?? best;
 }
 
 // Lets messages (a Stop) in between tokens. Browsers hold a timer set from a timer back at least 4 ms after five
@@ -642,6 +733,17 @@ const tick = (() => {
   });
 })();
 
+/** e^(l − largest) for the logits within 30 of the largest and 0 for the rest, unnormalised: what one part's
+ *  reply samples from (`pick` and DRY only compare the values, and a token e^-30 less likely than the likeliest is
+ *  never picked), without an exponential for each of the 91,683 tokens. */
+function likelihoods(l) {
+  let m = -Infinity;
+  for (let i = 0; i < l.length; i++) if (l[i] > m) m = l[i];
+  const p = new Float32Array(l.length), cut = m - 30;
+  for (let i = 0; i < l.length; i++) if (l[i] > cut) p[i] = Math.exp(l[i] - m);
+  return p;
+}
+
 function softmax(l) {
   let m = -Infinity;
   for (const x of l) m = Math.max(m, x);
@@ -660,6 +762,10 @@ export class ChatSession {
   constructor(model) {
     this.model = model;
     this.parts = new Map();
+    // Whether replies draft with the MTP head where they can (`reply`); and how many guesses were run and kept.
+    this.speculate = true;
+    this.drafted = 0;
+    this.accepted = 0;
   }
 
   /** The sequence for `key`, run up to `ids` minus the last token (whose logits the caller wants). */
@@ -720,25 +826,30 @@ export class ChatSession {
     const closeLen = thinking ? m.encode(THINK_CLOSE).length + 1 + m.encode('\n\n').length : 0;
     const free = m.context - ids.length - closeLen;
     const thinkBudget = thinking ? Math.max(0, Math.min(thinkTokens, free - Math.min(maxTokens, free >> 1))) : 0;
-    let written = 0;
-    for (let n = 0; n < maxTokens && ids.length + written < m.context; ) {
-      if (shouldStop()) break;
+    let written = 0, n = 0;
+    const flags = m.breakers;
+    // The next-token distribution of the mix from each part's logits (one part's unnormalised: `likelihoods`).
+    const mixed = (logits) => {
+      if (parts.length === 1) return likelihoods(logits[0]);
       let probs = null;
       for (const [i, x] of parts.entries()) {
-        const p = softmax(await this.feed(x.p, next[i]));
+        const p = softmax(logits[i]);
         if (!probs) probs = new Float32Array(p.length);
         for (let j = 0; j < p.length; j++) probs[j] += (p[j] * x.weight) / total;
       }
+      return probs;
+    };
+    // The next token, from `probs` (or the closing words written for it), taken into the reply or its thinking.
+    // `draft`: a token already run after the last one (speculative), which sampling takes with the chance `probs`
+    // give it. { t: the token to run next, end: the reply is over }.
+    const decide = (probs, draft = null) => {
       let t;
       if (closing?.length) t = closing.shift();
       else {
-        if (dry) {
-          const flags = m.breakers;
-          applyDry(probs, dryPenalties(inThought ? thought : out, (x) => flags[x] === 1, dry));
-        }
+        if (dry) applyDry(probs, dryPenalties(inThought ? thought : out, (x) => flags[x] === 1, dry));
         // After thinking, no ending until the answer has a word.
         if (thinking && !inThought && !out.length) for (const s of m.chat.stop) probs[s] = 0;
-        t = pick(probs, temperature, rand);
+        t = pick(probs, temperature, rand, draft);
         // Thought long enough: the closing words, </think> and its blank line are written for it.
         if (inThought && t !== end && thought.length >= thinkBudget) {
           closing = [...m.encode(THINK_CLOSE), end, ...m.encode('\n\n')];
@@ -756,15 +867,64 @@ export class ChatSession {
           onThinking(m.decode(thought).trim());
         }
       } else {
-        if (m.chat.stop.includes(t)) break;
+        if (m.chat.stop.includes(t)) return { t, end: true };
         // The blank line after </think> isn't the answer's.
         if (out.length || closing === null || m.decode([t]).trim()) out.push(t);
         n++;
         if (out.length) onText(m.decode(out));
       }
       written++;
-      next = parts.map(() => [t]);
-      await tick();
+      return { t, end: false };
+    };
+    const room = (k) => n < maxTokens && ids.length + written + k <= m.context && !shouldStop();
+    if (this.speculate && m.mtp && !m.gpu && parts.length === 1) {
+      // One part on the CPU with the MTP head: each step runs the token decided and the head's guess at the one after
+      // it (or the closing words written next), and keeps the guess when sampling gives it: two tokens for one step
+      // of the model's weights where it was right (docs/chat.md, *Drafting the token after next*).
+      const { p } = parts[0], seq = p.seq;
+      m.mtpBegin(seq);
+      let { t, end: over } = decide(mixed([await this.feed(p, next[0])]));
+      // Where the head's rows go on from: each a position and the token after it.
+      let from = p.ids.length - 1;
+      while (!over && room(1)) {
+        if (!room(2)) {
+          // No room for a guess as well.
+          ({ t, end: over } = decide(mixed([await this.feed(p, [t])])));
+          continue;
+        }
+        // The head has every row (it keeps only the last forward's hidden states), and its guess is the draft, unless
+        // the closing words are written next: then the next of them is (a draft that can't be wrong).
+        const rows = [];
+        for (let at = from; at < p.ids.length; at++) rows.push(at, at + 1 < p.ids.length ? p.ids[at + 1] : t);
+        const guess = m.draft(seq, rows);
+        from = p.ids.length;
+        const d = closing?.length ? closing[0] : guess;
+        const [l1, l2] = m.forwardSpec(seq, [t, d]);
+        p.ids.push(t, d);
+        this.drafted = (this.drafted ?? 0) + 1;
+        const u = decide(mixed([l1]), d);
+        if (u.t === d) {
+          m.accept(seq);
+          this.accepted = (this.accepted ?? 0) + 1;
+          if (u.end || !room(1)) break;
+          ({ t, end: over } = decide(mixed([l2])));
+        } else {
+          m.reject(seq);
+          p.ids.pop();
+          ({ t, end: over } = u);
+        }
+        await tick();
+      }
+    } else {
+      for (;;) {
+        if (!room(1)) break;
+        const logits = [];
+        for (const [i, x] of parts.entries()) logits.push(await this.feed(x.p, next[i]));
+        const { t, end: over } = decide(mixed(logits));
+        if (over) break;
+        next = parts.map(() => [t]);
+        await tick();
+      }
     }
     return thinking ? m.decode(out).trim() : m.decode(out);
   }

@@ -205,6 +205,11 @@ function load(gpu = false, context = null) {
     if (context) model.setContext(context);
     const gpuError = gpu ? await tryGpu() : null;
     if (!model.gpu) await model.useCpu();
+    // The MTP head (base.json's `mtp`), for the CPU model to draft the token after next: fetched (and kept in the
+    // Cache API) only where the model uses it, after the model is ready; a reply begun before it simply doesn't draft.
+    if (base.mtp) {
+      model.useMtp(async () => new Uint8Array(await (await cached(base.mtp)).res.arrayBuffer())).catch((e) => console.warn(`no drafting: ${e.message ?? e}`));
+    }
     session = new ChatSession(model);
     post({ type: 'ready', ms: performance.now() - t, context: model.context, maxContext: model.limit, gpu: !!model.gpu, gpuError, thinks: model.thinks, fresh });
     // Downloaded now: whether the browser kept it, so the page can say when it will download again next time.
@@ -583,6 +588,7 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
   if (spoken) turns = [...turns.slice(0, -1), `${turns.at(-1)}${SPOKEN}`];
   const start = performance.now();
   let n = 0;
+  const [drafted, accepted] = [session.drafted, session.accepted];
   const text = await session.reply(turns, unique, {
     temperature,
     maxTokens,
@@ -598,7 +604,8 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
     },
   });
   // How much of the context the conversation now takes.
-  post({ type: 'done', id, text, tokens: n, ms: performance.now() - start, used: model.prompt([...turns, text]).length, context: model.context });
+  // `drafts`: the MTP head's guesses this reply ran and how many were kept (none where it doesn't draft).
+  post({ type: 'done', id, text, tokens: n, ms: performance.now() - start, used: model.prompt([...turns, text]).length, context: model.context, drafts: [session.drafted - drafted, session.accepted - accepted] });
   if (followUps && !stop && text) {
     suggesting = suggest(id, [...turns, text], unique)
       .catch(() => {})
