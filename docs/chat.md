@@ -763,7 +763,14 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     asked for, so a fetch without BYOB reads costs no more than one with them. `/memtest/` now says what the browser
     is, the storage it offers and whether the page may open the file storage, the file test says which step failed
     and why, and a "Download test" downloads the phones' 2B into WebAssembly memory through `pieces()` and nothing
-    else (buffer-reusing reads yes or no, the pieces counted).
+    else (buffer-reusing reads yes or no, the pieces counted). At 25 MB/s the plain reads peak at 1,533 MB, detached
+    1,040, BYOB 1,042. The user's phone passed the download test (971 MB in memory, buffer-reusing reads, 1,595
+    pieces) and still closed the tab at "Starting the model": its Safari has WebGPU, and the GPU switch is on by
+    default, so the 2B took the GPU's loading, which holds the file twice (downloaded whole into a plain buffer,
+    then its copy on the GPU; and a GPU that fails copies it into the CPU module beside the buffer): 1.9 GB of a
+    1,984 MB tab, where the CPU's loading takes 1.2 GB (the 0.8B's two copies are 0.76 GB, so it worked). Since
+    2026-11-06 a phone runs a model over 0.6 GB on the CPU whatever the switch says, and the page says why ("no GPU:
+    a phone's memory can't hold this model twice, as the GPU's loading needs"); the 0.8B keeps the GPU.
   - *Smaller and faster, measured* (the same night, the user's three agreed items; tracker #46-#48): the 0.8B as a
     draft model for the 2B and 4B (#46) was measured before building (`scripts/draft_agreement.py`,
     `runs/build/q35-sizes/rows_bench.mjs`): the 0.8B's likeliest token is the 4B's 67.3% of the time on held-out
