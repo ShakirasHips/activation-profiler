@@ -334,7 +334,7 @@ test('another of the site\'s models can be chosen in the settings, and the page 
   await expect(sel).toBeVisible();
   if (isMobile) {
     await expect(sel.locator('option')).toHaveText(['SmolLM2-360M-Instruct (226 MB)', 'Qwen3.5-2B (966 MB, no packages, needs a desktop)']);
-    await expect(sel.locator('option').nth(1)).toBeDisabled();
+    await expect(sel.locator('option').nth(1)).toHaveJSProperty('disabled', true);
     return;
   }
   await expect(sel.locator('option')).toHaveText(['SmolLM2-360M-Instruct (226 MB)', 'Qwen3.5-2B (966 MB, no packages)']);
