@@ -184,10 +184,18 @@ async function isCached(path) {
   }
 }
 
+// Whether a model may go on the GPU here: not on a phone for a model its tab can't hold twice (the 2B, 2026-11-06),
+// as the GPU's loading does (the file downloaded whole, then its copy on the GPU, 1.9 GB for the phones' 2B where
+// the user's iPhone gives a tab 1,984 MB; on the CPU it takes 1.2 GB). A phone's 0.8B goes on the GPU as before.
+const NO_GPU_PHONE = "a phone's memory can't hold this model twice, as the GPU's loading needs";
+const gpuAllowed = () => !(PHONE && base.bytes > 0.6e9);
+
 function load(gpu = false, context = null) {
   loading ??= (async () => {
     const t = performance.now();
     await baseReady;
+    const gpuRefused = gpu && !gpuAllowed();
+    if (gpuRefused) gpu = false;
     // The model kept as a file (model-file.js) where the browser can, read from there in pieces; else from the
     // network or the Cache API, a download kept in the file as it comes (and a copy in the Cache API moved there).
     const keepNames = [base.sitePath, ...(base.others ?? []).map((o) => o.path)].filter(Boolean).map(name);
@@ -274,7 +282,7 @@ function load(gpu = false, context = null) {
     // mean downloading the whole model again).
     if ('system' in base) model.setSystem(base.system);
     if (context) model.setContext(context);
-    const gpuError = gpu ? await tryGpu() : null;
+    const gpuError = gpu ? await tryGpu() : gpuRefused ? NO_GPU_PHONE : null;
     if (!model.gpu) await model.useCpu();
     warning = await checkCpu();
     // The MTP head (base.json's `mtp`), for the CPU model to draft the token after next: fetched (and kept in the
@@ -345,7 +353,8 @@ async function setDevice(gpu) {
   await load(gpu);
   const t = performance.now();
   let gpuError = null;
-  if (gpu !== !!model.gpu) {
+  if (gpu && !gpuAllowed()) gpuError = NO_GPU_PHONE;
+  else if (gpu !== !!model.gpu) {
     session.close();
     packs.clear();
     if (gpu) gpuError = await tryGpu();
