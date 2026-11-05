@@ -173,8 +173,9 @@ async function isCached(path) {
   if (path === base?.path) {
     const f = await modelFile(name(path), base.bytes);
     if (f?.complete) return true;
-    // Safari reads a model kept in the Cache API back whole into the page's memory: it is downloaded again into a file.
-    if (f && !cacheReadable()) return false;
+    // Safari reads a model kept in the Cache API back whole into the page's memory: it is downloaded again (into a
+    // file where it has one).
+    if (!cacheReadable()) return false;
   }
   try {
     return !!(await (await caches.open(CACHE)).match(url(path)));
@@ -222,7 +223,13 @@ function load(gpu = false, context = null) {
       }
     }
     if (!store?.complete) {
-      ({ res, fresh } = await (store ? fromCacheOrNetwork(base.path) : cached(base.path)));
+      // No file to keep it in, in WebKit (the user's iPhone refused the file storage outright, 2026-11-06): no copy
+      // in the Cache API either, which WebKit holds whole in the tab as it is put (the 971 MB file read into the
+      // model with a copy going into the cache peaked at 4,210 MB in WebKit at iPhone size; without, 1,202). The
+      // model is downloaded again next time, and the page says so.
+      const noCache = !store && !cacheReadable();
+      ({ res, fresh } = await (store || noCache ? fromCacheOrNetwork(base.path) : cached(base.path)));
+      if (noCache) storing.set(base.path, Promise.resolve(false));
       // A store short of the room for the whole file isn't written to at all (2026-11-05): writing until it refused
       // kept the written part in memory beside the model in WebKit (the 2B peaked at 2,374 MB where the model takes
       // 1,139), and the part went at the end anyway. The page says it won't be kept (`kept`).

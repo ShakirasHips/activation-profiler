@@ -750,6 +750,20 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     the user's tab too, right after the download, so the tab's limit is below the 1.1 GB the file and the page take:
     `/memtest/` (front-end/memtest/index.html) takes WebAssembly memory 64 MB at a time, touching every page, and
     keeps the number reached in localStorage, so a phone can say where its tab closes (open it again after).
+  - *The phone refuses the file* (2026-11-06). The user's iPhone: the tab holds 1,984 MB, grows WebAssembly memory
+    without copying, and its file storage refuses the file test before a byte is written ("failed: UnknownError, 0 MB":
+    what the local WebKit says in a context that keeps nothing). So the 2B never went into a file there, and where
+    the chat had no file it fell back to `cached()`: the download read into the model with a copy going into the
+    Cache API, which WebKit holds whole in the tab as it is put. Measured in WebKit at iPhone size
+    (`runs/build/q35-sizes/wk-garbage2.mjs`, the 971 MB file read into WebAssembly memory): with the copy going into
+    the Cache API the tab peaks at 4,210 MB; plain reads alone 1,890 (WebKit frees the pieces late); plain reads with
+    each piece's buffer detached right after it is copied (`ArrayBuffer.prototype.transfer(0)`) 1,168; BYOB reads
+    1,202. Two changes: a WebKit without a file keeps no Cache API copy either (the model downloads again next time,
+    and the page says so), and `pieces()` detaches a piece the body gave in a buffer of its own once the next is
+    asked for, so a fetch without BYOB reads costs no more than one with them. `/memtest/` now says what the browser
+    is, the storage it offers and whether the page may open the file storage, the file test says which step failed
+    and why, and a "Download test" downloads the phones' 2B into WebAssembly memory through `pieces()` and nothing
+    else (buffer-reusing reads yes or no, the pieces counted).
   - *Smaller and faster, measured* (the same night, the user's three agreed items; tracker #46-#48): the 0.8B as a
     draft model for the 2B and 4B (#46) was measured before building (`scripts/draft_agreement.py`,
     `runs/build/q35-sizes/rows_bench.mjs`): the 0.8B's likeliest token is the 4B's 67.3% of the time on held-out

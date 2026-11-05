@@ -197,7 +197,10 @@ file's "Current state" if that changes.
   memory on a phone*). So phones get the 2B as a file of their own (base.json `others` with `phones: true`, listed on
   phones in place of the full one): the same weights on the English-and-code vocabulary (93,977 tokens), 971 MB, KL
   0.0484 as the full file's, no MTP head on a phone (load 1,189 MB, a long reply 1,208 in WebKit at iPhone size), and a
-  store short of room drops the other models kept (`docs/chat.md`, *A 2B for phones*). Measured and not built: the 0.8B as a draft model (1.35x at best on the
+  store short of room drops the other models kept (`docs/chat.md`, *A 2B for phones*). The user's iPhone refuses the
+  file storage outright (UnknownError), and the chat's fallback put a copy in the Cache API, which WebKit holds whole
+  (4,210 MB peak for the 971 MB file): since 2026-11-06 a WebKit without a file keeps no copy, and `pieces()`
+  detaches each piece the body gave once used (`docs/chat.md`, *The phone refuses the file*). Measured and not built: the 0.8B as a draft model (1.35x at best on the
   CPU, slower on the GPU) and 3-bit FFNs on the 4B (KL 0.032 -> 0.120); the 8-bit scales (#47) are next. Studies on the live 0.8B
   (`scripts/qwen35_study.py`, `runs/profiles/chat-models.json`): each group's scale as a byte into a table of 256 per
   matrix costs nothing (15.5 MB less; the format would have to change), 3 bits on any matrix kind costs too much

@@ -122,6 +122,26 @@ test('pieces() of a response without readInto comes as the body gives it', async
   assert.deepEqual((await gather(plain, 16384)).file, FILE);
 });
 
+test("pieces() lets a body's own piece go once the next is asked for (its buffer detached)", async () => {
+  const plain = new Response(new ReadableStream({ start(c) { for (let i = 0; i < FILE.length; i += 4096) c.enqueue(FILE.slice(i, i + 4096)); c.close(); } }));
+  const seen = [];
+  for await (const p of pieces(plain)) seen.push(p);
+  assert.ok(seen.length > 1);
+  assert.ok(seen.every((p) => p.byteLength === 0), 'a piece of the body is detached after the next is asked for');
+  // Through readInto on a body that takes no view, the same.
+  const { fetchFn } = server({ cut: () => null });
+  const res = resumable('/m.bin', await fetchFn('/m.bin'), { fetchFn, ...quick });
+  const got = [];
+  for await (const p of pieces(res, 16384)) got.push(p);
+  assert.ok(got.length > 1 && got.every((p) => p.byteLength === 0));
+  // Not a byte stream's: the caller's buffer comes back whole, read into again.
+  const { fetchFn: bytesFn } = server({ bytes: true, cut: () => null });
+  const bytes = resumable('/m.bin', await bytesFn('/m.bin'), { fetchFn: bytesFn, ...quick });
+  const sizes = new Set();
+  for await (const p of pieces(bytes, 16384)) sizes.add(p.buffer.byteLength);
+  assert.deepEqual([...sizes], [16384]);
+});
+
 test('a byte stream read through the body (not readInto) is whole too', async () => {
   const { fetchFn } = server({ bytes: true, cut: (n) => (n === 1 ? { kind: 'drop', at: 30_000 } : null) });
   assert.deepEqual(await all(resumable('/m.bin', await fetchFn('/m.bin'), { fetchFn, ...quick })), FILE);

@@ -8,9 +8,10 @@
 <style>
   :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
   body { margin: 0; padding: 24px 16px; max-width: 36rem; margin-inline: auto; line-height: 1.5; }
-  button { font: inherit; padding: 0.6em 1.2em; }
-  .big { font-size: 2rem; font-weight: 600; margin: 0.5em 0; }
+  button { font: inherit; padding: 0.6em 1.2em; margin: 0 0.3em 0.5em 0; }
+  .big { font-size: 1.6rem; font-weight: 600; margin: 0.5em 0; overflow-wrap: anywhere; }
   .muted { opacity: 0.7; }
+  .small { font-size: 0.85rem; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -19,15 +20,19 @@
 It writes how far it got as it goes, so when the page is opened again it can say.</p>
 <p id="last" class="muted"></p>
 <p class="big" id="now">&nbsp;</p>
-<p><button id="start">Start</button> <button id="grow">Grow from 1 GB</button> <button id="file">File test</button> <span id="note" class="muted"></span></p>
+<p><button id="start">Start</button> <button id="grow">Grow from 1 GB</button> <button id="file">File test</button> <button id="download">Download test</button> <span id="note" class="muted"></span></p>
 <p class="muted">"File test" does what the chat does with a model on a first visit, without a model: writes a 971 MB file into the
 browser's storage 8 MB at a time, then reads it back into 971 MB of WebAssembly memory 8 MB at a time, and removes it.
 The number it remembers says which half it got through.</p>
+<p class="muted">"Download test" downloads the phones' 2B (971 MB) into WebAssembly memory the way the chat does when
+the browser won't keep a file, and nothing else: no model is started.</p>
 <p class="muted">"Grow from 1 GB" takes 1 GB at once, fills it, then grows it 64 MB at a time: if the browser copies the memory to
 grow it, the tab closes at the first step (the chat's model grows its memory this way after it is loaded).</p>
 <p class="muted">On an iPhone the tab closes without a message ("A problem repeatedly occurred" or a blank reload). Open this
 page again afterwards: the last number it reached is the tab's limit.</p>
-<script>
+<p id="about" class="muted small"></p>
+<script type="module">
+  import { pieces, resumable } from '../chat/resume.js';
   const $ = (id) => document.getElementById(id);
   const KEY = 'memtest';
   const mb = (n) => `${n.toLocaleString()} MB`;
@@ -36,8 +41,23 @@ page again afterwards: the last number it reached is the tab's limit.</p>
     if (r) $('last').textContent = `Last time (${r.label || 'start'}): reached ${mb(r.mb)} ${r.done ? 'and stopped by itself' : 'before the page ended'} (${r.when}).`;
   } catch {}
   const save = (mbNow, done, label = '') => { try { localStorage.setItem(KEY, JSON.stringify({ mb: mbNow, done, label, when: new Date().toLocaleString() })); } catch {} };
+  const busy = () => { for (const id of ['start', 'grow', 'file', 'download']) $(id).disabled = true; };
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  // What this browser is and offers: its name, the storage it gives the site, and whether the page may keep files.
+  (async () => {
+    const lines = [navigator.userAgent];
+    try {
+      const { quota, usage } = await navigator.storage.estimate();
+      lines.push(`storage: ${mb(Math.round((quota ?? 0) / 1048576))} offered, ${mb(Math.round((usage ?? 0) / 1048576))} used`);
+    } catch (e) { lines.push(`storage: can't say (${e.name}: ${e.message})`); }
+    try {
+      await navigator.storage.getDirectory();
+      lines.push('file storage: opens from the page');
+    } catch (e) { lines.push(`file storage: refused from the page (${e.name}: ${e.message})`); }
+    $('about').textContent = lines.join(' · ');
+  })();
   const run = async (first, label) => {
-    $('start').disabled = $('grow').disabled = true;
+    busy();
     const STEP = 1024; // pages of 64 KB: 64 MB
     const LIMIT = 56 * STEP; // 3.5 GB: enough for any model here
     let mem;
@@ -71,13 +91,16 @@ page again afterwards: the last number it reached is the tab's limit.</p>
   $('start').onclick = () => run(1024, '');
   $('grow').onclick = () => run(16384, 'grow test: ');
   $('file').onclick = () => {
-    $('start').disabled = $('grow').disabled = $('file').disabled = true;
+    busy();
     const code = `onmessage = async (m) => {
       const BYTES = m.data, PIECE = 8 << 20;
       const say = (phase, at, done = false) => postMessage({ phase, at, done });
+      let step = 'opening the storage';
       try {
         const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('memtest', { create: true });
+        step = 'opening the file';
         const h = await (await d.getFileHandle('big', { create: true })).createSyncAccessHandle();
+        step = 'writing';
         h.truncate(0);
         const piece = new Uint8Array(PIECE).fill(3);
         for (let at = 0; at < BYTES; at += PIECE) {
@@ -87,9 +110,11 @@ page again afterwards: the last number it reached is the tab's limit.</p>
         }
         h.flush();
         say('written, making the memory', BYTES);
+        step = 'making the memory';
         const mem = new WebAssembly.Memory({ initial: Math.ceil(BYTES / 65536) + 16, maximum: 65536 });
         const u8 = new Uint8Array(mem.buffer);
         let direct = 0, copied = 0;
+        step = 'reading';
         for (let at = 0; at < BYTES; at += PIECE) {
           const n = Math.min(PIECE, BYTES - at);
           let ok = false;
@@ -101,7 +126,7 @@ page again afterwards: the last number it reached is the tab's limit.</p>
         h.close();
         await d.removeEntry('big').catch(() => {});
         say('done: read back (' + direct + ' pieces straight into the memory, ' + copied + ' copied); checksum ' + u8[0] + u8[BYTES - 1], BYTES, true);
-      } catch (e) { say('failed: ' + e, 0, true); }
+      } catch (e) { say('failed ' + step + ': ' + (e && e.name) + ': ' + (e && e.message), 0, true); }
     };`;
     const w = new Worker(URL.createObjectURL(new Blob([code])));
     w.onmessage = (m) => {
@@ -111,6 +136,48 @@ page again afterwards: the last number it reached is the tab's limit.</p>
       if (m.data.done) $('note').textContent = 'finished.';
     };
     w.postMessage(970599332);
+  };
+  // The chat's download where the browser keeps no file: the phones' 2B through resume.js's pieces (into the
+  // caller's buffer where the browser's fetch allows, else the body's own pieces let go as they are used) into
+  // WebAssembly memory, 64 MB at a time remembered.
+  $('download').onclick = async () => {
+    busy();
+    const label = (s) => `download test, ${s}`;
+    try {
+      const base = await (await fetch('/models/base.json')).json();
+      const o = (base.others ?? []).find((x) => x.phones) ?? base;
+      const url = `/${o.path}`;
+      let byob = 'no';
+      {
+        const r = await fetch(url);
+        try { await (r.body.getReader({ mode: 'byob' })).cancel(); byob = 'yes'; } catch { await r.body.cancel().catch(() => {}); }
+      }
+      const res = resumable(url, await fetch(url));
+      const total = Number(res.headers.get('content-length')) || o.bytes;
+      const mem = new WebAssembly.Memory({ initial: Math.ceil(total / 65536) + 16, maximum: 65536, shared: true });
+      let got = 0, n = 0, shown = -1;
+      $('now').textContent = `download test: buffer-reusing reads ${byob}, 0 MB`;
+      save(0, false, label(`buffer-reusing reads ${byob}, downloading`));
+      for await (const value of pieces(res)) {
+        new Uint8Array(mem.buffer, got, value.byteLength).set(value);
+        got += value.byteLength;
+        n++;
+        const m = Math.floor(got / (64 << 20));
+        if (m !== shown) {
+          shown = m;
+          $('now').textContent = `download test: buffer-reusing reads ${byob}, ${n} pieces, ${mb(Math.round(got / 1e6))}`;
+          save(Math.round(got / 1e6), false, label(`buffer-reusing reads ${byob}, ${n} pieces, downloading`));
+          await tick();
+        }
+      }
+      const u8 = new Uint8Array(mem.buffer);
+      $('now').textContent = `download test: done, ${mb(Math.round(got / 1e6))} in memory (buffer-reusing reads ${byob}, ${n} pieces)`;
+      save(Math.round(got / 1e6), true, label(`done: ${got} bytes in memory, buffer-reusing reads ${byob}, ${n} pieces, checksum ${u8[0]}${u8[got - 1]}`));
+      $('note').textContent = 'finished.';
+    } catch (e) {
+      $('now').textContent = `download test failed: ${e.name}: ${e.message}`;
+      save(0, true, label(`failed: ${e.name}: ${e.message}`));
+    }
   };
 </script>
 </body>

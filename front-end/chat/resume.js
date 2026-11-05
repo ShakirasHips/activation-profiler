@@ -110,8 +110,8 @@ export function resumable(url, res, { fetchFn = fetch, stallMs = 20000, tries = 
 
 /**
  * The response's bytes piece by piece: through `readInto` into one reused buffer of `size` where the response has
- * it, else as the body gives them. A piece is good until the next is asked for (its buffer is read into again), so a
- * caller keeping one copies it.
+ * it, else as the body gives them. A piece is good until the next is asked for (its buffer is read into again, or
+ * detached), so a caller keeping one copies it.
  */
 export async function* pieces(res, size = 8 << 20) {
   if (res.readInto) {
@@ -120,7 +120,8 @@ export async function* pieces(res, size = 8 << 20) {
       const { done, value } = await res.readInto(new Uint8Array(buf));
       if (done) return;
       yield value;
-      buf = value.buffer;
+      if (buf.byteLength === 0) buf = value.buffer; // read into ours, given back as a new buffer
+      else letGo(value); // the body's own piece
     }
   }
   const reader = res.body.getReader();
@@ -128,5 +129,15 @@ export async function* pieces(res, size = 8 << 20) {
     const { done, value } = await reader.read();
     if (done) return;
     yield value;
+    letGo(value);
   }
+}
+
+// A piece the body gave in a buffer of its own, used up: its memory given back now by detaching the buffer, not when
+// the browser gets round to collecting it (WebKit frees a download's pieces late: the 971 MB 2B read into
+// WebAssembly memory peaked 1,775 MB over the page in WebKit at iPhone size, 1,050 with the pieces let go, 2026-11-06).
+function letGo(view) {
+  try {
+    if (view.byteOffset === 0 && view.byteLength === view.buffer.byteLength) view.buffer.transfer?.(0);
+  } catch {}
 }
