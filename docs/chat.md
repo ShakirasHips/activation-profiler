@@ -770,7 +770,18 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     then its copy on the GPU; and a GPU that fails copies it into the CPU module beside the buffer): 1.9 GB of a
     1,984 MB tab, where the CPU's loading takes 1.2 GB (the 0.8B's two copies are 0.76 GB, so it worked). Since
     2026-11-06 a phone runs a model over 0.6 GB on the CPU whatever the switch says, and the page says why ("no GPU:
-    a phone's memory can't hold this model twice, as the GPU's loading needs"); the 0.8B keeps the GPU.
+    a phone's memory can't hold this model twice, as the GPU's loading needs"); the 0.8B keeps the GPU. The user,
+    with the CPU working: "why cant you load it into the gpu piece meal?" So, the same day, the GPU gets the file
+    piece by piece (`ChatModel.loadToGpu`): the header comes first and says where every matrix lies
+    (`describeFile` in guesser.js describes the blobs without the file), the GPU's buffers are made from that
+    (`ChatGpu.create` with no memory), each piece goes into the window or windows it falls in as it arrives
+    (`ChatGpu.write`, whole words, the odd bytes carried to the next piece), and only the tokenizer's blobs, the
+    file's last 3 MB, are kept in the page. A GPU that won't have the model (no WebGPU, a buffer it refuses) gets
+    the same pieces sent on into the CPU module instead, with `gpuError` saying why; a GPU model moved to the CPU
+    later (a failed self-check, the switch) reads the kept file, or downloads again (`restream`), since nothing
+    of the file is held. The self-test streams the file the same way (`--stream`): the phones' 2B on the GPU
+    within 3.6e-5 of PyTorch's logits, the fallback as the CPU before. The phone rule above went with it: a phone
+    may use its GPU for any model it lists.
   - *Smaller and faster, measured* (the same night, the user's three agreed items; tracker #46-#48): the 0.8B as a
     draft model for the 2B and 4B (#46) was measured before building (`scripts/draft_agreement.py`,
     `runs/build/q35-sizes/rows_bench.mjs`): the 0.8B's likeliest token is the 4B's 67.3% of the time on held-out

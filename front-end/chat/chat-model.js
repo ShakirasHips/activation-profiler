@@ -9,7 +9,7 @@
 //   const chat = new ChatSession(m);
 //   await chat.reply(['My landlord kept my deposit…'], [{ key: 'law', lora: law, weight: 1 }], { onText });
 import { GUESSER_WASM } from '../guesser/guesser-wasm.js';
-import { readFile, Tokenizer } from '../guesser/guesser.js';
+import { blobView, describeFile, headLength, readFile, Tokenizer } from '../guesser/guesser.js';
 import { ChatGpu } from './chat-gpu.js';
 import { pieces } from './resume.js';
 import { applyDry, dryPenalties, inCode, inCodeBlock } from './dry.js';
@@ -126,6 +126,17 @@ async function instantiateCpu(helpers = helpersWanted(), relaxed = RELAXED_SIMD)
   return Object.assign(unsigned(instantiate(await cpuModule(false, relaxed))), { helpers: 0 });
 }
 
+/** One Uint8Array of several. */
+function joined(parts) {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
+
 function fromHalf(h) {
   const e = (h >> 10) & 31, m = h & 1023, s = h & 0x8000 ? -1 : 1;
   return e === 0 ? s * m * 2 ** -24 : s * (1 + m / 1024) * 2 ** (e - 15);
@@ -184,7 +195,8 @@ export class ChatModel {
    * the browser's cache) should the CPU be needed after all. With `file` ({ size, read(view, at) }, a model kept by
    * model-file.js) it is read from there in pieces instead, and `onChunk(chunk, at)` sees each piece of a download.
    */
-  static async load(url, { onProgress = () => {}, fetchFn = fetch, plain = false, helpers = helpersWanted(), maxContext, file = null, onChunk = null, mtpBytes = 0 } = {}) {
+  static async load(url, { onProgress = () => {}, fetchFn = fetch, plain = false, toGpu = false, helpers = helpersWanted(), maxContext, file = null, onChunk = null, mtpBytes = 0 } = {}) {
+    if (toGpu) return ChatModel.loadToGpu(url, { onProgress, fetchFn, helpers, maxContext, file, onChunk, mtpBytes });
     // From a kept file (model-file.js): read in pieces where it goes, nothing held twice.
     if (file) {
       const wasm = plain ? null : await instantiateCpu(helpers);
@@ -242,6 +254,103 @@ export class ChatModel {
     return plain ? new ChatModel({ plain: new Uint8Array(dest.buffer, 0, got), reload, helpers, maxContext, mtpBytes }) : new ChatModel({ wasm, file: dest.at, bytes: got, reload, helpers, maxContext, mtpBytes });
   }
 
+  /**
+   * The model for the GPU, its file written there piece by piece as it comes from the kept file or the network
+   * (2026-11-06): never whole in this memory. Loaded into a buffer first and copied, the phones' 2B was its 971 MB
+   * twice at once, and the user's iPhone closed the tab (1,984 MB) at "Starting the model". The header comes
+   * first, and says where every matrix lies (describeFile); the GPU's buffers are made from that; each piece then
+   * goes into them (ChatGpu.write), and the tokenizer's blobs, at the file's end, are kept here. Where the GPU
+   * can't take the model (no WebGPU, a buffer it refuses), the pieces go on into the CPU module instead, and
+   * `gpuError` says why. A GPU model that must move to the CPU later (dropGpu) reads the kept file, or downloads
+   * again (`restream`): nothing of the file is held here for that.
+   */
+  static async loadToGpu(url, { onProgress = () => {}, fetchFn = fetch, helpers = helpersWanted(), maxContext, file = null, onChunk = null, mtpBytes = 0 } = {}) {
+    let total, source;
+    if (file) {
+      total = file.size;
+      source = (async function* () {
+        const buf = new Uint8Array(8 << 20);
+        for (let at = 0; at < total; at += buf.length) {
+          const v = buf.subarray(0, Math.min(buf.length, total - at));
+          await file.read(v, at);
+          yield v;
+        }
+      })();
+    } else {
+      const res = await fetchFn(url);
+      if (!res.ok) throw new Error(`loading ${url}: ${res.status} ${res.statusText}`);
+      total = Number(res.headers.get('content-length')) || 0;
+      // Of unknown length (or compressed on the way): gathered and copied, as before.
+      if (!total || res.headers.get('content-encoding')) return ChatModel.load(url, { onProgress, fetchFn: async () => res, plain: true, helpers, maxContext, onChunk, mtpBytes });
+      source = pieces(res);
+    }
+    const it = source[Symbol.asyncIterator]();
+    // The header, whole (the first pieces, copied: a piece's buffer is read into again).
+    const head = [];
+    let headBytes = 0, headLen = null;
+    while (headLen === null || headBytes < headLen) {
+      const { done, value } = await it.next();
+      if (done) throw new Error('the model file ended in its header');
+      head.push(value.slice());
+      headBytes += value.length;
+      if (headLen === null && headBytes >= 8) headLen = headLength(head.length === 1 ? head[0] : joined(head));
+    }
+    const { meta, blobs } = describeFile(joined(head).subarray(0, headLen));
+    const maxCtx = Math.min(maxContext ?? meta.config.max_position_embeddings, MAX_CONTEXT);
+    // Where the pieces go: the GPU, or the CPU module if the GPU won't have the model.
+    let gpu = null, gpuError = null, wasm = null, fileAt = 0;
+    try {
+      gpu = await ChatGpu.create(null, 0, total, meta, blobs, maxCtx, mtpBytes);
+    } catch (e) {
+      gpuError = e.message ?? String(e);
+      wasm = await instantiateCpu(helpers);
+      fileAt = wasm.alloc(total);
+    }
+    const sink = gpu ? (at, v) => gpu.write(at, v) : (at, v) => new Uint8Array(wasm.memory.buffer, fileAt + at, v.length).set(v);
+    // The tokenizer's blobs (the file's last) are kept here, for encoding and decoding.
+    const kept = Object.entries(blobs).filter(([k]) => k.startsWith('tok.'));
+    const tailFrom = kept.length ? Math.min(...kept.map(([, b]) => b.byteOffset)) : total;
+    const tail = new Uint8Array(total - tailFrom);
+    let got = 0, at = 0, carry = new Uint8Array(0);
+    const feed = (v) => {
+      onChunk?.(v, got);
+      const lo = Math.max(got, tailFrom), hi = Math.min(got + v.length, total);
+      if (lo < hi) tail.set(v.subarray(lo - got, hi - got), lo - tailFrom);
+      got += v.length;
+      // The GPU takes whole words: what is left over waits for the next piece.
+      let data = v;
+      if (carry.length) {
+        data = new Uint8Array(carry.length + v.length);
+        data.set(carry);
+        data.set(v, carry.length);
+      }
+      const end = got === total ? data.length : data.length - (data.length % 4);
+      if (end) sink(at, data.subarray(0, end));
+      at += end;
+      carry = data.slice(end);
+      onProgress(got, total);
+    };
+    try {
+      for (const h of head) feed(h);
+      for (;;) {
+        const { done, value } = await it.next();
+        if (done) break;
+        feed(value);
+      }
+      if (got !== total) throw new Error(`the model file ended at ${got} of ${total} bytes`);
+    } catch (e) {
+      gpu?.destroy();
+      throw e;
+    }
+    for (const [k, b] of kept) blobs[k] = blobView(b, tail.buffer, b.byteOffset - tailFrom);
+    const restream = file ? null : async function* () { yield* pieces(await fetchFn(url)); };
+    const src = { bytes: total, maxContext, mtpBytes, helpers, described: { meta, blobs }, source: file, restream };
+    const m = new ChatModel(gpu ? { ...src, gpu } : { ...src, wasm, file: fileAt });
+    m.gpuError = gpuError;
+    if (gpu) m.setContext(m.context);
+    return m;
+  }
+
   /** From the file's bytes (Node, tests); `plain` as in load(). */
   static fromBytes(bytes, { plain = false, maxContext, mtpBytes = 0 } = {}) {
     const b = new Uint8Array(bytes.buffer ?? bytes, bytes.byteOffset ?? 0, bytes.byteLength);
@@ -279,8 +388,11 @@ export class ChatModel {
     // Whether the CPU model's 4-bit products take their inputs at 8 bits (guesser-wasm's relaxed-SIMD build, for a
     // hybrid model; `hybrid` is known once the file is read, below).
     this.relaxedModule = !!this.wasm?.relaxed?.();
-    this.gpu = null;
-    this.gpuContext = null;
+    // Made on the GPU already (loadToGpu), its file described (describeFile) and never in this memory.
+    this.gpu = src.gpu ?? null;
+    this.gpuContext = this.gpu?.context ?? null;
+    this.described = src.described ?? null;
+    this.restream = src.restream ?? null;
     // Views of the module's memory last only until it grows: take addresses, and copy what is kept.
     const { meta, blobs } = this.read();
     const c = meta.config;
@@ -326,7 +438,9 @@ export class ChatModel {
 
   /** readFile's views of the model file, wherever it is. */
   read() {
-    return this.wasm ? readFile(this.wasm.memory.buffer, this.file) : readFile(this.plain.buffer, this.plain.byteOffset);
+    if (this.wasm) return readFile(this.wasm.memory.buffer, this.file);
+    if (this.plain) return readFile(this.plain.buffer, this.plain.byteOffset);
+    return this.described;
   }
 
   /** Sets the CPU model up from the file in the module's memory. */
@@ -375,6 +489,17 @@ export class ChatModel {
       const n = this.source.size, file = wasm.alloc(n);
       for (let o = 0; o < n; o += 64 << 20) await this.source.read(new Uint8Array(wasm.memory.buffer, file + o, Math.min(64 << 20, n - o)), o);
       Object.assign(this, { wasm, file, fileBytes: n });
+    } else if (this.restream) {
+      // Downloaded again, straight into the module's memory (a GPU model whose file was never here, loadToGpu).
+      const n = this.fileBytes, file = wasm.alloc(n);
+      let at = 0;
+      for await (const v of this.restream()) {
+        if (at + v.length > n) throw new Error('the model file downloaded again is longer than it was');
+        new Uint8Array(wasm.memory.buffer, file + at, v.length).set(v);
+        at += v.length;
+      }
+      if (at !== n) throw new Error(`the model file downloaded again ended at ${at} of ${n} bytes`);
+      Object.assign(this, { wasm, file, fileBytes: n });
     } else {
       const b = this.plain ?? (await this.reload());
       const file = wasm.alloc(b.byteLength);
@@ -391,6 +516,7 @@ export class ChatModel {
   /** Moves the model to the GPU (WebGPU): sequences and packages made after this run there. Throws where it can't.
    *  A model loaded `plain` lets go of its file once it is on the GPU. */
   async useGpu() {
+    if (this.gpu) return;
     const { meta, blobs } = this.read();
     const [memory, file] = this.wasm ? [this.wasm.memory, this.file] : [{ buffer: this.plain.buffer }, this.plain.byteOffset];
     this.gpu = await ChatGpu.create(memory, file, this.fileBytes, meta, blobs, this.maxContext, this.mtpReserve);

@@ -933,6 +933,27 @@ export class ChatGpu {
     return this.device.createBuffer({ size, usage });
   }
 
+  /** A piece of the model file arriving (a model made without its file in memory): `piece` holds the file's bytes
+   *  from byte `at`, a multiple of 4, as many as a multiple of 4 unless the piece ends the file. It goes into the
+   *  window or windows it falls in (the two overlap by up to 255 bytes around the embedding's end). */
+  write(at, piece) {
+    if (at % 4) throw new Error('a piece of the model file starts off a 4-byte boundary');
+    const n = piece.byteLength;
+    const put = (buffer, from, lo, hi) => {
+      const a = Math.max(at, lo), b = Math.min(at + n, hi);
+      if (a >= b) return;
+      let part = piece.subarray(a - at, b - at);
+      if (part.byteLength % 4) {
+        const padded = new Uint8Array(Math.ceil(part.byteLength / 4) * 4);
+        padded.set(part);
+        part = padded;
+      }
+      this.device.queue.writeBuffer(buffer, a - from, part);
+    };
+    put(this.files[0], 0, 0, this.aEnd);
+    put(this.files[1], this.shift, this.shift, this.size);
+  }
+
   /** Frees everything this holds on the GPU; the model can't be used after. */
   destroy() {
     this.device.destroy();
@@ -997,7 +1018,7 @@ export class ChatGpu {
     const mat = (name) => {
       const q = blobs[name], s = blobs[`${name}.scale`];
       if (!q || !s) throw new Error(`the model file has no ${name}`);
-      const four = s instanceof Uint16Array;
+      const four = s instanceof Uint16Array || s.half === true; // (a blob described without the file: describeFile)
       const [n, d] = four ? q.shape : [s.length, q.length / s.length];
       if (four ? d % 32 : d % 4) throw new Error(`${name} has ${d} columns, which the GPU kernels can't read`);
       const win = name === 'model.embed_tokens.weight' || name === 'lm_head.weight' ? 0 : 1;
@@ -1029,10 +1050,13 @@ export class ChatGpu {
     if (size - this.shift > this.most) throw new Error(`the GPU can't hold ${((size - this.shift) / 1e6).toFixed(0)} MB of layers in one buffer`);
     const aEnd = Math.min(size, Math.ceil(embEnd / 256) * 256);
     this.files = [this.buffer(aEnd, S | D), this.buffer(size - this.shift, S | D)];
+    this.aEnd = aEnd;
+    this.size = size;
     this.mtp = null;
     this.mtpBuf = null;
     // Straight from the module's memory, in pieces (some drivers limit one write), each piece as a view (a data
     // offset past 2 GB, as the 4B's second half is, isn't carried right everywhere); the last piece padded to 4.
+    // With no memory given, the file comes later, piece by piece (`write`: ChatModel.load streaming it here).
     const PIECE = 1 << 26;
     const upload = (buffer, from, to) => {
       for (let at = from; at < to; at += PIECE) {
@@ -1045,8 +1069,10 @@ export class ChatGpu {
         }
       }
     };
-    upload(this.files[0], 0, Math.min(bytes, aEnd));
-    upload(this.files[1], this.shift, bytes);
+    if (memory) {
+      upload(this.files[0], 0, Math.min(bytes, aEnd));
+      upload(this.files[1], this.shift, bytes);
+    }
 
     const M = context, h = this.h, half = this.rot / 2, hy = this.hybrid;
     let at = 0;

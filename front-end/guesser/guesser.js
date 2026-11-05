@@ -43,6 +43,39 @@ export function readFile(buffer, at = 0) {
   return { meta: header.meta, blobs, entries };
 }
 
+/** How many bytes a file's header takes (the data begins there), from its first 8 bytes at least; null with fewer. */
+export function headLength(head) {
+  if (head.byteLength < 8) return null;
+  return Math.ceil((8 + new DataView(head.buffer, head.byteOffset).getUint32(4, true)) / 8) * 8;
+}
+
+/**
+ * The file's metadata and its blobs described, from its header alone (`head`: its first headLength() bytes at
+ * least), for a file that goes somewhere other than this memory (the GPU, as ChatModel.load streams it there): each
+ * blob as readFile's typed array would describe itself (byteOffset, byteLength, length, shape) with its `dtype`,
+ * and `half` for an f16 one. blobView() makes the typed array of one whose bytes are at hand.
+ */
+export function describeFile(head) {
+  if (String.fromCharCode(...head.subarray(0, 4)) !== 'TNYG') throw new Error('not a guesser file');
+  const len = new DataView(head.buffer, head.byteOffset).getUint32(4, true);
+  if (head.byteLength < 8 + len) throw new Error('the file\'s header is cut short');
+  const header = JSON.parse(new TextDecoder().decode(head.slice(8, 8 + len)));
+  const base = Math.ceil((8 + len) / 8) * 8;
+  const blobs = {};
+  for (const b of header.blobs) {
+    const n = b.shape.reduce((a, x) => a * x, 1);
+    blobs[b.name] = { byteOffset: base + b.offset, byteLength: b.bytes, length: b.dtype === 'q4' ? n / 2 : n, shape: b.shape, dtype: b.dtype, half: b.dtype === 'f16' };
+  }
+  return { meta: header.meta, blobs };
+}
+
+/** A described blob's typed array over `buffer`, where its bytes begin at `at`. */
+export function blobView(b, buffer, at) {
+  const v = new TYPES[b.dtype](buffer, at, b.length);
+  v.shape = b.shape;
+  return v;
+}
+
 /** guesser.bin from its blobs: [{ name, dtype, shape, bytes (Uint8Array) }] and the header's metadata. */
 function writeFile(meta, entries) {
   let offset = 0;

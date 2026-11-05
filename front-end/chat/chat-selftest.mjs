@@ -13,16 +13,20 @@
 // MTP head must be the same as without it, token for token (on the CPU or the GPU). On the CPU it runs the module a page would (the relaxed-SIMD build where Node
 // has it, as Node 22 and later do; --plain for the other), and a hybrid model there, whose 4-bit products then take
 // their inputs at 8 bits, is checked against the cases' `logits8` and `greedy8` (qwen35_reference.py inputs8).
-import { readFileSync, openSync, fstatSync, readSync, closeSync } from 'node:fs';
+import { readFileSync, openSync, fstatSync, readSync, closeSync, createReadStream } from 'node:fs';
+import { Readable } from 'node:stream';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { ChatModel, ChatSession } from './chat-model.js';
 
 const gpuAt = process.argv.indexOf('--gpu');
 const plainCpu = process.argv.includes('--plain');
+// --stream: the file streamed to the GPU as the page does it (ChatModel.loadToGpu), through a Response of it; without
+// --gpu, the GPU is refused and the pieces go on into the CPU module (the same path's fallback).
+const stream = process.argv.includes('--stream');
 const mtpAt = process.argv.indexOf('--mtp');
 const skip = new Set([gpuAt, gpuAt + 1, mtpAt, mtpAt + 1].filter((i) => i > 0));
-const args = process.argv.slice(2).filter((a, i) => a !== '--plain' && !skip.has(i + 2));
+const args = process.argv.slice(2).filter((a, i) => a !== '--plain' && a !== '--stream' && !skip.has(i + 2));
 if (gpuAt > 0) {
   const webgpu = createRequire(join(process.argv[gpuAt + 1], 'x.js'))('webgpu');
   Object.assign(globalThis, webgpu.globals);
@@ -43,7 +47,10 @@ function readWhole(path) {
   return out;
 }
 const mtpFile = mtpAt > 0 ? readFileSync(process.argv[mtpAt + 1]) : null;
-const m = gpuAt > 0 ? ChatModel.fromBytes(bytes, { plain: true, mtpBytes: mtpFile?.byteLength ?? 0 }) : await ChatModel.fromBytesCpu(bytes, { relaxed: !plainCpu });
+const asResponse = async (p) => new Response(Readable.toWeb(createReadStream(p)), { headers: { 'content-length': String(fstatSync(openSync(p, 'r')).size) } });
+const m = stream ? await ChatModel.load(join(site, test.model), { toGpu: true, fetchFn: asResponse, mtpBytes: mtpFile?.byteLength ?? 0 })
+  : gpuAt > 0 ? ChatModel.fromBytes(bytes, { plain: true, mtpBytes: mtpFile?.byteLength ?? 0 }) : await ChatModel.fromBytesCpu(bytes, { relaxed: !plainCpu });
+if (stream) console.log(`streamed: ${m.gpu ? 'on the GPU' : `the GPU refused it (${m.gpuError}), so on the CPU`}`);
 if (gpuAt > 0) await m.useGpu();
 // The cases' logits and greedy tokens for what this model computes.
 const in8 = !m.gpu && m.inputs8;

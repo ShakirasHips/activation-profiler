@@ -184,23 +184,21 @@ async function isCached(path) {
   }
 }
 
-// Whether a model may go on the GPU here: not on a phone for a model its tab can't hold twice (the 2B, 2026-11-06),
-// as the GPU's loading does (the file downloaded whole, then its copy on the GPU, 1.9 GB for the phones' 2B where
-// the user's iPhone gives a tab 1,984 MB; on the CPU it takes 1.2 GB). A phone's 0.8B goes on the GPU as before.
-const NO_GPU_PHONE = "a phone's memory can't hold this model twice, as the GPU's loading needs";
-const gpuAllowed = () => !(PHONE && base.bytes > 0.6e9);
-
 function load(gpu = false, context = null) {
   loading ??= (async () => {
     const t = performance.now();
     await baseReady;
-    const gpuRefused = gpu && !gpuAllowed();
-    if (gpuRefused) gpu = false;
     // The model kept as a file (model-file.js) where the browser can, read from there in pieces; else from the
     // network or the Cache API, a download kept in the file as it comes (and a copy in the Cache API moved there).
     const keepNames = [base.sitePath, ...(base.others ?? []).map((o) => o.path)].filter(Boolean).map(name);
     let store = await modelFile(name(base.path), base.bytes, keepNames);
     let res = null, fresh = false, keep = null;
+    // No file to keep it in, in WebKit (the user's iPhone refused the file storage outright, 2026-11-06): no copy
+    // in the Cache API either, which WebKit holds whole in the tab as it is put (the 971 MB file read into the
+    // model with a copy going into the cache peaked at 4,210 MB in WebKit at iPhone size; without, 1,202). The
+    // model is downloaded again next time, and the page says so.
+    const noCache = !store && !cacheReadable();
+    const fetchModel = async () => (await (store || noCache ? fromCacheOrNetwork(base.path) : cached(base.path))).res;
     // Short of the room for this model beside the others kept, the others go (a phone: WebKit gives a site 1 GB,
     // the 0.8B's 379 MB and the phones' 2B's 971 don't both fit; the model switched back to downloads again).
     if (store && !store.complete && (await room()) < base.bytes * 1.05) {
@@ -231,11 +229,6 @@ function load(gpu = false, context = null) {
       }
     }
     if (!store?.complete) {
-      // No file to keep it in, in WebKit (the user's iPhone refused the file storage outright, 2026-11-06): no copy
-      // in the Cache API either, which WebKit holds whole in the tab as it is put (the 971 MB file read into the
-      // model with a copy going into the cache peaked at 4,210 MB in WebKit at iPhone size; without, 1,202). The
-      // model is downloaded again next time, and the page says so.
-      const noCache = !store && !cacheReadable();
       ({ res, fresh } = await (store || noCache ? fromCacheOrNetwork(base.path) : cached(base.path)));
       if (noCache) storing.set(base.path, Promise.resolve(false));
       // A store short of the room for the whole file isn't written to at all (2026-11-05): writing until it refused
@@ -246,17 +239,17 @@ function load(gpu = false, context = null) {
       keep = store && !short ? await store.writer() : null;
       if (short) storing.set(base.path, Promise.resolve(false));
     }
-    // For the GPU, the file isn't kept in the CPU model's memory as well (ChatModel.load's `plain`); the kept file
-    // (or reload(), the browser's cache) gives it again if the CPU is needed later.
+    // For the GPU, the file goes there piece by piece and is never whole in this memory (ChatModel.loadToGpu); the
+    // kept file (or a download again) gives it to the CPU if that is needed later.
     let first = res;
     try {
       model = await ChatModel.load(base.path, {
         file: store?.complete ? { size: base.bytes, read: store.read } : null,
         onChunk: keep?.write,
-        fetchFn: async () => first ?? (await cached(base.path)).res,
+        fetchFn: async () => first ?? fetchModel(),
         // A gzip download is counted in the bytes that came over the network (unzip.js), as the page said it would be.
         onProgress: (got, total) => post({ type: 'progress', ...(res?.download ?? { got, total: base.bytes || total }) }),
-        plain: gpu,
+        toGpu: gpu,
         ...(helpersOverride === null ? {} : { helpers: helpersOverride }),
         // base.json may say the model reads more positions than its file does.
         maxContext: base.context,
@@ -282,7 +275,8 @@ function load(gpu = false, context = null) {
     // mean downloading the whole model again).
     if ('system' in base) model.setSystem(base.system);
     if (context) model.setContext(context);
-    const gpuError = gpu ? await tryGpu() : gpuRefused ? NO_GPU_PHONE : null;
+    // On the GPU already where it could be (its self-check still to pass), else `gpuError` says why not.
+    const gpuError = gpu ? (model.gpuError ?? await tryGpu()) : null;
     if (!model.gpu) await model.useCpu();
     warning = await checkCpu();
     // The MTP head (base.json's `mtp`), for the CPU model to draft the token after next: fetched (and kept in the
@@ -353,8 +347,7 @@ async function setDevice(gpu) {
   await load(gpu);
   const t = performance.now();
   let gpuError = null;
-  if (gpu && !gpuAllowed()) gpuError = NO_GPU_PHONE;
-  else if (gpu !== !!model.gpu) {
+  if (gpu !== !!model.gpu) {
     session.close();
     packs.clear();
     if (gpu) gpuError = await tryGpu();

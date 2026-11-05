@@ -200,8 +200,9 @@ file's "Current state" if that changes.
   store short of room drops the other models kept (`docs/chat.md`, *A 2B for phones*). The user's iPhone refuses the
   file storage outright (UnknownError), and the chat's fallback put a copy in the Cache API, which WebKit holds whole
   (4,210 MB peak for the 971 MB file): since 2026-11-06 a WebKit without a file keeps no copy, and `pieces()`
-  detaches each piece the body gave once used; and a phone runs a model over 0.6 GB on the CPU whatever the GPU
-  switch says, since the GPU's loading holds the file twice (`docs/chat.md`, *The phone refuses the file*). Measured and not built: the 0.8B as a draft model (1.35x at best on the
+  detaches each piece the body gave once used; and the GPU gets the file piece by piece as it arrives
+  (`ChatModel.loadToGpu`, `ChatGpu.write`; the header describes the blobs first, `describeFile`), never whole in the
+  page, where it was held twice (`docs/chat.md`, *The phone refuses the file*). Measured and not built: the 0.8B as a draft model (1.35x at best on the
   CPU, slower on the GPU) and 3-bit FFNs on the 4B (KL 0.032 -> 0.120); the 8-bit scales (#47) are next. Studies on the live 0.8B
   (`scripts/qwen35_study.py`, `runs/profiles/chat-models.json`): each group's scale as a byte into a table of 256 per
   matrix costs nothing (15.5 MB less; the format would have to change), 3 bits on any matrix kind costs too much
