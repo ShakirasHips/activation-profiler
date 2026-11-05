@@ -19,7 +19,10 @@
 It writes how far it got as it goes, so when the page is opened again it can say.</p>
 <p id="last" class="muted"></p>
 <p class="big" id="now">&nbsp;</p>
-<p><button id="start">Start</button> <button id="grow">Grow from 1 GB</button> <span id="note" class="muted"></span></p>
+<p><button id="start">Start</button> <button id="grow">Grow from 1 GB</button> <button id="file">File test</button> <span id="note" class="muted"></span></p>
+<p class="muted">"File test" does what the chat does with a model on a first visit, without a model: writes a 971 MB file into the
+browser's storage 8 MB at a time, then reads it back into 971 MB of WebAssembly memory 8 MB at a time, and removes it.
+The number it remembers says which half it got through.</p>
 <p class="muted">"Grow from 1 GB" takes 1 GB at once, fills it, then grows it 64 MB at a time: if the browser copies the memory to
 grow it, the tab closes at the first step (the chat's model grows its memory this way after it is loaded).</p>
 <p class="muted">On an iPhone the tab closes without a message ("A problem repeatedly occurred" or a blank reload). Open this
@@ -67,6 +70,48 @@ page again afterwards: the last number it reached is the tab's limit.</p>
   };
   $('start').onclick = () => run(1024, '');
   $('grow').onclick = () => run(16384, 'grow test: ');
+  $('file').onclick = () => {
+    $('start').disabled = $('grow').disabled = $('file').disabled = true;
+    const code = `onmessage = async (m) => {
+      const BYTES = m.data, PIECE = 8 << 20;
+      const say = (phase, at, done = false) => postMessage({ phase, at, done });
+      try {
+        const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('memtest', { create: true });
+        const h = await (await d.getFileHandle('big', { create: true })).createSyncAccessHandle();
+        h.truncate(0);
+        const piece = new Uint8Array(PIECE).fill(3);
+        for (let at = 0; at < BYTES; at += PIECE) {
+          const n = Math.min(PIECE, BYTES - at);
+          if (h.write(piece.subarray(0, n), { at }) !== n) { say('writing (short write)', at, true); h.close(); return; }
+          if (at % (64 << 20) === 0) { say('writing', at + n); await new Promise((r) => setTimeout(r, 0)); }
+        }
+        h.flush();
+        say('written, making the memory', BYTES);
+        const mem = new WebAssembly.Memory({ initial: Math.ceil(BYTES / 65536) + 16, maximum: 65536 });
+        const u8 = new Uint8Array(mem.buffer);
+        let direct = 0, copied = 0;
+        for (let at = 0; at < BYTES; at += PIECE) {
+          const n = Math.min(PIECE, BYTES - at);
+          let ok = false;
+          try { ok = h.read(u8.subarray(at, at + n), { at }) === n; } catch {}
+          if (ok) direct++;
+          else { const b = new Uint8Array(n); if (h.read(b, { at }) !== n) { say('reading (short read)', at, true); break; } u8.set(b, at); copied++; }
+          if (at % (64 << 20) === 0) { say('reading (' + direct + ' pieces straight in, ' + copied + ' copied)', at + n); await new Promise((r) => setTimeout(r, 0)); }
+        }
+        h.close();
+        await d.removeEntry('big').catch(() => {});
+        say('done: read back (' + direct + ' pieces straight into the memory, ' + copied + ' copied); checksum ' + u8[0] + u8[BYTES - 1], BYTES, true);
+      } catch (e) { say('failed: ' + e, 0, true); }
+    };`;
+    const w = new Worker(URL.createObjectURL(new Blob([code])));
+    w.onmessage = (m) => {
+      const got = Math.round(m.data.at / 1048576);
+      $('now').textContent = `file test: ${m.data.phase}, ${mb(got)}`;
+      save(got, m.data.done, `file test, ${m.data.phase}`);
+      if (m.data.done) $('note').textContent = 'finished.';
+    };
+    w.postMessage(970599332);
+  };
 </script>
 </body>
 </html>
