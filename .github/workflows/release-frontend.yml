@@ -20,7 +20,9 @@ concurrency:
 jobs:
   # The front-end tests (test.yml) pass first, screenshots included, or nothing is deployed: a commit that passed them
   # when it was pushed (a push run of test.yml on this very commit, not one that updated screenshots) isn't tested
-  # again, so a release takes about 2 minutes instead of 20; any other is tested here.
+  # again, so a release takes about 2 minutes instead of 20; nor is one whose front end (front-end/ and test.yml) is
+  # the same as the newest commit's that passed (since 2026-11-05 test.yml runs only on pushes that change the front
+  # end, so a back-end commit has no run of its own); any other is tested here.
   tested:
     runs-on: ubuntu-24.04
     permissions:
@@ -28,6 +30,9 @@ jobs:
     outputs:
       ok: ${{ steps.check.outputs.ok }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - id: check
         env:
           GH_TOKEN: ${{ github.token }}
@@ -36,6 +41,14 @@ jobs:
           if [ "${n:-0}" -gt 0 ]; then
             echo "ok=true" >> "$GITHUB_OUTPUT"
             echo "${GITHUB_SHA::7} passed test.yml when it was pushed: not tested again." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # The newest commit that passed on a push, if this one's front end is the same.
+          LAST=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/test.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty')
+          if [ -n "$LAST" ] && git cat-file -e "$LAST^{commit}" 2> /dev/null && git merge-base --is-ancestor "$LAST" "$GITHUB_SHA" \
+             && git diff --quiet "$LAST" "$GITHUB_SHA" -- front-end .github/workflows/test.yml; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+            echo "${GITHUB_SHA::7} has the front end of ${LAST::7}, which passed test.yml when it was pushed: not tested again." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "ok=false" >> "$GITHUB_OUTPUT"
           fi

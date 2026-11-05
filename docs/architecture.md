@@ -146,8 +146,9 @@ Releases run in GitHub Actions, in two workflows started by hand on main, one re
   newest bundle, builds the Lambda zip from that commit and runs `deploy-backend.sh` with `PUBLISH=0`: the stack,
   the function and the published data (packages, the model, the router's files, packages.json).
 - **Release front-end** (`release-frontend.yml`): first the front-end tests (`test.yml`: unit, browser and
-  screenshot tests of the pages, see `front-end/README.md`), then `deploy-frontend.sh` builds the pages with Vite
-  from that commit and uploads them. It needs no bundle.
+  screenshot tests of the pages, see `front-end/README.md`; skipped when the commit, or the newest commit with the
+  same front end, passed them on its push), then `deploy-frontend.sh` builds the pages with Vite from that commit
+  and uploads them. It needs no bundle.
 
 Both sign in through GitHub's OIDC as the `github-release` role (`deploy/github-oidc.yaml`, limited to the site's
 stack and its resources). A change that needs both releases the back end first. `deploy-packs.sh` runs both, back
