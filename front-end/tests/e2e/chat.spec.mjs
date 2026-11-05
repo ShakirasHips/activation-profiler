@@ -255,12 +255,12 @@ test('the first question shows the model downloading in its reply', async ({ pag
   expect(said.some((s) => /^model-text: Downloading: \d+(\.\d)? of 226 MB/.test(s))).toBe(true);
 });
 
-test('the download meters move on every frame however the pieces come, and never back', async ({ page }) => {
+test('the download meters fill in whole blocks however the pieces come, and never back', async ({ page }) => {
   await openChat(page);
-  // Each frame: how full the status row's meter and the reply's are drawn (0 to 1).
+  // Each frame: how wide the status row's meter and the reply's are drawn, in px of the room inside the frame.
   await page.evaluate(() => {
     window.fills_ = [];
-    const fill = (el) => (el && !el.closest('[hidden]') ? el.firstElementChild.getBoundingClientRect().width / (el.clientWidth - 2) : null);
+    const fill = (el) => (el && !el.closest('[hidden]') ? [el.firstElementChild.getBoundingClientRect().width, el.clientWidth - 2] : null);
     const f = () => {
       window.fills_.push([fill(document.getElementById('meter')), fill(document.querySelector('.msg.bot .dl .meter'))]);
       requestAnimationFrame(f);
@@ -274,12 +274,17 @@ test('the download meters move on every frame however the pieces come, and never
   for (const k of [0, 1]) {
     const shown = frames.map((f) => f[k]).filter((x) => x !== null);
     // The first half comes in 40 pieces, then a pause, then the rest: from its first move until the model is ready,
-    // it moves on every frame (a width transition restarted at every piece stood still until the pieces stopped).
-    const rising = shown.slice(shown.findIndex((x) => x > 0));
-    expect(rising.length, `meter ${k}: frames it was shown moving`).toBeGreaterThan(5);
-    expect(Math.max(...rising), `meter ${k}: how far it got`).toBeGreaterThan(0.3);
-    const still = rising.filter((x, i) => i > 0 && x <= rising[i - 1]).length;
-    expect(still, `meter ${k}: frames it stood still or went back`).toBe(0);
+    // the fill is drawn in whole blocks (5 px, 2 px apart: meter.js's BLOCK and GAP), a block at a time or more,
+    // never a sliver and never back (a width transition restarted at every piece stood still until the pieces
+    // stopped; gliding sub-pixel widths grew the last block from a sliver).
+    const rising = shown.slice(shown.findIndex(([w]) => w > 0));
+    expect(rising.length, `meter ${k}: frames it was shown`).toBeGreaterThan(5);
+    expect(Math.max(...rising.map(([w, room]) => w / room)), `meter ${k}: how far it got`).toBeGreaterThan(0.3);
+    const back = rising.filter(([w], i) => i > 0 && w < rising[i - 1][0]).length;
+    expect(back, `meter ${k}: frames it went back`).toBe(0);
+    const slivers = rising.filter(([w, room]) => w < room - 0.5 && Math.abs((w + 2) % 7) > 0.5 && Math.abs((w + 2) % 7 - 7) > 0.5).length;
+    expect(slivers, `meter ${k}: frames drawn with a part of a block`).toBe(0);
+    expect(new Set(rising.map(([w]) => Math.round(w))).size, `meter ${k}: block counts it showed`).toBeGreaterThan(3);
   }
 });
 

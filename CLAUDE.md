@@ -175,7 +175,10 @@ file's "Current state" if that changes.
   the CPU writes 19–25 tokens/s, the GPU 73–78) runs too, in `runs/site` beside it: its DeltaNet has 32 value heads
   for 16 key heads (grouped key heads in Rust, the WebAssembly and the WebGPU kernels now), the module's memory is
   4 GB, the GPU binds the file in two 2 GB windows, and a kernel's staged input is sized by the hidden size (a fixed
-  2,048 broke it). A site bundle is split under GitHub's 2 GB asset limit. Studies on the live 0.8B
+  2,048 broke it). A site bundle is split under GitHub's 2 GB asset limit. The 2B and 4B are exported on a
+  vocabulary that keeps web code's tokens (`runs/build/qwen35-vocab-code.json`, 93,977: the English one left out
+  DOCTYPE, `.getElementById` and the like, which only the 0.8B's web packages had learnt to write in pieces; the
+  0.8B keeps the 91,683 its packages are trained on). Studies on the live 0.8B
   (`scripts/qwen35_study.py`, `runs/profiles/chat-models.json`): each group's scale as a byte into a table of 256 per
   matrix costs nothing (15.5 MB less; the format would have to change), 3 bits on any matrix kind costs too much
   (attention alone KL 0.060 → 0.080), and healing the 4-bit weights toward the original recovers a tenth of the

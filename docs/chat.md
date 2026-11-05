@@ -609,6 +609,16 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     is 3.6 GB, so `bundle-site.sh` splits the tar into parts under GitHub's 2 GB limit per asset, which the back-end
     workflow joins; the unedited 0.8B's file left `runs/site` for `runs/build/q35-sizes/unedited-08b` (it stays on
     the site's bucket).
+  - *The vocabulary and code* (the same night; the user tested the 2B: "<!DMSP: <!DMSP:" for a page): `vocab`'s
+    texts were the teacher's forum answers and the domains, not the web ones (`data/teacher-web2`, `teacher-web4`),
+    so DOCTYPE, `.getElementById`, `AnimationFrame`, `.getContext`, `addEventListener` and ` ctx` weren't kept, and
+    the cut tokenizer writes them in pieces the models never saw. The 0.8B's web packages were trained on those
+    pieces and write them; the 0.8B alone (Packages off) and the 2B and 4B, with no package, write "<!Dive into the
+    physics world!>" and `canvas['width']` instead. `vocab` reads every teacher's answers now (`data/teacher*/`):
+    93,977 tokens (2,294 more, none dropped, in `runs/build/qwen35-vocab-code.json`), and the 2B and 4B were
+    exported again on it (970.6 MB and 2,257.1 MB, gzipped 870 and 2,037; the same KL, 0.0440 and 0.0321; every
+    self-test as before) and write a bouncing-balls page as one expects. The 0.8B keeps its 91,683: its packages
+    are trained against those ids, and a new vocabulary there means every package retrained.
   - *A model chosen in the settings* (`base.json`'s `others`): `chat-export --as-other` writes a model into
     `models/` and adds `{ model, path, bytes, packages: false }` to base.json's `others` instead of making it the
     chat's model; `deploy-backend.sh` makes each its gzip copy and names it in its entry; an entry's `mtp` and
