@@ -47,6 +47,7 @@ export async function modelFile(name, bytes, keep = []) {
   } catch {}
   // A handle of our own, closed again after each use (another tab may want the file).
   const open = async (create = false) => (await d.getFileHandle(name, { create })).createSyncAccessHandle();
+  let staging = null; // read()'s one piece, where the browser won't read into the caller's view
   return {
     complete,
     async read(view, at) {
@@ -58,13 +59,16 @@ export async function modelFile(name, bytes, keep = []) {
         for (let o = 0; o < view.byteLength; o += PIECE) {
           const n = Math.min(PIECE, view.byteLength - o);
           const part = view.subarray(o, o + n);
-          // Into WebAssembly memory where the browser reads into a shared view; else through a piece of its own. And
-          // through the file's Blob where another tab holds its handle.
+          // Into WebAssembly memory where the browser reads into a shared view; else through one piece of its own,
+          // kept for the whole read (a fresh one each time was a gigabyte of garbage WebKit frees late: the user's
+          // iPhone, whose tab holds 1,984 MB, closed right after the 2B's download, 2026-11-05). And through the
+          // file's Blob where another tab holds its handle.
           if (h) {
             try {
               if (h.read(part, { at: at + o }) === n) continue;
             } catch {}
-            const b = new Uint8Array(n);
+            staging ??= new Uint8Array(PIECE);
+            const b = staging.subarray(0, n);
             if (h.read(b, { at: at + o }) !== n) throw new Error('the kept model file is shorter than it should be');
             part.set(b);
           } else {
@@ -74,6 +78,7 @@ export async function modelFile(name, bytes, keep = []) {
         }
       } finally {
         h?.close();
+        staging = null;
       }
     },
     async writer() {
