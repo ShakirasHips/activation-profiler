@@ -746,7 +746,10 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     helper threads cost nothing measurable (0 helpers 1,167, 7 helpers 1,189, 3 helpers 1,230, and writing 10.5, 33
     and 29 tokens/s), so phones keep them. The user's iPhone closed the tab at 1.3 GB; whether it holds 1.19 is the
     phone's to say. `chat-helpers` in localStorage sets the helper count for measurements like these. Next for the
-    phone: the embedding at 4 bits and the 8-bit scales (#47), about 140 MB more off the file.
+    phone: the embedding at 4 bits and the 8-bit scales (#47), about 140 MB more off the file. The phone file closed
+    the user's tab too, right after the download, so the tab's limit is below the 1.1 GB the file and the page take:
+    `/memtest/` (front-end/memtest/index.html) takes WebAssembly memory 64 MB at a time, touching every page, and
+    keeps the number reached in localStorage, so a phone can say where its tab closes (open it again after).
   - *Smaller and faster, measured* (the same night, the user's three agreed items; tracker #46-#48): the 0.8B as a
     draft model for the 2B and 4B (#46) was measured before building (`scripts/draft_agreement.py`,
     `runs/build/q35-sizes/rows_bench.mjs`): the 0.8B's likeliest token is the 4B's 67.3% of the time on held-out
