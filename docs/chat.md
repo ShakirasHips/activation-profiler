@@ -700,6 +700,21 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     be chosen there past a warning dialog (the user: "give a major warning"), "may crash this phone" in the menu
     (`PHONE_MOST` 1.6 GB, `PHONE_SAFE` 0.6 GB: a phone's tab has about 1.5 GB whatever the phone holds, and a
     model needs its file and about 0.4 of it again).
+  - *The 2B's memory on a phone* (the same night; the user: "can we look into optimising it maybe?"). The chat in the
+    local WebKit at iPhone size, the web process's dirty memory sampled every 200 ms (`runs/build/q35-sizes/wk-mem.mjs`):
+    the 0.8B's first download and load peaked at 1,042 MB and a load from the kept file at 677; the 2B's at 2,367
+    MB, steady at 1,400-1,900 after (the download's pieces until collected), where the model itself takes 1,139 MB
+    of the module's memory after a prompt (the file's 1,068 and 71 more; the 0.8B 434). The pieces were the fat: a
+    download went into the model and the file at once, holding each piece as well. It goes into the file first now
+    and the model loads from it, where the browser offers the room (`room()` against the file's size, else into the
+    model as before, so a short store downloads nothing twice). Measured on the 0.8B, whose file the local WebKit
+    keeps: the first visit peaks at 873 MB now (1,042 before), a load from the file at 729 (a 2B would peak near
+    1,400 the same way, were its file kept). Two walls remain on an iPhone:
+    WebKit's storage quota is 1 GB an origin by default (the local WebKit's 1,049 MB; Safari asks for more only
+    as an installed app), so the 2B's 1,068 MB file and the 0.8B's 379 beside it aren't kept and come down again
+    each visit, which is also why the user's 4B "won't download"; and a tab gets about 1.5 GB of memory, so even
+    from the file the 2B's 1.3 GB is a gamble. Under the quota the 2B would need about 70 MB off its file (the 8-bit
+    scales' 43, and more).
   - *Smaller and faster, measured* (the same night, the user's three agreed items; tracker #46-#48): the 0.8B as a
     draft model for the 2B and 4B (#46) was measured before building (`scripts/draft_agreement.py`,
     `runs/build/q35-sizes/rows_bench.mjs`): the 0.8B's likeliest token is the 4B's 67.3% of the time on held-out

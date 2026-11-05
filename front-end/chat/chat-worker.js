@@ -184,8 +184,35 @@ function load(gpu = false, context = null) {
     await baseReady;
     // The model kept as a file (model-file.js) where the browser can, read from there in pieces; else from the
     // network or the Cache API, a download kept in the file as it comes (and a copy in the Cache API moved there).
-    const store = await modelFile(name(base.path), base.bytes, [base.sitePath, ...(base.others ?? []).map((o) => o.path)].filter(Boolean).map(name));
+    const keepNames = [base.sitePath, ...(base.others ?? []).map((o) => o.path)].filter(Boolean).map(name);
+    let store = await modelFile(name(base.path), base.bytes, keepNames);
     let res = null, fresh = false, keep = null;
+    if (store && !store.complete && (await room()) >= base.bytes * 1.05) {
+      // Into the file first, the model loaded from it after (2026-11-05): a download going into the model and the
+      // file at once held the pieces as well, and peaked at 2.2 times the file in WebKit at iPhone size (the 2B at
+      // 2,367 MB, the 0.8B at 1,042; a phone's tab has about 1.5 GB), where a load from the file peaks at 1.3 times
+      // it. Only where the browser offers the room: short of it, the download goes into the model as it comes, so
+      // nothing is downloaded twice.
+      ({ res, fresh } = await fromCacheOrNetwork(base.path));
+      keep = await store.writer();
+      const reader = res.body.getReader();
+      let got = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        keep.write(value, got);
+        got += value.length;
+        post({ type: 'progress', ...(res.download ?? { got, total: base.bytes }) });
+      }
+      const ok = await keep.done();
+      storing.set(base.path, Promise.resolve(ok));
+      res = null;
+      keep = null;
+      if (ok) {
+        store = await modelFile(name(base.path), base.bytes, keepNames);
+        (await caches.open(CACHE).catch(() => null))?.delete(url(base.path));
+      }
+    }
     if (!store?.complete) {
       ({ res, fresh } = await (store ? fromCacheOrNetwork(base.path) : cached(base.path)));
       keep = store && (await store.writer());

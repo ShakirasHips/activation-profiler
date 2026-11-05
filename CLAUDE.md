@@ -189,7 +189,9 @@ file's "Current state" if that changes.
   file in three buffers (embedding, layers, MTP head) since Firefox allows 2 GB a buffer, and the browser's model
   store keeps every model the site offers. After loading, a model answers a known prompt (`model-checks.js`): a wrong
   GPU is dropped for the CPU with a message, a wrong CPU warns; phones can't choose the 4B, and get a warning dialog
-  before the 2B. Measured and not built: the 0.8B as a draft model (1.35x at best on the
+  before the 2B. A download goes into the browser's file first where it has the room and the model loads from it (a
+  first visit peaks at 873 MB in WebKit on the 0.8B, 1,042 before); WebKit's 1 GB storage quota keeps the 2B's 1,068 MB
+  file out of an iPhone (`docs/chat.md`, *The 2B's memory on a phone*). Measured and not built: the 0.8B as a draft model (1.35x at best on the
   CPU, slower on the GPU) and 3-bit FFNs on the 4B (KL 0.032 -> 0.120); the 8-bit scales (#47) are next. Studies on the live 0.8B
   (`scripts/qwen35_study.py`, `runs/profiles/chat-models.json`): each group's scale as a byte into a table of 256 per
   matrix costs nothing (15.5 MB less; the format would have to change), 3 bits on any matrix kind costs too much
