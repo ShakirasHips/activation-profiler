@@ -708,13 +708,29 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     download went into the model and the file at once, holding each piece as well. It goes into the file first now
     and the model loads from it, where the browser offers the room (`room()` against the file's size, else into the
     model as before, so a short store downloads nothing twice). Measured on the 0.8B, whose file the local WebKit
-    keeps: the first visit peaks at 873 MB now (1,042 before), a load from the file at 729 (a 2B would peak near
-    1,400 the same way, were its file kept). Two walls remain on an iPhone:
-    WebKit's storage quota is 1 GB an origin by default (the local WebKit's 1,049 MB; Safari asks for more only
-    as an installed app), so the 2B's 1,068 MB file and the 0.8B's 379 beside it aren't kept and come down again
-    each visit, which is also why the user's 4B "won't download"; and a tab gets about 1.5 GB of memory, so even
-    from the file the 2B's 1.3 GB is a gamble. Under the quota the 2B would need about 70 MB off its file (the 8-bit
-    scales' 43, and more).
+    keeps: the first visit peaks at 873 MB (1,042 before), a load from the file at 729. The 2B's file WebKit can't
+    keep (below), and streaming it into the model still peaked at 2,381 MB, store or no store. The pieces were the
+    fat after all, read in fresh buffers WebKit frees late: reading the 1 GB file and dropping it peaks 475 MB over
+    the page, 140 read into one buffer given back each time (a BYOB reader, `runs/build/q35-sizes/wk-garbage.mjs`),
+    and reading it into WebAssembly memory the first way 1,420 over. So `resumable()`'s response has `readInto(view)`
+    (the resumed download through the caller's buffer; `pieces()` reads a response that way where it can) and the
+    model and the file are filled through it; WebKit gets the file itself, not the gzip copy, whose undone pieces are
+    fresh buffers again (11% more to download); and a store without the room for the file isn't written to. The 2B's
+    download and load then peak at 1,307 MB at a phone's download speed (`slow-proxy.mjs`, 25 MB/s; at localhost's
+    300 MB/s the stream's backlog adds 0-600 MB from run to run), the model's 1,139 and the page. A long reply is the
+    next thing: a 275-token reply takes WebKit to 1,967 MB and leaves 1,647 where the 0.8B's leaves nothing behind
+    (`wk-mem.mjs` runs 4-7 and `wk-mem-2b-slow.log`). A reply's logits rows (141K floats a row, two a drafted step,
+    and the probabilities sampled from) are copied into rows the model keeps for it now (`copyRow`, `scratch`), which
+    took 130 MB off the peak; the module's own memory stays at 1,138 MB through such a reply in Node
+    (`wasm-reply-mem.mjs`), and re-rendering the reply's markdown 300 times costs 6 MB (`wk-render.mjs`), so what
+    grows is still to be found (the helpers' threads are the difference between the Node and WebKit runs). Two
+    walls remain on an iPhone: WebKit's storage quota is 1 GB an origin by default (the local WebKit's 1,049 MB;
+    Safari asks for more only as an installed app), so the 2B's 1,068 MB file and the 0.8B's 379 beside it aren't
+    kept and come down again each visit (the phone's warning dialog now says what storage the browser offers and
+    whether it will keep the file), which is also why the user's 4B "won't download"; and a tab gets about 1.5 GB of
+    memory, which the 2B's load (1.3 GB) nearly fills and a long reply (2.0 GB here) passes. Under the quota, and
+    under the tab, the 2B would need a smaller file: its English vocabulary as the 0.8B's (the embedding's 288 MB
+    becomes 188), the 8-bit scales (43 MB), the embedding at 4 bits (94 more): 1,068 → about 830 MB.
   - *Smaller and faster, measured* (the same night, the user's three agreed items; tracker #46-#48): the 0.8B as a
     draft model for the 2B and 4B (#46) was measured before building (`scripts/draft_agreement.py`,
     `runs/build/q35-sizes/rows_bench.mjs`): the 0.8B's likeliest token is the 4B's 67.3% of the time on held-out

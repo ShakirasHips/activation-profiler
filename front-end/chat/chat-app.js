@@ -1620,11 +1620,19 @@ function offerModels(b) {
   }));
   sel.value = b.chosen ?? '';
   if (sel.value !== (b.chosen ?? '')) sel.value = '';
-  sel.onchange = () => {
+  sel.onchange = async () => {
     const o = others.find((x) => x.path === sel.value);
-    if (o && PHONE && o.bytes > PHONE_SAFE && !confirm(`WARNING: ${o.model.split('/').pop()} needs about ${mb(o.bytes * 1.4)} of memory, and a phone's browser tab usually gets around 1.5 GB whatever the phone has. On an iPhone this model has closed the tab. It also downloads ${mb(o.bytes)} once.\n\nTry it anyway?`)) {
-      sel.value = b.chosen ?? '';
-      return;
+    if (o && PHONE && o.bytes > PHONE_SAFE) {
+      // What this browser offers the site to keep the file in, so the dialog says whether it will download every time.
+      let quota = null;
+      try {
+        quota = (await navigator.storage.estimate()).quota ?? null;
+      } catch {}
+      const keptNote = quota === null ? '' : quota >= o.bytes * 1.05 ? ` This browser offers ${mb(quota)} of storage, so it can keep the file.` : ` This browser offers only ${mb(quota)} of storage, so it can't keep the file and will download it every visit.`;
+      if (!confirm(`WARNING: ${o.model.split('/').pop()} needs about ${mb(o.bytes * 1.4)} of memory, and a phone's browser tab usually gets around 1.5 GB whatever the phone has. On an iPhone this model has closed the tab. It also downloads ${mb(o.bytes)} once.${keptNote}\n\nTry it anyway?`)) {
+        sel.value = b.chosen ?? '';
+        return;
+      }
     }
     try {
       if (sel.value) localStorage.setItem('chat-model-path', sel.value);

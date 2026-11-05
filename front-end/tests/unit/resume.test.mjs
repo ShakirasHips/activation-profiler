@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { resumable } from '../../chat/resume.js';
+import { pieces, resumable } from '../../chat/resume.js';
 
 const FILE = Uint8Array.from({ length: 100_000 }, (_, i) => (i * 31) % 251);
 
 /** A server for FILE: each answer (from a Range's start, if asked with one) comes in 4 KB pieces, and `cut(n)` says
  *  what happens to the n-th answer: 'drop' after `at` bytes (an error), 'end' (the body ends short), 'hang' (nothing
  *  more ever comes), or nothing. `ranges: false` answers every request with the whole file (200). Records requests. */
-function server({ cut = () => null, ranges = true, headers = {} } = {}) {
+function server({ cut = () => null, ranges = true, headers = {}, bytes = false } = {}) {
   const asked = [];
   const fetchFn = async (url, opts = {}) => {
     const range = opts.headers?.range;
@@ -15,14 +15,20 @@ function server({ cut = () => null, ranges = true, headers = {} } = {}) {
     const from = range && ranges ? Number(/bytes=(\d+)-/.exec(range)[1]) : 0;
     const how = cut(asked.length);
     let at = from;
+    // A byte stream's close answers a waiting BYOB read with nothing, as the spec's sources do (Node's doesn't by itself).
+    const close = (ctl) => {
+      ctl.close();
+      if (bytes) ctl.byobRequest?.respond(0);
+    };
     const body = new ReadableStream({
+      ...(bytes ? { type: 'bytes' } : {}),
       pull(ctl) {
         if (how && at - from >= how.at) {
           if (how.kind === 'drop') return ctl.error(new TypeError('network error'));
-          if (how.kind === 'end') return ctl.close();
+          if (how.kind === 'end') return close(ctl);
           return new Promise(() => {}); // hang
         }
-        if (at >= FILE.length) return ctl.close();
+        if (at >= FILE.length) return close(ctl);
         const piece = FILE.slice(at, Math.min(FILE.length, at + 4096));
         at += piece.length;
         ctl.enqueue(piece);
@@ -80,4 +86,43 @@ test('a body of unknown length or a compressed one is given back as it is', asyn
   assert.equal(resumable('/m.bin', res, { fetchFn }), res);
   const plain = new Response(new ReadableStream({ pull: (c) => c.close() }));
   assert.equal(resumable('/m.bin', plain, { fetchFn }), plain);
+});
+
+/** The pieces of `res` gathered, counting the buffers they came in. */
+async function gather(res, size) {
+  const out = [];
+  let largest = 0;
+  for await (const p of pieces(res, size)) {
+    largest = Math.max(largest, p.byteLength);
+    out.push(p.slice());
+  }
+  return { file: new Uint8Array(await new Blob(out).arrayBuffer()), largest };
+}
+
+test('readInto reads a byte stream into one reused buffer, through a dropped connection', async () => {
+  const { fetchFn, asked } = server({ bytes: true, cut: (n) => (n === 1 ? { kind: 'drop', at: 30_000 } : null) });
+  const res = resumable('/m.bin', await fetchFn('/m.bin'), { fetchFn, ...quick });
+  assert.ok(res.readInto);
+  const { file, largest } = await gather(res, 16384);
+  assert.deepEqual(file, FILE);
+  assert.ok(largest <= 16384, `a piece of ${largest} bytes: the pieces come in the caller's buffer`);
+  assert.deepEqual(asked, ['all', 'bytes=32768-']);
+});
+
+test('pieces() of a body that takes no view comes as the body gives it, through a body that ends short', async () => {
+  const { fetchFn, asked } = server({ cut: (n) => (n === 1 ? { kind: 'end', at: 40_000 } : null) });
+  const res = resumable('/m.bin', await fetchFn('/m.bin'), { fetchFn, ...quick });
+  const { file } = await gather(res, 16384);
+  assert.deepEqual(asked, ['all', 'bytes=40960-']);
+  assert.deepEqual(file, FILE);
+});
+
+test('pieces() of a response without readInto comes as the body gives it', async () => {
+  const plain = new Response(new Blob([FILE]).stream());
+  assert.deepEqual((await gather(plain, 16384)).file, FILE);
+});
+
+test('a byte stream read through the body (not readInto) is whole too', async () => {
+  const { fetchFn } = server({ bytes: true, cut: (n) => (n === 1 ? { kind: 'drop', at: 30_000 } : null) });
+  assert.deepEqual(await all(resumable('/m.bin', await fetchFn('/m.bin'), { fetchFn, ...quick })), FILE);
 });

@@ -11,6 +11,7 @@
 import { GUESSER_WASM } from '../guesser/guesser-wasm.js';
 import { readFile, Tokenizer } from '../guesser/guesser.js';
 import { ChatGpu } from './chat-gpu.js';
+import { pieces } from './resume.js';
 import { applyDry, dryPenalties, inCode, inCodeBlock } from './dry.js';
 
 // A hybrid model's package matrices in guesser-wasm's eight places a layer (`Lora`): an attention layer's seven and its
@@ -27,6 +28,7 @@ export const THINK_TOKENS = 3072;
 export const THINK_CLOSE = '\n\nConsidering the limited time by the user, I have to give the solution based on the thinking directly now.\n';
 // Prompt tokens run through the model per call: enough rows to use the 4-row kernels, little scratch memory.
 const CHUNK = 64;
+const ROWS = 8; // logits rows a model keeps for reuse (copyRow)
 const NONE = 0xffffffff;
 // The rotary tables are built for MAX_CONTEXT positions (or the model's own limit); each conversation holds up to
 // `context` of them, which `setContext` changes, and a device may hold fewer (`limit`: the CPU's memory, the GPU's
@@ -210,7 +212,6 @@ export class ChatModel {
     const res = await fetchFn(url);
     if (!res.ok) throw new Error(`loading ${url}: ${res.status} ${res.statusText}`);
     const total = Number(res.headers.get('content-length')) || 0;
-    const reader = res.body.getReader();
     const wasm = plain ? null : await instantiateCpu(helpers);
     // Where the file goes: the module's memory, or a buffer of its own.
     const room = (n) => (plain ? { buffer: new ArrayBuffer(n), at: 0 } : { at: wasm.alloc(n), get buffer() { return wasm.memory.buffer; } });
@@ -220,11 +221,9 @@ export class ChatModel {
     // twice; otherwise the pieces are kept and copied in at the end.
     const direct = total > 0 && !res.headers.get('content-encoding');
     if (direct) dest = room(total);
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
+    for await (const value of pieces(res)) {
       if (direct && got + value.length <= total) new Uint8Array(dest.buffer, dest.at + got, value.length).set(value);
-      else chunks.push(value);
+      else chunks.push(value.slice()); // a piece's buffer is read into again (resume.js)
       // A copy kept as it comes (model-file.js), where asked.
       onChunk?.(value, got);
       got += value.length;
@@ -609,7 +608,7 @@ export class ChatModel {
    * draft's DeltaNet updates held back for `accept` or `reject`. Resolves to { logits: [t's row's, the draft's],
    * d: the draft }.
    */
-  async stepDraft(s, t, pairs, explicit = null) {
+  async stepDraft(s, t, pairs, explicit = null, reuse = false) {
     if (s.len + 2 > s.cap) this.grow(s, s.len + 2);
     if (s.gpu) {
       const g = s.gpu;
@@ -622,7 +621,7 @@ export class ChatModel {
     }
     const guess = this.draft(s, pairs.flat());
     const d = explicit ?? guess;
-    return { logits: this.forwardSpec(s, [t, d]), d };
+    return { logits: this.forwardSpec(s, [t, d], reuse), d };
   }
 
   /** The MTP head's guess at the token after next: `rows` [position, the token after it, ...], positions the last
@@ -634,7 +633,7 @@ export class ChatModel {
 
   /** Runs `tokens` on `s` as `forward` does, the last a draft whose DeltaNet updates wait for `accept` or `reject`;
    *  returns each row's logits. */
-  forwardSpec(s, tokens) {
+  forwardSpec(s, tokens, reuse = false) {
     if (s.len + tokens.length > s.cap) this.grow(s, s.len + tokens.length);
     const n = tokens.length, args = new Uint32Array(7 * n);
     tokens.forEach((t, r) => args.set([t, s.ptr, 0, 0, 0, s.len + r], 6 * r));
@@ -642,7 +641,21 @@ export class ChatModel {
     this.put(args);
     const at = this.wasm.forward_spec(n);
     s.len += n;
-    return Array.from({ length: n }, (_, r) => new Float32Array(this.wasm.memory.buffer, at + 4 * r * this.vocab, this.vocab).slice());
+    return Array.from({ length: n }, (_, r) => this.copyRow(at + 4 * r * this.vocab, reuse));
+  }
+
+  /** The logits at `at` in the module's memory as a copy: a fresh one, or with `reuse` one of ROWS rows the model
+   *  keeps for the purpose, good until ROWS rows later (a reply's loop takes a step's rows and is done with them
+   *  before the next: fresh rows of 141K floats a step, with the probabilities sampled from, were half a gigabyte
+   *  WebKit hadn't freed by the end of a 247-token reply of the 2B, 2026-11-05). */
+  copyRow(at, reuse) {
+    const v = new Float32Array(this.wasm.memory.buffer, at, this.vocab);
+    if (!reuse) return v.slice();
+    this.rows ??= [];
+    this.rowAt = ((this.rowAt ?? -1) + 1) % ROWS;
+    const r = (this.rows[this.rowAt] ??= new Float32Array(this.vocab));
+    r.set(v);
+    return r;
   }
 
   /** The draft was right: its updates are made (on the GPU with the next step). */
@@ -659,7 +672,7 @@ export class ChatModel {
 
   /** Runs `tokens` on `s` from its position `s.len`; returns the logits after the last (a copy), or on the GPU a
    *  promise of them. */
-  forward(s, tokens, { sparse = false } = {}) {
+  forward(s, tokens, { sparse = false, reuse = false } = {}) {
     if (s.len + tokens.length > s.cap) this.grow(s, s.len + tokens.length);
     if (s.gpu) return this.forwardGpu(s, tokens, sparse);
     let logits = null;
@@ -671,7 +684,7 @@ export class ChatModel {
       this.put(args);
       const at = this.wasm.forward(part.length, -1);
       s.len += part.length;
-      if (last) logits = new Float32Array(this.wasm.memory.buffer, at, this.vocab).slice();
+      if (last) logits = this.copyRow(at, reuse);
     }
     return logits;
   }
@@ -773,15 +786,24 @@ const tick = (() => {
 function likelihoods(l) {
   let m = -Infinity;
   for (let i = 0; i < l.length; i++) if (l[i] > m) m = l[i];
-  const p = new Float32Array(l.length), cut = m - 30;
-  for (let i = 0; i < l.length; i++) if (l[i] > cut) p[i] = Math.exp(l[i] - m);
+  const p = scratch('likelihoods', l.length), cut = m - 30;
+  for (let i = 0; i < l.length; i++) p[i] = l[i] > cut ? Math.exp(l[i] - m) : 0;
   return p;
+}
+
+// The probabilities a step samples from, in arrays kept for it (one a purpose), good until the next step: see
+// ChatModel.copyRow.
+const scratches = new Map();
+function scratch(what, n) {
+  let a = scratches.get(what);
+  if (!a || a.length !== n) scratches.set(what, (a = new Float32Array(n)));
+  return a;
 }
 
 function softmax(l) {
   let m = -Infinity;
   for (const x of l) m = Math.max(m, x);
-  const p = new Float32Array(l.length);
+  const p = scratch('softmax', l.length);
   let s = 0;
   for (let i = 0; i < l.length; i++) s += p[i] = Math.exp(l[i] - m);
   for (let i = 0; i < l.length; i++) p[i] /= s;
@@ -822,10 +844,10 @@ export class ChatSession {
   }
 
   /** Runs `tokens` on part `p` from where it is, saving the state first if they are prompt text (more than one). */
-  async feed(p, tokens) {
+  async feed(p, tokens, reuse = false) {
     if (tokens.length > 1) this.model.checkpoint(p.seq);
     // On the GPU only the logits sampling can use come back (-Infinity for the rest; chat-gpu.js's logit_pick).
-    const logits = await this.model.forward(p.seq, tokens, { sparse: true });
+    const logits = await this.model.forward(p.seq, tokens, { sparse: true, reuse });
     p.ids.push(...tokens);
     return logits;
   }
@@ -871,7 +893,7 @@ export class ChatSession {
       let probs = null;
       for (const [i, x] of parts.entries()) {
         const p = softmax(logits[i]);
-        if (!probs) probs = new Float32Array(p.length);
+        if (!probs) probs = scratch('mixed', p.length).fill(0);
         for (let j = 0; j < p.length; j++) probs[j] += (p[j] * x.weight) / total;
       }
       return probs;
@@ -948,7 +970,7 @@ export class ChatSession {
         const pairs = [];
         for (let at = from; at < p.ids.length; at++) pairs.push([at, at + 1 < p.ids.length ? p.ids[at + 1] : t]);
         from = p.ids.length;
-        const { logits: [l1, l2], d } = await m.stepDraft(seq, t, pairs, closing?.length ? closing[0] : null);
+        const { logits: [l1, l2], d } = await m.stepDraft(seq, t, pairs, closing?.length ? closing[0] : null, true);
         p.ids.push(t, d);
         this.drafted = (this.drafted ?? 0) + 1;
         const u = decide(mixed([l1]), d);
@@ -973,7 +995,7 @@ export class ChatSession {
       for (;;) {
         if (!room(1)) break;
         const logits = [];
-        for (const [i, x] of parts.entries()) logits.push(await this.feed(x.p, next[i]));
+        for (const [i, x] of parts.entries()) logits.push(await this.feed(x.p, next[i], true));
         const { t, end: over } = decide(mixed(logits));
         if (over) break;
         next = parts.map(() => [t]);

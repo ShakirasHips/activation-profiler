@@ -29,7 +29,7 @@ import { DRY } from './dry.js';
 import { FOLLOW_UP_PROMPT, parseFollowUps } from './followups.js';
 import { SUMMARY_TOKENS, compactFrom, summaryRequest, transcript, userQuotes, withMemo, withMemoLast } from './compact.js';
 import { GIVE_NOTES, NOTE_K, NOTE_MIN, Notes, withNotes } from './notes.js';
-import { resumable } from './resume.js';
+import { pieces, resumable } from './resume.js';
 import { cacheReadable, modelFile } from './model-file.js';
 import { canGunzip, gunzipped } from './unzip.js';
 import { CHECKS } from './model-checks.js';
@@ -87,8 +87,10 @@ const storing = new Map();
 const name = (path) => path.split('/').pop();
 
 /** The model's gzip copy (base.json's `gzip`: { path, bytes }) where there is one and this browser can undo it
- *  (unzip.js), else null and the model file itself is downloaded. */
-const zipped = () => (base?.gzip && canGunzip() ? base.gzip : null);
+ *  (unzip.js), else null and the model file itself is downloaded. Not in WebKit (every browser on an iPhone): the
+ *  undone pieces are fresh buffers it frees late, where the file itself is read into one reused buffer (resume.js);
+ *  the 11% more to download is worth a tab that stays open. */
+const zipped = () => (base?.gzip && canGunzip() && cacheReadable() ? base.gzip : null);
 
 /** `path` from the server, a download that picks up where it stopped if the connection drops (resume.js). The model
  *  comes as its gzip copy where there is one, undone as it arrives: the response is the model file's, with
@@ -127,8 +129,9 @@ async function cached(path) {
     if (hit) return { res: hit, fresh: false };
     const res = await network(path);
     if (!res.ok) throw new Error(`${path}: ${res.status}`);
-    // The cache's copy fills as the download is read, so progress follows the network.
+    // The cache's copy fills as the download is read, so progress follows the network (the body, so not readInto).
     const put = c.put(url(path), res.clone());
+    delete res.readInto;
     put.catch(() => {}); // asked about (kept()) for the model only
     storing.set(path, put);
     return { res, fresh: true };
@@ -195,11 +198,8 @@ function load(gpu = false, context = null) {
       // nothing is downloaded twice.
       ({ res, fresh } = await fromCacheOrNetwork(base.path));
       keep = await store.writer();
-      const reader = res.body.getReader();
       let got = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
+      for await (const value of pieces(res)) {
         keep.write(value, got);
         got += value.length;
         post({ type: 'progress', ...(res.download ?? { got, total: base.bytes }) });
@@ -215,7 +215,13 @@ function load(gpu = false, context = null) {
     }
     if (!store?.complete) {
       ({ res, fresh } = await (store ? fromCacheOrNetwork(base.path) : cached(base.path)));
-      keep = store && (await store.writer());
+      // A store short of the room for the whole file isn't written to at all (2026-11-05): writing until it refused
+      // kept the written part in memory beside the model in WebKit (the 2B peaked at 2,374 MB where the model takes
+      // 1,139), and the part went at the end anyway. The page says it won't be kept (`kept`).
+      const free = store ? await room() : null;
+      const short = free !== null && free < base.bytes * 1.05;
+      keep = store && !short ? await store.writer() : null;
+      if (short) storing.set(base.path, Promise.resolve(false));
     }
     // For the GPU, the file isn't kept in the CPU model's memory as well (ChatModel.load's `plain`); the kept file
     // (or reload(), the browser's cache) gives it again if the CPU is needed later.
