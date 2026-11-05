@@ -32,6 +32,7 @@ import { GIVE_NOTES, NOTE_K, NOTE_MIN, Notes, withNotes } from './notes.js';
 import { resumable } from './resume.js';
 import { cacheReadable, modelFile } from './model-file.js';
 import { canGunzip, gunzipped } from './unzip.js';
+import { CHECKS } from './model-checks.js';
 
 const CACHE = 'tiny-ai-chat-v1';
 // `base` is models/base.json, and `baseReady` settles once it is read: it exists from the start, so a message that
@@ -226,13 +227,14 @@ function load(gpu = false, context = null) {
     if (context) model.setContext(context);
     const gpuError = gpu ? await tryGpu() : null;
     if (!model.gpu) await model.useCpu();
+    warning = await checkCpu();
     // The MTP head (base.json's `mtp`), for the CPU model to draft the token after next: fetched (and kept in the
     // Cache API) only where the model uses it, after the model is ready; a reply begun before it simply doesn't draft.
     if (base.mtp) {
       model.useMtp(async () => new Uint8Array(await (await cached(base.mtp)).res.arrayBuffer())).catch((e) => console.warn(`no drafting: ${e.message ?? e}`));
     }
     session = new ChatSession(model);
-    post({ type: 'ready', ms: performance.now() - t, context: model.context, maxContext: model.limit, gpu: !!model.gpu, gpuError, thinks: model.thinks, fresh });
+    post({ type: 'ready', ms: performance.now() - t, context: model.context, maxContext: model.limit, gpu: !!model.gpu, gpuError, warning, thinks: model.thinks, fresh });
     // Downloaded now: whether the browser kept it, so the page can say when it will download again next time.
     if (fresh) kept(base.path).then((ok) => ok !== null && post({ type: 'kept', ok }));
   })().catch((e) => {
@@ -242,14 +244,49 @@ function load(gpu = false, context = null) {
   return loading;
 }
 
-// The GPU if there is one: null, or why not (the model stays on the CPU).
-async function tryGpu() {
+// A loaded model's answer to a known prompt against the reference's (model-checks.json, scripts/model_checks.py): null
+// where its likeliest token is among the reference's first few, else what went wrong. A device that computes wrongly
+// says nothing by itself (Firefox's GPU with a buffer over its 2 GB wrote runs of ! and ", 2026-11-05), and a model
+// file for which there is no check is taken as right.
+async function selfCheck() {
+  const c = CHECKS[name(base.path)];
+  if (!c) return null;
+  const s = model.newSeq(Math.max(64, c.ids.length + 8));
   try {
-    await model.useGpu();
+    const logits = await model.forward(s, c.ids);
+    let best = 0;
+    for (let i = 1; i < logits.length; i++) if (!(logits[i] <= logits[best])) best = i;
+    if (!Number.isFinite(logits[best])) return 'its logits are not numbers';
+    if (!c.top.includes(best)) return `its first token was ${JSON.stringify(model.decode([best]))}, not ${JSON.stringify(model.decode([c.top[0]]))}`;
     return null;
   } catch (e) {
     return e.message ?? String(e);
+  } finally {
+    model.freeSeq(s);
   }
+}
+
+// The GPU if there is one: null, or why not (the model stays on the CPU). A GPU that loads the model but answers the
+// check wrongly is left for the CPU, which is checked too (a warning then, in `ready`'s and `device`'s `warning`).
+let warning = null;
+async function tryGpu() {
+  try {
+    await model.useGpu();
+  } catch (e) {
+    return e.message ?? String(e);
+  }
+  const wrong = await selfCheck();
+  if (!wrong) return null;
+  await model.dropGpu();
+  await model.useCpu();
+  return `it answered a known prompt wrongly (${wrong}), so the CPU answers instead`;
+}
+
+// The CPU's own check, once it is the device: a warning the page shows (the model answers all the same).
+async function checkCpu() {
+  if (model.gpu) return null;
+  const wrong = await selfCheck();
+  return wrong ? `This model answers a known prompt wrongly on this device (${wrong}): its replies may be nonsense.` : null;
 }
 
 // Moves the model to the GPU or back. The conversation's keys and values and the loaded packages belong to the old
@@ -263,9 +300,10 @@ async function setDevice(gpu) {
     packs.clear();
     if (gpu) gpuError = await tryGpu();
     else await model.dropGpu();
+    warning = await checkCpu();
     session = new ChatSession(model);
   }
-  post({ type: 'device', gpu: !!model.gpu, gpuError, ms: performance.now() - t, context: model.context, maxContext: model.limit });
+  post({ type: 'device', gpu: !!model.gpu, gpuError, warning, ms: performance.now() - t, context: model.context, maxContext: model.limit });
 }
 
 // A new context size: every sequence is made again at it, so the next reply reads the conversation again (the

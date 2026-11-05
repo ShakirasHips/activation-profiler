@@ -326,12 +326,17 @@ test('a model the packages aren\'t for answers alone: no router line or packages
   expect(await page.evaluate(() => window.shifts_)).toBeLessThan(0.01);
 });
 
-test('another of the site\'s models can be chosen in the settings, and the page starts again with it', async ({ page }) => {
+test('another of the site\'s models can be chosen in the settings, and the page starts again with it (a phone sees it but can\'t)', async ({ page, isMobile }) => {
   const others = [{ model: 'Qwen/Qwen3.5-2B', path: 'models/two.bin', bytes: 965821524, packages: false }];
   await openChat(page, '/', { base: { others } });
   await openSettings(page);
   const sel = page.locator('#model');
   await expect(sel).toBeVisible();
+  if (isMobile) {
+    await expect(sel.locator('option')).toHaveText(['SmolLM2-360M-Instruct (226 MB)', 'Qwen3.5-2B (966 MB, no packages, needs a desktop)']);
+    await expect(sel.locator('option').nth(1)).toBeDisabled();
+    return;
+  }
   await expect(sel.locator('option')).toHaveText(['SmolLM2-360M-Instruct (226 MB)', 'Qwen3.5-2B (966 MB, no packages)']);
   await expect(sel).toHaveValue('');
   await expect(page.locator('#model-text')).toContainText('SmolLM2-360M-Instruct, 226 MB to download');

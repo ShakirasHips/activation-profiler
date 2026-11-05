@@ -914,12 +914,23 @@ export class ChatGpu {
     const device = await adapter.requestDevice({
       requiredLimits: { maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize, maxBufferSize: adapter.limits.maxBufferSize },
     });
-    const m = new ChatGpu(device, memory, file, bytes, meta, blobs, context, reserve);
+    // Any validation error from here on (a buffer the device refuses, a kernel that doesn't build) is an error
+    // to tell, not a model that answers with nonsense: Firefox allows a buffer of 2 GB, and the 4B's 2.4 GB one
+    // was silently invalid there (2026-11-05).
     device.pushErrorScope('validation');
+    const m = new ChatGpu(device, memory, file, bytes, meta, blobs, context, reserve);
     await m.compiling;
     const e = await device.popErrorScope();
-    if (e) throw new Error(`the GPU kernels didn't build: ${e.message}`);
+    if (e) throw new Error(`the GPU refused the model: ${e.message}`);
     return m;
+  }
+
+  /** A buffer of `size` bytes, or a clear error where the device allows smaller ones (a refused buffer is invalid, not
+   *  absent: the kernels then read nothing and the model answers with nonsense). */
+  buffer(size, usage) {
+    const most = this.device.limits.maxBufferSize;
+    if (size > most) throw new Error(`the GPU allows buffers of ${(most / 1e6).toFixed(0)} MB and the model needs one of ${(size / 1e6).toFixed(0)}`);
+    return this.device.createBuffer({ size, usage });
   }
 
   /** Frees everything this holds on the GPU; the model can't be used after. */
@@ -1017,7 +1028,7 @@ export class ChatGpu {
     const size = Math.ceil(bytes / 4) * 4;
     if (size - this.shift > this.most) throw new Error(`the GPU can't hold ${((size - this.shift) / 1e6).toFixed(0)} MB of layers in one buffer`);
     const aEnd = Math.min(size, Math.ceil(embEnd / 256) * 256);
-    this.files = [device.createBuffer({ size: aEnd, usage: S | D }), device.createBuffer({ size: size - this.shift, usage: S | D })];
+    this.files = [this.buffer(aEnd, S | D), this.buffer(size - this.shift, S | D)];
     this.mtp = null;
     this.mtpBuf = null;
     // Straight from the module's memory, in pieces (some drivers limit one write), each piece as a view (a data
@@ -1259,7 +1270,7 @@ export class ChatGpu {
     // Its own buffer, window 2 of the head's steps.
     const S = GPUBufferUsage.STORAGE, D = GPUBufferUsage.COPY_DST;
     this.mtpBuf?.destroy();
-    this.mtpBuf = this.device.createBuffer({ size: Math.ceil(bytes.byteLength / 4) * 4, usage: S | D });
+    this.mtpBuf = this.buffer(Math.ceil(bytes.byteLength / 4) * 4, S | D);
     this.device.queue.writeBuffer(this.mtpBuf, 0, bytes.buffer, bytes.byteOffset, bytes.byteLength - (bytes.byteLength % 4));
     this.bindGroups = null;
     const { meta, blobs } = readFile(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), 0);

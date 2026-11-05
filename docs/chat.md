@@ -686,6 +686,17 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     And switching models downloaded the one switched back to again: a finished download removed every other model
     file from the browser's store, to let a replaced model go; `modelFile`'s `keep` names the models the site offers
     (the chat's and its others), and only files not among them go.
+  - *A self-check after loading, and phones* (the same night; the user: "can you detect these kind of errors and
+    give a warning"). A device that computes wrongly says nothing by itself, so after a model loads on either device
+    the worker runs a known prompt (`model-checks.js`, written by `scripts/model_checks.py` from each model's
+    self-test file: 18 tokens and the three tokens PyTorch puts first) and compares the likeliest token: on the GPU
+    a miss (or a logit that isn't a number) drops the GPU for the CPU and the model line says why ("it answered a
+    known prompt wrongly (its first token was "!", not "Hello"), so the CPU answers instead"); on the CPU a miss is
+    a warning on the model line and read out. The GPU's buffers are made through `buffer()`, which refuses one over
+    the device's `maxBufferSize` with its size, and `create` keeps a validation error scope open from the buffers
+    through the kernels ("the GPU refused the model: ..."); before, only the kernels' building was watched. And
+    the bigger models aren't for phones (the user's iPhone: the 2B's 1 GB file closed Safari's tab, the 4B's 2.4 GB
+    wouldn't download): the model menu lists them there, greyed out, "needs a desktop".
   - *Smaller and faster, measured* (the same night, the user's three agreed items; tracker #46-#48): the 0.8B as a
     draft model for the 2B and 4B (#46) was measured before building (`scripts/draft_agreement.py`,
     `runs/build/q35-sizes/rows_bench.mjs`): the 0.8B's likeliest token is the 4B's 67.3% of the time on held-out

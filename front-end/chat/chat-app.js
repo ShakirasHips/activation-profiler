@@ -1340,7 +1340,8 @@ function onWorker({ data: m }) {
     endLoad();
     say('The model is ready.');
     speed.device(m);
-    setModel(`${base.model.split('/').pop()} ready ${where(m)} (${(m.ms / 1000).toFixed(1)} s). Context ${m.context} tokens.`);
+    setModel(`${base.model.split('/').pop()} ready ${where(m)} (${(m.ms / 1000).toFixed(1)} s). Context ${m.context} tokens.${m.warning ? ` ${m.warning}` : ''}`);
+    if (m.warning) say(m.warning);
     device = where(m);
     showContext(m);
     if (current?.reply.classList.contains('waiting')) waiting(current.reply, '');
@@ -1362,7 +1363,7 @@ function onWorker({ data: m }) {
   } else if (m.type === 'device') {
     speed.device(m);
     showContext(m);
-    setModel(`${base.model.split('/').pop()}, ready ${(device = where(m))} (moved in ${(m.ms / 1000).toFixed(1)} s). Context ${context} tokens.`);
+    setModel(`${base.model.split('/').pop()}, ready ${(device = where(m))} (moved in ${(m.ms / 1000).toFixed(1)} s). Context ${context} tokens.${m.warning ? ` ${m.warning}` : ''}`);
     $('gpu').checked = m.gpu;
     $('gpu').disabled = busy;
     // The worker let go of the packages it had on the other device.
@@ -1605,10 +1606,14 @@ function offerModels(b) {
   if (others.length === 0) return;
   const own = { model: b.chosen ? b.site : b.model, path: b.chosen ? b.sitePath : b.path, bytes: b.chosen ? b.siteBytes : b.bytes };
   const sel = $('model');
+  // A phone can't hold the bigger models (the 2B's 1 GB file closed Safari's tab on an iPhone, the 4B's 2.4 GB
+  // wouldn't download): they are listed, so the menu says they exist, but can't be chosen there.
   sel.replaceChildren(...[own, ...others].map((o, i) => {
     const el = document.createElement('option');
     el.value = i === 0 ? '' : o.path;
-    el.textContent = `${o.model.split('/').pop()} (${mb(o.bytes)}${o.packages === false ? ', no packages' : ''})`;
+    const phoneNo = i > 0 && PHONE;
+    el.textContent = `${o.model.split('/').pop()} (${mb(o.bytes)}${o.packages === false ? ', no packages' : ''}${phoneNo ? ', needs a desktop' : ''})`;
+    el.disabled = phoneNo;
     return el;
   }));
   sel.value = b.chosen ?? '';
