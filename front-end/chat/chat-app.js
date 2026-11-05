@@ -1205,7 +1205,8 @@ const askMessage = (id, chat, spoken, again = false) => ({ type: 'ask', id, chat
   packages: $('packages').checked && !alone, followUps: $('followups').checked && !spoken, spoken, onDevice: $('private').checked, pin: chosen,
   // Sent with every question, the first too (asked while the model downloads, before it says it can think): a model
   // that can't ignores it (ChatSession.reply).
-  thinking: $('think').checked && !spoken });
+  // Auto: the worker asks the model first whether this question wants thinking through (ChatSession.needsThinking).
+  thinking: spoken ? false : $('think').value === 'on' ? true : $('think').value === 'auto' ? 'auto' : false });
 
 // Voice mode: `text` asked ahead, as the user pauses, without showing it (see `ahead`). Not while a reply is being
 // written (or stopped), whose end the conversation doesn't hold yet; the question is then asked when it comes.
@@ -1463,7 +1464,9 @@ function onWorker({ data: m }) {
     // the answer's tokens over the whole time).
     const wrote = m.tokens + (m.thought ?? 0);
     const rate = m.writeMs > 0 && wrote > 1 ? `writing ${((1000 * (wrote - 1)) / m.writeMs).toFixed(1)}/s` : `(${((1000 * m.tokens) / m.ms).toFixed(1)}/s)`;
-    stats.textContent = `${m.tokens} tokens${m.thought ? ` (+${m.thought} thinking)` : ''} in ${(m.ms / 1000).toFixed(1)} s${m.writeMs > 0 ? ' · ' : ' '}${rate}${m.used ? ` · context ${Math.min(100, Math.round((100 * m.used) / m.context))}% full` : ''}`;
+    // With Think on Auto, whether the model chose to think, and how long the choice took.
+    const judged = m.judgeMs ? ` · thinking ${m.thought ? 'chosen' : 'skipped'} in ${(m.judgeMs / 1000).toFixed(1)} s` : '';
+    stats.textContent = `${m.tokens} tokens${m.thought ? ` (+${m.thought} thinking)` : ''} in ${(m.ms / 1000).toFixed(1)} s${m.writeMs > 0 ? ' · ' : ' '}${rate}${judged}${m.used ? ` · context ${Math.min(100, Math.round((100 * m.used) / m.context))}% full` : ''}`;
     meta.append(stats);
     if (m.text) meta.append(copyButton(m.text));
     const slow = speed.add(m.tokens, current.firstAt);
@@ -1739,13 +1742,18 @@ $('followups').onchange = () => {
     suggestions = null;
   }
 };
-// The Think switch, on unless turned off before (remembered in this browser).
+// Think: Auto (the model says, for each question, whether it wants thinking through first), On or Off, remembered
+// in this browser. On by default on a desktop (since 2026-11-02), Auto on a phone (2026-11-06, the user: "is there a
+// way to limit thinking for only when it needs it"; thinking costs most time there).
 try {
-  $('think').checked = localStorage.getItem('chat-think') !== 'off';
-} catch {}
+  const t = localStorage.getItem('chat-think');
+  $('think').value = ['auto', 'on', 'off'].includes(t) ? t : PHONE ? 'auto' : 'on';
+} catch {
+  $('think').value = PHONE ? 'auto' : 'on';
+}
 $('think').onchange = () => {
   try {
-    localStorage.setItem('chat-think', $('think').checked ? 'on' : 'off');
+    localStorage.setItem('chat-think', $('think').value);
   } catch {}
 };
 // A reply's thinking is over: how long it took, in its summary.

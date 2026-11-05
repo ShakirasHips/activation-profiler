@@ -26,6 +26,21 @@ const HYBRID_DELTA = ['qkv', 'z', 'out', null, 'gate', 'up', 'down', null];
 // comparison's questions, and looped.
 export const THINK_TOKENS = 3072;
 export const THINK_CLOSE = '\n\nConsidering the limited time by the user, I have to give the solution based on the thinking directly now.\n';
+// Think set to Auto (2026-11-06): what the model is asked, with the question, to say whether it wants thinking through
+// (ChatSession.needsThinking). One word, read from the first token's logits.
+export const JUDGE_MARGIN = 1;
+export const JUDGE = `Decide whether the question below needs to be thought through step by step before it is answered. Say Yes for maths, calculations, code, puzzles, planning, comparing options, or anything with several steps where a careless answer would go wrong. Say No for greetings, small talk, simple facts, definitions, rewording, or anything a good answer can give straight away. Answer with one word: Yes or No.
+
+Examples:
+Question: hi there -> No
+Question: who painted the Mona Lisa? -> No
+Question: what is 48 * 12 + 7? -> Yes
+Question: tell me a joke -> No
+Question: write a function that checks whether a number is prime -> Yes
+Question: what does 'candid' mean? -> No
+Question: plan a week of dinners for two on $60 -> Yes
+Question: thanks, that helped -> No
+Question: should I take the job with more pay or the one closer to home? -> Yes`;
 // Prompt tokens run through the model per call: enough rows to use the 4-row kernels, little scratch memory.
 const CHUNK = 64;
 const ROWS = 8; // logits rows a model keeps for reuse (copyRow)
@@ -990,6 +1005,48 @@ export class ChatSession {
    * empty thinking block: with Think on they wrote the answer as thoughts and ended, and the page said "(no reply)".)
    * Resolves to the reply (without its thinking, which earlier turns don't keep).
    */
+  /**
+   * Whether the last question of `chat` wants thinking through before it is answered: the model's own one-word
+   * judgement (Think set to Auto, 2026-11-06; the user: "is there a way to limit thinking for only when it needs
+   * it"). A short prompt (JUDGE) with the question, and the question before it for a follow-up, answered after an
+   * empty thinking block: the first token's logits for Yes against No decide. Only the question is read, about a
+   * hundred tokens: a fraction of a second. On the base model alone, whatever packages the reply will use.
+   */
+  async needsThinking(chat) {
+    const m = this.model;
+    if (!m.thinks) return false;
+    const q = String(chat.at(-1) ?? '').slice(0, 1500);
+    const before = chat.length >= 3 ? `\nIt follows this earlier question: ${String(chat.at(-3)).slice(0, 300)}` : '';
+    const head = `${JUDGE}\n\nQuestion:`;
+    const ids = m.prompt([`${head} ${q}${before} ->`]);
+    const one = (words) => words.map((w) => m.encode(w)).filter((a) => a.length === 1).map((a) => a[0]);
+    if (!this.judge) {
+      // Where the question's own tokens begin: the instruction before it is read once and its state kept.
+      const h = m.prompt([head]);
+      let cut = 0;
+      while (cut < h.length && cut < ids.length && h[cut] === ids[cut]) cut++;
+      this.judge = { yes: one(['Yes', 'yes', 'YES']), no: one(['No', 'no', 'NO']), cut: Math.max(1, cut - 1), seq: null };
+    }
+    if (!this.judge.yes.length || !this.judge.no.length) return true;
+    const { cut } = this.judge;
+    let s = this.judge.seq;
+    // The judge's own sequence, kept for the session: the instruction (about 200 tokens) is read once, its state
+    // saved, and each question is read after a rewind to it (a few dozen tokens).
+    if (!s || m.rewind(s, cut) !== cut) {
+      if (s) m.rewind(s, 0);
+      else s = this.judge.seq = m.newSeq(1024);
+      await m.forward(s, ids.slice(0, cut));
+      m.checkpoint(s);
+    }
+    const logits = await m.forward(s, ids.slice(cut));
+    const best = (ts) => Math.max(...ts.map((t) => logits[t]));
+    this.judged = { yes: best(this.judge.yes), no: best(this.judge.no), tokens: ids.length - cut };
+    // Yes must win clearly: on 26 labelled questions the 0.8B's Yes led by 0.0-0.9 on simple ones it then answered
+    // straight (the capital of France, is a tomato a fruit) and by 0.8-2.3 on ones to think through; the 2B by
+    // 2.1-3.2 on those and under 1 on all but one simple one (autothink.mjs, 2026-11-06).
+    return this.judged.yes - this.judged.no > JUDGE_MARGIN;
+  }
+
   async reply(chat, mix, { temperature = 0.7, maxTokens = 300, onText = () => {}, shouldStop = () => false, rand = Math.random, dry = null, thinking = false, onThinking = () => {}, thinkTokens = THINK_TOKENS } = {}) {
     const m = this.model;
     thinking = thinking && m.thinks;
@@ -1169,5 +1226,7 @@ export class ChatSession {
   close() {
     for (const p of this.parts.values()) this.model.freeSeq(p.seq);
     this.parts.clear();
+    if (this.judge?.seq) this.model.freeSeq(this.judge.seq);
+    this.judge = null;
   }
 }

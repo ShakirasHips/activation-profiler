@@ -9,6 +9,13 @@
 //
 // A finished file is marked by an empty `<name>.done` beside it (OPFS has no rename everywhere): one without its
 // mark (the tab closed mid-download) is downloaded again.
+//
+// Where the browser refuses OPFS altogether (the user's iPhone, iOS 18.7: `getDirectory()` fails with UnknownError,
+// "the operation failed for an unknown transient reason", as WebKit's contexts that keep nothing do; 2026-11-06), the
+// model is kept in IndexedDB instead, in 8 MB pieces (`pieces`, keyed `<name>:<index>`) with a row per file in `files`
+// ({ bytes, done }), and read back a piece at a time, each piece's buffer detached once copied (WebKit frees them
+// late: reading 386 MB of pieces back held 470 MB of them in the local WebKit). IndexedDB counts against the same
+// quota (1,000 MB on that iPhone, so the 0.8B keeps there and the 2B can't).
 
 const DIR = 'models';
 const PIECE = 8 << 20;
@@ -32,15 +39,17 @@ async function exists(d, name) {
 }
 
 /**
- * The model file `name` (`bytes` long) in OPFS, or null where it can't be kept there: { complete, read(view, at),
- * writer() }. `complete` when it is there whole; `read` fills `view` from byte `at` (a view on WebAssembly memory
- * is read into in place); `writer()` (when not complete) gives { write(chunk, at), done() } that keeps a download as
- * it comes in: `done()` says whether all of it was kept (a write that fails, out of room, ends the keeping, not the
- * download).
+ * The model file `name` (`bytes` long) in OPFS (or IndexedDB where OPFS is refused), or null where it can't be kept:
+ * { complete, read(view, at), writer() }. `complete` when it is there whole; `read` fills `view` from byte `at` (a
+ * view on WebAssembly memory is read into in place); `writer()` (when not complete) gives { write(chunk, at), done() }
+ * that keeps a download as it comes in: `done()` says whether all of it was kept (a write that fails, out of room,
+ * ends the keeping, not the download). `keep` names the models the site offers: the others' files go once this one
+ * is kept whole.
  */
 export async function modelFile(name, bytes, keep = []) {
   const d = await dir();
-  if (!d || !bytes) return null;
+  if (!bytes) return null;
+  if (!d) return dbFile(name, bytes, keep);
   let complete = false;
   try {
     complete = (await exists(d, `${name}.done`)) && (await (await d.getFileHandle(name)).getFile()).size === bytes;
@@ -127,6 +136,138 @@ export async function modelFile(name, bytes, keep = []) {
   };
 }
 
+// --- IndexedDB, where OPFS is refused ---
+
+const DB = 'tiny-ai-models';
+const req = (r) => new Promise((ok, no) => {
+  r.onsuccess = () => ok(r.result);
+  r.onerror = () => no(r.error);
+});
+const settled = (tx) => new Promise((ok, no) => {
+  tx.oncomplete = () => ok();
+  tx.onerror = () => no(tx.error);
+  tx.onabort = () => no(tx.error ?? new Error('the transaction was aborted'));
+});
+
+async function db() {
+  if (typeof indexedDB === 'undefined') return null;
+  try {
+    const r = indexedDB.open(DB, 1);
+    r.onupgradeneeded = () => {
+      r.result.createObjectStore('files');
+      r.result.createObjectStore('pieces');
+    };
+    return await req(r);
+  } catch {
+    return null;
+  }
+}
+
+/** The index of the piece holding byte `at` of a file. */
+const pieceOf = (at) => Math.floor(at / PIECE);
+/** The pieces of `name`: a key range over `<name>:<index>` (indexes padded, so the order is theirs). */
+const key = (name, i) => `${name}:${String(i).padStart(8, '0')}`;
+const range = (name) => IDBKeyRange.bound(`${name}:`, `${name}:￿`);
+
+/** Removes every piece and the row of `name`. */
+async function dbRemove(x, name) {
+  const tx = x.transaction(['files', 'pieces'], 'readwrite');
+  tx.objectStore('files').delete(name);
+  tx.objectStore('pieces').delete(range(name));
+  await settled(tx).catch(() => {});
+}
+
+async function dbFile(name, bytes, keep) {
+  const x = await db();
+  if (!x) return null;
+  let complete = false;
+  try {
+    const row = await req(x.transaction('files').objectStore('files').get(name));
+    complete = !!row?.done && row.bytes === bytes;
+  } catch {}
+  return {
+    complete,
+    async read(view, at) {
+      for (let o = 0; o < view.byteLength; ) {
+        const i = pieceOf(at + o), from = at + o - i * PIECE;
+        const piece = await req(x.transaction('pieces').objectStore('pieces').get(key(name, i)));
+        if (!piece) throw new Error('the kept model file is shorter than it should be');
+        const n = Math.min(view.byteLength - o, piece.byteLength - from);
+        if (n <= 0) throw new Error('the kept model file is shorter than it should be');
+        view.set(new Uint8Array(piece, from, n), o);
+        o += n;
+        // Its memory given back now, not when the browser gets round to it.
+        try {
+          piece.transfer?.(0);
+        } catch {}
+      }
+    },
+    async writer() {
+      let ok = true, chain = Promise.resolve();
+      // Each piece gathered whole before it is put (the network's pieces come in any size), the puts one after another.
+      let staging = new Uint8Array(PIECE), filled = 0, index = 0;
+      const put = (data, i) => {
+        chain = chain.then(async () => {
+          if (!ok) return;
+          const tx = x.transaction('pieces', 'readwrite');
+          tx.objectStore('pieces').put(data, key(name, i));
+          await settled(tx);
+        }).catch(() => {
+          ok = false;
+        });
+      };
+      chain = dbRemove(x, name);
+      return {
+        write(chunk, at) {
+          if (!ok || at !== index * PIECE + filled) {
+            ok = false; // out of order: not a download this keeps
+            return;
+          }
+          for (let o = 0; o < chunk.byteLength; ) {
+            const n = Math.min(PIECE - filled, chunk.byteLength - o);
+            staging.set(chunk.subarray(o, o + n), filled);
+            filled += n;
+            o += n;
+            if (filled === PIECE) {
+              put(staging.buffer, index++);
+              staging = new Uint8Array(PIECE);
+              filled = 0;
+            }
+          }
+        },
+        async done() {
+          if (ok && filled) {
+            put(staging.buffer.slice(0, filled), index++);
+            filled = 0;
+          }
+          await chain;
+          ok = ok && index * PIECE - PIECE < bytes && index === Math.ceil(bytes / PIECE);
+          if (ok) {
+            try {
+              const tx = x.transaction('files', 'readwrite');
+              tx.objectStore('files').put({ bytes, done: true }, name);
+              await settled(tx);
+            } catch {
+              ok = false;
+            }
+          }
+          if (!ok) {
+            await dbRemove(x, name);
+            return false;
+          }
+          // Models the site no longer offers go (as above).
+          const keeping = new Set([name, ...keep]);
+          try {
+            const names = await req(x.transaction('files').objectStore('files').getAllKeys());
+            for (const k of names) if (!keeping.has(k)) await dbRemove(x, k);
+          } catch {}
+          return true;
+        },
+      };
+    },
+  };
+}
+
 /** Whether a kept model in the Cache API is worth reading back (not in WebKit: see above). */
 export const cacheReadable = () => {
   const ua = globalThis.navigator?.userAgent ?? '';
@@ -137,7 +278,14 @@ export const cacheReadable = () => {
  *  1 GB), so the one chosen takes the room of the other, which is downloaded again if chosen back. */
 export async function dropOtherModels(name) {
   const d = await dir();
-  if (!d) return;
-  const keeping = new Set([name, `${name}.done`]);
-  for await (const k of d.keys()) if (!keeping.has(k)) await d.removeEntry(k).catch(() => {});
+  if (d) {
+    const keeping = new Set([name, `${name}.done`]);
+    for await (const k of d.keys()) if (!keeping.has(k)) await d.removeEntry(k).catch(() => {});
+    return;
+  }
+  const x = await db();
+  if (!x) return;
+  try {
+    for (const k of await req(x.transaction('files').objectStore('files').getAllKeys())) if (k !== name) await dbRemove(x, k);
+  } catch {}
 }

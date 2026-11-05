@@ -4,7 +4,8 @@
 // browser's `room`), progress, ready, kept (whether a fresh download stayed in the cache), net (a request over the
 // network, for the page's light), route,
 // thinking, text, done, followups, device, context, private, error (see chat-app.js). An ask with `thinking` has a
-// model that can (Qwen's) think first, its thoughts sent as `thinking`. `private` keeps the router and every
+// model that can (Qwen's) think first, its thoughts sent as `thinking`; with `thinking: 'auto'` the model says first
+// whether the question wants that (ChatSession.needsThinking). `private` keeps the router and every
 // published package in the browser's cache, and an `ask` with `onDevice` then picks packages here (route-local.js), so
 // nothing about the question leaves the device; without the network, packages are picked here too, from what is kept.
 // Asks run one at a time, in the order they came; `stop` with an ask's `id` stops that one (or skips it, if it hasn't
@@ -281,8 +282,9 @@ function load(gpu = false, context = null) {
     warning = await checkCpu();
     // The MTP head (base.json's `mtp`), for the CPU model to draft the token after next: fetched (and kept in the
     // Cache API) only where the model uses it, after the model is ready; a reply begun before it simply doesn't draft.
-    // Not on a phone for a model its tab can barely hold (the 2B): the head's file and its copy are memory first.
-    if (base.mtp && !(PHONE && base.bytes > 0.6e9)) {
+    // Not on a phone's CPU for a model its tab can barely hold (the 2B): the head's file and its copy are memory
+    // first; on the GPU the head goes where the model is.
+    if (base.mtp && !(PHONE && base.bytes > 0.6e9 && !model.gpu)) {
       model.useMtp(async () => new Uint8Array(await (await cached(base.mtp)).res.arrayBuffer())).catch((e) => console.warn(`no drafting: ${e.message ?? e}`));
     }
     session = new ChatSession(model);
@@ -700,6 +702,13 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
   if ((code || !packages) && !spoken) maxTokens = Math.max(maxTokens, CODE_TOKENS);
   // Voice mode: the reply will be heard, not read.
   if (spoken) turns = [...turns.slice(0, -1), `${turns.at(-1)}${SPOKEN}`];
+  // Think set to Auto: the model says first whether this question wants thinking through (`judgeMs`, for the page).
+  let judgeMs = 0;
+  if (thinking === 'auto') {
+    const t0 = performance.now();
+    thinking = !spoken && !stop && (await session.needsThinking(turns));
+    judgeMs = performance.now() - t0;
+  }
   const start = performance.now();
   // Answer tokens, thinking tokens, and when the first of either came (writing speed leaves out reading the prompt).
   let n = 0, thought = 0, firstAt = 0;
@@ -727,7 +736,7 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
   // `thought`: thinking tokens; `writeMs`: from the first token written (thought or answer) to the end; `drafts`: the
   // MTP head's guesses this reply ran and how many were kept (none where it doesn't draft).
   const end = performance.now();
-  post({ type: 'done', id, text, tokens: n, thought, writeMs: firstAt ? end - firstAt : 0, ms: end - start, used: model.prompt([...turns, text]).length, context: model.context, drafts: [session.drafted - drafted, session.accepted - accepted] });
+  post({ type: 'done', id, text, tokens: n, thought, writeMs: firstAt ? end - firstAt : 0, ms: end - start, judgeMs, used: model.prompt([...turns, text]).length, context: model.context, drafts: [session.drafted - drafted, session.accepted - accepted] });
   if (followUps && !stop && text) {
     suggesting = suggest(id, [...turns, text], unique)
       .catch(() => {})

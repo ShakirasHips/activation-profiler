@@ -91,7 +91,9 @@ self.onmessage = async ({ data: m }) => {
     asked.set(key, times);
     let reply = /remember/i.test(m.chat.at(-1)) ? `Remembered (${m.memo?.upTo}): ${m.memo?.summary}` : long ? LONG : /\bweb page\b/i.test(m.chat.at(-1)) ? WEB : /\boptions\b/i.test(m.chat.at(-1)) ? OPTIONS : /\bcode\b/i.test(m.chat.at(-1)) ? CODE : times > 1 ? AGAIN : REPLY;
     // Asked to think first: its thoughts, a few words at a time, before the reply.
-    if (m.thinking && THINKS) {
+    // (Auto: it "decides" by the question: a greeting or thanks needs none.)
+    const auto = m.thinking === 'auto' && !/^(hi|hello|hey|thanks)\b/i.test(m.chat.at(-1));
+    if ((m.thinking === true || auto) && THINKS) {
       for (const t of ['The user asks', 'The user asks about dense bread.', 'The user asks about dense bread. Proofing is the usual cause.']) {
         post({ type: 'thinking', id: m.id, text: t });
         await sleep(20);

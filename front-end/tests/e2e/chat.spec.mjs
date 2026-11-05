@@ -91,7 +91,7 @@ test('follow-ups and packages can be switched off, and stay off', async ({ page 
   await expect(page.getByLabel('Packages')).not.toBeChecked();
 });
 
-test('a model that can think thinks first by default, its thoughts folded above the reply, and Think turns it off', async ({ page }) => {
+test('a model that can think thinks first by default, its thoughts folded above the reply, and Think turns it off', async ({ page }, info) => {
   await openChat(page, '/', { thinks: true });
   // Offered once the model is loaded and says it can.
   await expect(page.locator('#think-l')).toBeHidden();
@@ -106,15 +106,26 @@ test('a model that can think thinks first by default, its thoughts folded above 
   await thought.locator('summary').click();
   await expect(thought.locator('p')).toHaveText('The user asks about dense bread. Proofing is the usual cause.');
   await openSettings(page);
-  await expect(page.getByLabel('Think')).toBeChecked();
-  await page.getByLabel('Think').uncheck();
+  // On by default on a desktop; Auto (the model decides for each question) on a phone.
+  await expect(page.locator('#think')).toHaveValue(/phone/.test(info.project.name) ? 'auto' : 'on');
+  await page.locator('#think').selectOption('off');
   await page.locator('#input').fill('Why does it need to rise?');
   await page.locator('#input').press('Enter');
   await expect(page.locator('.msg.bot .meta')).toHaveCount(2);
   await expect(thought).toHaveCount(1);
   await page.reload();
   await openSettings(page);
-  await expect(page.getByLabel('Think')).not.toBeChecked();
+  await expect(page.locator('#think')).toHaveValue('off');
+  // Auto: a greeting gets no thinking, a question does (the earlier turns, shown again, keep only their answers).
+  await page.locator('#think').selectOption('auto');
+  await page.locator('#input').fill('Hi there');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .meta')).toHaveCount(3);
+  await expect(thought).toHaveCount(0);
+  await page.locator('#input').fill('How long should the second rise take?');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .meta')).toHaveCount(4);
+  await expect(thought).toHaveCount(1);
 });
 
 test('a model that can\'t think has no Think switch', async ({ page }) => {

@@ -406,7 +406,8 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     (`packages: false` where the published packages aren't the model's); `takesPackages` is gone. The About page names
     the model from base.json whenever it isn't SmolLM2-360M.
   - *Thinking* (Think, in the settings, for a model with thinking blocks, which the worker's `ready` says; on by
-    default since 2026-11-02 (the user's call; off before), remembered, never in voice mode; sent with every question,
+    default since 2026-11-02 (the user's call; off before), remembered, never in voice mode; since 2026-11-06 a
+    three-way choice, Auto, On, Off, Auto the default on phones: *Think on Auto*, below; sent with every question,
     the first too, and a model that can't think ignores it): the reply starts with an open `<think>`, as Qwen's template does with
     thinking on, and its thoughts come as `thinking` messages, folded above the reply ("Thought for 12.3 s"); earlier
     turns keep only the answer. It thinks at most 3,072 tokens (`THINK_TOKENS`; 1,024 until 2026-11-03, when the base
@@ -426,6 +427,21 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     package's 8 of 8 and the writing package's email request both times; Qwen alone none of 38 (it thought to the
     1,024-token cap in 37). With the fix none of the 38 is, but a package writes its answer twice, a draft as thoughts
     and then the answer, so those replies take about twice as long.
+  - *Think on Auto* (2026-11-06; the user: "is there a way to limit thinking for only when it needs it"). Qwen3.5
+    thinks whenever its template says to, so the choice has to be made before the reply: with Think on Auto the
+    worker asks the model itself first (`ChatSession.needsThinking`): a fixed instruction with nine examples
+    (`JUDGE`: Yes for maths, code, puzzles, planning, comparing options, several steps; No for greetings, small
+    talk, simple facts, definitions, rewording), the question (and the question before it, for a follow-up), ` ->`,
+    and the first token's logits for Yes against No, on the base model alone. Yes must lead by more than 1
+    (`JUDGE_MARGIN`): on 26 labelled questions (`runs/build/q35-sizes/autothink.mjs`, 14 simple, 12 to think
+    through) the 0.8B's Yes led by 0.0-0.9 on simple questions it then answers straight (the capital of France, is a
+    tomato a fruit) and by 0.8-2.3 on the others, the 2B's by under 1 on all simple ones but a two-line email (2.5)
+    and by 2.1-3.2 on the others: 25 of 26 each with the margin (the 0.8B's one miss: dense sourdough, 0.8, answered
+    straight; the 2B's: the email, thought through), 19 and 22 without it, and 14 of 26 for the 0.8B before the
+    examples (it said Yes to nearly everything). The instruction and examples are read once a session: the judge's
+    sequence keeps its state after them (`checkpoint`), and each question reads only its own tokens after a
+    `rewind`. The reply's summary says "thinking chosen" or "thinking skipped" and how long the choice took. Voice
+    mode never thinks, as before.
   - *Thinking that goes round in circles, and the edit that ends it* (2026-11-03). Qwen3.5-0.8B's thinking loops:
     given 8,192 tokens on the long typed questions (`pack-answer --think --think-budget 8192`, without the repetition
     guard), it ended its thinking by itself on 8 of 220 and 13 of 330 (4%); 211 and 317 ended in a loop (eight in ten
@@ -781,7 +797,20 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     later (a failed self-check, the switch) reads the kept file, or downloads again (`restream`), since nothing
     of the file is held. The self-test streams the file the same way (`--stream`): the phones' 2B on the GPU
     within 3.6e-5 of PyTorch's logits, the fallback as the CPU before. The phone rule above went with it: a phone
-    may use its GPU for any model it lists.
+    may use its GPU for any model it lists. The user's iPhone then ran the 2B on its GPU ("it works"), so the
+    phone-only file was withdrawn the same day (the user: "the regular 2b on phones"): base.json lists the regular
+    2B for every device (the `phones` mechanism stays in the page for a file that may need it again), and a phone
+    with the model on its GPU gets the MTP head too. The phone's store is 1,000 MB ("storage: 1,000 MB offered, 3 MB
+    used"), so neither 2B is ever kept there; the 0.8B is, through IndexedDB (below).
+  - *IndexedDB where OPFS is refused* (2026-11-06). The user's iPhone (iOS 18.7, Safari 26) refuses `getDirectory()`
+    from the page and from a worker with UnknownError, "the operation failed for an unknown transient reason", the
+    error WebKit's contexts that keep nothing give; the cause on the phone isn't known (not a quota: 3 MB used). So
+    `model-file.js` keeps the model in IndexedDB where OPFS won't open: 8 MB pieces keyed `<name>:<index>` and a row
+    per file ({ bytes, done }), written as the download comes (each piece gathered whole first) and read back a
+    piece at a time into the model's memory, the piece's buffer detached once copied. In the local WebKit's
+    no-storage context, 386 MB of pieces write in 0.6 s against the same quota, survive a reload and read back whole
+    (`runs/build/q35-sizes/wk-idb.mjs`; the reading held 470 MB of pieces before the detaching). The same `room()`
+    rule applies, so the 0.8B is kept on that phone and the 2B isn't.
   - *Smaller and faster, measured* (the same night, the user's three agreed items; tracker #46-#48): the 0.8B as a
     draft model for the 2B and 4B (#46) was measured before building (`scripts/draft_agreement.py`,
     `runs/build/q35-sizes/rows_bench.mjs`): the 0.8B's likeliest token is the 4B's 67.3% of the time on held-out

@@ -146,8 +146,9 @@ file's "Current state" if that changes.
   a third faster on one thread, KL 0.0009, *Inputs at 8 bits*; with three helpers or more it drafts the token after
   next with Qwen3.5's MTP head, 1.1-1.3x, *Drafting the token after next*) and on the GPU about 193 tokens/s, 1.1x more with drafting where its guesses are kept (138–141
   before 2026-11-04's fused kernels, sparse readback and drafting there; *The GPU: fewer dispatches*). Since 2026-11-02 (release
-  `site-20261101-2157`) it answers with its own packages (below), and Think (settings, on by default since 2026-11-02) has it think
-  first. Since 2026-11-03 the model is Qwen3.5 with the "Weight-Space Programming" edit (two rank-one changes to
+  `site-20261101-2157`) it answers with its own packages (below), and Think (settings, on by default since 2026-11-02;
+  Auto, On or Off since 2026-11-06, Auto the default on phones: the model says first whether a question wants
+  thinking through, `ChatSession.needsThinking`, `docs/chat.md` *Think on Auto*) has it think first. Since 2026-11-03 the model is Qwen3.5 with the "Weight-Space Programming" edit (two rank-one changes to
   layers 15 and 19's down_proj, `models/qwen3.5-0.8b-856ff9b9.bin`; the unedited file is in `runs/build/q35-sizes/unedited-08b`, its
   base.json `runs/build/wsp/base-before-wsp.json`): its thinking no longer goes round in circles, so Think gets 3,072
   tokens (was 1,024) and the judge rates Qwen alone with Think +0.29 above before; packages without Think -0.16
@@ -202,7 +203,10 @@ file's "Current state" if that changes.
   (4,210 MB peak for the 971 MB file): since 2026-11-06 a WebKit without a file keeps no copy, and `pieces()`
   detaches each piece the body gave once used; and the GPU gets the file piece by piece as it arrives
   (`ChatModel.loadToGpu`, `ChatGpu.write`; the header describes the blobs first, `describeFile`), never whole in the
-  page, where it was held twice (`docs/chat.md`, *The phone refuses the file*). Measured and not built: the 0.8B as a draft model (1.35x at best on the
+  page, where it was held twice (`docs/chat.md`, *The phone refuses the file*); with that the user's iPhone runs the
+  regular 2B on its GPU, so the phone-only file was withdrawn (its mechanism, `phones: true`, stays in the page), and a
+  model is kept in IndexedDB in 8 MB pieces where the browser refuses OPFS, as that phone does (`model-file.js`;
+  `docs/chat.md`, *IndexedDB where OPFS is refused*). Measured and not built: the 0.8B as a draft model (1.35x at best on the
   CPU, slower on the GPU) and 3-bit FFNs on the 4B (KL 0.032 -> 0.120); the 8-bit scales (#47) are next. Studies on the live 0.8B
   (`scripts/qwen35_study.py`, `runs/profiles/chat-models.json`): each group's scale as a byte into a table of 256 per
   matrix costs nothing (15.5 MB less; the format would have to change), 3 bits on any matrix kind costs too much
