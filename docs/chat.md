@@ -231,7 +231,8 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   base.json's `context` where that says more (`ChatModel.load`'s `maxContext`): Qwen3.5's file was exported for
   4,096 positions (`chat-export --context`) and a new file would mean downloading it again, so base.json says
   262,144. Changing the size makes the sequences again (the next reply reads the conversation again; packages stay
-  loaded). A reply can be up to 1,000 tokens, and the conversation keeps room for one (or for half the context, if
+  loaded). A reply can be up to 2,000 tokens (1,000 until 2026-11-05; 4,000 with a web package or for a model
+  answering alone, as the 2B and 4B do), and the conversation keeps room for one (or for half the context, if
   less); thinking first shares what is left with the answer (`ChatSession.reply`). `node front-end/chat/long-selftest.mjs
   [model] [positions] [--gpu <node_modules>]` checks that a growing sequence gives exactly the logits of one with room
   from the start, that going back to a state saved before it grew does too, and that a code said at the start of a

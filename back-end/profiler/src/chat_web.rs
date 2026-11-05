@@ -277,7 +277,7 @@ fn export_hybrid(s: &ExportSettings, raw: &Value) -> Result<()> {
         bail!("{}: {lk} DeltaNet key heads for {lv} value heads; each key head serves a whole number of value heads", s.model);
     }
     if lk != lv {
-        eprintln!("{}: {lk} DeltaNet key heads for {lv} value heads (each shared by {}): the Rust model runs it; the page doesn't yet", s.model, lv / lk);
+        eprintln!("{}: {lk} DeltaNet key heads for {lv} value heads (each shared by {})", s.model, lv / lk);
     }
     if c["attn_output_gate"] != true || c["tie_word_embeddings"] != true || c["attention_bias"] == true || !c["mlp_only_layers"].as_array().is_none_or(|a| a.is_empty()) {
         bail!("{}: the page runs gated attention without biases and tied embeddings, every layer with its mixer", s.model);

@@ -369,7 +369,10 @@ def keep_tokens(model_id, out_path):
     parents = {v[a + b]: (v[a], v[b]) for a, b in merges}
 
     def texts():
-        for f in sorted(glob.glob("data/teacher/*/*.jsonl") + glob.glob("data/domains/*/*.jsonl")):
+        # Every teacher's answers (teacher, teacher-if, teacher-web2, teacher-web4: the web ones' HTML, CSS and JavaScript
+        # were left out until 2026-11-05, so DOCTYPE, .getElementById and addEventListener weren't kept, and a model
+        # without a web package wrote pages as "<!Dive into the physics world!>") and the forum conversations.
+        for f in sorted(glob.glob("data/teacher*/*/*.jsonl") + glob.glob("data/domains/*/*.jsonl")):
             for line in open(f):
                 try:
                     m = json.loads(line)

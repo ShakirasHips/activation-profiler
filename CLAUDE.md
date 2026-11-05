@@ -205,7 +205,8 @@ file's "Current state" if that changes.
   (parts present in the code, no error) rose for the card, the to-do list, CSS alone, the balls and Snake, but run and
   watched in a browser no package's bouncing balls work (0 of 12 released, 1 of 52 in every round; the teacher's 4 of
   4), no package finds the precedence bug, and the chat keeps a page through a change 23 of 36 times (28 before).
-  Code replies may run to 2,000 tokens. Since 2026-11-04 (release `site-20261104-1013`) the repetition guard counts
+  Code replies may run to 4,000 tokens, any reply to 2,000 (since 2026-11-05; 2,000 and 1,000 before), and a
+  model answering alone (the 2B and 4B) gets 4,000 for every reply. Since 2026-11-04 (release `site-20261104-1013`) the repetition guard counts
   only runs of 32 tokens or more inside a code block: as for prose it had bent code's names (`canvas.getContext '2d'`,
   `ball.Radius`, `getElement_byId`), most of why the programs failed (`docs/packages.md`, *The repetition guard and
   code*), and JavaScript is `runs/packs-web6`, trained on the teacher's programs in one shape

@@ -1199,7 +1199,7 @@ function ask(text, { again = false, id: given = null, enough = false } = {}) {
 }
 
 // `again`: Retry (the worker writes code a little less steadily then, so it can come out different).
-const askMessage = (id, chat, spoken, again = false) => ({ type: 'ask', id, chat, memo, temperature: Number($('temp').value), again, maxTokens: spoken ? 300 : 1000,
+const askMessage = (id, chat, spoken, again = false) => ({ type: 'ask', id, chat, memo, temperature: Number($('temp').value), again, maxTokens: spoken ? 300 : 2000,
   packages: $('packages').checked && !alone, followUps: $('followups').checked && !spoken, spoken, onDevice: $('private').checked, pin: chosen,
   // Sent with every question, the first too (asked while the model downloads, before it says it can think): a model
   // that can't ignores it (ChatSession.reply).

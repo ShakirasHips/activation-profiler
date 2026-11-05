@@ -4,8 +4,11 @@
 // width on every piece behind a CSS transition, as before, restarted the transition before it could begin: in a
 // 10 s download the bar stood still in 568 of 581 frames and moved in 12 jumps of up to 44 px.
 // With no figure (set(null)) the meter shows work of no known length: its blocks march (still, with reduced motion).
+// The fill is drawn in whole blocks (site.css: BLOCK px of fill, GAP px between), so a block appears at once instead
+// of growing from a sliver as the figure creeps up (2026-11-05; the user: "they look weird when going up").
 // To a screen reader it is a progress bar (role progressbar, its figure as aria-valuenow; none while busy).
 const TAU = 0.12; // s: how quickly the fill catches up (95% of a gap in about 0.35 s)
+const BLOCK = 5, GAP = 2; // px: as site.css's .meter div draws them
 const live = new Set();
 let frame = 0, last = 0;
 
@@ -76,7 +79,14 @@ export class Meter {
   }
 
   draw() {
-    this.fill.style.width = `${(100 * this.shown).toFixed(2)}%`;
+    // Whole blocks of the room inside the frame (its padding and border are outside the fill); at 1, the whole room.
+    const room = this.el.clientWidth - 2;
+    if (!(room > 0)) {
+      this.fill.style.width = `${(100 * this.shown).toFixed(2)}%`;
+      return;
+    }
+    const blocks = Math.floor((this.shown * room + GAP) / (BLOCK + GAP));
+    this.fill.style.width = this.shown >= 1 ? '100%' : `${Math.max(0, blocks * (BLOCK + GAP) - GAP)}px`;
   }
 }
 
