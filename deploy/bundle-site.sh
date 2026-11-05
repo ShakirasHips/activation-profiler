@@ -16,7 +16,9 @@ cd "$(dirname "$0")/.."
 
 [ "${PUBLISH:-0}" = 1 ] && ./target/release/activation-profiler pack-publish --out runs/site
 TAG=site-$(date -u +%Y%m%d-%H%M)
-TMP=$(mktemp -d)
+# Under runs/build, not /tmp: on this machine /tmp is memory (16 GB), which a 5 GB tar and its parts filled once.
+mkdir -p runs/build/tmp
+TMP=$(mktemp -d runs/build/tmp/bundle.XXXXXX)
 tar -cf "$TMP/site.tar" -C runs/site .
 split -b 1900m -a 2 "$TMP/site.tar" "$TMP/site.tar."
 rm "$TMP/site.tar"
