@@ -178,7 +178,9 @@ file's "Current state" if that changes.
   2,048 broke it). A site bundle is split under GitHub's 2 GB asset limit. The 2B and 4B are exported on a
   vocabulary that keeps web code's tokens (`runs/build/qwen35-vocab-code.json`, 93,977: the English one left out
   DOCTYPE, `.getElementById` and the like, which only the 0.8B's web packages had learnt to write in pieces; the
-  0.8B keeps the 91,683 its packages are trained on). Studies on the live 0.8B
+  0.8B keeps the 91,683 its packages are trained on). Thinking loops: the 2B loops as the unedited 0.8B did (its
+  thinking ends by itself 5 of 22 times, 16 loop), the 4B doesn't (21 of 22, median 1,182 tokens); the 2B needs a
+  loop edit of its own (`docs/chat.md`, *Do they loop?*). Studies on the live 0.8B
   (`scripts/qwen35_study.py`, `runs/profiles/chat-models.json`): each group's scale as a byte into a table of 256 per
   matrix costs nothing (15.5 MB less; the format would have to change), 3 bits on any matrix kind costs too much
   (attention alone KL 0.060 → 0.080), and healing the 4-bit weights toward the original recovers a tenth of the

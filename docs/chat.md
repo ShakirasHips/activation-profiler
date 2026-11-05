@@ -619,6 +619,15 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     exported again on it (970.6 MB and 2,257.1 MB, gzipped 870 and 2,037; the same KL, 0.0440 and 0.0321; every
     self-test as before) and write a bouncing-balls page as one expects. The 0.8B keeps its 91,683: its packages
     are trained against those ids, and a new vocabulary there means every package retrained.
+  - *Do they loop?* (the same night; the user asked whether the 0.8B's loop edit, *Thinking that goes round in
+    circles* below, applies to them). The same check on questions 21-22 of each topic (22; `pack-answer --think
+    --think-budget 4096` on the Rust models, no guard; `runs/answers/sizes`, counted by
+    `runs/build/q35-sizes/count_loops.py` as the 0.8B's were): the 2B ends its thinking by itself on 5 of 22 and
+    16 end in a loop (the 0.8B before its edit: 4% ended by themselves), its answer looping once; the 4B ends it by
+    itself on 21 of 22 (median 1,182 tokens) and loops nowhere. So the loops are the small models' (Qwen's card says
+    so of the 0.8B), the 4B needs no edit, and the 2B needs one of its own: the post's direction and neurons are the
+    0.8B's weights, so `direction_edit.py` would have to find the 2B's (its loops are there to learn from), and the
+    chat meanwhile cuts the 2B's thinking at 3,072 tokens with the guard, as it cut the 0.8B's before the edit.
   - *A model chosen in the settings* (`base.json`'s `others`): `chat-export --as-other` writes a model into
     `models/` and adds `{ model, path, bytes, packages: false }` to base.json's `others` instead of making it the
     chat's model; `deploy-backend.sh` makes each its gzip copy and names it in its entry; an entry's `mtp` and
