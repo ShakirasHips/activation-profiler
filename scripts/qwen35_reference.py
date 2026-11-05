@@ -355,7 +355,11 @@ def byte_alphabet():
     return {chr(c): b for b, c in zip(bs, cs)}
 
 
-def keep_tokens(model_id, out_path):
+def keep_tokens(model_id, out_path, ascii_too="ascii"):
+    """With `ascii_too` (the default): every token whose text is printable ASCII as well, 127,733, so any English or
+    code is written in the tokens the model learnt (2026-11-05: the texts' tokens alone left out `ctx` at a line's
+    start, `.arc`, `.beginPath`, `.lineTo` and `.PI`, and the 4B drew its circles with fillRect, unable to say arc).
+    "text" keeps only the texts' tokens."""
     import collections
     import unicodedata
 
@@ -400,6 +404,11 @@ def keep_tokens(model_id, out_path):
         if "\ufffd" not in text and not any(unicodedata.category(ch)[0] in "LM" for ch in text):
             letterless.add(i)
     keep = set(counts) | letterless | {i for t, i in v.items() if len(t) == 1}
+    if ascii_too == "ascii":
+        for t, i in v.items():
+            text = bytes(back[c] for c in t).decode("utf-8", errors="replace")
+            if text and all(32 <= ord(ch) < 127 or ch in "\n\t" for ch in text):
+                keep.add(i)
     stack = list(keep)
     while stack:
         for p in parents.get(stack.pop(), ()):
@@ -494,7 +503,7 @@ def main():
     if sys.argv[1] == "eval":
         return evaluate(*sys.argv[2:5])
     if sys.argv[1] == "vocab":
-        return keep_tokens(*sys.argv[2:4])
+        return keep_tokens(*sys.argv[2:5])
     if sys.argv[1] == "gptq":
         torch.set_num_threads(16)
         return gptq_all(*sys.argv[2:4])

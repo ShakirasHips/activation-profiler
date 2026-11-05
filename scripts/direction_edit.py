@@ -50,19 +50,27 @@ def load_model(model_id, device):
 
     d = model_id if os.path.isdir(model_id) else snapshot_download(model_id)
     tok = AutoTokenizer.from_pretrained(d)
+    # The checkpoint's tensors as stored (bf16) and the model built on the device, filled one at a time: a 4B in f32
+    # is 16 GB, and holding it in RAM beside its bf16 copy ran the machine out of memory (systemd-oomd, 2026-11-05).
     sd = {}
     for f in glob.glob(f"{d}/*.safetensors"):
         with safe_open(f, "pt") as s:
             for k in s.keys():
                 if k.startswith("model.language_model."):
-                    sd["model." + k[len("model.language_model.") :]] = s.get_tensor(k).float()
+                    sd["model." + k[len("model.language_model.") :]] = s.get_tensor(k)
     cfg = AutoConfig.from_pretrained(d).text_config
     cfg._attn_implementation = "sdpa"
-    m = Qwen3_5ForCausalLM(cfg).float().eval()
-    missing, unexpected = m.load_state_dict(sd, strict=False)
-    assert not [k for k in missing if k != "lm_head.weight"] and not unexpected, (missing, unexpected)
+    with torch.device(device):
+        m = Qwen3_5ForCausalLM(cfg).float().eval()
+    own = m.state_dict()
+    missing = [k for k in own if k not in sd and k != "lm_head.weight"]
+    unexpected = [k for k in sd if k not in own]
+    assert not missing and not unexpected, (missing, unexpected)
+    with torch.no_grad():
+        for k, v in sd.items():
+            own[k].copy_(v)
     m.tie_weights()
-    return m.to(device), tok, d
+    return m, tok, d
 
 
 def prompt_text(question):

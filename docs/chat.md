@@ -618,7 +618,16 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     93,977 tokens (2,294 more, none dropped, in `runs/build/qwen35-vocab-code.json`), and the 2B and 4B were
     exported again on it (970.6 MB and 2,257.1 MB, gzipped 870 and 2,037; the same KL, 0.0440 and 0.0321; every
     self-test as before) and write a bouncing-balls page as one expects. The 0.8B keeps its 91,683: its packages
-    are trained against those ids, and a new vocabulary there means every package retrained.
+    are trained against those ids, and a new vocabulary there means every package retrained. That wasn't the end
+    of it: the 4B drew its balls with fillRect three replies running, thinking "I'll replace fillRect with arc" and
+    never managing to, because `.arc`, `.beginPath`, `.lineTo`, `.moveTo`, `.PI`, `.vx` and `ctx` at a line's start
+    weren't in the teacher's answers either. A keep-list drawn from what our texts happen to hold will always miss
+    something, so the rule is now the user's: cut only other languages. `vocab` keeps every token whose text is
+    printable ASCII (127,733: all English and all code) and the non-ASCII ones the texts use (accented words,
+    symbols, emoji), 140,758 of 248,070 (`runs/build/qwen35-vocab-ascii.json`; `vocab <model> <out> text` gives the
+    texts-only list); what goes is other scripts' words, which single characters still spell. The embedding grows
+    by 47K rows: 96 MB on the 2B, 120 MB on the 4B, and the output layer a little slower. The 2B and 4B are
+    exported on it (the 4B first, the 2B with its loop edit below).
   - *Do they loop?* (the same night; the user asked whether the 0.8B's loop edit, *Thinking that goes round in
     circles* below, applies to them). The same check on questions 21-22 of each topic (22; `pack-answer --think
     --think-budget 4096` on the Rust models, no guard; `runs/answers/sizes`, counted by
@@ -628,6 +637,45 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     so of the 0.8B), the 4B needs no edit, and the 2B needs one of its own: the post's direction and neurons are the
     0.8B's weights, so `direction_edit.py` would have to find the 2B's (its loops are there to learn from), and the
     chat meanwhile cuts the 2B's thinking at 3,072 tokens with the guard, as it cut the 0.8B's before the edit.
+  - *The 2B's own loop edit* (the same night, the user: "we should fix the looping in the 2b with the direction
+    edit"). Its looping thoughts on questions 1-20 of each topic (220, `pack-answer --think --think-budget 4096`
+    on the Rust model, 9 minutes: 159 end in a loop, 60 by themselves; `runs/answers/sizes/2b-long-think-nodry.jsonl`),
+    `direction_edit.py direction` on them (67 loops with a productive window before, 49 to fit, 18 held out;
+    `runs/build/dir-loop-2b`): the MLPs writing most along the direction are layers 19 (0.71) and 15 (0.53), the
+    0.8B's and the post's two, then 16, 14 and 23 (0.69 in its top 64). `score` on the held-out 18, layers 15 and
+    19, k 64: alpha 4 moves repetitive text -0.109 nats a token and productive -0.060, alpha 6 -0.186 and -0.096
+    (the 0.8B's ratio); a random direction 0.00. Written into the Rust model (`write --page`) and run on the 22
+    held-out questions: unedited 5 of 22 end their thinking by themselves and 16 loop; layers 15,19 alpha 4: 19 end,
+    2 loop, median 1,856 tokens, 17 within the chat's 3,072 (13 within 2,048); alpha 6: 18 end, 0 loop, median 2,332,
+    16 within 3,072; layers 15,19,23 alpha 4: 11 end, 12 loop (23 hurts, as it did on the 0.8B). Alpha 4 on 15 and
+    19 is the edit: it concludes soonest and changes least. Written into a checkpoint (`runs/models/qwen35-2b-loop-hf`),
+    rounded by GPTQ and exported under the 2B's name on the ASCII vocabulary (the layer matrices from the edited
+    rounding, the embedding and norms from the original, which the edit doesn't touch, as the 0.8B's was made):
+    KL from the edited checkpoint 0.0446 (the rounding), from the original 0.0485 (the edit adds 0.004; the 0.8B's
+    post edit added 0.008), the likeliest token 89.9%. The exported model on the 22 questions: 20 end their thinking
+    by themselves, 2 loop, median 2,732 tokens. In the chat, Think on, it wrote the bouncing-balls page with circles
+    after 882 tokens of thought. `direction_edit.py` builds the model on the device a tensor at a time now (the 4B in
+    f32 in RAM, 24 GB at peak, had systemd-oomd kill the study below and swap out the user's session).
+  - *Does the direction sit at the same depth in every size?* (the user's pick among the ideas offered that night;
+    `scripts/loop_direction_compare.py`, `runs/build/dir-loop-{08b,4b}-read2b`, `runs/build/q35-sizes/compare3.txt`).
+    The 0.8B and the 2B both loop from layers 15 and 19 of 24, so the question was whether the 4B, which doesn't
+    loop, carries the same direction at the same depth (its layers 20 and 25 of 32). All three were given the 2B's
+    looping windows to read (the 4B makes none of its own), and each layer's direction was read through the shared
+    vocabulary (the final norm, then the tied embedding: what tokens it promotes and demotes), since the hidden sizes
+    differ. The 0.8B and 2B agree more the deeper the layer (correlation 0.11 at layer 0, 0.52 at 23; of each layer's
+    1,000 most demoted tokens they share 40 at layer 15 and 124 at 19, 4 by chance), and the direction reads the
+    same in both: it promotes the loop's own markers ("...*", "...**", "…]") and demotes the qualifying words of
+    productive prose (" typically", " often", " rather", " under"); the 0.8B reading the 2B's loops gets layers 23
+    and 15, not its own 19 and 15, so whose loops are read matters too. The 4B is another matter: its MLPs writing
+    most along the direction are layers 27 and 29 of 32 (0.84 and 0.91 deep), not 20 and 25; its correlation with
+    the 2B is half the small models' (0.14 against 0.24); its layer 27 reads as giving up and starting over (" ok",
+    " nope", " sorry", " wait" promoted, "…it", "…but" demoted) rather than loop markers; and `score` on the 18
+    held-out loops finds little to remove: at layers 20 and 25, alpha 6 moves repetitive text -0.036 nats a token
+    and productive -0.019 (the 2B's -0.186 and -0.096), at 27 and 29 -0.083 and -0.062, a ratio of 1.3 against the
+    small models' 2. So the answer is no: the same-depth direction is the small, looping models' (and between the
+    0.8B and 2B, with 24 layers each, the same depth is the same layer), and the 4B, which separates repetitive from
+    productive text along no single MLP direction, needs no watching for this. The firm part of the result is the
+    two small models agreeing on where and what the direction is, found without an LLM; the write-up stops there.
   - *A model chosen in the settings* (`base.json`'s `others`): `chat-export --as-other` writes a model into
     `models/` and adds `{ model, path, bytes, packages: false }` to base.json's `others` instead of making it the
     chat's model; `deploy-backend.sh` makes each its gzip copy and names it in its entry; an entry's `mtp` and

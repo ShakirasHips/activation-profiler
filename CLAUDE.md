@@ -178,9 +178,14 @@ file's "Current state" if that changes.
   2,048 broke it). A site bundle is split under GitHub's 2 GB asset limit. The 2B and 4B are exported on a
   vocabulary that keeps web code's tokens (`runs/build/qwen35-vocab-code.json`, 93,977: the English one left out
   DOCTYPE, `.getElementById` and the like, which only the 0.8B's web packages had learnt to write in pieces; the
-  0.8B keeps the 91,683 its packages are trained on). Thinking loops: the 2B loops as the unedited 0.8B did (its
+  0.8B keeps the 91,683 its packages are trained on). Since the same night the rule is "cut only other languages":
+  every printable-ASCII token and what the texts use, 140,758 (`runs/build/qwen35-vocab-ascii.json`), after the 4B
+  couldn't write `.arc` or `.beginPath`. Thinking loops: the 2B loops as the unedited 0.8B did (its
   thinking ends by itself 5 of 22 times, 16 loop), the 4B doesn't (21 of 22, median 1,182 tokens); the 2B needs a
-  loop edit of its own (`docs/chat.md`, *Do they loop?*). Studies on the live 0.8B
+  loop edit of its own, which it has since the same night (`docs/chat.md`, *The 2B's own loop edit*: our direction
+  on layers 15 and 19 at alpha 4, 20 of 22 end by themselves after it, KL +0.004). The direction sits at the same
+  layers in the 0.8B and 2B and reads the same through the vocabulary (loop markers up, qualifying words down); the
+  4B doesn't carry it (`docs/chat.md`, *Does the direction sit at the same depth in every size?*). Studies on the live 0.8B
   (`scripts/qwen35_study.py`, `runs/profiles/chat-models.json`): each group's scale as a byte into a table of 256 per
   matrix costs nothing (15.5 MB less; the format would have to change), 3 bits on any matrix kind costs too much
   (attention alone KL 0.060 → 0.080), and healing the 4-bit weights toward the original recovers a tenth of the
