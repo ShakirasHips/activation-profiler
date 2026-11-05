@@ -183,7 +183,7 @@ function load(gpu = false, context = null) {
     await baseReady;
     // The model kept as a file (model-file.js) where the browser can, read from there in pieces; else from the
     // network or the Cache API, a download kept in the file as it comes (and a copy in the Cache API moved there).
-    const store = await modelFile(name(base.path), base.bytes);
+    const store = await modelFile(name(base.path), base.bytes, [base.sitePath, ...(base.others ?? []).map((o) => o.path)].filter(Boolean).map(name));
     let res = null, fresh = false, keep = null;
     if (!store?.complete) {
       ({ res, fresh } = await (store ? fromCacheOrNetwork(base.path) : cached(base.path)));

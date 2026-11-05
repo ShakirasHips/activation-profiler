@@ -323,9 +323,9 @@ def gptq_all(model_id, out_path, levels_for=None):
         if n not in hs:
             continue
         q, sc = gptq(mod.weight.float(), hs.pop(n), levels=7 if levels_for is None else levels_for(n))
-        if levels_for is None:
-            # Stored as the page's codes (value / scale + 8, 1 to 15) with the f16 scales: a quarter of the f32 values.
-            q = (torch.round(q / sc.repeat_interleave(32, 1).clamp(min=1e-30)) + 8).to(torch.uint8)
+        # Stored as the page's codes (value / scale + 8: 1 to 15 at 4 bits, 5 to 11 at 3) with the f16 scales: a
+        # quarter of the f32 values (a 4B's were 14 GB, more than the machine holds beside the input moments).
+        q = (torch.round(q / sc.repeat_interleave(32, 1).clamp(min=1e-30)) + 8).to(torch.uint8)
         prefix, last = n.rsplit(".", 1)
         if last == "q_proj":
             # Each head's rows: its queries, then its gate (the page's q_proj and gate_proj).

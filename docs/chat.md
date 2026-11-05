@@ -676,6 +676,26 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     0.8B and 2B, with 24 layers each, the same depth is the same layer), and the 4B, which separates repetitive from
     productive text along no single MLP direction, needs no watching for this. The firm part of the result is the
     two small models agreeing on where and what the direction is, found without an LLM; the write-up stops there.
+  - *The 4B on Firefox's WebGPU, and switching models* (the same night; the user: the 4B on Firefox's GPU wrote
+    `!""!!!!!!!!` and "(no reply)"). Firefox's `maxBufferSize` is 2 GB, like a binding's (Chrome allows 1 TB),
+    so the 4B's 2.4 GB buffer was invalid there and the kernels read nothing. The file goes up in two buffers now,
+    the embedding's and the layers' (window 0 and 1, the same offsets as the two windows had; the 4B's layers are
+    2,143 MB, 4 MB under the limit), and the MTP head in a third of its own (`loadMtp`, window 2 for the head's
+    steps), so no buffer is over 2 GB. Checked with Dawn (the three models' self-tests, drafting the same) and in
+    Playwright's Firefox with WebGPU on (`runs/build/q35-sizes/ask-ff.mjs`): the 4B writes the bouncing-balls page.
+    And switching models downloaded the one switched back to again: a finished download removed every other model
+    file from the browser's store, to let a replaced model go; `modelFile`'s `keep` names the models the site offers
+    (the chat's and its others), and only files not among them go.
+  - *Smaller and faster, measured* (the same night, the user's three agreed items; tracker #46-#48): the 0.8B as a
+    draft model for the 2B and 4B (#46) was measured before building (`scripts/draft_agreement.py`,
+    `runs/build/q35-sizes/rows_bench.mjs`): the 0.8B's likeliest token is the 4B's 67.3% of the time on held-out
+    teacher answers (the 2B's 72.7%; the 2B's is the 4B's 73.8%), the 4B puts 0.58 on the 0.8B's pick, and a step
+    of 5 rows costs the 4B 47 ms on the GPU against 16 for one row (the 2B 21 against 8); drafting 4 tokens at 67%
+    yields 2.6 tokens a step, 26 ms a token on the GPU against 16 (slower), on the CPU about 47 against 50, 37 at 80%
+    acceptance (1.35x at best, where the MTP head already gives 1.1-1.3x): not built. 3-bit FFNs on the 4B (#48;
+    `qwen35_study.py gptq3 ffn`): KL from the original 0.0321 -> 0.1198, the likeliest token 91.9 -> 85.6%, worse
+    than the 0.8B at 4 bits: not built. The 4B on the CPU is bound by its 2 GB of weights a token, so what is left
+    is bytes a token: the 8-bit scales (#47, free, 5%) and the GPU's dispatches.
   - *A model chosen in the settings* (`base.json`'s `others`): `chat-export --as-other` writes a model into
     `models/` and adds `{ model, path, bytes, packages: false }` to base.json's `others` instead of making it the
     chat's model; `deploy-backend.sh` makes each its gzip copy and names it in its entry; an entry's `mtp` and

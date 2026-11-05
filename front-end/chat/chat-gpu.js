@@ -968,14 +968,14 @@ export class ChatGpu {
       this.pendLen = this.dh * (2 * 128 + 1) + this.cd;
     }
 
-    // The kernels bind the file in two windows of at most `most` bytes each (a storage binding is 2 GB at most on
-    // desktop GPUs, and the 4B's file is 2.25 GB): window 0 from the file's start, for the embedding (its first
-    // blobs, read by `embed` and the output layer's matvec), and window 1 from the embedding's end (`shift`, aligned
-    // to 256) to the end of the buffer, the MTP head's room included, for everything else; a step names its window
-    // and its file offsets are words from that window's start.
+    // The file goes to the GPU in two buffers, since a buffer, like a storage binding, is 2 GB at most in Firefox
+    // (Chrome allows far more) and the 4B's file is 2.4 GB: window 0 from the file's start to the embedding's end
+    // (its first blobs, read by `embed` and the output layer's matvec), and window 1 from there (`shift`, aligned
+    // down to 256, so the two overlap by up to 255 bytes) to the end, for everything else; the MTP head's file is a
+    // third (`loadMtp`). A step names its window, and its file offsets are words from that window's start.
     const emb = blobs['model.embed_tokens.weight'], embS = blobs['model.embed_tokens.weight.scale'];
     const embEnd = Math.max(emb.byteOffset + emb.byteLength, embS.byteOffset + embS.byteLength) - file;
-    if (embEnd > this.most) throw new Error(`the GPU can't hold a ${(embEnd / 1e6).toFixed(0)} MB embedding in one binding`);
+    if (embEnd > this.most) throw new Error(`the GPU can't hold a ${(embEnd / 1e6).toFixed(0)} MB embedding in one buffer`);
     this.shift = Math.floor(embEnd / 256) * 256;
     const word = (blob, win = 1) => {
       const at = blob.byteOffset - file - (win ? this.shift : 0);
@@ -1015,22 +1015,27 @@ export class ChatGpu {
 
     const S = GPUBufferUsage.STORAGE, D = GPUBufferUsage.COPY_DST, SRC = GPUBufferUsage.COPY_SRC;
     const size = Math.ceil(bytes / 4) * 4;
-    if (size - this.shift > this.most) throw new Error(`the GPU can't hold ${((size - this.shift) / 1e6).toFixed(0)} MB of layers in one binding`);
-    // Room after the model for the MTP head's file (`loadMtp`), where base.json promises one, as far as window 1
-    // has room for it (the 4B's layers leave 131 MB).
-    this.headAt = size;
-    reserve = Math.min(Math.ceil(reserve / 4) * 4, this.most - (size - this.shift));
-    this.file = device.createBuffer({ size: size + reserve, usage: S | D });
+    if (size - this.shift > this.most) throw new Error(`the GPU can't hold ${((size - this.shift) / 1e6).toFixed(0)} MB of layers in one buffer`);
+    const aEnd = Math.min(size, Math.ceil(embEnd / 256) * 256);
+    this.files = [device.createBuffer({ size: aEnd, usage: S | D }), device.createBuffer({ size: size - this.shift, usage: S | D })];
     this.mtp = null;
-    // Straight from the module's memory, in pieces (some drivers limit one write).
+    this.mtpBuf = null;
+    // Straight from the module's memory, in pieces (some drivers limit one write), each piece as a view (a data
+    // offset past 2 GB, as the 4B's second half is, isn't carried right everywhere); the last piece padded to 4.
     const PIECE = 1 << 26;
-    // Each piece as a view (a data offset past 2 GB, as the 4B's second half is, isn't carried right everywhere).
-    for (let at = 0; at < bytes - (bytes % 4); at += PIECE) device.queue.writeBuffer(this.file, at, new Uint8Array(memory.buffer, file + at, Math.min(PIECE, bytes - (bytes % 4) - at)));
-    if (bytes % 4) {
-      const tail = new Uint8Array(4);
-      tail.set(new Uint8Array(memory.buffer, file + bytes - (bytes % 4), bytes % 4));
-      device.queue.writeBuffer(this.file, bytes - (bytes % 4), tail);
-    }
+    const upload = (buffer, from, to) => {
+      for (let at = from; at < to; at += PIECE) {
+        const n = Math.min(PIECE, to - at);
+        if (n % 4 === 0) device.queue.writeBuffer(buffer, at - from, new Uint8Array(memory.buffer, file + at, n));
+        else {
+          const padded = new Uint8Array(Math.ceil(n / 4) * 4);
+          padded.set(new Uint8Array(memory.buffer, file + at, n));
+          device.queue.writeBuffer(buffer, at - from, padded);
+        }
+      }
+    };
+    upload(this.files[0], 0, Math.min(bytes, aEnd));
+    upload(this.files[1], this.shift, bytes);
 
     const M = context, h = this.h, half = this.rot / 2, hy = this.hybrid;
     let at = 0;
@@ -1245,18 +1250,23 @@ export class ChatGpu {
   }
 
   /**
-   * The MTP head from its file's bytes (scripts/mtp_export.py), into the room reserved after the model: replies then
+   * The MTP head from its file's bytes (scripts/mtp_export.py), into a buffer of its own: replies then
    * draft the token after next (`forward` with `draft`). `ids` are the draft vocabulary's page ids.
    */
   loadMtp(bytes) {
     if (!this.hybrid) return false;
-    if (this.headAt + bytes.byteLength > this.file.size) throw new Error('no room was reserved for the MTP head on the GPU');
-    this.device.queue.writeBuffer(this.file, this.headAt, bytes.buffer, bytes.byteOffset, bytes.byteLength - (bytes.byteLength % 4));
+    if (bytes.byteLength > this.most) throw new Error('the MTP head is more than the GPU binds');
+    // Its own buffer, window 2 of the head's steps.
+    const S = GPUBufferUsage.STORAGE, D = GPUBufferUsage.COPY_DST;
+    this.mtpBuf?.destroy();
+    this.mtpBuf = this.device.createBuffer({ size: Math.ceil(bytes.byteLength / 4) * 4, usage: S | D });
+    this.device.queue.writeBuffer(this.mtpBuf, 0, bytes.buffer, bytes.byteOffset, bytes.byteLength - (bytes.byteLength % 4));
+    this.bindGroups = null;
     const { meta, blobs } = readFile(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), 0);
     if (meta.kind !== 'mtp') throw new Error('not an MTP head file');
     const word = (b) => {
       if (b.byteOffset % 4) throw new Error('a blob of the MTP file is not 4-byte aligned');
-      return (this.headAt - this.shift + b.byteOffset) / 4;
+      return b.byteOffset / 4;
     };
     const vec = (name) => word(blobs[name]);
     const mat = (name) => {
@@ -1396,20 +1406,20 @@ export class ChatGpu {
     const eps = f32(this.eps), wg = (x) => Math.ceil(x / 64), quads = (x) => Math.ceil(x / 4);
     const chunks = Math.ceil((s.mtpN + n) / CHUNK);
     steps.push(['embed', [...this.embed, A.mx, 0, HEAD_ROWS], wg(h), n, 1, 0]);
-    steps.push(['norm_rows', [A.mx, h, NONE, A.cat, 2 * h, h, M.ne, eps], n, 1]);
-    steps.push(['norm_rows', [A.hid, h, ROW * HEAD_ROWS + 3, A.cat + h, 2 * h, h, M.nh, eps], n, 1]);
-    steps.push(['matvec', [...M.fc, A.cat, A.mx, 0, NONE, 0], quads(h), n]);
+    steps.push(['norm_rows', [A.mx, h, NONE, A.cat, 2 * h, h, M.ne, eps], n, 1, 1, 2]);
+    steps.push(['norm_rows', [A.hid, h, ROW * HEAD_ROWS + 3, A.cat + h, 2 * h, h, M.nh, eps], n, 1, 1, 2]);
+    steps.push(['matvec', [...M.fc, A.cat, A.mx, 0, NONE, 0], quads(h), n, 1, 2]);
     const four = [[M.q, A.q], [M.g, A.gate], [M.k, A.k], [M.v, A.v]];
-    steps.push(['matvec4', [h, A.mx, 4, M.ln1, eps, A.xn, ...four.flatMap(([W, out]) => [W[0], W[1], W[2], W[3], out])], four.reduce((t, [W]) => t + quads(W[3]), 0), n]);
-    steps.push(['norm_rope_store', [A.q, A.k, A.v, nh, nkv, hd, 0, 1, A.cos, A.sin, rot, M.qn, M.kn, eps, HEAD_ROWS], nh + nkv, n]);
+    steps.push(['matvec4', [h, A.mx, 4, M.ln1, eps, A.xn, ...four.flatMap(([W, out]) => [W[0], W[1], W[2], W[3], out])], four.reduce((t, [W]) => t + quads(W[3]), 0), n, 1, 2]);
+    steps.push(['norm_rope_store', [A.q, A.k, A.v, nh, nkv, hd, 0, 1, A.cos, A.sin, rot, M.qn, M.kn, eps, HEAD_ROWS], nh + nkv, n, 1, 2]);
     steps.push(['attn_part', [A.q, A.part, nh, nh / nkv, hd, kvDim, 0, 1, f32(1 / Math.sqrt(hd)), NONE, chunks, HEAD_ROWS], nh, n, chunks]);
     steps.push(['attn_join', [A.part, A.att, nh, hd, chunks, A.gate], nh, n]);
-    steps.push(['matvec', [...M.o, A.att, A.mx, 1, NONE, 0], quads(h), n]);
-    steps.push(['gate_up_norm', [M.gate[0], M.gate[1], M.gate[2], M.up[1], M.up[2], inter, h, A.mx, A.g, M.ln2, eps, A.xn], quads(inter), n]);
-    steps.push(['matvec', [...M.down, A.g, A.mx, 1, NONE, 0], quads(h), n]);
-    steps.push(['rms_norm', [A.mx, A.rows, h, M.nf, eps, LISTS + 1], 1, 1]);
-    steps.push(['matvec', [...M.head, A.rows, A.dl, 0, NONE, 0], quads(M.head[3]), 1]);
-    steps.push(['draft_pick', [A.dl, M.head[3], M.ids, A.guess], 1, 1]);
+    steps.push(['matvec', [...M.o, A.att, A.mx, 1, NONE, 0], quads(h), n, 1, 2]);
+    steps.push(['gate_up_norm', [M.gate[0], M.gate[1], M.gate[2], M.up[1], M.up[2], inter, h, A.mx, A.g, M.ln2, eps, A.xn], quads(inter), n, 1, 2]);
+    steps.push(['matvec', [...M.down, A.g, A.mx, 1, NONE, 0], quads(h), n, 1, 2]);
+    steps.push(['rms_norm', [A.mx, A.rows, h, M.nf, eps, LISTS + 1], 1, 1, 1, 2]);
+    steps.push(['matvec', [...M.head, A.rows, A.dl, 0, NONE, 0], quads(M.head[3]), 1, 1, 2]);
+    steps.push(['draft_pick', [A.dl, M.head[3], M.ids, A.guess], 1, 1, 1, 2]);
   }
 
   /** The held-back row was wrong: its updates go, and the sequence goes on from the row before it. (Right: they stay
@@ -1492,13 +1502,10 @@ export class ChatGpu {
       this.params = device.createBuffer({ size: SLOT * this.paramSlots, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       this.bindGroups = null;
     }
-    // One bind group per window of the file (the embedding's, and the rest).
-    this.bindGroups ??= [
-      { buffer: this.file, offset: 0, size: Math.min(this.file.size, this.most) },
-      { buffer: this.file, offset: this.shift, size: this.file.size - this.shift },
-    ].map((win) => device.createBindGroup({
+    // One bind group per window: the embedding's buffer, the layers', and the MTP head's (the layers' until loaded).
+    this.bindGroups ??= [this.files[0], this.files[1], this.mtpBuf ?? this.files[1]].map((buffer) => device.createBindGroup({
       layout: this.layout,
-      entries: [{ binding: 0, resource: win }]
+      entries: [{ binding: 0, resource: { buffer } }]
         .concat([this.work, this.kv, this.rowsBuf].map((buffer, i) => ({ binding: i + 1, resource: { buffer } })))
         .concat([{ binding: 4, resource: { buffer: this.params, size: 128 } }]),
     }));

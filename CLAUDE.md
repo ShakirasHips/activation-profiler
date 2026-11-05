@@ -185,7 +185,10 @@ file's "Current state" if that changes.
   loop edit of its own, which it has since the same night (`docs/chat.md`, *The 2B's own loop edit*: our direction
   on layers 15 and 19 at alpha 4, 20 of 22 end by themselves after it, KL +0.004). The direction sits at the same
   layers in the 0.8B and 2B and reads the same through the vocabulary (loop markers up, qualifying words down); the
-  4B doesn't carry it (`docs/chat.md`, *Does the direction sit at the same depth in every size?*). Studies on the live 0.8B
+  4B doesn't carry it (`docs/chat.md`, *Does the direction sit at the same depth in every size?*). The GPU holds the
+  file in three buffers (embedding, layers, MTP head) since Firefox allows 2 GB a buffer, and the browser's model
+  store keeps every model the site offers. Measured and not built: the 0.8B as a draft model (1.35x at best on the
+  CPU, slower on the GPU) and 3-bit FFNs on the 4B (KL 0.032 -> 0.120); the 8-bit scales (#47) are next. Studies on the live 0.8B
   (`scripts/qwen35_study.py`, `runs/profiles/chat-models.json`): each group's scale as a byte into a table of 256 per
   matrix costs nothing (15.5 MB less; the format would have to change), 3 bits on any matrix kind costs too much
   (attention alone KL 0.060 → 0.080), and healing the 4-bit weights toward the original recovers a tenth of the

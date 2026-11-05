@@ -38,7 +38,7 @@ async function exists(d, name) {
  * it comes in: `done()` says whether all of it was kept (a write that fails, out of room, ends the keeping, not the
  * download).
  */
-export async function modelFile(name, bytes) {
+export async function modelFile(name, bytes, keep = []) {
   const d = await dir();
   if (!d || !bytes) return null;
   let complete = false;
@@ -110,8 +110,11 @@ export async function modelFile(name, bytes) {
             return false;
           }
           await d.getFileHandle(`${name}.done`, { create: true });
-          // Models kept before this one (a model is named by its contents) go.
-          for await (const k of d.keys()) if (k !== name && k !== `${name}.done`) await d.removeEntry(k).catch(() => {});
+          // Models the site no longer offers go (a model is named by its contents); `keep` names the ones it does
+          // (the chat's and its others, so switching between them downloads nothing twice; until 2026-11-05 every
+          // other file went, and a model switched back to came down again).
+          const keeping = new Set([name, `${name}.done`, ...keep.flatMap((k) => [k, `${k}.done`])]);
+          for await (const k of d.keys()) if (!keeping.has(k)) await d.removeEntry(k).catch(() => {});
           return true;
         },
       };
