@@ -695,8 +695,11 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     a warning on the model line and read out. The GPU's buffers are made through `buffer()`, which refuses one over
     the device's `maxBufferSize` with its size, and `create` keeps a validation error scope open from the buffers
     through the kernels ("the GPU refused the model: ..."); before, only the kernels' building was watched. And
-    the bigger models aren't for phones (the user's iPhone: the 2B's 1 GB file closed Safari's tab, the 4B's 2.4 GB
-    wouldn't download): the model menu lists them there, greyed out, "needs a desktop".
+    the biggest model isn't for phones (the user's iPhone: the 4B's 2.4 GB wouldn't download): the model menu
+    lists it there greyed out, "needs a desktop"; the 2B, whose 1 GB file closed Safari's tab on the iPhone once, can
+    be chosen there past a warning dialog (the user: "give a major warning"), "may crash this phone" in the menu
+    (`PHONE_MOST` 1.6 GB, `PHONE_SAFE` 0.6 GB: a phone's tab has about 1.5 GB whatever the phone holds, and a
+    model needs its file and about 0.4 of it again).
   - *Smaller and faster, measured* (the same night, the user's three agreed items; tracker #46-#48): the 0.8B as a
     draft model for the 2B and 4B (#46) was measured before building (`scripts/draft_agreement.py`,
     `runs/build/q35-sizes/rows_bench.mjs`): the 0.8B's likeliest token is the 4B's 67.3% of the time on held-out

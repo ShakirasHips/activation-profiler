@@ -1606,19 +1606,26 @@ function offerModels(b) {
   if (others.length === 0) return;
   const own = { model: b.chosen ? b.site : b.model, path: b.chosen ? b.sitePath : b.path, bytes: b.chosen ? b.siteBytes : b.bytes };
   const sel = $('model');
-  // A phone can't hold the bigger models (the 2B's 1 GB file closed Safari's tab on an iPhone, the 4B's 2.4 GB
-  // wouldn't download): they are listed, so the menu says they exist, but can't be chosen there.
+  // A phone's tab has about 1.5 GB whatever the phone holds: a model over PHONE_MOST (the 4B's 2.4 GB wouldn't
+  // download on an iPhone) is listed there but can't be chosen, and one near it (the 2B's 1 GB file closed Safari's
+  // tab on an iPhone once) is chosen only past a warning (the user's call, 2026-11-05: "give a major warning").
   sel.replaceChildren(...[own, ...others].map((o, i) => {
     const el = document.createElement('option');
     el.value = i === 0 ? '' : o.path;
-    const phoneNo = i > 0 && PHONE;
-    el.textContent = `${o.model.split('/').pop()} (${mb(o.bytes)}${o.packages === false ? ', no packages' : ''}${phoneNo ? ', needs a desktop' : ''})`;
+    const phoneNo = i > 0 && PHONE && o.bytes > PHONE_MOST;
+    const phoneRisk = i > 0 && PHONE && !phoneNo && o.bytes > PHONE_SAFE;
+    el.textContent = `${o.model.split('/').pop()} (${mb(o.bytes)}${o.packages === false ? ', no packages' : ''}${phoneNo ? ', needs a desktop' : phoneRisk ? ', may crash this phone' : ''})`;
     el.disabled = phoneNo;
     return el;
   }));
   sel.value = b.chosen ?? '';
   if (sel.value !== (b.chosen ?? '')) sel.value = '';
   sel.onchange = () => {
+    const o = others.find((x) => x.path === sel.value);
+    if (o && PHONE && o.bytes > PHONE_SAFE && !confirm(`WARNING: ${o.model.split('/').pop()} needs about ${mb(o.bytes * 1.4)} of memory, and a phone's browser tab usually gets around 1.5 GB whatever the phone has. On an iPhone this model has closed the tab. It also downloads ${mb(o.bytes)} once.\n\nTry it anyway?`)) {
+      sel.value = b.chosen ?? '';
+      return;
+    }
     try {
       if (sel.value) localStorage.setItem('chat-model-path', sel.value);
       else localStorage.removeItem('chat-model-path');
@@ -1651,6 +1658,9 @@ if (navigator.gpu) {
 // (THINK_TOKENS) and gets only what the answer leaves (4K left it about 1,000 once a conversation had 2,000 tokens).
 // Sizes the device can't hold are greyed out.
 const PHONE = navigator.userAgentData?.mobile ?? /Android|iPhone|iPod|Mobi/i.test(navigator.userAgent);
+// Model files a phone can't hold at all, and ones it may not (its tab's memory, about 1.5 GB, against the file and
+// about 0.4 of it again in working memory).
+const PHONE_MOST = 1.6e9, PHONE_SAFE = 0.6e9;
 if (PHONE) $('context').value = '8192';
 try {
   const c = localStorage.getItem('chat-context');
