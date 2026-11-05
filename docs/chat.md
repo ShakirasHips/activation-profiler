@@ -731,6 +731,22 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     memory, which the 2B's load (1.3 GB) nearly fills and a long reply (2.0 GB here) passes. Under the quota, and
     under the tab, the 2B would need a smaller file: its English vocabulary as the 0.8B's (the embedding's 288 MB
     becomes 188), the 8-bit scales (43 MB), the embedding at 4 bits (94 more): 1,068 → about 830 MB.
+  - *A 2B for phones* (the same night; the user: "it still crashes on iphone", "onces it goes starting the model it
+    crashes": the file whole in memory, then the helpers, the self-check and the MTP head). The 2B exported again from
+    the same rounded weights (its loop edit included) on the English-and-web-code vocabulary
+    (`runs/build/qwen35-vocab-code.json`, 93,977 tokens: the embedding 192 MB where the ASCII vocabulary's is 288):
+    971 MB, KL from the original 0.0484 and the same likeliest token 89.9% as the full file (the tokens left out carry
+    3.9e-4 of the original's probability on the teacher's answers), its own MTP head (53 MB). base.json lists it as
+    one of `others` with `phones: true` and a `note`: a phone lists it in place of the full 2B, a desktop leaves it
+    out. On a phone a model over 0.6 GB loads no MTP head (its file and the copy are memory first), and a store short
+    of the room for the model chosen drops the other models kept (`dropOtherModels`: WebKit's 1 GB holds the 0.8B or
+    the 2B, not both; the one switched back to downloads again). In WebKit at iPhone size, downloading at 25 MB/s
+    (`runs/build/q35-sizes/chain-phone-mem.log`): download and load peak at 1,189 MB (the full file 1,307), a 262-token
+    reply at 1,208 (the full file 1,967), so the reply-time growth above came with the MTP head's drafting; the
+    helper threads cost nothing measurable (0 helpers 1,167, 7 helpers 1,189, 3 helpers 1,230, and writing 10.5, 33
+    and 29 tokens/s), so phones keep them. The user's iPhone closed the tab at 1.3 GB; whether it holds 1.19 is the
+    phone's to say. `chat-helpers` in localStorage sets the helper count for measurements like these. Next for the
+    phone: the embedding at 4 bits and the 8-bit scales (#47), about 140 MB more off the file.
   - *Smaller and faster, measured* (the same night, the user's three agreed items; tracker #46-#48): the 0.8B as a
     draft model for the 2B and 4B (#46) was measured before building (`scripts/draft_agreement.py`,
     `runs/build/q35-sizes/rows_bench.mjs`): the 0.8B's likeliest token is the 4B's 67.3% of the time on held-out

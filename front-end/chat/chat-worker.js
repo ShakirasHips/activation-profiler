@@ -30,7 +30,7 @@ import { FOLLOW_UP_PROMPT, parseFollowUps } from './followups.js';
 import { SUMMARY_TOKENS, compactFrom, summaryRequest, transcript, userQuotes, withMemo, withMemoLast } from './compact.js';
 import { GIVE_NOTES, NOTE_K, NOTE_MIN, Notes, withNotes } from './notes.js';
 import { pieces, resumable } from './resume.js';
-import { cacheReadable, modelFile } from './model-file.js';
+import { cacheReadable, dropOtherModels, modelFile } from './model-file.js';
 import { canGunzip, gunzipped } from './unzip.js';
 import { CHECKS } from './model-checks.js';
 
@@ -81,6 +81,8 @@ try {
   }).observe({ type: 'resource' });
 } catch {}
 const url = (path) => `${server}/${path}`;
+const PHONE = /Android|iPhone|iPod|Mobi/i.test(globalThis.navigator?.userAgent ?? '');
+let helpersOverride = null; // the page's `chat-helpers`, if set
 
 // Each fresh download's copy going into the cache (by path), settled once it is kept or isn't.
 const storing = new Map();
@@ -190,6 +192,12 @@ function load(gpu = false, context = null) {
     const keepNames = [base.sitePath, ...(base.others ?? []).map((o) => o.path)].filter(Boolean).map(name);
     let store = await modelFile(name(base.path), base.bytes, keepNames);
     let res = null, fresh = false, keep = null;
+    // Short of the room for this model beside the others kept, the others go (a phone: WebKit gives a site 1 GB,
+    // the 0.8B's 379 MB and the phones' 2B's 971 don't both fit; the model switched back to downloads again).
+    if (store && !store.complete && (await room()) < base.bytes * 1.05) {
+      await dropOtherModels(name(base.path));
+      store = await modelFile(name(base.path), base.bytes, keepNames);
+    }
     if (store && !store.complete && (await room()) >= base.bytes * 1.05) {
       // Into the file first, the model loaded from it after (2026-11-05): a download going into the model and the
       // file at once held the pieces as well, and peaked at 2.2 times the file in WebKit at iPhone size (the 2B at
@@ -234,6 +242,7 @@ function load(gpu = false, context = null) {
         // A gzip download is counted in the bytes that came over the network (unzip.js), as the page said it would be.
         onProgress: (got, total) => post({ type: 'progress', ...(res?.download ?? { got, total: base.bytes || total }) }),
         plain: gpu,
+        ...(helpersOverride === null ? {} : { helpers: helpersOverride }),
         // base.json may say the model reads more positions than its file does.
         maxContext: base.context,
         // Room on the GPU for the MTP head (loaded once the model is ready).
@@ -263,7 +272,8 @@ function load(gpu = false, context = null) {
     warning = await checkCpu();
     // The MTP head (base.json's `mtp`), for the CPU model to draft the token after next: fetched (and kept in the
     // Cache API) only where the model uses it, after the model is ready; a reply begun before it simply doesn't draft.
-    if (base.mtp) {
+    // Not on a phone for a model its tab can barely hold (the 2B): the head's file and its copy are memory first.
+    if (base.mtp && !(PHONE && base.bytes > 0.6e9)) {
       model.useMtp(async () => new Uint8Array(await (await cached(base.mtp)).res.arrayBuffer())).catch((e) => console.warn(`no drafting: ${e.message ?? e}`));
     }
     session = new ChatSession(model);
@@ -730,6 +740,7 @@ self.onmessage = async ({ data: m }) => {
   try {
     if (m.type === 'init') {
       server = m.server.replace(/\/$/, '');
+      if (Number.isFinite(m.helpers)) helpersOverride = m.helpers;
       (async () => {
         const res = await fetch(url('models/base.json'), { cache: 'no-cache' });
         if (!res.ok) throw new Error(`no model on the server (${res.status})`);

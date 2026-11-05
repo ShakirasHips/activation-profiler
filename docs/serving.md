@@ -36,7 +36,7 @@ on every load) and the embedder (4.2 MB, named by its contents, so kept for good
 conversations the page's way gives the same picks through `serve` as Rust routing locally. Scoring takes about
 0.1 ms. The local server logs only what it picked. A package download still tells the server the topic, the first time; after that
 it comes from the cache. A vector isn't the text, but potion's is a weighted average of word vectors, so roughly
-which words were used can be recovered from it. **Releasing.** `deploy/bundle-site.sh` runs `pack-publish`, packs `runs/site/` (about 230 MB, nearly all the chat model)
+which words were used can be recovered from it. **Releasing.** `deploy/bundle-site.sh` packs `runs/site/` as it is (since 2026-11-05; `PUBLISH=1` runs `pack-publish` from `runs/packs` first, SmolLM2's packages, which emptied the site's packs once by mistake: the live ones are published by hand from their folder with `--allow-worse`), that is (about 230 MB, nearly all the chat model)
 into `site.tar` and attaches it to a new GitHub Release, `site-<date>-<time>`; nothing goes live. Two workflows,
 each started by hand from the Actions tab, on main only, one release at a time, put it online. **Release back-end**
 (`.github/workflows/release-backend.yml`) runs the router's tests, builds its Lambda function from that commit,

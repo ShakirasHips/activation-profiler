@@ -192,9 +192,12 @@ file's "Current state" if that changes.
   before the 2B. A download goes into the browser's file first where it has the room and the model loads from it, and
   is read into one buffer given back each time (`resume.js`'s `readInto`, BYOB; WebKit frees fresh pieces late, so it
   gets the file itself, not the gzip copy): in WebKit at iPhone size the 0.8B's first visit peaks at 873 MB (1,042
-  before) and the 2B's download and load at 1,307 (2,381 before); a long 2B reply still climbs to 2.0 GB there, cause
-  open, and WebKit's 1 GB storage quota keeps the 2B's 1,068 MB file out of an iPhone (`docs/chat.md`, *The 2B's
-  memory on a phone*). Measured and not built: the 0.8B as a draft model (1.35x at best on the
+  before) and the 2B's download and load at 1,307 (2,381 before); a long 2B reply climbed to 2.0 GB there with the MTP head's
+  drafting, and WebKit's 1 GB storage quota keeps the 2B's 1,068 MB file out of an iPhone (`docs/chat.md`, *The 2B's
+  memory on a phone*). So phones get the 2B as a file of their own (base.json `others` with `phones: true`, listed on
+  phones in place of the full one): the same weights on the English-and-code vocabulary (93,977 tokens), 971 MB, KL
+  0.0484 as the full file's, no MTP head on a phone (load 1,189 MB, a long reply 1,208 in WebKit at iPhone size), and a
+  store short of room drops the other models kept (`docs/chat.md`, *A 2B for phones*). Measured and not built: the 0.8B as a draft model (1.35x at best on the
   CPU, slower on the GPU) and 3-bit FFNs on the 4B (KL 0.032 -> 0.120); the 8-bit scales (#47) are next. Studies on the live 0.8B
   (`scripts/qwen35_study.py`, `runs/profiles/chat-models.json`): each group's scale as a byte into a table of 256 per
   matrix costs nothing (15.5 MB less; the format would have to change), 3 bits on any matrix kind costs too much
@@ -298,7 +301,8 @@ $B route "Should I put my bonus into my 401k?" "what about the tax if I take it 
 $B pack-publish                                        # -> runs/site: the router and each domain's package at 4 bits
 $B serve                                               # the package server, on http://localhost:8787
 $B ask --gpu --model HuggingFaceTB/SmolLM2-360M-Instruct "My landlord kept my deposit. Can he do that?"
-sh deploy/bundle-site.sh "new law package"             # attach runs/site to a GitHub Release; then Actions > Release
+$B pack-publish --packs runs/build/packs-q35-web6 --out runs/site --allow-worse --answers-base /none --answers-packs /none --mmlu /none --ifeval /none --truthfulqa /none   # the live packages into runs/site
+sh deploy/bundle-site.sh "new law package"             # attach runs/site as it is to a GitHub Release; then Actions > Release
 
 # Our own base (docs/packages.md)
 $B base-train --gpu --model HuggingFaceTB/SmolLM2-135M-Instruct --data "$DATA" --steps 24000 --batch 2 \

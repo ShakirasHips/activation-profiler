@@ -15,11 +15,13 @@ const server = new URLSearchParams(location.search).get('server') ?? location.or
 const worker = new Worker(new URL('./chat-worker.js', import.meta.url), { type: 'module' });
 // First, before anything below can fail: the worker learns where the model is, and which of the site's models was
 // chosen in the settings (`chat-model-path`; the site's own when none).
-let modelChoice = null;
+let modelChoice = null, helpersChoice = null;
 try {
   modelChoice = localStorage.getItem('chat-model-path');
+  // `chat-helpers`: a number of helper threads to use instead of the model's own choice (measuring what they cost).
+  helpersChoice = localStorage.getItem('chat-helpers');
 } catch {}
-worker.postMessage({ type: 'init', server, model: modelChoice });
+worker.postMessage({ type: 'init', server, model: modelChoice, helpers: helpersChoice === null ? null : Number(helpersChoice) });
 
 // Voice mode (voice.js): what it is doing, shown on the question box and on the talk screen (talk-screen.js) that
 // opens with it; what was heard is asked as if typed, and talking over a reply stops it.
@@ -1601,7 +1603,10 @@ $('temp').oninput = () => ($('temp-v').textContent = $('temp').value);
 // The site's models (base.json's `others` beside its own): a choice in the settings, remembered in this browser, and
 // the page starts again with it, since the worker and everything the page knows of the model are the one it loaded.
 function offerModels(b) {
-  const others = b.others ?? [];
+  // An entry made for phones (`phones: true`: a smaller file of the same model, the 2B on its English-and-code
+  // vocabulary, 2026-11-05) is listed on a phone in place of the model's full one, and left out on a desktop.
+  const all = b.others ?? [];
+  const others = all.filter((o) => (PHONE ? o.phones || !all.some((p) => p.phones && p.model === o.model) : !o.phones));
   $('model-l').hidden = others.length === 0;
   if (others.length === 0) return;
   const own = { model: b.chosen ? b.site : b.model, path: b.chosen ? b.sitePath : b.path, bytes: b.chosen ? b.siteBytes : b.bytes };
@@ -1614,7 +1619,7 @@ function offerModels(b) {
     el.value = i === 0 ? '' : o.path;
     const phoneNo = i > 0 && PHONE && o.bytes > PHONE_MOST;
     const phoneRisk = i > 0 && PHONE && !phoneNo && o.bytes > PHONE_SAFE;
-    el.textContent = `${o.model.split('/').pop()} (${mb(o.bytes)}${o.packages === false ? ', no packages' : ''}${phoneNo ? ', needs a desktop' : phoneRisk ? ', may crash this phone' : ''})`;
+    el.textContent = `${o.model.split('/').pop()} (${mb(o.bytes)}${o.packages === false ? ', no packages' : ''}${o.note ? `, ${o.note}` : ''}${phoneNo ? ', needs a desktop' : phoneRisk ? ', may crash this phone' : ''})`;
     el.disabled = phoneNo;
     return el;
   }));

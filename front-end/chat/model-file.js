@@ -127,3 +127,12 @@ export const cacheReadable = () => {
   const ua = globalThis.navigator?.userAgent ?? '';
   return !(/AppleWebKit/.test(ua) && !/Chrome\/|Android/.test(ua));
 };
+
+/** Removes every model file but `name`'s (and its mark): a phone's store can't hold two models (WebKit gives a site
+ *  1 GB), so the one chosen takes the room of the other, which is downloaded again if chosen back. */
+export async function dropOtherModels(name) {
+  const d = await dir();
+  if (!d) return;
+  const keeping = new Set([name, `${name}.done`]);
+  for await (const k of d.keys()) if (!keeping.has(k)) await d.removeEntry(k).catch(() => {});
+}

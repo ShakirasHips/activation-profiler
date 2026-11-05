@@ -1,18 +1,20 @@
 #!/bin/sh
-# Publishes the site's large files for the back-end release (.github/workflows/release-backend.yml): runs pack-publish
-# into runs/site (the router, each domain's package at 4 bits, packages.json; the chat model is there already,
-# from chat-export), packs that folder into site.tar and attaches it to a new GitHub Release named
+# Publishes the site's large files for the back-end release (.github/workflows/release-backend.yml): packs runs/site
+# (the router, each domain's package at 4 bits, packages.json, from pack-publish; the chat's models from chat-export)
+# into site.tar and attaches it to a new GitHub Release named
 # site-<date>-<time>. Nothing goes live: the workflow deploys the newest bundle when it is run, or the one named.
 #
-#   sh deploy/bundle-site.sh ["what changed"]
-#   PUBLISH=0 sh deploy/bundle-site.sh ...   # runs/site as it is, without running pack-publish again
+#   sh deploy/bundle-site.sh ["what changed"]   # runs/site as it is (the packages are published into it by hand:
+#                                              # pack-publish --packs runs/build/<packs> --allow-worse ..., CLAUDE.md)
+#   PUBLISH=1 sh deploy/bundle-site.sh ...     # runs pack-publish from runs/packs first (SmolLM2's packages: not the
+#                                              # live ones; on 2026-11-05 this emptied runs/site/packs by mistake)
 #
 # Needs `gh`, logged in. A bundle is the chat's models above all (3.6 GB with the 2B and 4B beside the 0.8B): the tar
 # goes up in parts under GitHub's 2 GB limit per asset (site.tar.aa, .ab, ...), which the workflow joins.
 set -eu
 cd "$(dirname "$0")/.."
 
-[ "${PUBLISH:-1}" = 0 ] || ./target/release/activation-profiler pack-publish --out runs/site
+[ "${PUBLISH:-0}" = 1 ] && ./target/release/activation-profiler pack-publish --out runs/site
 TAG=site-$(date -u +%Y%m%d-%H%M)
 TMP=$(mktemp -d)
 tar -cf "$TMP/site.tar" -C runs/site .

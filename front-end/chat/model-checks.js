@@ -83,5 +83,33 @@ export const CHECKS = {
    11623
   ],
   "from": "chat-selftest-qwen35-wsp-hf.json"
+ },
+ "qwen3.5-2b-68589ead.bin": {
+  "ids": [
+   93952,
+   846,
+   198,
+   16624,
+   11,
+   1203,
+   513,
+   488,
+   30,
+   93953,
+   198,
+   93952,
+   58281,
+   198,
+   93975,
+   271,
+   93976,
+   271
+  ],
+  "top": [
+   9012,
+   40,
+   16624
+  ],
+  "from": "chat-selftest-qwen3.5-2b-phone-qwen3.5-2b.json"
  }
 };

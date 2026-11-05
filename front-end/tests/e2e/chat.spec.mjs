@@ -327,29 +327,31 @@ test('a model the packages aren\'t for answers alone: no router line or packages
 });
 
 test('another of the site\'s models can be chosen in the settings, and the page starts again with it (a phone is warned, and can\'t choose the biggest)', async ({ page, isMobile }) => {
-  const others = [{ model: 'Qwen/Qwen3.5-2B', path: 'models/two.bin', bytes: 965821524, packages: false }, { model: 'Qwen/Qwen3.5-4B', path: 'models/four.bin', bytes: 2378468152, packages: false }];
+  // The 2B twice: its full file, and a smaller one for phones (`phones`), which a phone lists in its place.
+  const others = [{ model: 'Qwen/Qwen3.5-2B', path: 'models/two.bin', bytes: 1068059336, packages: false }, { model: 'Qwen/Qwen3.5-2B', path: 'models/two-phone.bin', bytes: 970599332, packages: false, phones: true, note: 'English and code' }, { model: 'Qwen/Qwen3.5-4B', path: 'models/four.bin', bytes: 2378468152, packages: false }];
+  const two = isMobile ? 'models/two-phone.bin' : 'models/two.bin', twoMb = isMobile ? '971' : '1068';
   await openChat(page, '/', { base: { others } });
   await openSettings(page);
   const sel = page.locator('#model');
   await expect(sel).toBeVisible();
   if (isMobile) {
-    await expect(sel.locator('option')).toHaveText(['SmolLM2-360M-Instruct (226 MB)', 'Qwen3.5-2B (966 MB, no packages, may crash this phone)', 'Qwen3.5-4B (2378 MB, no packages, needs a desktop)']);
+    await expect(sel.locator('option')).toHaveText(['SmolLM2-360M-Instruct (226 MB)', 'Qwen3.5-2B (971 MB, no packages, English and code, may crash this phone)', 'Qwen3.5-4B (2378 MB, no packages, needs a desktop)']);
     await expect(sel.locator('option').nth(2)).toHaveJSProperty('disabled', true);
     // Declining the warning leaves the site's model; accepting it starts the page again with the choice.
     page.once('dialog', (d) => d.dismiss());
-    await sel.selectOption('models/two.bin');
+    await sel.selectOption(two);
     await expect(sel).toHaveValue('');
     page.once('dialog', (d) => d.accept());
   } else {
-    await expect(sel.locator('option')).toHaveText(['SmolLM2-360M-Instruct (226 MB)', 'Qwen3.5-2B (966 MB, no packages)', 'Qwen3.5-4B (2378 MB, no packages)']);
+    await expect(sel.locator('option')).toHaveText(['SmolLM2-360M-Instruct (226 MB)', 'Qwen3.5-2B (1068 MB, no packages)', 'Qwen3.5-4B (2378 MB, no packages)']);
   }
   await expect(sel).toHaveValue('');
   await expect(page.locator('#model-text')).toContainText('SmolLM2-360M-Instruct, 226 MB to download');
-  await sel.selectOption('models/two.bin');
+  await sel.selectOption(two);
   await page.waitForLoadState('load');
-  await expect(page.locator('#model-text')).toContainText('Qwen3.5-2B, 966 MB to download');
+  await expect(page.locator('#model-text')).toContainText(`Qwen3.5-2B, ${twoMb} MB to download`);
   await openSettings(page);
-  await expect(page.locator('#model')).toHaveValue('models/two.bin');
+  await expect(page.locator('#model')).toHaveValue(two);
   // Its packages aren't for it: it answers alone.
   await expect(page.locator('#packages-l')).toBeHidden();
   await expect(page.locator('.kicker')).toHaveText('2B parameters \u00b7 in your browser');
