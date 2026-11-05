@@ -19,7 +19,9 @@
 It writes how far it got as it goes, so when the page is opened again it can say.</p>
 <p id="last" class="muted"></p>
 <p class="big" id="now">&nbsp;</p>
-<p><button id="start">Start</button> <span id="note" class="muted"></span></p>
+<p><button id="start">Start</button> <button id="grow">Grow from 1 GB</button> <span id="note" class="muted"></span></p>
+<p class="muted">"Grow from 1 GB" takes 1 GB at once, fills it, then grows it 64 MB at a time: if the browser copies the memory to
+grow it, the tab closes at the first step (the chat's model grows its memory this way after it is loaded).</p>
 <p class="muted">On an iPhone the tab closes without a message ("A problem repeatedly occurred" or a blank reload). Open this
 page again afterwards: the last number it reached is the tab's limit.</p>
 <script>
@@ -28,40 +30,43 @@ page again afterwards: the last number it reached is the tab's limit.</p>
   const mb = (n) => `${n.toLocaleString()} MB`;
   try {
     const r = JSON.parse(localStorage.getItem(KEY) || 'null');
-    if (r) $('last').textContent = r.done ? `Last time: reached ${mb(r.mb)} and stopped by itself (${r.when}).` : `Last time: reached ${mb(r.mb)} before the page ended (${r.when}).`;
+    if (r) $('last').textContent = `Last time (${r.label || 'start'}): reached ${mb(r.mb)} ${r.done ? 'and stopped by itself' : 'before the page ended'} (${r.when}).`;
   } catch {}
-  const save = (mbNow, done) => { try { localStorage.setItem(KEY, JSON.stringify({ mb: mbNow, done, when: new Date().toLocaleString() })); } catch {} };
-  $('start').onclick = async () => {
-    $('start').disabled = true;
+  const save = (mbNow, done, label = '') => { try { localStorage.setItem(KEY, JSON.stringify({ mb: mbNow, done, label, when: new Date().toLocaleString() })); } catch {} };
+  const run = async (first, label) => {
+    $('start').disabled = $('grow').disabled = true;
     const STEP = 1024; // pages of 64 KB: 64 MB
     const LIMIT = 56 * STEP; // 3.5 GB: enough for any model here
     let mem;
     try {
-      mem = new WebAssembly.Memory({ initial: STEP, maximum: 65536 });
+      mem = new WebAssembly.Memory({ initial: first, maximum: 65536 });
     } catch (e) {
       $('note').textContent = `can't make the memory: ${e.message}`;
       return;
     }
-    let pages = STEP;
+    let pages = first, from = 0;
     for (;;) {
       // Touch every 4 KB page, so the memory is really taken, as a model's weights would take it.
       const u8 = new Uint8Array(mem.buffer);
-      for (let i = (pages - STEP) * 65536; i < pages * 65536; i += 4096) u8[i] = 1;
+      for (let i = from * 65536; i < pages * 65536; i += 4096) u8[i] = 1;
+      from = pages;
       const got = (pages * 65536) / 1048576;
-      $('now').textContent = mb(got);
-      save(got, false);
+      $('now').textContent = `${label}${mb(got)}`;
+      save(got, false, label);
       await new Promise((r) => setTimeout(r, 80));
-      if (pages >= LIMIT) { save(got, true); $('note').textContent = 'reached 3.5 GB without the tab closing.'; break; }
+      if (pages >= LIMIT) { save(got, true, label); $('note').textContent = 'reached 3.5 GB without the tab closing.'; break; }
       try {
         mem.grow(STEP);
       } catch (e) {
-        save(got, true);
+        save(got, true, label);
         $('note').textContent = `the browser refused more at ${mb(got)}: ${e.message}`;
         break;
       }
       pages += STEP;
     }
   };
+  $('start').onclick = () => run(1024, '');
+  $('grow').onclick = () => run(16384, 'grow test: ');
 </script>
 </body>
 </html>
