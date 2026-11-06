@@ -75,6 +75,8 @@ jobs:
     env:
       # Updating screenshots needs only the sources' runs.
       SKIP: ${{ inputs.update-screenshots && (matrix.site == 'built' || matrix.project == 'firefox') }}
+      # The container's home folder belongs to another user, and Firefox won't start in one (Playwright's own advice).
+      HOME: /root
       BROWSER: ${{ matrix.project == 'iphone' && 'webkit' || matrix.project == 'firefox' && 'firefox' || 'chromium' }}
     defaults:
       run:

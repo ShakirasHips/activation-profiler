@@ -15,7 +15,11 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never', outputFolder: 'report' }]] : 'list',
-  expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.002, animations: 'disabled', caret: 'hide' } },
+  // A screenshot passes unless 2% of its pixels differ (each by more than `threshold` of the colour range): a page
+  // that really changed (a table row gone, a panel moved) differs far more, while fonts' antialiasing between
+  // machines and a stray pixel don't. At 0.2% (until 2026-11-06) every change of environment failed them all (the
+  // user: "these screenshots tests are so flakey"); the references are the ones Playwright's container image renders.
+  expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.02, threshold: 0.3, animations: 'disabled', caret: 'hide' } },
   // The site's service worker (sw.js) would serve requests that the tests' stand-ins replace (page.route doesn't see
   // what a service worker answers), so it is kept out, except in offline.spec.mjs, which tests it.
   use: { baseURL: `http://127.0.0.1:${PORT}`, reducedMotion: 'reduce', trace: 'retain-on-failure', serviceWorkers: 'block' },
