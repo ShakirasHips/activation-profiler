@@ -48,6 +48,13 @@
     line-height: 1.45; min-height: 2.9em; align-self: center; }
   @media (min-width: 600px) { #model-text { -webkit-line-clamp: 1; line-clamp: 1; min-height: 0; } }
   .status .act { display: flex; }
+  /* The model menu, where the site offers more than one, in front of the row's text (2026-11-06; it was a select
+     among the settings' switches, which looked odd: "move the model selection to where the download is"). */
+  .model-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-width: 0; }
+  .model-cell #model-text { flex: 1 1 12rem; }
+  #model { font: inherit; font-size: 0.72rem; padding: 1px 4px; max-width: 100%; }
+  /* A phone's narrow cell: the menu on a line of its own, the text under it. */
+  @media (max-width: 599px) { #model { flex-basis: 100%; font-size: 0.62rem; } }
   .status .meter { width: 90px; min-width: 0; flex: none; }
   #load { padding: 3px 10px; }
   .chips { grid-column: 2 / -1; display: flex; align-items: center; gap: 6px; overflow-x: auto;
@@ -308,7 +315,7 @@
   <script>try{var m=JSON.parse(localStorage.getItem('chat-model'));if(m&&m.kicker)document.querySelector('.kicker').textContent=m.kicker}catch(e){}</script>
 
   <section class="status">
-    <div class="row"><span class="label">Model</span><span id="model-text">Checking the server…</span>
+    <div class="row"><span class="label">Model</span><span class="model-cell"><select id="model" hidden aria-label="Model" title="Which model answers: a bigger one knows more and is slower, downloads once too, and answers without packages"></select><span id="model-text">Checking the server…</span></span>
       <div class="act"><div class="meter" id="meter" hidden role="progressbar" aria-label="Model download"><div></div></div><button id="load" class="primary" hidden>Download</button></div></div>
     <div class="row packs"><span class="label">Packages</span><span class="chips" id="packs"><span class="none">none yet: they load as questions need them</span></span></div>
   </section>
@@ -344,7 +351,6 @@
       <label title="After each reply, suggest a few questions to ask next (the model writes them on your device)"><input id="followups" type="checkbox" checked> Follow-ups</label>
       <label id="think-l" hidden title="Think the question through before answering: Auto lets the model decide for each question whether it needs that, On always does (slower; the thinking shows above the reply)"><select id="think"><option value="auto">Auto</option><option value="on">On</option><option value="off">Off</option></select> Think</label>
       <label id="gpu-l" hidden title="Run the model on your graphics card with WebGPU"><input id="gpu" type="checkbox"> GPU</label>
-      <label id="model-l" hidden title="Which model answers: a bigger one knows more and is slower, downloads once too, and answers without packages"><select id="model"></select> model</label>
       <label title="How many tokens of the conversation the model reads; older exchanges are dropped past it. Longer takes more memory and is slower"><select id="context"><option value="1024">1K</option><option value="2048">2K</option><option value="4096">4K</option><option value="8192">8K</option><option value="16384" selected>16K</option><option value="32768">32K</option><option value="65536">64K</option></select> context</label>
       <label title="How much the reply varies (a reply with the HTML, CSS or JavaScript package is written at 0.1 at most, 0.4 on Retry: its code works more often)">Temp <input id="temp" type="range" min="0" max="1.2" step="0.1" value="0.7"> <span id="temp-v">0.7</span></label>
     </span>

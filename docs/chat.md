@@ -811,6 +811,13 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     no-storage context, 386 MB of pieces write in 0.6 s against the same quota, survive a reload and read back whole
     (`runs/build/q35-sizes/wk-idb.mjs`; the reading held 470 MB of pieces before the detaching). The same `room()`
     rule applies, so the 0.8B is kept on that phone and the 2B isn't.
+  - *The model menu in the Model row* (2026-11-06; the user: "can we move the model selection to where the download
+    is, also it looks kind of weird"): the site's models are chosen in the Model row itself, a small menu in front of
+    its text (it was a select among the settings' switches), and the row's text no longer repeats the name the menu
+    shows ("364 MB to download once, then kept by your browser.", "ready on the GPU (2.1 s)…"). On a phone the menu
+    takes a line of its own above the text and names the model without its size (form controls are 16 px there, so
+    the browser doesn't zoom on focus, and the cell is narrow); the size is in the text and in the warning dialog.
+    The About page's "Built with" section went the same day (the user's call).
   - *8-bit scales, and a 2B that fits a phone's store* (2026-11-06, #47; the user: "lets do 1"). A 4-bit matrix's
     group scales were f16, 2 bytes per 32 weights; `chat-export --scale-bits 8` keeps each matrix's scales as a byte
     each into a table of 256 of its own, spaced evenly in the log between its smallest and largest (each table value

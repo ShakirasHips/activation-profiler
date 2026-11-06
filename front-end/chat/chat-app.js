@@ -154,8 +154,10 @@ function mb(b) {
 }
 
 /** The model's status row: `text` (null leaves it), its meter (a fraction, 'busy', or null for none) and a button. */
+let modelName = null; // the model the menu shows, which the row's text then needn't repeat
 function setModel(text, { meter = null, button = null } = {}) {
   if (text !== null) {
+    if (modelName && !$('model').hidden && text.startsWith(modelName)) text = text.slice(modelName.length).replace(/^[,:]?\s*/, '');
     $('model-text').textContent = text;
     $('model-text').title = text; // cut to fit the row on a narrow screen
   }
@@ -1603,16 +1605,18 @@ $('new').onclick = () => {
   if (!busy) clearChat();
 };
 $('temp').oninput = () => ($('temp-v').textContent = $('temp').value);
-// The site's models (base.json's `others` beside its own): a choice in the settings, remembered in this browser, and
-// the page starts again with it, since the worker and everything the page knows of the model are the one it loaded.
+// The site's models (base.json's `others` beside its own): a menu in the Model row, in front of its text (in the
+// settings until 2026-11-06), remembered in this browser, and the page starts again with the choice, since the worker
+// and everything the page knows of the model are the one it loaded.
 function offerModels(b) {
   // An entry made for phones (`phones: true`: a smaller file of the same model, the 2B on its English-and-code
   // vocabulary, 2026-11-05) is listed on a phone in place of the model's full one, and left out on a desktop.
   const all = b.others ?? [];
   const others = all.filter((o) => (PHONE ? o.phones || !all.some((p) => p.phones && p.model === o.model) : !o.phones));
-  $('model-l').hidden = others.length === 0;
+  $('model').hidden = others.length === 0;
   if (others.length === 0) return;
   const own = { model: b.chosen ? b.site : b.model, path: b.chosen ? b.sitePath : b.path, bytes: b.chosen ? b.siteBytes : b.bytes };
+  modelName = (others.find((o) => o.path === b.chosen) ?? own).model.split('/').pop();
   const sel = $('model');
   // A phone's tab has about 1.5 GB whatever the phone holds: a model over PHONE_MOST (the 4B's 2.4 GB wouldn't
   // download on an iPhone) is listed there but can't be chosen, and one near it (the 2B's 1 GB file closed Safari's
@@ -1622,7 +1626,10 @@ function offerModels(b) {
     el.value = i === 0 ? '' : o.path;
     const phoneNo = i > 0 && PHONE && o.bytes > PHONE_MOST;
     const phoneRisk = i > 0 && PHONE && !phoneNo && o.bytes > PHONE_SAFE;
-    el.textContent = `${o.model.split('/').pop()} (${mb(o.bytes)}${o.packages === false ? ', no packages' : ''}${o.note ? `, ${o.note}` : ''}${phoneNo ? ', needs a desktop' : phoneRisk ? ', may crash this phone' : ''})`;
+    // On a phone the menu is narrow and its text 16 px (no zoom on focus), so the size stays out of it: the row's
+    // text says it for the model chosen, the warning dialog for a bigger one.
+    const notes = [...(PHONE ? [] : [mb(o.bytes)]), ...(o.packages === false ? ['no packages'] : []), ...(o.note ? [o.note] : []), ...(phoneNo ? ['needs a desktop'] : phoneRisk ? ['may crash this phone'] : [])];
+    el.textContent = `${o.model.split('/').pop()}${notes.length ? ` (${notes.join(', ')})` : ''}`;
     el.disabled = phoneNo;
     return el;
   }));
