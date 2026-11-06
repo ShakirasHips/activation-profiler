@@ -33,6 +33,8 @@ pub struct ExportSettings {
     pub selftest: PathBuf,
     /// A hybrid model's embedding (tied to its output layer): 8 bits, or 4.
     pub embed_bits: u32,
+    /// Bits of a 4-bit matrix's group scales: 16 (f16), or 8 (a byte into a table of 256 per matrix, 2026-11-06).
+    pub scale_bits: u32,
     /// For a hybrid model: the mean square of each layer matrix's input per column, on calibration text
     /// (`scripts/qwen35_reference.py stats`), which its 4-bit scales are chosen by.
     pub input_stats: Option<PathBuf>,
@@ -92,8 +94,8 @@ pub fn export(s: &ExportSettings) -> Result<()> {
     }
     eprintln!("Quantizing {} ({} tensors)", s.model, weights.len());
     let q = web::quantize(&weights, true)?;
-    if s.embed_bits != 8 || s.input_stats.is_some() || s.rounded.is_some() || s.keep_tokens.is_some() {
-        bail!("--embed-bits, --input-stats, --rounded and --keep-tokens are for Qwen3.5 models; this model is exported as its packages were trained against");
+    if s.embed_bits != 8 || s.scale_bits != 16 || s.input_stats.is_some() || s.rounded.is_some() || s.keep_tokens.is_some() {
+        bail!("--embed-bits, --scale-bits, --input-stats, --rounded and --keep-tokens are for Qwen3.5 models; this model is exported as its packages were trained against");
     }
     let mut page_cfg = cfg.clone();
     page_cfg.weight_bits = Some(4);
@@ -190,8 +192,8 @@ pub fn export(s: &ExportSettings) -> Result<()> {
     Ok(())
 }
 
-/// Every quantized weight into the file: int8 matrices with a scale per row, f32 vectors, 4-bit matrices with an f16
-/// scale per 32 weights.
+/// Every quantized weight into the file: int8 matrices with a scale per row, f32 vectors, 4-bit matrices with a scale
+/// per 32 weights (f16, or a byte into a table of 256).
 fn pack_quantized(p: &mut web::Packer, q: &web::Quantized) {
     for (name, [rows, cols], w, scales) in &q.matrices {
         p.add(name, "i8", &[*rows, *cols], &w.iter().map(|&x| x as u8).collect::<Vec<_>>());
@@ -202,7 +204,13 @@ fn pack_quantized(p: &mut web::Packer, q: &web::Quantized) {
     }
     for (name, [rows, cols], packed, scales) in &q.q4 {
         p.add(name, "q4", &[*rows, *cols], packed);
-        p.add(&format!("{name}.scale"), "f16", &[*rows, cols / 32], &scales.iter().flat_map(|s| s.to_bits().to_le_bytes()).collect::<Vec<_>>());
+        // A scale per group of 32: f16, or (`scales_to_bytes`) a byte into the matrix's table of 256 f32.
+        if let Some((bytes, table)) = q.tables.get(name) {
+            p.add(&format!("{name}.scale"), "u8", &[*rows, cols / 32], bytes);
+            p.f32(&format!("{name}.table"), &[256], table);
+        } else {
+            p.add(&format!("{name}.scale"), "f16", &[*rows, cols / 32], &scales.iter().flat_map(|s| s.to_bits().to_le_bytes()).collect::<Vec<_>>());
+        }
     }
 }
 
@@ -393,14 +401,37 @@ fn export_hybrid(s: &ExportSettings, raw: &Value) -> Result<()> {
     match s.embed_bits {
         8 => {}
         4 => {
-            // As a layer matrix: 4 bits in groups of 32, an f16 scale each.
-            let at = q.matrices.iter().position(|m| m.0 == "model.embed_tokens.weight").context("no embedding")?;
+            // As a layer matrix: 4 bits in groups of 32, an f16 scale each. Rounded by GPTQ for its use as the output
+            // layer where `--rounded` has it (qwen35_reference.py gptq-embed: the full vocabulary's rows, of which
+            // the kept tokens' are taken; rounded to nearest the 2B's embedding cost KL 0.0485 -> 0.0676, 2026-11-06).
+            let name = "model.embed_tokens.weight";
+            let at = q.matrices.iter().position(|m| m.0 == name).context("no embedding")?;
             q.matrices.remove(at);
-            let e = web::quantize(&HashMap::from([("model.layers.embed_proj.weight".to_string(), w["model.embed_tokens.weight"].clone())]), true)?;
-            let (_, shape, packed, scales) = e.q4.into_iter().next().context("the embedding wasn't rounded to 4 bits")?;
-            q.q4.push(("model.embed_tokens.weight".into(), shape, packed, scales));
+            let entry = if let (Some(v), Some(sc)) = (rounded.get(name), rounded.get(&format!("{name}.scale"))) {
+                let idx = Tensor::new(original.as_slice(), &Device::Cpu)?;
+                let (v, sc) = (v.index_select(&idx, 0)?, sc.index_select(&idx, 0)?);
+                let shape = [v.dim(0)?, v.dim(1)?];
+                let scales: Vec<half::f16> = sc.to_dtype(DType::F32)?.flatten_all()?.to_vec1::<f32>()?.into_iter().map(half::f16::from_f32).collect();
+                let packed = match v.dtype() {
+                    DType::U8 => web::pack4_codes(&v.flatten_all()?.to_vec1::<u8>()?),
+                    _ => web::pack4(&v.to_dtype(DType::F32)?.flatten_all()?.to_vec1::<f32>()?, &scales),
+                }
+                .context("the embedding as rounded")?;
+                eprintln!("the embedding rounded as given");
+                (name.to_string(), shape, packed, scales)
+            } else {
+                let e = web::quantize(&HashMap::from([("model.layers.embed_proj.weight".to_string(), w[name].clone())]), true)?;
+                let (_, shape, packed, scales) = e.q4.into_iter().next().context("the embedding wasn't rounded to 4 bits")?;
+                (name.to_string(), shape, packed, scales)
+            };
+            q.q4.push(entry);
         }
         b => bail!("--embed-bits {b}: 8 or 4"),
+    }
+    match s.scale_bits {
+        16 => {}
+        8 => q.scales_to_bytes(),
+        b => bail!("--scale-bits {b}: 16 or 8"),
     }
     drop(w);
     let mut p = web::Packer { header: Vec::new(), data: Vec::new() };

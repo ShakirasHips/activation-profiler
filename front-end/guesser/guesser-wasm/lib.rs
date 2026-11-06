@@ -20,12 +20,28 @@ use std::alloc::{Layout, alloc as heap_alloc};
 
 #[derive(Clone, Copy)]
 struct Mat {
-    /// 8 (int8 weights [n, d], f32 scale per row) or 4 (packed weights [n, d / 2], f16 scale per 32 weights).
+    /// 8 (int8 weights [n, d], f32 scale per row) or 4 (packed weights [n, d / 2], a scale per 32 weights: f16, or
+    /// with `t` a byte each into the matrix's table of 256 f32 scales, 2026-11-06).
     bits: u32,
     q: *const u8,
     s: *const u8,
     n: usize,
     d: usize,
+    t: *const f32,
+}
+
+impl Mat {
+    /// Scale `g` of a 4-bit matrix (groups numbered over the whole matrix, row by row).
+    #[inline(always)]
+    unsafe fn scale(&self, g: usize) -> f32 {
+        unsafe {
+            if self.t.is_null() {
+                half(*(self.s as *const u16).add(g))
+            } else {
+                *self.t.add(*self.s.add(g) as usize)
+            }
+        }
+    }
 }
 
 #[inline(always)]
@@ -79,14 +95,13 @@ unsafe fn matvec_rows<const T: usize>(m: &Mat, x: *const f32, r0: usize, out: *m
             let (mask, eight) = (i8x16_splat(15), i8x16_splat(8));
             for o in o0..o1 {
                 let w = m.q.add(o * (d / 2));
-                let s = (m.s as *const u16).add(o * groups);
                 let mut acc = [f32x4_splat(0.0); T];
                 for g in 0..groups {
                     // Byte j holds weight j in its low four bits and weight j + 16 in its high four, each + 8.
                     let b = v128_load(w.add(g * 16) as *const v128);
                     let lo = widen(i8x16_sub(v128_and(b, mask), eight));
                     let hi = widen(i8x16_sub(u8x16_shr(b, 4), eight));
-                    let sc = f32x4_splat(half(*s.add(g)));
+                    let sc = f32x4_splat(m.scale(o * groups + g));
                     for i in 0..T {
                         let xc = xs[i].add(g * 32);
                         acc[i] = f32x4_add(acc[i], f32x4_mul(f32x4_add(mac16(&lo, xc), mac16(&hi, xc.add(16))), sc));
@@ -134,14 +149,13 @@ unsafe fn matvec_rows_q<const T: usize>(m: &Mat, xq: *const i16, xs: *const f32,
             let (mask, eight) = (i8x16_splat(15), i8x16_splat(8));
             for o in o0..o1 {
                 let w = m.q.add(o * (d / 2));
-                let s = (m.s as *const u16).add(o * groups);
                 let mut acc = [f32x4_splat(0.0); T];
                 for g in 0..groups {
                     // Byte j holds weight j in its low four bits and weight j + 16 in its high four, each + 8.
                     let b = v128_load(w.add(g * 16) as *const v128);
                     let (lo, hi) = (i8x16_sub(v128_and(b, mask), eight), i8x16_sub(u8x16_shr(b, 4), eight));
                     let wv = [i16x8_extend_low_i8x16(lo), i16x8_extend_high_i8x16(lo), i16x8_extend_low_i8x16(hi), i16x8_extend_high_i8x16(hi)];
-                    let sw = half(*s.add(g));
+                    let sw = m.scale(o * groups + g);
                     for i in 0..T {
                         let x = xq[i].add(g * 4);
                         let dot = i32x4_add(
@@ -198,9 +212,14 @@ unsafe fn matvec_rows_q8<const T: usize>(m: &Mat, xq: *const i8, xs: *const f32,
         for o in o0..o1 {
             let w = m.q.add(o * (d / 2));
             let s = (m.s as *const u16).add(o * groups);
+            let sb = m.s.add(o * groups);
             let mut acc = [f32x4_splat(0.0); T];
             for g in (0..groups).step_by(4) {
-                let sw = unhalf8(v128_load64_zero(s.add(g) as *const u64)).0;
+                let sw = if m.t.is_null() {
+                    unhalf8(v128_load64_zero(s.add(g) as *const u64)).0
+                } else {
+                    f32x4(*m.t.add(*sb.add(g) as usize), *m.t.add(*sb.add(g + 1) as usize), *m.t.add(*sb.add(g + 2) as usize), *m.t.add(*sb.add(g + 3) as usize))
+                };
                 // Byte j holds weight j in its low four bits and weight j + 16 in its high four, each + 8.
                 let wv: [(v128, v128); 4] = core::array::from_fn(|j| {
                     let b = v128_load(w.add((g + j) * 16) as *const v128);
@@ -594,7 +613,7 @@ fn mat_row(m: &Mat, i: usize, out: &mut [f32]) {
                 let (g, k) = (c / 32, c % 32);
                 let b = *w.add(g * 16 + k % 16);
                 let v = if k < 16 { b & 15 } else { b >> 4 } as f32 - 8.0;
-                *y = v * half(*(m.s as *const u16).add(i * (m.d / 32) + g));
+                *y = v * m.scale(i * (m.d / 32) + g);
             }
         } else {
             let (w, sc) = (m.q.add(i * m.d) as *const i8, *(m.s as *const f32).add(i));
@@ -983,8 +1002,8 @@ unsafe fn unfold(hd: usize, run: *const f32, out: *mut f32) {
 // ------------------------------------------------------------------------------------------- model
 
 /// `init_hybrid`'s description: words before the first layer's, and each layer's.
-const HYBRID_HEADER: usize = 27;
-const HYBRID_LAYER: usize = 47;
+const HYBRID_HEADER: usize = 29;
+const HYBRID_LAYER: usize = 55;
 
 #[derive(Clone, Copy)]
 struct Layer {
@@ -1279,7 +1298,7 @@ impl Model {
     /// From the description `init` documents.
     fn new(w: &[u32]) -> Model {
         let at = |i: usize| w[i] as usize;
-        let mat = |i: usize| Mat { bits: w[i], q: w[i + 1] as *const u8, s: w[i + 2] as *const u8, n: at(i + 3), d: at(i + 4) };
+        let mat = |i: usize| Mat { bits: w[i], q: w[i + 1] as *const u8, s: w[i + 2] as *const u8, n: at(i + 3), d: at(i + 4), t: core::ptr::null() };
         let (h, nh, nkv, hd, inter, vocab, stored, repeat, max_pos) = (at(0), at(1), at(2), at(3), at(4), at(5), at(6), at(7), at(8));
         let (eps, theta) = (f32::from_bits(w[9]), f32::from_bits(w[10]));
         let mut layers = Vec::new();
@@ -1511,32 +1530,33 @@ impl Model {
     /// A hybrid model from the description `init_hybrid` documents.
     fn new_hybrid(w: &[u32]) -> Model {
         let at = |i: usize| w[i] as usize;
-        let mat = |i: usize| Mat { bits: w[i], q: w[i + 1] as *const u8, s: w[i + 2] as *const u8, n: at(i + 3), d: at(i + 4) };
+        // Six words a matrix: bits, weights, scales, rows, columns, and the scales' table (0 for f16 scales).
+        let mat = |i: usize| Mat { bits: w[i], q: w[i + 1] as *const u8, s: w[i + 2] as *const u8, n: at(i + 3), d: at(i + 4), t: w[i + 5] as *const f32 };
         let (h, nh, nkv, hd, inter, vocab, n, rot, max_pos) = (at(0), at(1), at(2), at(3), at(4), at(5), at(6), at(7), at(8));
         let (eps, theta) = (f32::from_bits(w[9]), f32::from_bits(w[10]));
         let (mut layers, mut n_attn, mut n_delta) = (Vec::new(), 0, 0);
         for l in 0..n {
             let b = HYBRID_HEADER + HYBRID_LAYER * l;
             let ptr = |i: usize| w[b + i] as *const f32;
-            let m = |i: usize| mat(b + 18 + 5 * i);
+            let m = |i: usize| mat(b + 21 + 6 * i);
             let mixer = if w[b] == 0 {
                 n_attn += 1;
-                Mixer::Attn(GatedAttn { q: m(0), g: m(1), k: m(2), v: m(3), o: m(4), q_norm: ptr(43), k_norm: ptr(44) })
+                Mixer::Attn(GatedAttn { q: m(0), g: m(1), k: m(2), v: m(3), o: m(4), q_norm: ptr(51), k_norm: ptr(52) })
             } else {
                 n_delta += 1;
-                Mixer::Delta(Delta { qkv: m(0), z: m(1), b: m(2), a: m(3), out: m(4), conv: ptr(43), dt_bias: ptr(44), neg_a: ptr(45), norm: ptr(46) })
+                Mixer::Delta(Delta { qkv: m(0), z: m(1), b: m(2), a: m(3), out: m(4), conv: ptr(51), dt_bias: ptr(52), neg_a: ptr(53), norm: ptr(54) })
             };
-            layers.push(HybridLayer { ln1: ptr(1), ln2: ptr(2), mixer, gate: mat(b + 3), up: mat(b + 8), down: mat(b + 13) });
+            layers.push(HybridLayer { ln1: ptr(1), ln2: ptr(2), mixer, gate: mat(b + 3), up: mat(b + 9), down: mat(b + 15) });
         }
         assert!(hybrid_attention(hd, nh / nkv), "no attention kernel for heads of {hd}, {} to a KV head", nh / nkv);
         let (cos, sin) = rope_tables(rot, theta, max_pos);
         let mut hybrid = Hybrid {
             layers,
-            heads: at(22),
-            dk: at(23),
-            dv: at(24),
-            kernel: at(25),
-            key_heads: at(26),
+            heads: at(24),
+            dk: at(25),
+            dv: at(26),
+            kernel: at(27),
+            key_heads: at(28),
             n_attn,
             n_delta,
             qkv: Vec::new(),
@@ -1575,7 +1595,7 @@ impl Model {
             max_pos,
             eps,
             embed: mat(12),
-            head: mat(17),
+            head: mat(18),
             norm: w[11] as *const f32,
             layers: Vec::new(),
             cos,
@@ -2075,7 +2095,8 @@ pub extern "C" fn init() {
 /// the convolution's width; then for each layer (`HYBRID_LAYER` words) its kind (0 attention, 1 DeltaNet), its two
 /// norms' weights, its FFN's gate, up and down matrices, five matrices and four vectors: for attention q, gate, k,
 /// v, o, the query and key norms' weights and two unused; for a DeltaNet qkv, z, b, a, out, the convolution's
-/// weights, dt_bias, −exp(A_log) and the output norm's weights. Matrices and addresses as `init`.
+/// weights, dt_bias, −exp(A_log) and the output norm's weights. Addresses as `init`; a matrix is six words: `init`'s
+/// five and the address of its table of 256 f32 scales, where its scales are bytes into one (0 for f16 scales).
 #[unsafe(no_mangle)]
 pub extern "C" fn init_hybrid() {
     let st = state();
@@ -2270,15 +2291,16 @@ pub unsafe extern "C" fn seq_discard(s: *mut Seq) {
 
 /// Sets up the MTP head (`Mtp`) from the `input` buffer: fc, then the addresses of its embedding, hidden and final
 /// norms and its layer's two, then its attention's q, gate, k, v and o, the query and key norms, its FFN's gate, up and
-/// down, the draft output layer, and the address of the draft tokens' page ids (u32). Matrices as `init`'s.
+/// down, the draft output layer, and the address of the draft tokens' page ids (u32). Matrices as `init_hybrid`'s (six
+/// words).
 #[unsafe(no_mangle)]
 pub extern "C" fn init_mtp() {
     let st = state();
     let w = &st.input;
-    let mat = |i: usize| Mat { bits: w[i], q: w[i + 1] as *const u8, s: w[i + 2] as *const u8, n: w[i + 3] as usize, d: w[i + 4] as usize };
+    let mat = |i: usize| Mat { bits: w[i], q: w[i + 1] as *const u8, s: w[i + 2] as *const u8, n: w[i + 3] as usize, d: w[i + 4] as usize, t: w[i + 5] as *const f32 };
     let ptr = |i: usize| w[i] as *const f32;
-    let attn = GatedAttn { q: mat(10), g: mat(15), k: mat(20), v: mat(25), o: mat(30), q_norm: ptr(35), k_norm: ptr(36) };
-    let mtp = Mtp { fc: mat(0), norm_e: ptr(5), norm_h: ptr(6), norm: ptr(7), ln1: ptr(8), ln2: ptr(9), attn, gate: mat(37), up: mat(42), down: mat(47), head: mat(52), ids: w[57] as *const u32 };
+    let attn = GatedAttn { q: mat(11), g: mat(17), k: mat(23), v: mat(29), o: mat(35), q_norm: ptr(41), k_norm: ptr(42) };
+    let mtp = Mtp { fc: mat(0), norm_e: ptr(6), norm_h: ptr(7), norm: ptr(8), ln1: ptr(9), ln2: ptr(10), attn, gate: mat(43), up: mat(49), down: mat(55), head: mat(61), ids: w[67] as *const u32 };
     let m = st.model.as_mut().expect("init_hybrid first");
     assert!(m.hybrid.is_some(), "an MTP head is for a hybrid model");
     m.mtp = Some(mtp);

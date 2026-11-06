@@ -53,6 +53,37 @@ pub(crate) struct Quantized {
     pub(crate) matrices: Vec<(String, [usize; 2], Vec<i8>, Vec<f32>)>,
     pub(crate) vectors: Vec<(String, Vec<f32>)>,
     pub(crate) q4: Vec<(String, [usize; 2], Vec<u8>, Vec<half::f16>)>,
+    /// For a 4-bit matrix whose scales are bytes (`scales_to_bytes`): each group's byte, and the table of 256 f32
+    /// scales they index. Its `q4` scales are the table's values (so `dequantized` is what the page computes).
+    pub(crate) tables: HashMap<String, (Vec<u8>, Vec<f32>)>,
+}
+
+impl Quantized {
+    /// Every 4-bit matrix's scales as a byte each into a table of 256 scales of its own, spaced evenly in the log
+    /// between its smallest and largest (each an f16 value, as the scales were): a group's scale changes by 0.4% on
+    /// average, 1% at most (`scripts/qwen35_study.py scales8`: KL unchanged), and a scale takes a byte, not two
+    /// (2026-11-06, chat-export --scale-bits 8).
+    pub(crate) fn scales_to_bytes(&mut self) {
+        for (name, _, _, scales) in &mut self.q4 {
+            let logs: Vec<f32> = scales.iter().map(|s| s.to_f32()).filter(|&s| s > 0.0).map(f32::ln).collect();
+            let (lo, hi) = logs.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), &x| (a.min(x), b.max(x)));
+            let (lo, hi) = if logs.is_empty() { (0.0, 0.0) } else { (lo, hi) };
+            let table: Vec<f32> = (0..256).map(|k| half::f16::from_f32((lo + (hi - lo) * k as f32 / 255.0).exp()).to_f32()).collect();
+            let step = if hi > lo { 255.0 / (hi - lo) } else { 0.0 };
+            let bytes: Vec<u8> = scales
+                .iter_mut()
+                .map(|s| {
+                    let x = s.to_f32();
+                    let k = if x > 0.0 { ((x.ln() - lo) * step).round().clamp(0.0, 255.0) as usize } else { 0 };
+                    // The nearest of the neighbours in value (the rounding above is in the log).
+                    let k = [k.saturating_sub(1), k, (k + 1).min(255)].into_iter().min_by(|&a, &b| (table[a] - x).abs().total_cmp(&(table[b] - x).abs())).unwrap();
+                    *s = half::f16::from_f32(table[k]);
+                    k as u8
+                })
+                .collect();
+            self.tables.insert(name.clone(), (bytes, table));
+        }
+    }
 }
 
 /// Whether `name` is one of a layer's matrices (the ones a 4-bit student stores at 4 bits).
@@ -182,7 +213,7 @@ pub(crate) fn quantize(weights: &HashMap<String, Tensor>, bits4: bool) -> Result
             d => bail!("{name} has shape {d:?}: expected a matrix or a vector"),
         }
     }
-    Ok(Quantized { matrices, vectors, q4 })
+    Ok(Quantized { matrices, vectors, q4, tables: HashMap::new() })
 }
 
 impl Quantized {

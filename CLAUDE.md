@@ -207,7 +207,11 @@ file's "Current state" if that changes.
   regular 2B on its GPU, so the phone-only file was withdrawn (its mechanism, `phones: true`, stays in the page), and a
   model is kept in IndexedDB in 8 MB pieces where the browser refuses OPFS, as that phone does (`model-file.js`;
   `docs/chat.md`, *IndexedDB where OPFS is refused*). Measured and not built: the 0.8B as a draft model (1.35x at best on the
-  CPU, slower on the GPU) and 3-bit FFNs on the 4B (KL 0.032 -> 0.120); the 8-bit scales (#47) are next. Studies on the live 0.8B
+  CPU, slower on the GPU) and 3-bit FFNs on the 4B (KL 0.032 -> 0.120). Since 2026-11-06 every file keeps its 4-bit
+  matrices' scales as a byte each into a table of 256 per matrix (`chat-export --scale-bits 8`, #47: the 0.8B 379 →
+  364 MB, the 2B 1,068 → 1,025, the 4B 2,378 → 2,267, KL unchanged), and phones get the 2B with its embedding at 4
+  bits, rounded by GPTQ for the output layer (`gptq-embed`): 890 MB, KL 0.0485 → 0.0579, which fits a phone's 1,000 MB
+  store (`docs/chat.md`, *8-bit scales, and a 2B that fits a phone's store*). Studies on the live 0.8B
   (`scripts/qwen35_study.py`, `runs/profiles/chat-models.json`): each group's scale as a byte into a table of 256 per
   matrix costs nothing (15.5 MB less; the format would have to change), 3 bits on any matrix kind costs too much
   (attention alone KL 0.060 → 0.080), and healing the 4-bit weights toward the original recovers a tenth of the

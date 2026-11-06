@@ -60,6 +60,16 @@ def ids_t(ids):
     return torch.tensor([ids], device=DEV)
 
 
+def q4_scales(raw, name, rows, cols):
+    """A 4-bit matrix's f32 scales [rows, cols / 32]: f16 each, or (chat-export --scale-bits 8, 2026-11-06) a byte
+    each into the matrix's table of 256 f32 (`name.table`)."""
+    b, buf = raw[f"{name}.scale"]
+    if b["dtype"] == "u8":
+        table = np.frombuffer(raw[f"{name}.table"][1], "<f4")
+        return table[np.frombuffer(buf, "u1")].reshape(rows, cols // 32)
+    return np.frombuffer(buf, "<f2").astype(np.float32).reshape(rows, cols // 32)
+
+
 def read_page(path):
     """The page file's metadata and its tensors as float32 numpy arrays (matrices dequantized as the page reads them)."""
     with open(path, "rb") as f:
@@ -73,7 +83,7 @@ def read_page(path):
         raw[b["name"]] = (b, data[base + b["offset"] : base + b["offset"] + b["bytes"]])
     out = {}
     for name, (b, buf) in raw.items():
-        if name.endswith(".scale") or name.startswith("tok."):
+        if name.endswith((".scale", ".table")) or name.startswith("tok."):
             continue
         shape, dtype = b["shape"], b["dtype"]
         if dtype == "f32":
@@ -83,7 +93,7 @@ def read_page(path):
             out[name] = np.frombuffer(buf, "i1").reshape(shape).astype(np.float32) * s[:, None]
         elif dtype == "q4":
             rows, cols = shape
-            s = np.frombuffer(raw[f"{name}.scale"][1], "<f2").astype(np.float32).reshape(rows, cols // 32)
+            s = q4_scales(raw, name, rows, cols)
             p = np.frombuffer(buf, "u1").reshape(rows, cols // 32, 16)
             # Within a group of 32: byte j holds weight j (low nibble) and weight j + 16 (high nibble), + 8.
             lo, hi = (p & 15).astype(np.float32) - 8, (p >> 4).astype(np.float32) - 8
@@ -343,6 +353,38 @@ def gptq_all(model_id, out_path, levels_for=None):
     print(f"wrote {len(out) // 2} matrices rounded by GPTQ to {out_path}")
 
 
+@torch.no_grad()
+def gptq_embed(model_id, out_path, merge_with=None):
+    """The embedding (tied to the output layer) rounded by GPTQ at 4 bits for its use as the output layer: the final
+    hidden states' moments as its inputs, codes and f16 scales as `gptq_all` stores them, under the embedding's
+    name (chat-export --embed-bits 4 --rounded takes them, selecting the kept tokens' rows). With `merge_with`, a
+    file of layer matrices from `gptq_all`, the output holds both (2026-11-06: rounded to nearest in groups of 32
+    the 2B's embedding cost KL 0.0485 -> 0.0676)."""
+    from safetensors.torch import load_file, save_file
+    from transformers import AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(model_id)
+    m = original_model(model_id, len(tok))
+    hs = {}
+
+    def hook(mod, inp, out):
+        x = inp[0].detach().float().reshape(-1, inp[0].shape[-1])
+        hs["h"] = hs.get("h", 0) + (x.T @ x).to(HESS)
+
+    m.lm_head.register_forward_hook(hook)
+    calib = conversations(tok, "train", 8, 512)
+    for ids, _ in calib:
+        m(input_ids=ids_t(ids))
+    print(f"the output layer's inputs from {len(calib)} conversations", flush=True)
+    q, sc = gptq(m.lm_head.weight.float(), hs.pop("h"))
+    q = (torch.round(q / sc.repeat_interleave(32, 1).clamp(min=1e-30)) + 8).to(torch.uint8)
+    out = load_file(merge_with) if merge_with else {}
+    out["model.embed_tokens.weight"] = q.contiguous()
+    out["model.embed_tokens.weight.scale"] = sc.half().contiguous()
+    save_file(out, out_path)
+    print(f"wrote the embedding rounded by GPTQ ({tuple(q.shape)}){' with ' + merge_with if merge_with else ''} to {out_path}")
+
+
 def byte_alphabet():
     """GPT-2's byte-level alphabet: the character standing for each byte."""
     bs = list(range(ord("!"), ord("~") + 1)) + list(range(ord("¡"), ord("¬") + 1)) + list(range(ord("®"), ord("ÿ") + 1))
@@ -507,6 +549,9 @@ def main():
     if sys.argv[1] == "gptq":
         torch.set_num_threads(16)
         return gptq_all(*sys.argv[2:4])
+    if sys.argv[1] == "gptq-embed":
+        torch.set_num_threads(16)
+        return gptq_embed(*sys.argv[2:5])
     model_id, page_path, test_path = sys.argv[1:4]
     torch.set_num_threads(8)
     meta, page = read_page(page_path)

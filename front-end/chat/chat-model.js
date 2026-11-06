@@ -141,6 +141,23 @@ async function instantiateCpu(helpers = helpersWanted(), relaxed = RELAXED_SIMD)
   return Object.assign(unsigned(instantiate(await cpuModule(false, relaxed))), { helpers: 0 });
 }
 
+/**
+ * A matrix of the file as guesser-wasm reads it (`init_hybrid`, `init_mtp`): six words, bits (8 or 4), its weights'
+ * and scales' addresses, rows, columns, and its scales' table (a 4-bit matrix whose scales are bytes into a table of
+ * 256 f32 scales, `name.table`, 2026-11-06; 0 where they are f16).
+ */
+function matDesc(blobs, name, what) {
+  const q = blobs[name], s = blobs[`${name}.scale`];
+  if (!q || !s) throw new Error(`the ${what} file has no ${name}`);
+  if (s instanceof Uint16Array) return [4, q.byteOffset, s.byteOffset, q.shape[0], q.shape[1], 0];
+  if (s instanceof Uint8Array) {
+    const t = blobs[`${name}.table`];
+    if (!(t instanceof Float32Array) || t.length !== 256) throw new Error(`${name}'s scales are bytes, but the ${what} file has no table of 256 for them`);
+    return [4, q.byteOffset, s.byteOffset, q.shape[0], q.shape[1], t.byteOffset];
+  }
+  return [8, q.byteOffset, s.byteOffset, s.length, q.length / s.length, 0];
+}
+
 /** One Uint8Array of several. */
 function joined(parts) {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -466,11 +483,7 @@ export class ChatModel {
       if (!blobs[name]) throw new Error(`the model file has no ${name}`);
       return blobs[name].byteOffset;
     };
-    const mat = (name) => {
-      const q = blobs[name], s = blobs[`${name}.scale`];
-      if (!q || !s) throw new Error(`the model file has no ${name}`);
-      return s instanceof Uint16Array ? [4, q.byteOffset, s.byteOffset, q.shape[0], q.shape[1]] : [8, q.byteOffset, s.byteOffset, s.length, q.length / s.length];
-    };
+    const mat = (name) => matDesc(blobs, name, 'model');
     const f32 = (v) => new Uint32Array(Float32Array.of(v).buffer)[0];
     if (this.hybrid) {
       // As guesser-wasm's `init_hybrid` reads it.
@@ -718,11 +731,7 @@ export class ChatModel {
       if (!blobs[name]) throw new Error(`the MTP file has no ${name}`);
       return blobs[name].byteOffset;
     };
-    const mat = (name) => {
-      const q = blobs[name], sc = blobs[`${name}.scale`];
-      if (!q || !sc) throw new Error(`the MTP file has no ${name}`);
-      return sc instanceof Uint16Array ? [4, q.byteOffset, sc.byteOffset, q.shape[0], q.shape[1]] : [8, q.byteOffset, sc.byteOffset, q.shape[0], q.shape[1]];
-    };
+    const mat = (name) => matDesc(blobs, name, 'MTP');
     const p = 'mtp.';
     // As guesser-wasm's `init_mtp` reads it.
     const desc = [...mat(`${p}fc.weight`)];

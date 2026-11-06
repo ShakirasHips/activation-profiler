@@ -811,6 +811,25 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     no-storage context, 386 MB of pieces write in 0.6 s against the same quota, survive a reload and read back whole
     (`runs/build/q35-sizes/wk-idb.mjs`; the reading held 470 MB of pieces before the detaching). The same `room()`
     rule applies, so the 0.8B is kept on that phone and the 2B isn't.
+  - *8-bit scales, and a 2B that fits a phone's store* (2026-11-06, #47; the user: "lets do 1"). A 4-bit matrix's
+    group scales were f16, 2 bytes per 32 weights; `chat-export --scale-bits 8` keeps each matrix's scales as a byte
+    each into a table of 256 of its own, spaced evenly in the log between its smallest and largest (each table value
+    an f16, so the rounding the Rust tools and the page compute is one and the same): `web::Quantized::scales_to_bytes`,
+    the blobs `name.scale` as u8 and `name.table` as f32[256]. The readers tell the format by the scale blob's type
+    (f16, u8 with its table, or f32 for int8 rows): guesser-wasm's `Mat` has a table pointer and a `scale()`
+    (`init_hybrid` and `init_mtp` read six words a matrix now, `matDesc` in chat-model.js writes them; the guesser's
+    own `init` keeps five), the GPU's `mat()` carries 1 + the table's word in the bits word's upper bits (`scale4`),
+    and `qwen35_reference.py`'s `q4_scales` reads both. The study's measure held: the 0.8B's KL against its edited
+    checkpoint 0.0598 as before (379.2 → 363.9 MB), the 2B's 0.0485 → 0.0487 (1,068.1 → 1,025.4 MB), the 4B's
+    0.0321 → 0.0320 (2,378.5 → 2,267.3 MB). The embedding at 4 bits is not free: rounded to nearest in groups of 32
+    the 2B's cost KL 0.0485 → 0.0676 (the likeliest token 89.9 → 86.7%); rounded by GPTQ for its use as the output
+    layer (`qwen35_reference.py gptq-embed`, the final hidden states' moments as its inputs, `--embed-bits 4
+    --rounded` taking the codes and selecting the kept tokens' rows) 0.0575, 88.5%. So the desktops' 2B keeps its
+    8-bit embedding and phones get a file of their own again (`phones: true`, "fits a phone's storage"): 8-bit
+    scales and the GPTQ-rounded 4-bit embedding, 889.7 MB, KL 0.0579, 88.4%, perplexity 3.83 → 3.94, which the
+    user's iPhone's 1,000 MB store keeps where the 1,025 MB file can't be (the user: "release 2 versions of 2b, one
+    for phones"). The MTP heads are unchanged (f16 scales, read as before). Self-tests: the page's model against
+    Rust's on every file, CPU and GPU, within the usual tolerances.
   - *Smaller and faster, measured* (the same night, the user's three agreed items; tracker #46-#48): the 0.8B as a
     draft model for the 2B and 4B (#46) was measured before building (`scripts/draft_agreement.py`,
     `runs/build/q35-sizes/rows_bench.mjs`): the 0.8B's likeliest token is the 4B's 67.3% of the time on held-out

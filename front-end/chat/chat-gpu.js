@@ -23,19 +23,26 @@ const NONE = 0xffffffffu;
 fn prm(i: u32) -> u32 { return P.v[i / 4u][i % 4u]; }
 fn prmf(i: u32) -> f32 { return bitcast<f32>(prm(i)); }
 
-// One f16 of the scales starting at word s.
-fn scale16(s: u32, i: u32) -> f32 {
-  let w = unpack2x16float(file[s + i / 2u]);
-  return select(w.x, w.y, (i & 1u) == 1u);
+// Scale i of a 4-bit matrix: an f16 at word s, or (bits >> 3 being 1 + the word of the matrix's table of 256 f32
+// scales) a byte at s into the table.
+fn scale4(bits: u32, s: u32, i: u32) -> f32 {
+  let t = bits >> 3u;
+  if (t == 0u) {
+    let w = unpack2x16float(file[s + i / 2u]);
+    return select(w.x, w.y, (i & 1u) == 1u);
+  }
+  let b = (file[s + i / 4u] >> (8u * (i % 4u))) & 255u;
+  return bitcast<f32>(file[t - 1u + b]);
 }
 
 // Lane lane of LANES' share of row o of a matrix (bits, weights q and scales s as word offsets, d columns)
-// times the d values at work[x]: every LANES-th word (int8) or group of 32 (4-bit).
+// times the d values at work[x]: every LANES-th word (int8) or group of 32 (4-bit). bits & 7 is the bits; the rest
+// names a 4-bit matrix's scale table (scale4).
 // 4-bit: in each group of 32 weights, byte j holds weight j (low four bits) and j + 16 (high four), each + 8.
 const LANES = 16u;
 fn dot_part(bits: u32, q: u32, s: u32, d: u32, o: u32, x: u32, lane: u32) -> f32 {
   var acc = 0.0;
-  if (bits == 4u) {
+  if ((bits & 7u) == 4u) {
     let groups = d / 32u;
     for (var g = lane; g < groups; g += LANES) {
       let w0 = q + (o * (d / 2u) + g * 16u) / 4u;
@@ -48,7 +55,7 @@ fn dot_part(bits: u32, q: u32, s: u32, d: u32, o: u32, x: u32, lane: u32) -> f32
           a += (f32(b & 15u) - 8.0) * work[xg + k] + (f32(b >> 4u) - 8.0) * work[xg + 16u + k];
         }
       }
-      acc += a * scale16(s, o * groups + g);
+      acc += a * scale4(bits, s, o * groups + g);
     }
     return acc;
   }
@@ -64,12 +71,12 @@ fn dot_part(bits: u32, q: u32, s: u32, d: u32, o: u32, x: u32, lane: u32) -> f32
 
 // Weight (o, c) of a matrix.
 fn weight(bits: u32, q: u32, s: u32, d: u32, o: u32, c: u32) -> f32 {
-  if (bits == 4u) {
+  if ((bits & 7u) == 4u) {
     let g = c / 32u;
     let k = c % 32u;
     let i = o * (d / 2u) + g * 16u + k % 16u;
     let b = (file[q + i / 4u] >> (8u * (i % 4u))) & 255u;
-    return (f32(select(b & 15u, b >> 4u, k >= 16u)) - 8.0) * scale16(s, o * (d / 32u) + g);
+    return (f32(select(b & 15u, b >> 4u, k >= 16u)) - 8.0) * scale4(bits, s, o * (d / 32u) + g);
   }
   let i = o * d + c;
   return f32(extractBits(bitcast<i32>(file[q + i / 4u]), 8u * (i % 4u), 8u)) * bitcast<f32>(file[s + o]);
@@ -120,8 +127,8 @@ fn matvec(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index)
   if (r == prm(8u)) { work[prm(9u) + o] = y; }
 }
 
-// out[r, o] = SiLU(gate[o] · x[r]) · (up[o] · x[r]), laid out as matvec. Params: bits, gate q, gate s, up q,
-// up s, n, d, x, out, rec_row, rec.
+// out[r, o] = SiLU(gate[o] · x[r]) · (up[o] · x[r]), laid out as matvec. Params: gate bits, gate q, gate s, up q,
+// up s, n, d, x, out, rec_row, rec, up bits (the two matrices' tables differ: scale4).
 @compute @workgroup_size(64)
 fn gate_up(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
   let n = prm(5u);
@@ -133,7 +140,7 @@ fn gate_up(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index
   var pu = 0.0;
   if (o < n) {
     pg = dot_part(prm(0u), prm(1u), prm(2u), d, o, x, t % LANES);
-    pu = dot_part(prm(0u), prm(3u), prm(4u), d, o, x, t % LANES);
+    pu = dot_part(prm(11u), prm(3u), prm(4u), d, o, x, t % LANES);
   }
   let g = reduce_lanes(t, pg);
   let u = reduce_lanes(t, pu);
@@ -260,7 +267,7 @@ fn stage_x(t: u32, x: u32, d: u32, nw: u32, eps: f32, xn: u32, first: bool) {
 // dot_part with the input from workgroup memory (stage_x).
 fn dot_xs(bits: u32, q: u32, s: u32, d: u32, o: u32, lane: u32) -> f32 {
   var acc = 0.0;
-  if (bits == 4u) {
+  if ((bits & 7u) == 4u) {
     let groups = d / 32u;
     for (var g = lane; g < groups; g += LANES) {
       let w0 = q + (o * (d / 2u) + g * 16u) / 4u;
@@ -273,7 +280,7 @@ fn dot_xs(bits: u32, q: u32, s: u32, d: u32, o: u32, lane: u32) -> f32 {
           a += (f32(b & 15u) - 8.0) * xs[xg + k] + (f32(b >> 4u) - 8.0) * xs[xg + 16u + k];
         }
       }
-      acc += a * scale16(s, o * groups + g);
+      acc += a * scale4(bits, s, o * groups + g);
     }
     return acc;
   }
@@ -314,7 +321,8 @@ fn matvec4(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index
 }
 
 // The FFN's first half with its norm folded in: out[r, o] = SiLU(gate[o] · xn[r]) · (up[o] · xn[r]), xn the RMSNorm of
-// x (stage_x). Params: bits, gate q, gate s, up q, up s, n, d (at most 2,048), x, out, norm weights, eps, xn.
+// x (stage_x). Params: gate bits, gate q, gate s, up q, up s, n, d (at most 2,048), x, out, norm weights, eps, xn,
+// up bits.
 @compute @workgroup_size(64)
 fn gate_up_norm(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
   let n = prm(5u);
@@ -326,7 +334,7 @@ fn gate_up_norm(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_
   var pu = 0.0;
   if (o < n) {
     pg = dot_xs(prm(0u), prm(1u), prm(2u), d, o, t % LANES);
-    pu = dot_xs(prm(0u), prm(3u), prm(4u), d, o, t % LANES);
+    pu = dot_xs(prm(12u), prm(3u), prm(4u), d, o, t % LANES);
   }
   let g = reduce_lanes(t, pg);
   let u = reduce_lanes(t, pu);
@@ -1005,8 +1013,9 @@ export class ChatGpu {
     // (its first blobs, read by `embed` and the output layer's matvec), and window 1 from there (`shift`, aligned
     // down to 256, so the two overlap by up to 255 bytes) to the end, for everything else; the MTP head's file is a
     // third (`loadMtp`). A step names its window, and its file offsets are words from that window's start.
-    const emb = blobs['model.embed_tokens.weight'], embS = blobs['model.embed_tokens.weight.scale'];
-    const embEnd = Math.max(emb.byteOffset + emb.byteLength, embS.byteOffset + embS.byteLength) - file;
+    const emb = blobs['model.embed_tokens.weight'], embS = blobs['model.embed_tokens.weight.scale'], embT = blobs['model.embed_tokens.weight.table'];
+    // (With the embedding's scales as bytes, their table follows them: window 0 reaches past it, 2026-11-06.)
+    const embEnd = Math.max(emb.byteOffset + emb.byteLength, embS.byteOffset + embS.byteLength, embT ? embT.byteOffset + embT.byteLength : 0) - file;
     if (embEnd > this.most) throw new Error(`the GPU can't hold a ${(embEnd / 1e6).toFixed(0)} MB embedding in one buffer`);
     this.shift = Math.floor(embEnd / 256) * 256;
     const word = (blob, win = 1) => {
@@ -1018,10 +1027,18 @@ export class ChatGpu {
     const mat = (name) => {
       const q = blobs[name], s = blobs[`${name}.scale`];
       if (!q || !s) throw new Error(`the model file has no ${name}`);
-      const four = s instanceof Uint16Array || s.half === true; // (a blob described without the file: describeFile)
-      const [n, d] = four ? q.shape : [s.length, q.length / s.length];
-      if (four ? d % 32 : d % 4) throw new Error(`${name} has ${d} columns, which the GPU kernels can't read`);
+      // 4-bit with f16 scales, or with byte scales into a table of 256 f32 (`name.table`, 2026-11-06), which the
+      // bits word carries (1 + its word, shifted by 3; scale4), or int8. (`half`, `dtype`: a blob described
+      // without the file, describeFile.)
+      const four = s instanceof Uint16Array || s.half === true, bytes = s instanceof Uint8Array || s.dtype === 'u8';
+      const [n, d] = four || bytes ? q.shape : [s.length, q.length / s.length];
+      if (four || bytes ? d % 32 : d % 4) throw new Error(`${name} has ${d} columns, which the GPU kernels can't read`);
       const win = name === 'model.embed_tokens.weight' || name === 'lm_head.weight' ? 0 : 1;
+      if (bytes) {
+        const t = blobs[`${name}.table`];
+        if (!t || t.length !== 256) throw new Error(`${name}'s scales are bytes, but the file has no table of 256 for them`);
+        return [4 + (word(t, win) + 1) * 8, word(q, win), word(s, win), n, d];
+      }
       return [four ? 4 : 8, word(q, win), word(s, win), n, d];
     };
     this.embed = mat('model.embed_tokens.weight');
@@ -1452,7 +1469,7 @@ export class ChatGpu {
     steps.push(['attn_part', [A.q, A.part, nh, nh / nkv, hd, kvDim, 0, 1, f32(1 / Math.sqrt(hd)), NONE, chunks, HEAD_ROWS], nh, n, chunks]);
     steps.push(['attn_join', [A.part, A.att, nh, hd, chunks, A.gate], nh, n]);
     steps.push(['matvec', [...M.o, A.att, A.mx, 1, NONE, 0], quads(h), n, 1, 2]);
-    steps.push(['gate_up_norm', [M.gate[0], M.gate[1], M.gate[2], M.up[1], M.up[2], inter, h, A.mx, A.g, M.ln2, eps, A.xn], quads(inter), n, 1, 2]);
+    steps.push(['gate_up_norm', [M.gate[0], M.gate[1], M.gate[2], M.up[1], M.up[2], inter, h, A.mx, A.g, M.ln2, eps, A.xn, M.up[0]], quads(inter), n, 1, 2]);
     steps.push(['matvec', [...M.down, A.g, A.mx, 1, NONE, 0], quads(h), n, 1, 2]);
     steps.push(['rms_norm', [A.mx, A.rows, h, M.nf, eps, LISTS + 1], 1, 1, 1, 2]);
     steps.push(['matvec', [...M.head, A.rows, A.dl, 0, NONE, 0], quads(M.head[3]), 1, 1, 2]);
@@ -1522,7 +1539,7 @@ export class ChatGpu {
         addLora(l, 5, A.xn, h, A.u, inter);
         steps.push(['silu_mul', [A.g, A.u, inter], wg(inter), R]);
       } else {
-        steps.push(['gate_up_norm', [L.gate[0], L.gate[1], L.gate[2], L.up[1], L.up[2], inter, h, A.x, A.g, L.ln2, eps, A.xn], quads(inter), R]);
+        steps.push(['gate_up_norm', [L.gate[0], L.gate[1], L.gate[2], L.up[1], L.up[2], inter, h, A.x, A.g, L.ln2, eps, A.xn, L.up[0]], quads(inter), R]);
       }
       steps.push(['matvec', [...L.down, A.g, A.x, 1, NONE, 0], quads(h), R]);
       addLora(l, 6, A.g, inter, A.x, h);

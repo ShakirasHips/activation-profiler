@@ -47,7 +47,7 @@ def read_page_raw(path):
     for name, (b, buf) in raw.items():
         if b["dtype"] == "q4":
             rows, cols = b["shape"]
-            s = np.frombuffer(raw[f"{name}.scale"][1], "<f2").astype(np.float32).reshape(rows, cols // 32)
+            s = ref.q4_scales(raw, name, rows, cols)
             p = np.frombuffer(buf, "u1").reshape(rows, cols // 32, 16)
             lo, hi = (p & 15).astype(np.int8) - 8, (p >> 4).astype(np.int8) - 8
             q4[name] = (np.concatenate([lo, hi], axis=2).reshape(rows, cols), s)
