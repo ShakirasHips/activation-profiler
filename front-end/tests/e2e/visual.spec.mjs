@@ -3,6 +3,11 @@
 import { test, expect } from '@playwright/test';
 import { openChat } from './helpers.mjs';
 
+// The references are the pages as Playwright's container image renders them (test.yml), so the comparison runs
+// there (CI), or where asked (SHOTS=1): on another machine the fonts differ and every page comes out a different
+// height (2026-11-06, the user: "these screenshots tests are so flakey").
+test.skip(!process.env.CI && !process.env.SHOTS, 'screenshots are compared in CI, or with SHOTS=1');
+
 const PAGES = [
   { name: 'chat', path: '/' },
   { name: 'packages', path: '/packages/', ready: '#grid > article' },
