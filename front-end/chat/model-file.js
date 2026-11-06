@@ -40,7 +40,7 @@ async function exists(d, name) {
 
 /**
  * The model file `name` (`bytes` long) in OPFS (or IndexedDB where OPFS is refused), or null where it can't be kept:
- * { complete, read(view, at), writer() }. `complete` when it is there whole; `read` fills `view` from byte `at` (a
+ * { kind ('file' or 'db'), complete, read(view, at), writer() }. `complete` when it is there whole; `read` fills `view` from byte `at` (a
  * view on WebAssembly memory is read into in place); `writer()` (when not complete) gives { write(chunk, at), done() }
  * that keeps a download as it comes in: `done()` says whether all of it was kept (a write that fails, out of room,
  * ends the keeping, not the download). `keep` names the models the site offers: the others' files go once this one
@@ -58,6 +58,7 @@ export async function modelFile(name, bytes, keep = []) {
   const open = async (create = false) => (await d.getFileHandle(name, { create })).createSyncAccessHandle();
   let staging = null; // read()'s one piece, where the browser won't read into the caller's view
   return {
+    kind: 'file',
     complete,
     async read(view, at) {
       let h = null;
@@ -190,6 +191,7 @@ async function dbFile(name, bytes, keep) {
     complete = !!row?.done && row.bytes === bytes;
   } catch {}
   return {
+    kind: 'db',
     complete,
     async read(view, at) {
       for (let o = 0; o < view.byteLength; ) {

@@ -206,12 +206,14 @@ function load(gpu = false, context = null) {
       await dropOtherModels(name(base.path));
       store = await modelFile(name(base.path), base.bytes, keepNames);
     }
-    if (store && !store.complete && (await room()) >= base.bytes * 1.05) {
+    if (store?.kind === 'file' && !store.complete && (await room()) >= base.bytes * 1.05) {
       // Into the file first, the model loaded from it after (2026-11-05): a download going into the model and the
       // file at once held the pieces as well, and peaked at 2.2 times the file in WebKit at iPhone size (the 2B at
       // 2,367 MB, the 0.8B at 1,042; a phone's tab has about 1.5 GB), where a load from the file peaks at 1.3 times
       // it. Only where the browser offers the room: short of it, the download goes into the model as it comes, so
-      // nothing is downloaded twice.
+      // nothing is downloaded twice. Not for the IndexedDB store (2026-11-06): its writes may be slow or never
+      // answer (the user's iPhone sat on "Starting the model" with the 2B), so there the download goes into the
+      // model as it comes and is kept alongside, the keeping finishing after the model is ready.
       ({ res, fresh } = await fromCacheOrNetwork(base.path));
       keep = await store.writer();
       let got = 0;
@@ -264,13 +266,17 @@ function load(gpu = false, context = null) {
     }
     first = null;
     if (keep) {
-      const ok = await keep.done();
-      storing.set(base.path, Promise.resolve(ok));
-      // Kept as a file: the Cache API's copy (an older page's) goes, and reload() reads the file.
-      if (ok) {
-        (await caches.open(CACHE).catch(() => null))?.delete(url(base.path));
-        model.source = { size: base.bytes, read: store.read };
-      }
+      // The keeping finishes on its own (`kept` asks `storing` later): the model is ready as soon as it is loaded,
+      // whatever the store's writes take. Kept: the Cache API's copy (an older page's) goes, and the CPU reads the
+      // kept file if it needs the model again.
+      const m = model;
+      storing.set(base.path, keep.done().then(async (ok) => {
+        if (ok) {
+          (await caches.open(CACHE).catch(() => null))?.delete(url(base.path));
+          m.source = { size: base.bytes, read: store.read };
+        }
+        return ok;
+      }));
     }
     // base.json may give the system prompt (a model file is named by its contents, so changing the prompt there would
     // mean downloading the whole model again).
