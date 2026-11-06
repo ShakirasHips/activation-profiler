@@ -59,7 +59,12 @@ jobs:
   browser:
     name: browser (${{ matrix.site }}, ${{ matrix.project }})
     runs-on: ubuntu-24.04
-    # A job takes 3 to 4 minutes; one that hangs (WebKit, 51 minutes once) is cut off, not paid for.
+    # Playwright's own image, with every browser and the system packages they need: installing WebKit's hundred
+    # packages from the runner's apt mirror took 39 and 47 minutes on 2026-11-06 (a 7 MB font in three minutes), where
+    # the tests take 4. The image's version is the lock file's Playwright version.
+    container:
+      image: mcr.microsoft.com/playwright:v1.64.1-noble
+    # A job takes 3 to 4 minutes; one that hangs is cut off, not paid for.
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -90,17 +95,10 @@ jobs:
       - run: npm ci
         if: env.SKIP != 'true'
 
-      # The browser's own files are kept between runs (by Playwright's version, in the lock file); the system
-      # libraries it needs are installed each time.
-      - uses: actions/cache@v4
-        if: env.SKIP != 'true'
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ env.BROWSER }}-${{ hashFiles('front-end/tests/package-lock.json') }}
-
+      # The browsers are in the image (a version other than the lock file's would be downloaded here, without apt).
       - name: Browser
         if: env.SKIP != 'true'
-        run: npx playwright install --with-deps ${{ env.BROWSER }}
+        run: npx playwright install ${{ env.BROWSER }}
 
       - name: Build
         if: env.SKIP != 'true' && matrix.site == 'built'
