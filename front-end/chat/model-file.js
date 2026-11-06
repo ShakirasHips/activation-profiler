@@ -43,7 +43,8 @@ async function exists(d, name) {
  * { kind ('file' or 'db'), complete, read(view, at), writer() }. `complete` when it is there whole; `read` fills `view` from byte `at` (a
  * view on WebAssembly memory is read into in place); `writer()` (when not complete) gives { write(chunk, at), done() }
  * that keeps a download as it comes in: `done()` says whether all of it was kept (a write that fails, out of room,
- * ends the keeping, not the download). `keep` names the models the site offers: the others' files go once this one
+ * ends the keeping, not the download), and `write` may give back a promise to wait for before the next piece, where
+ * the store is behind. `keep` names the models the site offers: the others' files go once this one
  * is kept whole.
  */
 export async function modelFile(name, bytes, keep = []) {
@@ -209,10 +210,11 @@ async function dbFile(name, bytes, keep) {
       }
     },
     async writer() {
-      let ok = true, chain = Promise.resolve();
+      let ok = true, chain = Promise.resolve(), pending = 0;
       // Each piece gathered whole before it is put (the network's pieces come in any size), the puts one after another.
       let staging = new Uint8Array(PIECE), filled = 0, index = 0;
       const put = (data, i) => {
+        pending++;
         chain = chain.then(async () => {
           if (!ok) return;
           const tx = x.transaction('pieces', 'readwrite');
@@ -220,10 +222,12 @@ async function dbFile(name, bytes, keep) {
           await settled(tx);
         }).catch(() => {
           ok = false;
-        });
+        }).finally(() => pending--);
       };
       chain = dbRemove(x, name);
       return {
+        // Gives back a promise to wait for when the store is behind (more than two pieces queued): a download that
+        // outran the writes held the queued pieces, 440 MB over the model in WebKit at iPhone size (2026-11-06).
         write(chunk, at) {
           if (!ok || at !== index * PIECE + filled) {
             ok = false; // out of order: not a download this keeps
@@ -240,6 +244,7 @@ async function dbFile(name, bytes, keep) {
               filled = 0;
             }
           }
+          return pending > 2 ? chain : undefined;
         },
         async done() {
           if (ok && filled) {

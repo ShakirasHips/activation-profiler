@@ -268,8 +268,8 @@ export class ChatModel {
     for await (const value of pieces(res)) {
       if (direct && got + value.length <= total) new Uint8Array(dest.buffer, dest.at + got, value.length).set(value);
       else chunks.push(value.slice()); // a piece's buffer is read into again (resume.js)
-      // A copy kept as it comes (model-file.js), where asked.
-      onChunk?.(value, got);
+      // A copy kept as it comes (model-file.js), where asked (a store behind gives back a promise: the download waits).
+      await onChunk?.(value, got);
       got += value.length;
       onProgress(got, total || got);
     }
@@ -344,8 +344,8 @@ export class ChatModel {
     const tailFrom = kept.length ? Math.min(...kept.map(([, b]) => b.byteOffset)) : total;
     const tail = new Uint8Array(total - tailFrom);
     let got = 0, at = 0, carry = new Uint8Array(0);
-    const feed = (v) => {
-      onChunk?.(v, got);
+    const feed = async (v) => {
+      await onChunk?.(v, got); // (a store behind gives back a promise: the download waits)
       const lo = Math.max(got, tailFrom), hi = Math.min(got + v.length, total);
       if (lo < hi) tail.set(v.subarray(lo - got, hi - got), lo - tailFrom);
       got += v.length;
@@ -363,11 +363,11 @@ export class ChatModel {
       onProgress(got, total);
     };
     try {
-      for (const h of head) feed(h);
+      for (const h of head) await feed(h);
       for (;;) {
         const { done, value } = await it.next();
         if (done) break;
-        feed(value);
+        await feed(value);
       }
       if (got !== total) throw new Error(`the model file ended at ${got} of ${total} bytes`);
     } catch (e) {
