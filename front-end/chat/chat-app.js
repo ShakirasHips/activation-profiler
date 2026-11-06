@@ -5,6 +5,7 @@ import { blocksOf, groupsOf, handOver, idOf } from '../code/web-code.js';
 import { headDuck } from '../guesser/head-duck.js';
 import { pickScene } from './duck.js';
 import { intro } from './intro.js';
+import { documentKind, KIND_NAMES, makeDocument } from './documents.js';
 import { render } from './md.js';
 import { Meter, meterElement } from './meter.js';
 import { TalkScreen } from './talk-screen.js';
@@ -662,7 +663,12 @@ function sidePanel() {
   edge.setAttribute('aria-orientation', 'vertical');
   edge.setAttribute('aria-label', 'Width of the code panel (drag, or the arrow keys)');
   const frame = Object.assign(document.createElement('iframe'), { title: 'Code: the editor and the page it makes' });
-  el.append(edge, frame);
+  // A document viewed here (documents.js) has no Close of its own: a bar with its name and one.
+  const bar = Object.assign(document.createElement('div'), { className: 'side-bar' });
+  const title = Object.assign(document.createElement('span'), { className: 'side-title' });
+  const closeB = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Close', title: 'Close the document' });
+  bar.append(title, closeB);
+  el.append(edge, bar, frame);
   document.body.append(el);
   const nav = document.querySelector('.topnav');
   const width = () => document.documentElement.clientWidth;
@@ -698,9 +704,13 @@ function sidePanel() {
     if (ready) return frame.contentWindow?.postMessage(m, location.origin);
     queue = [...queue.filter((q) => q.codeSide !== m.codeSide), m];
   };
-  const show = (src) => {
+  const show = (src, { document: docTitle = null } = {}) => {
     clearTimeout(blank);
     size();
+    // A document (its name in the bar) or the code page.
+    el.classList.toggle('document', docTitle !== null);
+    frame.title = docTitle ?? 'Code: the editor and the page it makes';
+    if (docTitle !== null) title.textContent = docTitle;
     // Another page (not only another #) loads afresh, and is ready when it says so.
     const at = src.replace(/#.*/, '');
     if (at !== page) {
@@ -728,6 +738,7 @@ function sidePanel() {
   addEventListener('popstate', () => {
     if (!history.state?.codeSheet) close();
   });
+  closeB.onclick = () => hide();
   const close = () => {
     if (!open) return;
     open = false;
@@ -886,7 +897,10 @@ function openChat(id) {
     if (memo?.upTo === i) put(compactedNote(memo));
     bubble('user', chat[i]);
     if (routes[i / 2]) put(Object.assign(document.createElement('div'), { className: 'route', textContent: routes[i / 2] }));
-    showReply(bubble('bot', ''), chat[i + 1]);
+    const reply = bubble('bot', '');
+    showReply(reply, chat[i + 1]);
+    const kind = documentKind(chat[i]);
+    if (kind && chat[i + 1]) documentCard(reply, kind, chat[i + 1], chat[i]);
   }
   againButtons();
   showChats();
@@ -944,6 +958,39 @@ async function copyText(text) {
   const ok = document.execCommand('copy');
   t.remove();
   if (!ok) throw new Error('copy refused');
+}
+
+// A reply that is a document (documents.js): the file at the top of the reply, with its kind, name and size, to view
+// in the panel (the document as a page; a PDF itself), save, or read as the text it was written as (folded under
+// it; the user: "it should just show up as a file and they can also view it in browser").
+function documentCard(reply, kind, text, question) {
+  let d;
+  try {
+    d = makeDocument(kind, text, question);
+  } catch (e) {
+    console.warn(`no ${kind} of this reply: ${e.message ?? e}`);
+    return;
+  }
+  const url = URL.createObjectURL(new Blob([d.bytes], { type: d.mime }));
+  const card = Object.assign(document.createElement('div'), { className: 'file' });
+  const badge = Object.assign(document.createElement('span'), { className: 'kind', textContent: kind.toUpperCase() });
+  const name = Object.assign(document.createElement('span'), { className: 'fname', textContent: d.name });
+  const size = Object.assign(document.createElement('span'), { className: 'fsize', textContent: d.bytes.length < 1e6 ? `${Math.max(1, Math.round(d.bytes.length / 1e3))} KB` : `${(d.bytes.length / 1e6).toFixed(1)} MB` });
+  const acts = Object.assign(document.createElement('div'), { className: 'acts' });
+  const view = Object.assign(document.createElement('button'), { type: 'button', className: 'view', textContent: 'View', title: 'See the document here' });
+  let viewUrl = null;
+  view.onclick = () => {
+    viewUrl ??= d.html ? URL.createObjectURL(new Blob([d.html], { type: 'text/html' })) : url;
+    side ??= sidePanel();
+    side.show(viewUrl, { document: d.name });
+  };
+  const save = Object.assign(document.createElement('a'), { className: 'save', textContent: 'Save', href: url, download: d.name, title: 'Save the file to this device' });
+  const textB = Object.assign(document.createElement('button'), { type: 'button', className: 'text', textContent: 'Text', title: 'Show or hide the reply as text' });
+  textB.onclick = () => reply.classList.toggle('text');
+  acts.append(view, save, textB);
+  card.append(badge, name, size, acts);
+  reply.classList.add('doc');
+  reply.prepend(card);
 }
 
 /** A Copy button for `text` (or what a function gives when it is pressed). */
@@ -1185,6 +1232,9 @@ function ask(text, { again = false, id: given = null, enough = false } = {}) {
   // In voice mode the reply is said as it is written: short, spoken, and without follow-up questions.
   const spoken = voice.on || given !== null;
   current = { id, reply, route, stopDuck: startDuck(reply), spoken, cut: null, enough };
+  // A question for a document (documents.js): the reply is a file, and "Generating…" until it is written.
+  current.doc = spoken ? null : documentKind(text);
+  if (current.doc) waiting(reply, `Generating the ${KIND_NAMES[current.doc]}…`);
   if (spoken && given === null) voice.begin({ question: text });
   // The heading shrinks to the duck and the title in the same frame, before the question is scrolled to.
   document.body.classList.add('chatting');
@@ -1440,8 +1490,13 @@ function onWorker({ data: m }) {
   } else if (m.type === 'text' && current?.id === m.id) {
     if (current.thought && !current.thought.done) thoughtFor(current.thought);
     current.firstAt ??= performance.now();
-    typeTo(current.reply, m.text);
-    if (!current.spoken) liveWrite(m.id, m.text);
+    if (current.doc) {
+      // A document: nothing of the text shows while it is written, only that it is being generated.
+      waiting(current.reply, `Generating the ${KIND_NAMES[current.doc]}…`);
+    } else {
+      typeTo(current.reply, m.text);
+      if (!current.spoken) liveWrite(m.id, m.text);
+    }
     // Spoken replies end after three sentences: more is a lecture, not an answer, and the voice takes time.
     if (current.spoken && voice.text(m.text) >= 3 && !current.enough) {
       current.enough = true;
@@ -1479,13 +1534,14 @@ function onWorker({ data: m }) {
     for (const sel of current.route.querySelectorAll('.pick select')) sel.disabled = false;
     if (m.text && !current.spoken) startFollowUps(m.id, reply);
     const heard = current.spoken;
-    const id = m.id, written = m.text;
+    const id = m.id, written = m.text, doc = current.doc, question = chat.at(-1);
     typeTo(reply, cut !== null ? `${cut} —` : m.text || '(no reply)', () => {
       stopDuck();
       if (!busy) head.done();
       reply.append(meta);
       codeButtons(reply.querySelector('.md'));
-      liveDone(id, written);
+      if (doc && written) documentCard(reply, doc, written, question);
+      else liveDone(id, written);
       if (!heard) say(`tiny-ai: ${reply.querySelector('.md')?.textContent ?? ''}`);
       againButtons();
       if (suggestions?.reply === reply) {

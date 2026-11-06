@@ -14,6 +14,8 @@ const CODE = 'Like this:\n\n```\nprint("hello")\n```\n\nThat prints hello.';
 const WEB = 'Here is a page:\n\n```html\n<!DOCTYPE html>\n<html>\n<head>\n  <link rel="stylesheet" href="style.css">\n</head>\n<body>\n  <h1 id="hi">Hello</h1>\n  <script src="script.js"></script>\n</body>\n</html>\n```\n\n```css\nh1 {\n  color: rgb(200, 0, 0);\n}\n```\n\n```js\nconsole.log("ready", { n: 1 });\ndocument.getElementById("hi").textContent += "!";\nmissing();\n```\n\nSave the three files side by side.';
 // A question asking for options gets three versions of a page, each its own HTML block.
 const OPTIONS = [1, 2, 3].map((n) => `Option ${n}:\n\n\`\`\`html\n<p id="v">Version ${n}</p>\n\`\`\``).join('\n\n');
+// A document (documents.js): a question for a letter gets one, with a heading, a list and a table.
+const LETTER = '# Cover letter\n\nDear **Ms Lee**,\n\nI am writing to apply for the gardener role.\n\n- Five years of planting\n- A clean licence\n\n| Year | Role |\n| --- | --- |\n| 2024 | Head gardener |\n\nYours sincerely,\nSam';
 // The published packages the router knows (its `choices`).
 const CHOICES = ['cooking', 'law', 'parenting'].map((d) => ({ domain: d, name: `${d}-r2` }));
 let loading = null, context = 16384, stopped = false, failed = false;
@@ -89,7 +91,7 @@ self.onmessage = async ({ data: m }) => {
     const paced = /\blive\b/i.test(m.chat.at(-1));
     const key = `${m.chat.length}:${m.chat.at(-1)}`, times = (asked.get(key) ?? 0) + 1;
     asked.set(key, times);
-    let reply = /remember/i.test(m.chat.at(-1)) ? `Remembered (${m.memo?.upTo}): ${m.memo?.summary}` : long ? LONG : /\bweb page\b/i.test(m.chat.at(-1)) ? WEB : /\boptions\b/i.test(m.chat.at(-1)) ? OPTIONS : /\bcode\b/i.test(m.chat.at(-1)) ? CODE : times > 1 ? AGAIN : REPLY;
+    let reply = /remember/i.test(m.chat.at(-1)) ? `Remembered (${m.memo?.upTo}): ${m.memo?.summary}` : long ? LONG : /\bweb page\b/i.test(m.chat.at(-1)) ? WEB : /\boptions\b/i.test(m.chat.at(-1)) ? OPTIONS : /\bcode\b/i.test(m.chat.at(-1)) ? CODE : /\bletter\b/i.test(m.chat.at(-1)) ? LETTER : times > 1 ? AGAIN : REPLY;
     // Asked to think first: its thoughts, a few words at a time, before the reply.
     // (Auto: it "decides" by the question: a greeting or thanks needs none.)
     const auto = m.thinking === 'auto' && !/^(hi|hello|hey|thanks)\b/i.test(m.chat.at(-1));

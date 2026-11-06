@@ -129,6 +129,39 @@ test('a model that can think thinks first by default, its thoughts folded above 
   await expect(thought).toHaveCount(1);
 });
 
+test('a question for a document gets its reply as a file: Generating while it is written, then the file to view, save or read as text, kept with the chat', async ({ page }) => {
+  await openChat(page, '/');
+  await page.locator('#input').fill('Write me a cover letter for a gardener job, slowly');
+  await page.locator('#input').press('Enter');
+  if (await page.locator('#load').isVisible().catch(() => false)) await page.locator('#load').click().catch(() => {});
+  // Nothing of the text while it is written, only that it is being generated.
+  await expect(page.locator('.msg.bot .wait')).toHaveText(/Generating the Word document/);
+  await expect(page.locator('.msg.bot .md')).toHaveCount(0);
+  const card = page.locator('.msg.bot .file');
+  await expect(card).toBeVisible({ timeout: 30000 });
+  await expect(card.locator('.kind')).toHaveText('DOCX');
+  await expect(card.locator('.fname')).toHaveText('cover-letter.docx');
+  await expect(card.locator('.fsize')).toHaveText(/\d+ KB/);
+  await expect(card.locator('a.save')).toHaveAttribute('download', 'cover-letter.docx');
+  await expect(card.locator('a.save')).toHaveAttribute('href', /^blob:/);
+  // The text is there, folded, and Text shows it.
+  await expect(page.locator('.msg.bot .md')).toBeHidden();
+  await card.locator('button.text').click();
+  await expect(page.locator('.msg.bot .md')).toContainText('Dear Ms Lee');
+  await expect(page.locator('.msg.bot .md table')).toContainText('Head gardener');
+  // View: the document as a page in the panel, with its name and a Close of its own above it.
+  await card.locator('button.view').click();
+  await expect(page.locator('aside.side')).toHaveClass(/open/);
+  await expect(page.locator('aside.side .side-title')).toHaveText('cover-letter.docx');
+  await expect(page.frameLocator('aside.side iframe').locator('h1')).toHaveText('Cover letter');
+  await page.locator('aside.side .side-bar button').click();
+  await expect(page.locator('aside.side')).not.toHaveClass(/open/);
+  // Opened again from the kept chats, the reply is the file again.
+  await page.reload();
+  await expect(page.locator('.msg.bot .file .fname')).toHaveText('cover-letter.docx');
+  await expect(page.locator('.msg.bot .md')).toBeHidden();
+});
+
 test('a model that can\'t think has no Think switch', async ({ page }) => {
   await openChat(page);
   await page.locator('#input').fill('Hello');

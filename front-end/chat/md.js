@@ -14,8 +14,12 @@ const MARK = '';
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const ITEM = /^([ \t]*)(\d+[.)]|[-*+])[ \t]+(.*)$/;
 const FENCE = /^[ \t]*```/;
-const HEADING = /^[ \t]*#{1,6}[ \t]+(.*)$/;
+const HEADING = /^[ \t]*(#{1,6})[ \t]+(.*)$/;
+// A table's row (| a | b |) and the line under its header (| --- | :-: |).
+const ROW = /^[ \t]*\|.*\|[ \t]*$/;
+const RULE = /^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(\|[ \t]*:?-{2,}:?[ \t]*)*\|?[ \t]*$/;
 const indentOf = (s) => s.replace(/\t/g, '    ').length;
+const cells = (row) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
 
 function inline(s) {
   const codes = [];
@@ -86,15 +90,22 @@ function blocks(src) {
       const code = body.join('\n'), kind = /^json$/i.test(lang) ? 'js' : kindOf(lang, code);
       out.push(`<pre${lang ? ` data-lang="${esc(lang)}"` : ''}><code>${kind ? highlight(code, kind) : esc(code)}</code></pre>`);
     } else if (HEADING.test(line)) {
-      out.push(`<p class="h">${inline(HEADING.exec(line)[1])}</p>`);
+      out.push(`<p class="h">${inline(HEADING.exec(line)[2])}</p>`);
       i++;
+    } else if (ROW.test(line) && RULE.test(lines[i + 1] ?? '')) {
+      // A table: its header row, the rule under it, then rows until a line that isn't one.
+      const head = cells(line);
+      const rows = [];
+      for (i += 2; i < lines.length && ROW.test(lines[i]); i++) rows.push(cells(lines[i]));
+      const tr = (r, tag) => `<tr>${r.map((c) => `<${tag}>${inline(c)}</${tag}>`).join('')}</tr>`;
+      out.push(`<table><thead>${tr(head, 'th')}</thead><tbody>${rows.map((r) => tr(r, 'td')).join('')}</tbody></table>`);
     } else if (ITEM.test(line)) {
       const l = list(lines, i, indentOf(ITEM.exec(line)[1]));
       out.push(l.html);
       i = l.next;
     } else {
       const para = [];
-      for (; i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !HEADING.test(lines[i]) && !ITEM.test(lines[i]); i++) {
+      for (; i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !HEADING.test(lines[i]) && !ITEM.test(lines[i]) && !(ROW.test(lines[i]) && RULE.test(lines[i + 1] ?? '')); i++) {
         para.push(lines[i]);
       }
       out.push(`<p>${para.map(inline).join('<br>')}</p>`);
@@ -117,3 +128,99 @@ export function render(src, { partial = false, ghost = '' } = {}) {
   // The mark is where the text ends; anything after it (an empty paragraph it alone made) goes.
   return out.map((b) => b.replace(MARK, tail)).filter((b) => b !== `<p>${tail}</p>` || out.length === 1);
 }
+
+// --- The same Markdown as structure, for documents (documents.js: Word, PDF, spreadsheets, slides) ---
+
+/** Inline text as runs: [{ t, b (bold), i (italic), c (code) }]. */
+export function runs(s) {
+  const out = [];
+  const re = /`([^`\n]*)(?:`|$)|\*\*(?=\S)([^*]*?\S)\*\*|__(?=\S)([^_]*?\S)__|(?<![*\w])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?!\*)|(?<!\w)_(?=[^\s_])([^_\n]*?[^\s_])_(?!\w)/g;
+  let at = 0, m;
+  while ((m = re.exec(s))) {
+    if (m.index > at) out.push({ t: s.slice(at, m.index) });
+    if (m[1] !== undefined) out.push({ t: m[1], c: true });
+    else if (m[2] !== undefined || m[3] !== undefined) out.push({ t: m[2] ?? m[3], b: true });
+    else out.push({ t: m[4] ?? m[5], i: true });
+    at = m.index + m[0].length;
+  }
+  if (at < s.length) out.push({ t: s.slice(at) });
+  return out;
+}
+
+function listItems(lines, i, indent) {
+  const first = ITEM.exec(lines[i]);
+  const ordered = /\d/.test(first[2]);
+  const items = [];
+  while (i < lines.length) {
+    const line = lines[i];
+    const m = ITEM.exec(line);
+    if (!line.trim()) {
+      let j = i + 1;
+      while (j < lines.length && !lines[j].trim()) j++;
+      const n = ITEM.exec(lines[j] ?? '');
+      const sameList = n && indentOf(n[1]) === indent && /\d/.test(n[2]) === ordered;
+      const underItem = j < lines.length && indentOf(/^[ \t]*/.exec(lines[j])[0]) > indent && items.length;
+      if (!sameList && !underItem) break;
+      i = j;
+      continue;
+    }
+    if (m && indentOf(m[1]) === indent && /\d/.test(m[2]) === ordered) {
+      items.push({ lines: [runs(m[3])], sub: null });
+      i++;
+    } else if (m && indentOf(m[1]) > indent && items.length) {
+      const inner = listItems(lines, i, indentOf(m[1]));
+      items.at(-1).sub = inner.list;
+      i = inner.next;
+    } else if (items.length && indentOf(/^[ \t]*/.exec(line)[0]) > indent && !m) {
+      items.at(-1).lines.push(runs(line.trim()));
+      i++;
+    } else {
+      break;
+    }
+  }
+  return { list: { type: 'list', ordered, start: ordered ? parseInt(first[2], 10) : 1, items }, next: i };
+}
+
+/**
+ * The Markdown as blocks: { type: 'heading', level, runs }, { type: 'para', lines: [runs] }, { type: 'list',
+ * ordered, start, items: [{ lines: [runs], sub: list or null }] }, { type: 'code', lang, code } and
+ * { type: 'table', head: [runs], rows: [[runs]] }.
+ */
+export function parse(src) {
+  const lines = src.split('\n'), out = [];
+  for (let i = 0; i < lines.length; ) {
+    const line = lines[i];
+    if (!line.trim()) {
+      i++;
+    } else if (FENCE.test(line)) {
+      const lang = /^[ \t]*```[ \t]*([\w+#.-]*)/.exec(line)[1];
+      const body = [];
+      for (i++; i < lines.length && !FENCE.test(lines[i]); i++) body.push(lines[i]);
+      i++;
+      out.push({ type: 'code', lang, code: body.join('\n') });
+    } else if (HEADING.test(line)) {
+      const m = HEADING.exec(line);
+      out.push({ type: 'heading', level: m[1].length, runs: runs(m[2]) });
+      i++;
+    } else if (ROW.test(line) && RULE.test(lines[i + 1] ?? '')) {
+      const head = cells(line).map(runs);
+      const rows = [];
+      for (i += 2; i < lines.length && ROW.test(lines[i]); i++) rows.push(cells(lines[i]).map(runs));
+      out.push({ type: 'table', head, rows });
+    } else if (ITEM.test(line)) {
+      const l = listItems(lines, i, indentOf(ITEM.exec(line)[1]));
+      out.push(l.list);
+      i = l.next;
+    } else {
+      const para = [];
+      for (; i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !HEADING.test(lines[i]) && !ITEM.test(lines[i]) && !(ROW.test(lines[i]) && RULE.test(lines[i + 1] ?? '')); i++) {
+        para.push(runs(lines[i]));
+      }
+      out.push({ type: 'para', lines: para });
+    }
+  }
+  return out;
+}
+
+/** The plain text of runs. */
+export const plain = (rs) => rs.map((r) => r.t).join('');
