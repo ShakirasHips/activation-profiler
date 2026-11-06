@@ -16,6 +16,8 @@ const WEB = 'Here is a page:\n\n```html\n<!DOCTYPE html>\n<html>\n<head>\n  <lin
 const OPTIONS = [1, 2, 3].map((n) => `Option ${n}:\n\n\`\`\`html\n<p id="v">Version ${n}</p>\n\`\`\``).join('\n\n');
 // A document (documents.js): a question for a letter gets one, with a heading, a list and a table.
 const LETTER = '# Cover letter\n\nDear **Ms Lee**,\n\nI am writing to apply for the gardener role.\n\n- Five years of planting\n- A clean licence\n\n| Year | Role |\n| --- | --- |\n| 2024 | Head gardener |\n\nYours sincerely,\nSam';
+// The model the worker said it runs (base.json's entry): `packages: false`, it answers alone.
+let baseSent = null;
 // The published packages the router knows (its `choices`).
 const CHOICES = ['cooking', 'law', 'parenting'].map((d) => ({ domain: d, name: `${d}-r2` }));
 let loading = null, context = 16384, stopped = false, failed = false;
@@ -49,7 +51,7 @@ function chosen(b, model) {
 }
 
 self.onmessage = async ({ data: m }) => {
-  if (m.type === 'init') post(chosen({ type: 'base', bytes: 225561224, model: 'HuggingFaceTB/SmolLM2-360M-Instruct', path: 'models/test-model.bin', cached: false }, m.model));
+  if (m.type === 'init') post(baseSent = chosen({ type: 'base', bytes: 225561224, model: 'HuggingFaceTB/SmolLM2-360M-Instruct', path: 'models/test-model.bin', cached: false }, m.model));
   else if (m.type === 'load') load(m.context);
   else if (m.type === 'context') {
     context = m.context;
@@ -64,6 +66,15 @@ self.onmessage = async ({ data: m }) => {
   else if (m.type === 'ask') {
     stopped = false;
     await load();
+    // The format judge (chat-model.js's formatOf), where the page asks: a handout or worksheet is a Word document.
+    // With `forms` (a model answering alone), the form too: a card is a card.
+    const alone = baseSent?.packages === false;
+    if (m.decide && (alone || m.decide.might)) {
+      const card = alone && /\bcard\b/i.test(m.chat.at(-1));
+      const kind = card ? 'pdf' : /\b(handout|worksheet)\b/i.test(m.chat.at(-1)) ? 'docx' : 'chat', form = card ? 'card' : null;
+      post({ type: 'format', id: m.id, kind, form, ms: 1 });
+      if (kind !== 'chat') m.document = { kind, revise: false, card: !!m.decide.card, form };
+    }
     if (/fail/i.test(m.chat.at(-1)) && !failed) {
       failed = true;
       post({ type: 'error', id: m.id, message: 'the router answered 503' });
@@ -91,7 +102,15 @@ self.onmessage = async ({ data: m }) => {
     const paced = /\blive\b/i.test(m.chat.at(-1));
     const key = `${m.chat.length}:${m.chat.at(-1)}`, times = (asked.get(key) ?? 0) + 1;
     asked.set(key, times);
-    let reply = /remember/i.test(m.chat.at(-1)) ? `Remembered (${m.memo?.upTo}): ${m.memo?.summary}` : long ? LONG : /\bweb page\b/i.test(m.chat.at(-1)) ? WEB : /\boptions\b/i.test(m.chat.at(-1)) ? OPTIONS : /\bcode\b/i.test(m.chat.at(-1)) ? CODE : /\bletter\b/i.test(m.chat.at(-1)) ? LETTER : times > 1 ? AGAIN : REPLY;
+    // A document with a form (forms.js): its header filled, then its body; it says which form it was asked for.
+    const FORMED = { invitation: '---\ntype: invitation\nevent: wedding\nnames: Jayden & Conchita\ndate: Saturday 14 June\ntime: 3pm\nplace: The Old Boathouse\nrsvp: by 1 May\n---\nrequest the pleasure of your company',
+      letter: `---\ntype: letter\nfrom_name: Sam\nto_name: Ms Lee\nsubject: Cover letter\n---\n${LETTER}` };
+    const formed = m.document?.form && !m.document.revise ? FORMED[m.document.form] ?? `---\ntype: ${m.document.form}\ntitle: A ${m.document.form}\n---\nIts text.` : null;
+    // A follow-up about a document (documents.js): the document again, its title saying the kind of file asked for.
+    // A picture (the svg kind): an SVG in a code block, redrawn blue when asked to change ("nothing": no SVG at all).
+    // A picture is asked of the drawing package by name, without thinking: otherwise no picture comes.
+    const drawable = m.pin === 'svg' && !m.thinking;
+    let reply = formed ?? (m.document?.kind === 'svg' && (/\bnothing\b/i.test(m.chat.at(-1)) || !drawable) ? "I can't draw that." : m.document?.kind === 'svg' ? `Here it is:\n\n\`\`\`svg\n<svg viewBox="0 0 200 120"><rect width="200" height="120" fill="#9cd"/><circle cx="100" cy="60" r="40" fill="${m.document.revise ? '#33f' : '#fa0'}"/></svg>\n\`\`\`` : m.document?.revise ? `# Camp checklist ${m.document.kind}\n\nOne week outdoors\n\n- [ ] Tent\n- [x] Stove` : /remember/i.test(m.chat.at(-1)) ? `Remembered (${m.memo?.upTo}): ${m.memo?.summary}` : long ? LONG : /\bweb page\b/i.test(m.chat.at(-1)) ? WEB : /\boptions\b/i.test(m.chat.at(-1)) ? OPTIONS : /\bcode\b/i.test(m.chat.at(-1)) ? CODE : /\bletter\b/i.test(m.chat.at(-1)) ? LETTER : times > 1 ? AGAIN : REPLY);
     // Asked to think first: its thoughts, a few words at a time, before the reply.
     // (Auto: it "decides" by the question: a greeting or thanks needs none.)
     const auto = m.thinking === 'auto' && !/^(hi|hello|hey|thanks)\b/i.test(m.chat.at(-1));

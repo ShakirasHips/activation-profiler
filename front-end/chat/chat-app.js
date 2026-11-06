@@ -5,7 +5,7 @@ import { blocksOf, groupsOf, handOver, idOf } from '../code/web-code.js';
 import { headDuck } from '../guesser/head-duck.js';
 import { pickScene } from './duck.js';
 import { intro } from './intro.js';
-import { documentKind, KIND_NAMES, makeDocument } from './documents.js';
+import { documentTurns, isChecklist, isPrintPiece, judgedTurn, makeDocument, mightWantFile, pieceOf, svgSize, writingText } from './documents.js';
 import { render } from './md.js';
 import { Meter, meterElement } from './meter.js';
 import { TalkScreen } from './talk-screen.js';
@@ -143,6 +143,9 @@ let suggestions = null;
 const loaded = new Set();
 // What the router picked for each question, kept with the conversation to show again after a reload.
 const routes = [];
+// What the model chose each question wants back, where it was asked (the worker's `format`: 'chat' or a kind of file;
+// documents.js's formatOf), kept with the chat so a kept chat shows the same files.
+const formats = [];
 // The starter questions, shown again by New chat.
 const empty = $('empty');
 
@@ -852,7 +855,7 @@ const chatList = () => {
 function save() {
   if (!chat.length) return;
   chatId ??= `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  store.set(`chat-${chatId}`, { chat, memo, routes, chosen });
+  store.set(`chat-${chatId}`, { chat, memo, routes, chosen, formats });
   const list = chatList().filter((c) => c.id !== chatId);
   list.unshift({ id: chatId, title: chat[0].replace(/\s+/g, ' ').slice(0, 100), at: Date.now() });
   for (const c of list.splice(KEEP)) store.drop(`chat-${c.id}`);
@@ -870,7 +873,7 @@ function clearChat() {
   memo = null;
   chosen = null;
   pin = null;
-  routes.length = 0;
+  routes.length = formats.length = 0;
   chatId = null;
   store.drop('chat-open');
   document.body.classList.remove('chatting');
@@ -891,16 +894,17 @@ function openChat(id) {
   memo = saved.memo ?? null;
   chosen = saved.chosen ?? null;
   routes.push(...(saved.routes ?? []));
+  formats.push(...(saved.formats ?? []));
   document.body.classList.add('chatting');
   $('empty').remove();
+  const docs = docTurns();
   for (let i = 0; i < chat.length; i += 2) {
     if (memo?.upTo === i) put(compactedNote(memo));
     bubble('user', chat[i]);
     if (routes[i / 2]) put(Object.assign(document.createElement('div'), { className: 'route', textContent: routes[i / 2] }));
     const reply = bubble('bot', '');
     showReply(reply, chat[i + 1]);
-    const kind = documentKind(chat[i]);
-    if (kind && chat[i + 1]) documentCard(reply, kind, chat[i + 1], chat[i]);
+    if (docs[i / 2] && chat[i + 1]) documentCard(reply, docs[i / 2], chat[i + 1], chat[i]);
   }
   againButtons();
   showChats();
@@ -960,15 +964,28 @@ async function copyText(text) {
   if (!ok) throw new Error('copy refused');
 }
 
+// What each question of the conversation asks for (documents.js's documentTurns): a document, the one before written
+// again (a follow-up about it), or nothing.
+const docTurns = () => documentTurns(chat.filter((_, i) => i % 2 === 0), formats);
+
 // A reply that is a document (documents.js): the file at the top of the reply, with its kind, name and size, to view
 // in the panel (the document as a page; a PDF itself), save, or read as the text it was written as (folded under
-// it; the user: "it should just show up as a file and they can also view it in browser").
-function documentCard(reply, kind, text, question) {
+// it; the user: "it should just show up as a file and they can also view it in browser"). `turn`: docTurns' entry,
+// its kind and look.
+function documentCard(reply, turn, text, question) {
+  const kind = turn.kind;
   let d;
   try {
-    d = makeDocument(kind, text, question);
+    // A document written again is named as the one it rewrites.
+    d = makeDocument(kind, text, turn.revise ? turn.about : question, turn.theme);
   } catch (e) {
+    // No file of it (a picture the model didn't draw): the reply as text, under a line that says so.
     console.warn(`no ${kind} of this reply: ${e.message ?? e}`);
+    reply.classList.remove('doc');
+    if (kind === 'svg') {
+      const bigger = !alone && !$('model').hidden ? ' A bigger model (the Model menu in Settings) draws better.' : '';
+      reply.prepend(Object.assign(document.createElement('p'), { className: 'nopic', textContent: `No picture came out of this reply; what it wrote is below.${bigger}` }));
+    }
     return;
   }
   const url = URL.createObjectURL(new Blob([d.bytes], { type: d.mime }));
@@ -987,10 +1004,40 @@ function documentCard(reply, kind, text, question) {
   const save = Object.assign(document.createElement('a'), { className: 'save', textContent: 'Save', href: url, download: d.name, title: 'Save the file to this device' });
   const textB = Object.assign(document.createElement('button'), { type: 'button', className: 'text', textContent: 'Text', title: 'Show or hide the reply as text' });
   textB.onclick = () => reply.classList.toggle('text');
-  acts.append(view, save, textB);
+  acts.append(view, save);
+  if (kind === 'svg') acts.append(pngButton(url, d));
+  acts.append(textB);
+  // A picture shows itself, above its name.
+  if (kind === 'svg') card.append(Object.assign(document.createElement('img'), { className: 'thumb', src: url, alt: d.name.replace(/\.svg$/, '').replace(/-/g, ' ') }));
   card.append(badge, name, size, acts);
   reply.classList.add('doc');
   reply.prepend(card);
+}
+
+// A picture saved as PNG: drawn on a canvas, its longer side 1,024 pixels, on white.
+function pngButton(url, d) {
+  const b = Object.assign(document.createElement('button'), { type: 'button', className: 'png', textContent: 'PNG', title: 'Save the picture as a PNG' });
+  b.onclick = async () => {
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      const [w, h] = svgSize(d.svg), k = 1024 / Math.max(w, h);
+      const canvas = Object.assign(document.createElement('canvas'), { width: Math.round(w * k), height: Math.round(h * k) });
+      const g = canvas.getContext('2d');
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, canvas.width, canvas.height);
+      g.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: d.name.replace(/\.svg$/, '.png') });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    } catch (e) {
+      b.textContent = "Couldn't";
+      setTimeout(() => (b.textContent = 'PNG'), 1500);
+    }
+  };
+  return b;
 }
 
 /** A Copy button for `text` (or what a function gives when it is pressed). */
@@ -1040,7 +1087,7 @@ function dropLast(question) {
   suggestions = null;
   lastPond = null;
   chat.length -= question ? 2 : 1;
-  routes.length = chat.length >> 1;
+  routes.length = formats.length = chat.length >> 1;
 }
 
 function retry() {
@@ -1232,9 +1279,13 @@ function ask(text, { again = false, id: given = null, enough = false } = {}) {
   // In voice mode the reply is said as it is written: short, spoken, and without follow-up questions.
   const spoken = voice.on || given !== null;
   current = { id, reply, route, stopDuck: startDuck(reply), spoken, cut: null, enough };
-  // A question for a document (documents.js): the reply is a file, and "Generating…" until it is written.
-  current.doc = spoken ? null : documentKind(text);
-  if (current.doc) waiting(reply, `Generating the ${KIND_NAMES[current.doc]}…`);
+  // A question for a document (documents.js), or about the one just made: the reply is a file, and "Generating…"
+  // until it is written. The model may still choose one where the lists named none (`decide`, the `format` message).
+  formats.length = Math.min(formats.length, (chat.length - 1) >> 1);
+  current.doc = spoken ? null : docTurns().at(-1);
+  if (current.doc) waiting(reply, writingText(current.doc.kind));
+  // A picture is drawn by the model alone (the packages are trained on prose).
+  if (current.doc?.kind === 'svg' && !alone && $('packages').checked) route.textContent = 'A picture: drawing…';
   if (spoken && given === null) voice.begin({ question: text });
   // The heading shrinks to the duck and the title in the same frame, before the question is scrolled to.
   document.body.classList.add('chatting');
@@ -1249,20 +1300,43 @@ function ask(text, { again = false, id: given = null, enough = false } = {}) {
     startLoad();
     showLoad(true);
   }
+  // Only the look of the document before changed: it is laid out again from that reply, with no model (and so also
+  // while the model loads).
+  const before = chat.length >= 3 ? chat.at(-2) : null;
+  if (current.doc?.restyle && before && given === null) {
+    route.textContent = 'The same document in its new look: laid out again, no model needed.';
+    queueMicrotask(() => onWorker({ data: { type: 'done', id, text: before, tokens: 0, ms: 0, restyled: true } }));
+    return;
+  }
   if (given === null) send(askMessage(id, [...chat], spoken, again));
 }
 
 // `again`: Retry (the worker writes code a little less steadily then, so it can come out different).
 const askMessage = (id, chat, spoken, again = false) => ({ type: 'ask', id, chat, memo, temperature: Number($('temp').value), again, maxTokens: spoken ? 300 : 2000,
-  packages: $('packages').checked && !alone, followUps: $('followups').checked && !spoken, spoken, onDevice: $('private').checked, pin: chosen,
+  packages: $('packages').checked && !alone, followUps: $('followups').checked && !spoken, spoken, onDevice: $('private').checked,
+  // A picture asks for the drawing package by name (the base model draws where it isn't published).
+  pin: current?.doc?.kind === 'svg' ? 'svg' : chosen,
   // Sent with every question, the first too (asked while the model downloads, before it says it can think): a model
   // that can't ignores it (ChatSession.reply).
   // Auto: the worker asks the model first whether this question wants thinking through (ChatSession.needsThinking).
-  thinking: spoken ? false : $('think').value === 'on' ? true : $('think').value === 'auto' ? 'auto' : false,
+  // A picture isn't thought through first: the 0.8B's thinking went round in circles to its cap before each one, and
+  // the drawing package learnt without it.
+  // A document with a form isn't thought through first on the 0.8B either: thinking, it signed a card from the note's
+  // example and put the whole message in the greeting; without, it filled the header well (forms.js).
+  // Nor is a document written again with a change: the 0.8B thought 2,806 tokens (31 s) before writing a checklist
+  // again for winter, 43 s before an invitation with its heart moved (2026-11-07).
+  thinking: spoken || current?.doc?.kind === 'svg' || ((current?.doc?.form || current?.doc?.revise) && !alone) ? false : $('think').value === 'on' ? true : $('think').value === 'auto' ? 'auto' : false,
   // The most it thinks, in tokens (the settings' menu; a phone starts at 512).
   thinkTokens: Number($('think-tokens').value) || undefined,
-  // A question for a document (documents.js): the worker tells the model its reply becomes the file.
-  document: current?.doc ?? null });
+  // A question for a document (documents.js): the worker tells the model its reply becomes the file (or, about the
+  // one before, that it writes it again with the change).
+  document: current?.doc ? { kind: current.doc.kind, revise: current.doc.revise, card: !!current.doc.theme?.card, piece: pieceOf(current.doc.about), form: current.doc.form ?? null, list: isChecklist(current.doc.about) } : null,
+  // None named: the model is asked what the message wants back, where it asks for something (documents.js's
+  // mightWantFile; "make me a handout", "is it possible to make me a CV?"). `card`: laid out as a card if a file.
+  // A model answering alone (the 2B, the 4B) is asked of every message, and chooses the form too (docs/chat.md,
+  // *Changes to a document, checklists, and the model choosing the document*): the worker knows which model it runs
+  // (a question asked before the page does is decided the same way); `might` says whether the 0.8B is asked.
+  decide: !spoken && !current?.doc ? { card: isPrintPiece(chat.at(-1)), piece: pieceOf(chat.at(-1)), might: mightWantFile(chat.at(-1)), list: isChecklist(chat.at(-1)) } : null });
 
 // Voice mode: `text` asked ahead, as the user pauses, without showing it (see `ahead`). Not while a reply is being
 // written (or stopped), whose end the conversation doesn't hold yet; the question is then asked when it comes.
@@ -1434,7 +1508,20 @@ function onWorker({ data: m }) {
     $('context').disabled = busy;
     setModel(`${base.model.split('/').pop()}, ready ${device}. Context ${context} tokens.`);
   } else if (m.type === 'route' && current?.id === m.id && m.off) {
-    current.route.textContent = alone ? '' : 'Packages off: the base model alone.';
+    current.route.textContent = alone ? '' : current.doc?.kind === 'svg' ? 'A picture: the base model draws it.' : 'Packages off: the base model alone.';
+  } else if (m.type === 'format' && current?.id === m.id) {
+    // What the model chose the question wants back: a file from here on (and in the kept chat), or the chat.
+    formats[(chat.length - 1) >> 1] = m.form ? { kind: m.kind, form: m.form } : m.kind;
+    if (m.kind !== 'chat' && !current.doc) {
+      current.doc = judgedTurn(chat.at(-1), m.kind, m.form ?? undefined);
+      waiting(current.reply, writingText(m.kind));
+      if (m.kind === 'svg' && !alone) current.route.textContent = 'A picture: drawing…';
+    }
+  } else if (m.type === 'route' && current?.id === m.id && current.doc?.kind === 'svg') {
+    // A picture: drawn by the drawing package where it is published (asked for by name, `pin`), else the base model.
+    const p = m.picks.find((x) => x.name);
+    if (p) addPack(p.name, p.status.startsWith('downloaded'));
+    current.route.textContent = p ? `A picture: drawn with the ${p.name.replace(/-r\d+$/, '')} package.` : 'A picture: the base model draws it.';
   } else if (m.type === 'route' && current?.id === m.id) {
     // One short line, what was picked; the downloads, scores and timing open on a tap.
     // A classifier's scores are probabilities (as percentages); the centroids' are closeness, 0 to 1.
@@ -1494,7 +1581,7 @@ function onWorker({ data: m }) {
     current.firstAt ??= performance.now();
     if (current.doc) {
       // A document: nothing of the text shows while it is written, only that it is being generated.
-      waiting(current.reply, `Generating the ${KIND_NAMES[current.doc]}…`);
+      waiting(current.reply, writingText(current.doc.kind));
     } else {
       typeTo(current.reply, m.text);
       if (!current.spoken) liveWrite(m.id, m.text);
@@ -1527,16 +1614,21 @@ function onWorker({ data: m }) {
     const rate = m.writeMs > 0 && wrote > 1 ? `writing ${((1000 * (wrote - 1)) / m.writeMs).toFixed(1)}/s` : `(${((1000 * m.tokens) / m.ms).toFixed(1)}/s)`;
     // With Think on Auto, whether the model chose to think, and how long the choice took.
     const judged = m.judgeMs ? ` · thinking ${m.thought ? 'chosen' : 'skipped'} in ${(m.judgeMs / 1000).toFixed(1)} s` : '';
-    stats.textContent = `${m.tokens} tokens${m.thought ? ` (+${m.thought} thinking)` : ''} in ${(m.ms / 1000).toFixed(1)} s${m.writeMs > 0 ? ' · ' : ' '}${rate}${judged}${m.used ? ` · context ${Math.min(100, Math.round((100 * m.used) / m.context))}% full` : ''}`;
+    stats.textContent = m.restyled ? 'Laid out again from the reply before' : `${m.tokens} tokens${m.thought ? ` (+${m.thought} thinking)` : ''} in ${(m.ms / 1000).toFixed(1)} s${m.writeMs > 0 ? ' · ' : ' '}${rate}${judged}${m.used ? ` · context ${Math.min(100, Math.round((100 * m.used) / m.context))}% full` : ''}`;
     meta.append(stats);
     if (m.text) meta.append(copyButton(m.text));
-    const slow = speed.add(m.tokens, current.firstAt);
+    const slow = !m.restyled && speed.add(m.tokens, current.firstAt);
     if (slow) meta.append(slow);
     const stopDuck = current.stopDuck;
     for (const sel of current.route.querySelectorAll('.pick select')) sel.disabled = false;
-    if (m.text && !current.spoken) startFollowUps(m.id, reply);
+    if (m.text && !current.spoken && !m.restyled) startFollowUps(m.id, reply);
     const heard = current.spoken;
     const id = m.id, written = m.text, doc = current.doc, question = chat.at(-1);
+    // A document goes from "Generating…" straight to the file: its text, folded from the start, is put in at once
+    // rather than typed out (typed, it showed for a moment and went: the user, "the text quickly shows then fades
+    // away").
+    const filed = !!(doc && written);
+    if (filed) reply.classList.add('doc');
     typeTo(reply, cut !== null ? `${cut} —` : m.text || '(no reply)', () => {
       stopDuck();
       if (!busy) head.done();
@@ -1556,6 +1648,7 @@ function onWorker({ data: m }) {
     save();
     current = null;
     setBusy(false);
+    if (filed) finishTyping();
     afterReply();
   } else if (m.type === 'private') {
     if (m.state === 'downloading') netHold(1500);

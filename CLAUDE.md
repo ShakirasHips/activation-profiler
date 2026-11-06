@@ -220,7 +220,22 @@ file's "Current state" if that changes.
 - **Documents from replies** (2026-11-06, `front-end/chat/documents.js`, `docs/chat.md` *Documents from replies*): a
   question for a letter, report, CV, spreadsheet, slides or PDF gets its reply as a file made in the page (Word,
   .xlsx, .pptx and PDF written by us, `zip.js` for the zips; `md.js`'s `parse` gives the Markdown as blocks, tables
-  included), "Generating…" while it is written, then View (in the side panel), Save and Text.
+  included), "Generating…" while it is written, then View (in the side panel), Save and Text. A follow-up about it
+  ("add a section", "give it a camping theme", "now as slides") is the document written again (`documentTurn`), and
+  a request for a look gets one of nine (`themes.js`: colours, typefaces, a banner with a drawn picture in the PDF,
+  checkboxes drawn; `docs/chat.md` *Follow-ups and looks for documents*). Themed documents have pictures
+  (`pictures.js`: 61 drawn icons by the section headings, the banner's picture, in PDF, Word, slides and their
+  views), and "draw a cat" gets a picture the model draws as SVG, shown in the reply with View, Save and PNG
+  (`docs/chat.md` *Pictures*). Where the word lists name no format, the model chooses (`ChatSession.formatOf`,
+  about half a second; 62 of 65 labelled messages right with the lists, 45 with the lists alone); the 2B and 4B
+  choose the form too, for every message the lists don't make a file (`ChatSession.documentOf`, since 2026-11-07: 28
+  of 30 fresh requests right on the 2B, the page 19; the 0.8B's choice among 21 is worse than its lists', so it keeps
+  `formatOf`). Fifteen forms (card, invitation, CV, invoice, menu, recipe, flyer, certificate, letter, itinerary,
+  agenda, planner, business cards, article, cover) are a header of fields over Markdown, laid out by `layouts.js`, the
+  engine writing the header's keys (`forms.js`'s `forcer`; `docs/chat.md` *Documents with a form*). A change to a
+  document's look alone (colours, a part's colour, a style, where its icon goes: "move the heart to the bottom") is
+  laid out again from the reply before without the model; a checklist gets boxes and two columns; there is a winter
+  look (`docs/chat.md` *Changes to a document, checklists, and the model choosing the document*). Not released.
 - **The code page** (2026-11-02, `front-end/code/`, `docs/chat.md`): Run under a reply's HTML, CSS and JavaScript (one
   Run per page they make) opens them in a panel that slides in on the chat's right (a sheet over the chat on a phone): the
   code in an editor, coloured, beside the page it makes in a sandboxed frame, with its console; the chat's code
@@ -375,6 +390,12 @@ $B pack-train --gpu --model runs/models/qwen35-page --data data/teacher-if/law -
     --seq-len 512 --base-bits 4 --eval-every 500 --out runs/packs-q35/law-r2        # about 20 minutes a domain
 #   add --long 2048 to train conversations up to 2,048 tokens in 512-token pieces, each after the ones before it
 $B pack-answer --gpu --model runs/models/qwen35-page --packs runs/packs-q35 --data <folders> --system "..." --think ...
+# Pictures (docs/chat.md, Pictures): the drawing package's requests, and the drawings looked at in headless Chromium
+node scripts/svg_data.mjs runs/build/svg/requests 600                     # requests with the chat's picture note; `system`: the teacher's style
+node scripts/svg_check.mjs filter <teacher answers.jsonl> <kept.jsonl>   # the drawings that parse, draw something, keep to the style
+node scripts/svg_check.mjs sheet <out.png> package=<answers.jsonl> base=<answers.jsonl> ...   # side by side, a row a request
+node scripts/format_judge.mjs [page model file]                         # the format judge (formatOf) and the word lists on 65 labelled messages
+node scripts/docs_data.mjs requests|filter|score ...                    # the documents package's requests, the teacher's answers kept, answers scored and drawn
 # Steering edits (docs/chat.md, Thinking that goes round in circles): a direction from the model's own looping
 # thoughts (pack-answer --think --think-budget 8192 keeps them), scored on held-out loops, written into a checkpoint
 # (then qwen35_reference.py stats/gptq and chat-export on that folder) or straight into a Rust model folder (--page)

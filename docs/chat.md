@@ -831,6 +831,232 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     Checked with Python's readers (python-docx, openpyxl, python-pptx, pypdf in `runs/build/docs-venv`) on sample
     files, besides the unit tests that read the zips back. Not yet: which model each kind of document wants (the
     blind reading of ten document tasks, after tonight's GPU job).
+  - *Follow-ups and looks for documents* (2026-11-06). The user asked for a PDF packing checklist for a week of
+    camping, then "can you adjust the style of the document to give it kind of a camping theme": the follow-up names
+    no kind of file, so it went to the model as an ordinary question, which answered "I cannot directly generate a
+    downloadable .pdf file" with design tips for Word or Canva. Now `documentTurn(question, prev)` reads each
+    question against the one before it (`documentTurns` over the conversation, also when a kept chat is opened): if
+    that one made a document and this one asks to change it (adjust, add, remove, shorten, make it…, put it in…, a
+    look or a colour; not a question such as "is there anything I missed?" or thanks), it is that document written
+    again (`revise`), as the kind it names ("now as slides") or the same kind. The worker tells the model to write
+    the whole document again with the change, and that its colours, fonts and layout are given to it, so it
+    describes none. A request for a look (`themes.js`: theme, style, colours, fonts, nicer, more festive…, or a
+    colour by name) gets one of nine, picked from its words (camping, hiking, forest: outdoors; beach, sea: ocean;
+    recipe, menu: kitchen; birthday, kids: party; Christmas, winter: festive; wedding, formal: elegant; business,
+    modern: modern; garden, flowers: garden; autumn, Halloween: autumn), else from what the document is about (the
+    request that made it), else modern; "make it blue" (or "green and orange") recolours it, "a different theme" goes
+    to the next, "plain" takes it off, and later changes keep it. A first request asks for a look the same way ("a
+    fun birthday invitation"); without one a document is plain, as before. The PDF takes the most: the look's
+    paper, a frame, its typefaces (Helvetica, Times or Courier, each wrapped by its own widths from Adobe's core font
+    metrics, as pypdf carries them), headings in its colour over a rule (dashed for the outdoors), its bullets (pines
+    for the outdoors), tables with its header colour and banded rows, page numbers, and the title and the short line
+    under it in a banner with a picture drawn in it: mountains, snow caps, a sun and pines (outdoors), a sun setting
+    into waves with gulls (ocean), gingham (kitchen), confetti, snow, flowers, leaves, or circles and a stripe
+    (modern); elegant centres the title between gold ornaments instead. Word takes the paper, a page border, the
+    typefaces, coloured headings with the rule, the banner (a Title and Subtitle style shaded in its colour), the
+    bullets and table colours; slides a background, a band along each slide's top and the colours; a spreadsheet
+    its header row. Checklists in any form the models write them ("- [ ] Tent", "☐ Tent" lines, "[x]", "✓", in
+    tables too) are drawn as boxes, ticked when done, in every kind and plain or not (the PDF had dropped "☐" with
+    the emoji). Checked with the unit tests, Python's readers, pypdf in strict mode on every look, and pages
+    rendered with pdftoppm and Chromium.
+    Colours by part (2026-11-06; the user: "so if i say make the mountains purple it couldnt do that?": it turned
+    the whole look purple, as a colour was only ever the look's main one). `colourAsks` reads each phrase of a
+    request for its colours (about 50 names, light, pale, pastel, soft, dark or deep before one, and hex codes) and
+    the part named with them: mountains, trees, sun, snow, waves, gulls, flowers, leaves, confetti, gingham, the
+    stripe, the banner (or sky), the title, headings, text, page, table, lines, frame, icons, bullets and boxes
+    ("purple mountains with an orange sun", "make the mountains and trees dark purple", "headings in navy"). A part's
+    colour changes only it and keeps the look ("make the sea purple" on a camping document isn't the ocean look), and
+    later changes add to it; a colour with no part is the look's main colour as before. Words that are also things
+    (coffee, olive, rose, gold…) are colours only for a part or after "make it", "in", "colour" ("a menu for my
+    coffee shop" stays as it was). A banner or table header given a light colour gets dark text.
+    Printed pieces (2026-11-06; the user: "Create me some wedding invitations for Jayden & Conchita, this does not
+    result in a pdf": invitations weren't among the document words). Invitations, save-the-dates, greeting, birthday,
+    thank-you and wedding cards, postcards, flyers, posters, certificates, brochures, leaflets, orders of service,
+    bookmarks, gift and name tags, menus and announcements are documents: a PDF unless another kind is named ("in
+    Word"), in a look of their own even unasked (their words', else elegant: a wedding is elegant, a birthday party)
+    and a card layout: everything centred and larger, the content moved into the middle of its page (under the
+    banner where the look has one), no page number; Word's paragraphs centred. The model is told to write the piece
+    itself in a few short lines (who, what, when, where, how to reply), placeholders in brackets for what isn't given.
+    The model chooses the format where the lists name none (2026-11-06; the user: "how are we deciding the format
+    the person is asking for", then "lets do 2"). The lists (`documentKind`) catch a named kind or a common
+    document word, and missed "make me a handout", "create a worksheet", "make a revision timetable", "is it
+    possible to make me a CV?" (a question word first) and anything else said differently. Now, where they name
+    nothing and the message asks for something (`mightWantFile`: make, create, write, need, want, design, print…;
+    not passwords, slogans, captions or names), the worker asks the model before routing (`ChatSession.formatOf`,
+    built as `needsThinking` is): `FORMAT_JUDGE` lists Chat, Word, PDF, Slides, Sheet and Picture with what each is
+    for and nine examples, and the first token's logits choose, a file only when it leads Chat by `FORMAT_MARGIN`
+    (1). The page hears it (`format`), shows "Generating…" from then, and keeps the choice with the chat
+    (`formats`), so a kept chat shows the same files; a picture chosen so is asked of the drawing package with no
+    thinking first. On 65 labelled messages (`scripts/format_judge.mjs`, the 0.8B, about half a second a message
+    on the CPU): the lists alone 45 right, the judge alone 45, the two 55 with two files where the chat was wanted;
+    the lists then took design (it wasn't among the request words), budgets, trackers and rotas (sheets), signs,
+    printables and colouring pages (PDF) and "I'd love a picture…", work on text the person has ("make my essay
+    intro better: …") stays in the chat, and the two give 62 of 65 with none where the chat was wanted (the same
+    messages they were tuned on; a fresh set is to come). The judge leans to Word for anything document-like (a
+    sign, a menu, a budget), which the lists now take first.
+    Printed pieces however they are asked for (the user: "i have to specifiy as a pdf for it to work"): "Christmas
+    card for my grandma", "can you do a…", "can I have a…", "I'd like a…" are requests (a bare one leads with the
+    piece; "I got a lovely Christmas card from my grandma" doesn't), any other message naming one goes to the judge,
+    whose Word for one is the PDF card, and a question ("what should I write in a Christmas card?") is never judged
+    into a file. 70 of 73 labelled messages right, none a file where the chat was wanted. Each kind of piece is told
+    what to write (`pieceOf`: a card is a warm message to the person, signed off, with no dates or places; an
+    invitation who, what, when, where and how to reply; a poster, certificate or menu their own), its headline as
+    the title ("Merry Christmas, Grandma!", where a Christmas card had come back as an invitation with [Date],
+    [Time] and [Location]); a greeting line ("Dear Grandma,") stays in the body, not the banner.
+    Cards that look like cards (the user, of a Christmas card that came out as a long plain document with ">" marks:
+    "what hell is this", "not good enough"). A card or an invitation is an A5 page: its picture across the top 44%
+    (for Christmas a wood of evergreen pines on a snowy hill under falling snow and a gold star, `snowpines`; the
+    other looks' pictures fill it as they fill a banner), the greeting under it in Times Bold Italic between two
+    ornaments, and the message in Times Italic, centred in what is left. Quotes ("> …", and a bare ">" between their
+    paragraphs) are quotes in every kind (an indented italic block with a bar beside it in the PDF, Word's Quote
+    style, a blockquote in the view), not text with the marks. Checked in Firefox too (Playwright's), from a fresh
+    profile: "Christmas card for my grandma" made the card with no errors; the 0.8B's words are weaker than the 4B's.
+  - *Documents with a form* (2026-11-06; the user: "how well do you think a document api will work?", then "sure go
+    ahead with that. Come up and test and design as many ideas as you can. Pull from examples too"). Eleven kinds of
+    document are written as a header of fields (front matter, as blogs and static sites write it) above their
+    Markdown, and laid out from what each part is (`forms.js`, `layouts.js`, the PDF's drawing in `pdf-kit.js`, moved
+    out of `documents.js`): a **card** folds (A5, two pages: its front the look's picture with the occasion's picture
+    at its heart and the greeting under it, its inside the message in italic); an **invitation** (A5) sets the names
+    large, the date in letter-spaced capitals between rules, the venue, and the reply and dress at its foot; a **CV**
+    has its name and contact (by icons) in a header over a main column of jobs (dates set right) and a side column of
+    skills; an **invoice** works out its own lines, subtotal, tax and total, exactly (in pence), whatever its table
+    calls its columns; a **menu** centres its courses between rules; a **recipe** sets its facts by icons over its
+    ingredients in a box beside numbered steps, tips under; a **flyer** is a headline over the look's picture, its
+    details by icons and an action across its foot; a **certificate** is landscape, framed, with the name large, lines
+    to sign and a seal; a **letter** is a letter; an **itinerary** is a timeline a day; an **agenda** works out when
+    each item starts and when it ends. Each form has fields, the words that ask for it, a look of its own (or the
+    request's subject's: a beach itinerary is the ocean look), and the file it is usually wanted as (a PDF; a CV or a
+    letter Word, as people edit them; a format named wins). In Word, slides and sheets a form's fields are set out as
+    Markdown (an invoice's table with its sums). A reply without a header is made as before.
+    What the model is told, and what it is made to write. Told the header with empty fields, the 0.8B wrote it back
+    empty (and on a card, "---" for ever); so the note shows an example of the form on another subject (Anna's
+    birthday card to her brother Tom), and the engine writes the header's keys itself (`forcer`, through a new
+    `force` hook in `ChatSession.reply` that writes text as the thinking's closing words are written): the opening
+    ---, each key where the line before ends, the closing --- after the last, and straight after a key no new line
+    (a value or "none"). On eight requests in the page, none of the old replies had a header; with the keys written,
+    all eight did and laid out (`runs/build/forms/real08b`). The 0.8B still copies the example now and then (an
+    invoice's "Mrs Shaw", a flyer's cat Biscuit, a card from Anna) and, thinking first, put a whole message in a
+    card's greeting; so forms skip thinking on the 0.8B, and are written at temperature 0.4 at most. A documents
+    package for the 0.8B, trained on the teacher's documents in this format, is in the night job of 2026-11-06
+    (`runs/logs/docs-pilot.sh`, `scripts/docs_data.mjs`: 664 requests, the teacher's answers kept where they are the
+    form asked for, the package against the base on 71 held out, scored for header, type, filled fields, the example
+    copied and layout, and drawn side by side in `runs/build/docs/sheet.png`).
+    The 2B (thinking first, about a minute a document on the CPU) wrote all eight with the keys written for it, all
+    laid out, without copying the example (the invoice to the bakery, not from it; a school bake sale, not the
+    example's cat), and with [placeholders] where the request gave nothing (`runs/build/forms/real2b`). Planners
+    (meal plans, timetables, chore charts with boxes to tick, workout plans; A4 landscape grids) and business cards (an
+    A4 sheet of ten, 85 by 55 mm, with marks to cut by) were added the same night: thirteen forms
+    (`runs/build/forms/all-forms.png`).
+    A finished document also went from "Generating…" to its text typed out, which then folded away under the file
+    (the user: "the text quickly shows then fades away"); now the text goes in folded and at once, and the page test
+    looks every frame to see that it never shows.
+  - *Changes to a document, checklists, and the model choosing the document* (2026-11-07). The user made a wedding
+    invitation and changed it four times ("more maroon", "make the heart black", "make the border red", "make the
+    dress code Fancy"), all files; then "Can you move the heart to the bottom" went to the chat (no editing verb
+    for moving), where the 0.8B thought 43 s and wrote the invitation's text twice. Now a follow-up that moves,
+    places, hides, enlarges or shrinks counts as a change, the icon is a part (heart, icon, logo, emblem, motif,
+    seal: "make the heart black"), and a layout knows where its icon goes (`themes.js`'s `layoutAsks`: top, bottom,
+    none, big, small; the invitation draws it under the reply and dress at its foot, the card's front any size, and
+    where it was moved survives a new look). A change to the look alone (colours, parts, a style, where the icon
+    goes; no word that changes what it says: `CONTENT` in `documents.js`) is `restyle`: the page lays the reply before
+    out again in the new look without asking the model ("The same document in its new look: laid out again, no model
+    needed"), at once, and while the model loads. A change to what it says is written again by the model, and on the
+    0.8B without thinking first (a checklist written again for winter thought 2,806 tokens, 31 s).
+    The user's "Create for me a camping check list pdf, with a camping vibe and mountains. This is for a school camp"
+    came back as camping advice under bullets, and "the formating of the document can be better" and "this is in
+    winter so can you give it a more snowy feel" both went to the chat. Now: a request for a checklist (check list,
+    packing list, to-do list, what to bring: `isChecklist`) has every bullet given a box whatever the model wrote
+    (`boxItems`; not under a heading of things not to bring), a list of four or more short boxed items is set in two
+    columns (down the first, then the second, each page's share split), and the model is told to write the things to
+    pack or have ready as checklist items under group headings, not a timetable or advice; what is said of how the
+    document looks ("the formatting can be better", "this looks bad", "tidy it up": `FEEDBACK`) is a change to it;
+    "feel", "vibe" and "mood" ask for a look; winter, snow, ski, frost and alpine are a **winter** look of their own
+    (icy blues, the mountains with snow falling over them, a pale sun), no longer the festive red; and "this is in
+    winter" (what the document is for) has it written again, not only laid out again. The 0.8B in the page still
+    wrote the school camp's checklist as a day's routine (wake up, explore) and didn't add winter clothes when asked:
+    the layout is right, what goes in it is the model's (the documents package is the fix being tried).
+    **The model choosing the kind of document** (the user: "are we not asking the model what kind of document is
+    best?"). Since 2026-11-06 the model is asked the kind of file (`formatOf`: Chat, Word, PDF, Slides, Sheet,
+    Picture) where the word lists find none and the message asks for something (`mightWantFile`). Tried: one word from
+    21, the six and a form for each printed piece (`ChatSession.documentOf`, `DOC_JUDGE`: Card, Invite, CV, Invoice,
+    Menu, Recipe, Poster, Certificate, Letter, Trip, Meeting, Plan, Business, Article, Cover; each label's first token
+    its own). Measured with `node scripts/format_judge.mjs <model> --forms` on the 73 labelled messages (the kind),
+    the user's 24 design prompts (kind and form; the lists were widened on these, so they flatter the lists) and 30
+    fresh requests written after the lists were last changed (kind and form):
+
+    | | 73 labelled | 24 design | 30 fresh |
+    |---|---|---|---|
+    | the lists alone | 63 | 20 | 13 |
+    | the 0.8B's judge alone | 49 (9 files not wanted) | 5 | 13 |
+    | the 2B's judge alone | 64 (3) | 12 | 25 |
+    | as the page decides now, 0.8B (lists, then `formatOf` where `mightWantFile`) | 69 | 20 | 14 |
+    | the 0.8B: lists, then `documentOf` where `mightWantFile` | 64 | 20 | 15 |
+    | the 0.8B: lists, then `documentOf` on every other message | 61 (10) | 20 | 20 |
+    | as the page decides now, 2B | 68 | 20 | 19 |
+    | the 2B: lists, then `documentOf` on every other message | 67 (3) | 20 | 28 |
+
+    With 21 answers the 0.8B says Word to nearly everything; the 2B chooses well where the lists miss (a hen do's
+    invite, an award, a price list, the running order for a board meeting, a slideshow for an 80th: the lists found
+    none of these, and `mightWantFile`, needing a verb, didn't ask), and says Word to designed pages, which the lists
+    catch first. The bottleneck on fresh phrasing is the gate, not the judge. So (the user: "yes") a model answering
+    alone (the 2B, the 4B: base.json's `packages: false`) is asked `documentOf` of every message the lists don't make a
+    file (about 1.2 s a message on the CPU for the 2B), and the file is made in the form it chose (kept with the chat
+    as { kind, form }); the 0.8B keeps what it does now (`formatOf` where `mightWantFile`). The worker decides which,
+    from the model it runs, so a question asked before the page knows is decided the same way (the page sends
+    `decide` with every message, `might` for the 0.8B's gate). In the page the 2B made "card to say thanks to my kid's
+    teacher" a card. The 4B not measured.
+  - *Pictures* (2026-11-06; the user: "can we add 2d images?", then "both": pictures in documents and in the chat).
+    **In documents** (`pictures.js`): a themed document gets an icon by each section heading and its banner's
+    picture in every kind of file, not only the PDF. The icons are 61 of our own (tent, mountain, pot, first aid,
+    money, calendar, gift…), drawn in a 100 box as paths of lines and cubic curves with up to four tones of one
+    colour; a heading's icon is the one its emoji names (the models put 🏕️, 🍲, 📋 before headings; the emoji is
+    then left out of the heading), else its words' ("Shelter & Sleep" a tent, "Budget" money, "Final checklist" a
+    flag), else the look's own (a pine for the outdoors). The banner's pictures (`artShapes`) became shapes too, in
+    the band's own frame. One set of shapes is drawn four ways: PDF operators, SVG in the pages in the browser,
+    and DrawingML custom geometry for Word (a group of shapes in line with the text, inside `mc:AlternateContent`
+    as Word itself writes it) and slides (shapes on the slide). So the PDF has an icon before each section heading;
+    Word an icon before each heading and the banner's picture as a strip under the title, in the banner's colour so
+    title, line and picture are one box; slides a cover (the banner across the top 61%, its picture at its foot,
+    scaled from the A4 drawing; when the deck opens with a title and a line or two) and on every other slide its
+    icon on a soft circle at the right, the text narrower beside it. The elegant look has none unless asked; "add
+    some pictures" asks for them (and a look, if there was none), "no pictures" takes them off. Not seen in Word
+    itself: the files open in python-docx and python-pptx, the PDFs in pypdf (strict), and the PDF and the pages
+    were rendered and looked at; no Word or LibreOffice here to render the .docx and .pptx.
+    **In the chat**: a request for a picture ("draw a cat", "sketch a house", "make me a logo for my bakery"; a
+    drawing verb at the start, or make/create/design/give me… a picture word; not "draw up a contract", "draw
+    conclusions" or a story about painting) is a document of kind `svg`: the model is told to draw it as one SVG in
+    a code block (simple shapes, solid fills, background first, no text unless asked), with the packages off (they
+    are trained on prose; the router line says "A picture: the base model draws it.") and the code temperature cap.
+    The page says "Drawing the picture…", then shows the picture itself in the file's card, with View (the picture
+    as an image in the side panel), Save (.svg), PNG (drawn on a canvas, 1,024 pixels on its longer side, on white)
+    and Text. `svgFrom` takes the SVG from the reply and makes it whole and safe: closes a cut-off one, adds xmlns
+    and a viewBox from its width and height, leaves out scripts, foreign objects, event handlers and javascript:
+    links, and in the browser reads one that isn't well-formed XML as HTML does and writes it back as XML. It is
+    shown as an image, which runs nothing. A follow-up ("make it blue", "add a hat") redraws it, named as the
+    first; a reply with no SVG in it stays text; one cut off mid-tag loses that tag and is closed.
+    What the models draw (2026-11-06, "Draw a cat", "Draw a house with a tree and the sun", "Make me a logo for a
+    coffee shop called Bean There", the chat's instruction): the live 0.8B in the page drew nothing it could show,
+    because its English vocabulary (`runs/build/qwen35-vocab.json`, 91,683 tokens) leaves out `svg`, `<path`, `<g`
+    and `xmlns`: it wrote `<viewBox …>` and `<svgs>` for roots, the house looped to the 4,000-token cap and the
+    logo was empty paths. The same 0.8B with its whole vocabulary (PyTorch, greedy, no thinking) draws something:
+    a white face in a box for the cat, a box under blue arches for the house, a bean on a card for the logo (cut
+    off at 1,200 tokens). The 2B, whose file keeps every printable-ASCII token, draws recognisable pictures: a cat
+    with ears, head, eyes and body, a house with roof, windows, door and sun, a coffee bean.
+    So the 0.8B gets a drawing package (the user: "add it to the nightly job and continue with the svg work"), as
+    the web packages learnt to write DOCTYPE in pieces: the page asks for a picture with `pin: 'svg'` (the package
+    where it is published, the base model where it isn't; the router line says which), with thinking off (the live
+    0.8B thought to its 3,072-token cap before each picture) and the code replies' 4,000 tokens; a reply with no
+    picture says so above its text, and where a bigger model is offered, that it draws better. The note the model
+    is given is `picture-note.js`, which the package's training requests carry word for word. The pilot is in the
+    night job after the packages (`runs/logs/svg-pilot.sh`, run by `wsp-packs.sh`): `scripts/svg_data.mjs` writes
+    600 requests and 80 held out on subjects never in train (the three above among them); Qwen3-8B draws them in
+    a flat clip-art style (`svg_data.mjs system`, thinking up to 1,024 tokens); `scripts/svg_check.mjs filter` keeps
+    the drawings that parse, draw something (4% of the picture unlike its background, three colours) and keep to
+    the plain shapes; a rank-2 package trains on the edited base (`runs/packs-svg/svg-r2`, 1,500 steps, `--long
+    2048`: a 2B drawing is about 700 tokens on the 0.8B's vocabulary); then the package and the base alone draw the
+    40 held-out requests as the chat does, and `svg_check.mjs sheet` puts them beside the teacher's
+    (`runs/build/svg/sheet.png`). To publish it, its domain must be in `router.json`'s `packages` (the worker's
+    `packageList`), though the router never routes to it.
   - *The model menu in the Model row* (2026-11-06; the user: "can we move the model selection to where the download
     is, also it looks kind of weird"): the site's models are chosen in the Model row itself, a small menu in front of
     its text (it was a select among the settings' switches), and the row's text no longer repeats the name the menu

@@ -29,6 +29,77 @@ export const THINK_CLOSE = '\n\nConsidering the limited time by the user, I have
 // Think set to Auto (2026-11-06): what the model is asked, with the question, to say whether it wants thinking through
 // (ChatSession.needsThinking). One word, read from the first token's logits.
 export const JUDGE_MARGIN = 1;
+// What a message wants back, when the page's word lists (documents.js) name no kind of file (2026-11-06; the user:
+// "how are we deciding the format the person is asking for", then "lets do 2"): the model's own one-word choice
+// (ChatSession.formatOf), as for Think on Auto. The labels and the kinds of file they are.
+export const FORMAT_JUDGE = `Decide what the person wants back from their message: an answer in the chat, or a file made for them. Answer with one word:
+Chat: an answer, advice, an explanation, ideas, a story, a poem, code, or text to copy such as an email or a message
+Word: a document to keep or edit: a letter, CV, report, essay, plan, handout, worksheet, notes
+PDF: a finished page to print or send: an invitation, card, flyer, poster, certificate, sign, or anything asked for as a PDF or to print
+Slides: a presentation or slide deck
+Sheet: a spreadsheet or a table to fill in or work with: a budget, a tracker, a timesheet, a rota
+Picture: a drawing, logo, icon or illustration
+
+Examples:
+Message: what's the capital of Peru? -> Chat
+Message: write me a cover letter for a barista job -> Word
+Message: make a poster for our lost cat -> PDF
+Message: I need slides about volcanoes for my class -> Slides
+Message: help me keep track of my monthly spending -> Sheet
+Message: draw a fox -> Picture
+Message: write a short poem about rain -> Chat
+Message: can you help me write an email to my boss asking for Friday off -> Chat
+Message: how do I make pancakes? -> Chat`;
+export const FORMAT_LABELS = { Chat: 'chat', Word: 'docx', PDF: 'pdf', Slides: 'pptx', Sheet: 'xlsx', Picture: 'svg' };
+// How far a file must lead Chat to be chosen: a file not wanted is worse than one not made (formats.mjs).
+export const FORMAT_MARGIN = 1;
+// The model choosing the kind of document too (2026-11-07; the user: "are we not asking the model what kind of document
+// is best?"): FORMAT_JUDGE's six answers and a form's (forms.js) for each kind of printed piece the page lays out. Each
+// label's first token differs from every other's (Poster's is "Post"). Measured beside the lists before it is used
+// (scripts/format_judge.mjs --forms).
+export const DOC_JUDGE = `Decide what the person wants back from their message: an answer in the chat, or a file made for them, and which kind. Answer with one word:
+Chat: an answer, advice, an explanation, ideas, a story, a poem, code, or text to copy such as an email or a message
+Word: a document to keep or edit: a report, essay, plan, handout, worksheet, notes, policy
+PDF: a designed page to print or send that none of the words below fits: a one-pager, brochure, leaflet, cheat sheet, newsletter
+Slides: a presentation or slide deck
+Sheet: a spreadsheet or a table to fill in or work with: a budget, a tracker, a timesheet, a rota
+Picture: a drawing, logo, icon or illustration
+Card: a greeting card: birthday, Christmas, thank you, get well
+Invite: an invitation to a wedding, party, gala or event
+CV: a CV or resume
+Invoice: an invoice or a bill for work
+Menu: a menu for a restaurant, cafe or dinner
+Recipe: a recipe card
+Poster: a poster, flyer or sign
+Certificate: a certificate or award
+Letter: a letter or cover letter
+Trip: a travel itinerary
+Meeting: a meeting agenda or an event programme
+Plan: a weekly planner, timetable or chore chart
+Business: business cards
+Article: a magazine article or feature, laid out
+Cover: a report's cover and contents page
+
+Examples:
+Message: what's the capital of Peru? -> Chat
+Message: write me a cover letter for a barista job -> Letter
+Message: make a poster for our lost cat -> Poster
+Message: I need slides about volcanoes for my class -> Slides
+Message: help me keep track of my monthly spending -> Sheet
+Message: draw a fox -> Picture
+Message: make a birthday card for my dad -> Card
+Message: invitations for my 30th birthday party -> Invite
+Message: make me a handout on the water cycle -> Word
+Message: write a short poem about rain -> Chat
+Message: can you help me write an email to my boss asking for Friday off -> Chat
+Message: how do I make pancakes? -> Chat`;
+// Each label: the kind of file and the form (forms.js) it is laid out as.
+export const DOC_LABELS = {
+  Chat: ['chat', null], Word: ['docx', null], PDF: ['pdf', null], Slides: ['pptx', null], Sheet: ['xlsx', null], Picture: ['svg', null],
+  Card: ['pdf', 'card'], Invite: ['pdf', 'invitation'], CV: ['docx', 'cv'], Invoice: ['pdf', 'invoice'], Menu: ['pdf', 'menu'], Recipe: ['pdf', 'recipe'],
+  Poster: ['pdf', 'flyer'], Certificate: ['pdf', 'certificate'], Letter: ['docx', 'letter'], Trip: ['pdf', 'itinerary'], Meeting: ['pdf', 'agenda'],
+  Plan: ['pdf', 'planner'], Business: ['pdf', 'businesscard'], Article: ['pdf', 'article'], Cover: ['pdf', 'cover'],
+};
 export const JUDGE = `Decide whether the question below needs to be thought through step by step before it is answered. Say Yes for maths, calculations, code, puzzles, planning, comparing options, or anything with several steps where a careless answer would go wrong. Say No for greetings, small talk, simple facts, definitions, rewording, or anything a good answer can give straight away. Answer with one word: Yes or No.
 
 Examples:
@@ -1014,7 +1085,8 @@ export class ChatSession {
    * answer after. A reply that thinks always answers: one that would end inside its thinking gets </think> and the
    * blank line instead, and after them it can't end until it has a word. (Packages are trained on answers after an
    * empty thinking block: with Think on they wrote the answer as thoughts and ended, and the page said "(no reply)".)
-   * Resolves to the reply (without its thinking, which earlier turns don't keep).
+   * Resolves to the reply (without its thinking, which earlier turns don't keep). `force(answer so far)`, before each
+   * token of the answer, may give text to write there instead of sampling (a form's header keys: forms.js's forcer).
    */
   /**
    * Whether the last question of `chat` wants thinking through before it is answered: the model's own one-word
@@ -1058,7 +1130,56 @@ export class ChatSession {
     return this.judged.yes - this.judged.no > JUDGE_MARGIN;
   }
 
-  async reply(chat, mix, { temperature = 0.7, maxTokens = 300, onText = () => {}, shouldStop = () => false, rand = Math.random, dry = null, thinking = false, onThinking = () => {}, thinkTokens = THINK_TOKENS } = {}) {
+  /**
+   * What the last message of `chat` wants back: { kind ('chat' or a file's: docx, pdf, pptx, xlsx, svg), scores (each
+   * label's first-token logit) }. The model's one-word choice (FORMAT_JUDGE), read as needsThinking reads its Yes or No:
+   * the instruction once for the session, then each message (and the one before it, for a follow-up) after a rewind.
+   */
+  async formatOf(chat) {
+    const { file, best, scores, tokens } = await this.#choose(chat, 'formats', FORMAT_JUDGE, Object.keys(FORMAT_LABELS));
+    return { kind: best - scores.Chat > FORMAT_MARGIN ? FORMAT_LABELS[file] : 'chat', scores, tokens };
+  }
+
+  /**
+   * As formatOf, with the form too (DOC_JUDGE): { kind, form (forms.js's, or null), label, scores, tokens }.
+   */
+  async documentOf(chat) {
+    const { file, best, scores, tokens } = await this.#choose(chat, 'documents', DOC_JUDGE, Object.keys(DOC_LABELS));
+    const [kind, form] = best - scores.Chat > FORMAT_MARGIN ? DOC_LABELS[file] : ['chat', null];
+    return { kind, form, label: kind === 'chat' ? 'Chat' : file, scores, tokens };
+  }
+
+  // A one-word choice among `words` after `judge`'s instruction (kept once for the session, under `key`) and the last
+  // message (and the one before it, for a follow-up): each word's first-token logit, and the best but Chat.
+  async #choose(chat, key, judge, words) {
+    const m = this.model;
+    const q = String(chat.at(-1) ?? '').slice(0, 1500);
+    const before = chat.length >= 3 ? `\nIt follows this earlier message: ${String(chat.at(-3)).slice(0, 300)}` : '';
+    const head = `${judge}\n\nMessage:`;
+    const ids = m.prompt([`${head} ${q}${before} ->`]);
+    if (!this[key]) {
+      const h = m.prompt([head]);
+      let cut = 0;
+      while (cut < h.length && cut < ids.length && h[cut] === ids[cut]) cut++;
+      // Each label's first token, as written and in lower case (the first tokens must differ from label to label).
+      const labels = words.map((w) => [w, [...new Set([w, w.toLowerCase()].map((v) => m.encode(v)[0]))]]);
+      this[key] = { labels, cut: Math.max(1, cut - 1), seq: null };
+    }
+    const { cut, labels } = this[key];
+    let s = this[key].seq;
+    if (!s || m.rewind(s, cut) !== cut) {
+      if (s) m.rewind(s, 0);
+      else s = this[key].seq = m.newSeq(2048);
+      await m.forward(s, ids.slice(0, cut));
+      m.checkpoint(s);
+    }
+    const logits = await m.forward(s, ids.slice(cut));
+    const scores = Object.fromEntries(labels.map(([w, ts]) => [w, Math.max(...ts.map((t) => logits[t]))]));
+    const [file, best] = Object.entries(scores).filter(([w]) => w !== 'Chat').sort((a, b) => b[1] - a[1])[0];
+    return { file, best, scores, tokens: ids.length - cut };
+  }
+
+  async reply(chat, mix, { temperature = 0.7, maxTokens = 300, onText = () => {}, shouldStop = () => false, rand = Math.random, dry = null, thinking = false, onThinking = () => {}, thinkTokens = THINK_TOKENS, force = null } = {}) {
     const m = this.model;
     thinking = thinking && m.thinks;
     const ids = m.prompt(chat, { thinking });
@@ -1097,6 +1218,12 @@ export class ChatSession {
     // give it. { t: the token to run next, end: the reply is over }.
     const decide = (probs, draft = null) => {
       let t;
+      // Words written for the answer where `force` gives them (a form's header: its keys, forms.js), taken as the
+      // closing words are.
+      if (force && !inThought && !closing?.length) {
+        const s = force(outText);
+        if (s) closing = m.encode(s);
+      }
       if (closing?.length) t = closing.shift();
       else {
         if (dry) {
@@ -1106,6 +1233,18 @@ export class ChatSession {
         }
         // After thinking, no ending until the answer has a word.
         if (thinking && !inThought && !out.length) for (const s of m.chat.stop) probs[s] = 0;
+        // Where `force` asks for a value first (after a form's key), no new line or ending yet, if anything else is
+        // likely at all.
+        if (force?.noBreak?.(outText) && !inThought) {
+          this.breaks ??= (() => {
+            const ids = [...m.chat.stop];
+            for (let id = 0; id < probs.length; id++) if (/^\s*\n/.test(m.decode([id]))) ids.push(id);
+            return ids;
+          })();
+          const kept = this.breaks.map((id) => probs[id]);
+          for (const id of this.breaks) probs[id] = 0;
+          if (!probs.some((p) => p > 0)) this.breaks.forEach((id, k) => (probs[id] = kept[k]));
+        }
         t = pick(probs, temperature, rand, draft);
         // Thought long enough: the closing words, </think> and its blank line are written for it.
         if (inThought && t !== end && thought.length >= thinkBudget) {
@@ -1237,7 +1376,9 @@ export class ChatSession {
   close() {
     for (const p of this.parts.values()) this.model.freeSeq(p.seq);
     this.parts.clear();
-    if (this.judge?.seq) this.model.freeSeq(this.judge.seq);
-    this.judge = null;
+    for (const key of ['judge', 'formats', 'documents']) {
+      if (this[key]?.seq) this.model.freeSeq(this[key].seq);
+      this[key] = null;
+    }
   }
 }

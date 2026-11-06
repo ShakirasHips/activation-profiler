@@ -33,6 +33,8 @@ import { GIVE_NOTES, NOTE_K, NOTE_MIN, Notes, withNotes } from './notes.js';
 import { pieces, resumable } from './resume.js';
 import { cacheReadable, dropOtherModels, modelFile } from './model-file.js';
 import { canGunzip, gunzipped } from './unzip.js';
+import { pictureNote } from './picture-note.js';
+import { formNote, forcer } from './forms.js';
 import { CHECKS } from './model-checks.js';
 
 const CACHE = 'tiny-ai-chat-v1';
@@ -63,12 +65,42 @@ const NEXT_QUESTION = 160;
 const SPOKEN = '\n\n(Answer briefly, in one to three short sentences, as in a conversation. No lists or headings.)';
 // A question for a document (documents.js): the reply is turned into the file, so the model writes the document
 // itself and nothing about making or saving one (asked for a PDF, Qwen3.5-0.8B wrote "I cannot directly generate or
-// send a downloadable PDF file" and a "How to save this as a PDF" section, 2026-11-06).
-const DOCUMENT = {
-  docx: '\n\n(Write the document itself, in Markdown: a # title first, then its text, with headings, lists and tables where they help. Say nothing about how to make, save or format a file: this reply is turned into a Word document as it is.)',
-  pdf: '\n\n(Write the document itself, in Markdown: a # title first, then its text, with headings, lists and tables where they help. Say nothing about how to make, save or format a file: this reply is turned into a PDF as it is.)',
-  xlsx: '\n\n(Write the spreadsheet as a Markdown table: a # title, then the table with a header row, numbers as plain numbers. Say nothing about how to make or save a file: this reply is turned into a spreadsheet as it is.)',
-  pptx: '\n\n(Write the slides in Markdown: a # heading for each slide with its points as a bulleted list under it, four to six slides. No notes about images or speakers, and nothing about how to make or save a file: this reply is turned into a slides file as it is.)',
+// send a downloadable PDF file" and a "How to save this as a PDF" section, 2026-11-06). A follow-up about it
+// (`revise`: "add a section", "give it a camping theme") has it written again with the change; its look is the
+// page's (themes.js), so the model is told not to describe one (asked for a camping theme, it gave fonts and colours
+// to set in Word or Canva).
+const SHAPES = {
+  docx: 'in Markdown: a # title first, then its text, with headings, lists and tables where they help',
+  pdf: 'in Markdown: a # title first, then its text, with headings, lists and tables where they help',
+  xlsx: 'as a Markdown table: a # title, then the table with a header row, numbers as plain numbers',
+  pptx: 'in Markdown: a # heading for each slide with its points as a bulleted list under it, four to six slides unless asked otherwise. No notes about images or speakers',
+};
+const FILES = { docx: 'a Word document', pdf: 'a PDF', xlsx: 'a spreadsheet', pptx: 'a slides file' };
+// A checklist (documents.js's isChecklist): the things themselves, each a box to tick (asked for a school camp's, the
+// 0.8B wrote camping advice under bullets, 2026-11-07).
+const LIST = 'in Markdown: a # title first and a line saying who or what it is for, then the checklist itself: ## headings for its groups, and under each the things to pack, bring or have ready as checklist items ("- [ ] Sleeping bag"), a few words each, not a timetable, advice or sentences';
+// A printed piece, by kind (documents.js's pieceOf): its headline as the # title, then what it says, as it reads.
+const PIECES = {
+  invitation: 'who is invited to what, when and where, and how to reply',
+  card: 'its message to the person it is for: a few warm lines in your own words, then a sign-off and a name; no dates, times or places',
+  poster: 'the key details people need, and what to do (when, where, who to contact)',
+  certificate: 'who it is presented to, what for, the date, and who presents it',
+  menu: 'its courses as short headings, each with its dishes and a few words about each',
+};
+const CARD = (piece) => `in Markdown: a # title that is the piece's own headline (for a card, its greeting, such as Merry Christmas, Grandma!), then the piece itself in a few short lines as it should read: ${PIECES[piece] ?? PIECES.poster}. No lists or tables; where a detail isn't given and is needed, a short placeholder in brackets such as [Name]`;
+// A tag of a picture's that has run on past 1,500 characters (a path drawn back and forth for ever).
+const runaway = (text) => text.length - Math.max(text.lastIndexOf('>'), text.lastIndexOf('<svg')) > 1500;
+const documentNote = (doc) => {
+  const kind = typeof doc === 'string' ? doc : doc?.kind;
+  // A picture (picture-note.js): drawn as SVG, which the page shows as the picture.
+  if (kind === 'svg') return pictureNote(!!doc?.revise);
+  // A document with a form (forms.js: a card, an invitation, a CV, an invoice…): the header of fields to fill, then its body.
+  if (doc?.form && (kind === 'pdf' || kind === 'docx')) return formNote(doc.form, kind, !!doc.revise);
+  if (!SHAPES[kind]) return '';
+  // A printed piece (an invitation, a card, a poster: documents.js's DESIGN) is laid out as a card.
+  const shape = doc?.card && (kind === 'pdf' || kind === 'docx') ? CARD(doc.piece) : doc?.list && (kind === 'pdf' || kind === 'docx') ? LIST : SHAPES[kind];
+  const what = doc?.revise ? `Write the whole document again with this change, ${shape}` : `Write the document itself, ${shape}`;
+  return `\n\n(${what}. Its colours, fonts and layout are given to it for you, so say nothing about how to make, style, save or print a file: this reply is turned into ${FILES[kind]} as it is.)`;
 };
 // The questions asked by voice (their place in the conversation, and their text), which keep SPOKEN in the
 // conversation the model reads from then on.
@@ -626,7 +658,7 @@ function keepCode(r, users) {
   return p ? { ...r, picked: [{ ...p, score: r.picked[0]?.score ?? null }], kept: lang } : r;
 }
 
-async function ask({ id, chat, memo = null, temperature, again = false, maxTokens, packages = true, followUps = false, spoken = false, onDevice = false, pin = null, dry = true, thinking = false, thinkTokens = undefined, document = null }) {
+async function ask({ id, chat, memo = null, temperature, again = false, maxTokens, packages = true, followUps = false, spoken = false, onDevice = false, pin = null, dry = true, thinking = false, thinkTokens = undefined, document = null, decide = null }) {
   const m0 = memo;
   // Still summarising ahead of this question: say so while it finishes.
   if (early && !early.memo) post({ type: 'compacting', id });
@@ -665,6 +697,24 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
   if (spoken) spokenTurns.set(chat.length - 1, chat.at(-1));
   kept = asSpoken(kept, chat.length);
   let turns = withMemoLast(kept, memo);
+  // No kind of file named (documents.js's lists): the model chooses what the message wants back, before the routing
+  // (a picture is asked of the drawing package, with no thinking first). About half a second on the CPU.
+  // A model answering alone (the 2B, the 4B) chooses the form too (`forms`: ChatSession.documentOf, 2026-11-07; on 30
+  // fresh requests the 2B's choice, asked of every message the lists don't make a file, was right 28 times, the page's
+  // 19; the 0.8B's choice among so many is worse than its lists', docs/chat.md).
+  const forms = base.packages === false;
+  if (decide && (forms || decide.might !== false) && !document && !spoken && !stop) {
+    const t = performance.now();
+    const f = forms ? await session.documentOf(chat) : await session.formatOf(chat);
+    if (f.kind !== 'chat') {
+      document = { kind: f.kind, revise: false, card: !!decide.card, piece: decide.piece, form: f.form ?? null, list: !!decide.list };
+      if (f.kind === 'svg') {
+        pin = 'svg';
+        thinking = false;
+      }
+    }
+    post({ type: 'format', id, kind: f.kind, form: f.form ?? null, ms: performance.now() - t });
+  }
   const picks = [];
   if (packages) {
     const t = performance.now();
@@ -715,9 +765,16 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
   const code = picks.some((p) => p.lora && CODE.has(p.domain));
   if (code) temperature = Math.min(temperature, again ? CODE_AGAIN : CODE_TEMPERATURE);
   if ((code || !packages) && !spoken) maxTokens = Math.max(maxTokens, CODE_TOKENS);
+  // A picture is code too: written steadily.
+  // A form's fields want care more than flair (forms.js).
+  if (document?.form) temperature = Math.min(temperature, again ? 0.6 : 0.4);
+  if (document?.kind === 'svg') {
+    temperature = Math.min(temperature, again ? CODE_AGAIN : CODE_TEMPERATURE);
+    if (!spoken) maxTokens = Math.max(maxTokens, CODE_TOKENS);
+  }
   // Voice mode: the reply will be heard, not read.
   if (spoken) turns = [...turns.slice(0, -1), `${turns.at(-1)}${SPOKEN}`];
-  else if (DOCUMENT[document]) turns = [...turns.slice(0, -1), `${turns.at(-1)}${DOCUMENT[document]}`];
+  else if (documentNote(document)) turns = [...turns.slice(0, -1), `${turns.at(-1)}${documentNote(document)}`];
   // Think set to Auto: the model says first whether this question wants thinking through (`judgeMs`, for the page).
   let judgeMs = 0;
   if (thinking === 'auto') {
@@ -726,6 +783,7 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
     judgeMs = performance.now() - t0;
   }
   const start = performance.now();
+  let written = '';
   // Answer tokens, thinking tokens, and when the first of either came (writing speed leaves out reading the prompt).
   let n = 0, thought = 0, firstAt = 0;
   const [drafted, accepted] = [session.drafted, session.accepted];
@@ -743,10 +801,15 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
     },
     // The repetition guard (dry.js), on unless the page turns it off.
     dry: dry ? DRY : null,
-    shouldStop: () => stop,
+    // A document with a form: its header's keys written for the model (forms.js's forcer), so it is always whole.
+    force: document?.form && (document.kind === 'pdf' || document.kind === 'docx') ? forcer(document.form) : null,
+    // A picture stops at a tag that runs away (the 4B zig-zagged one path to the 4,000-token cap and drew only the
+    // sky and sun): the page keeps what came before it (documents.js's svgFrom).
+    shouldStop: () => stop || (document?.kind === 'svg' && runaway(written)),
     onText: (s) => {
       n++;
       firstAt ||= performance.now();
+      written = s;
       post({ type: 'text', id, text: s });
     },
   });

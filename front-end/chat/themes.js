@@ -1,0 +1,244 @@
+// Looks for documents (documents.js), 2026-11-06: a request that asks for a style ("give it kind of a camping theme",
+// "make it more colourful", "make it blue") gets one of these, picked from its words or, when it names none, from what
+// the document is about. Each look has colours, typefaces, a banner for the title with a picture drawn in it (PDF), a
+// page colour and frame, and its own bullets; Word, slides and spreadsheets take its colours and typefaces. The model
+// only writes the text (asked to restyle a PDF, Qwen3.5-0.8B wrote "I cannot directly generate a downloadable .pdf file"
+// and design tips for Word or Canva).
+
+// Asks for a look. Not "looks great" (thanks), "fun" alone or "more" alone (asking for more of the content).
+export const STYLE = /\b(themes?|themed|styles?|styled|styling|restyle|redesign|(?:new|different|the|a nicer|a better) design|design it|colou?rs?|colou?rful|colou?red|fonts?|typefaces?|decorat\w*|aesthetic|vibes?|feel|feeling|mood|atmosphere|pretty|prettier|fancy|fancier|cute|cuter|nicer|beautiful|look (?:like|more|nicer|better|prettier|fun|good|great|professional|modern|elegant|festive)|more (?:fun|festive|elegant|professional|modern|playful|colou?rful|stylish)|less (?:plain|boring|bland|dull))\b/i;
+/** Whether a request asks for a look: a style, a colour by name, where something goes, or none ("plain"). */
+export const asksForLook = (text) => STYLE.test(text) || PLAIN.test(text) || PICTURES.test(text) || hasColour(colourAsks(text)) || Object.keys(layoutAsks(text)).length > 0;
+
+// Where things go, asked of a layout (2026-11-07; the user: "Can you move the heart to the bottom", which the model
+// can't do by rewriting its text): the icon (an invitation's heart, a card's picture) at the top or bottom, left out,
+// or bigger or smaller.
+const PLACES = [['icon', /\b(hearts?|icons?|symbols?|emblem|motif|logo|picture|cake|star)\b/i]];
+export function layoutAsks(text) {
+  const q = String(text ?? ''), out = {};
+  for (const [part, re] of PLACES) {
+    if (!re.test(q)) continue;
+    if (/\b(remove|delete|drop|hide|get rid of|take (?:out|away)|without|no)\b/i.test(q)) out[part] = 'none';
+    else if (/\b(bottom|foot|end|below|under(?:neath)?|lower)\b/i.test(q)) out[part] = 'bottom';
+    else if (/\b(top|above|start|head|upper|back)\b/i.test(q) && /\b(move|put|place|bring|show|add)\b/i.test(q)) out[part] = 'top';
+    if (/\b(bigger|larger|enlarge|big|huge)\b/i.test(q)) out[`${part}Size`] = 'big';
+    else if (/\b(smaller|shrink|small|tiny|subtle)\b/i.test(q)) out[`${part}Size`] = 'small';
+  }
+  return out;
+}
+// Asks for pictures, or for none (pictures.js: an icon by each section, the banner's picture).
+const PICTURES = /\b(pictures?|images?|icons?|illustrations?|illustrated|drawings?|graphics|clip ?art|visuals?)\b/i;
+const NO_PICTURES = /\b(?:no|without|remove|drop|lose|fewer|less)\b(?:\s+\w+){0,2}\s+(?:pictures?|images?|icons?|illustrations?|drawings?|graphics|clip ?art|visuals?)\b/i;
+// Asks for no look.
+const PLAIN = /\b(plain|no theme|without (?:the |a |any )?(?:theme|style|colou?rs?)|remove the (?:theme|style|colou?rs?)|black and white|monochrome|default (?:look|style))\b/i;
+// Asks for another look than the one it has, naming none.
+const OTHER = /\b(different|another|new|other)\b/i;
+
+// What a document is about, as a look: the one whose words come most often (ties: the first here).
+const TOPICS = [
+  ['festive', /\b(christmas|xmas|festive|santa|hanukkah|snowman|new year'?s?)\b/gi],
+  // Winter without Christmas (2026-11-07; the user's school camp "is in winter so can you give it a more snowy feel"
+  // got the festive look's red).
+  ['winter', /\b(winter|wint(?:e)?ry|snow(?:y|ing|fall)?|ski(?:ing|s)?|icy|frost(?:y)?|frozen|arctic|alpine)\b/gi],
+  ['autumn', /\b(autumn(?:al)?|fall|halloween|spooky|harvest|thanksgiving|pumpkins?|cosy|cozy)\b/gi],
+  ['artdeco', /\b(art deco|deco|1920s|twenties|roaring (?:20s|twenties)|gatsby|jazz age|speakeasy|flapper)\b/gi],
+  ['elegant', /\b(weddings?|bridal|invitations?|elegant|formal|gala|anniversary|luxur(?:y|ious)|class(?:y|ic)|vintage|sophisticated|black tie)\b/gi],
+  ['outdoors', /\b(camp(?:ing|site|sites|fire|er|ers)?|hik(?:e|es|ing|er|ers)|trails?|trek(?:king)?|backpack(?:ing)?|forest|woods|woodland|outdoors?|nature|wilderness|adventures?|mountains?|scouts?|cabin|rustic|fishing|national park|lodge)\b/gi],
+  ['ocean', /\b(beach(?:es)?|ocean|sea|seaside|coast(?:al)?|surf(?:ing)?|sail(?:ing)?|boat(?:ing)?|cruise|islands?|tropical|nautical|lake|swim(?:ming)?|diving|snorkell?ing|marine)\b/gi],
+  ['kitchen', /\b(recipes?|cook(?:ing|book)?|kitchen|bak(?:e|ing|ery)|caf[eé]|restaurant|menu|food|meals?|dinner|lunch|breakfast|brunch|bbq|barbecue|coffee|grocer(?:y|ies)|picnic)\b/gi],
+  ['garden', /\b(garden(?:ing)?|flowers?|floral|spring|plants?|botanical|blooms?|blossoms?)\b/gi],
+  ['party', /\b(birthday|part(?:y|ies)|celebrat(?:e|ion)|fiesta|carnival|kids?|children|playful|colou?rful|bright|fun|confetti|baby shower)\b/gi],
+  ['modern', /\b(business|corporate|professional|modern|minimal(?:ist)?|sleek|tech|startup|office|clean)\b/gi],
+];
+/** The look a text's words are about (camping: outdoors; beach: ocean), or null. */
+export const topicLook = (text) => topicOf(text);
+const topicOf = (text) => {
+  let best = null, most = 0;
+  for (const [name, re] of TOPICS) {
+    const n = (String(text ?? '').match(re) ?? []).length;
+    if (n > most) [best, most] = [name, n];
+  }
+  return best;
+};
+
+// Colours asked for by name or as hex ("make it blue", "green and orange", "#2a9d8f"), each with "light", "pale",
+// "dark" or "deep" before it if said, and the part of the look it is for when one is named in the same phrase ("make
+// the mountains purple", "purple mountains with an orange sun", "headings in navy"; 2026-11-06, the user: "so if i say
+// make the mountains purple it couldnt do that?": it turned the whole look purple).
+const COLOURS = {
+  red: 'C0392B', crimson: 'B0172F', scarlet: 'D1361F', maroon: '7A1F2B', burgundy: '7D1D3F', orange: 'E07B24', amber: 'E0A21B',
+  yellow: 'E8C31E', mustard: 'C99A16', gold: 'C9A227', beige: 'E4D5B7', brown: '6D4C41', green: '2E8B3E', emerald: '1E9E6A',
+  lime: '8CC63F', teal: '167D7F', turquoise: '2BB3B1', aqua: '3CC7D3', cyan: '1FB6D6', blue: '1F5FAD', 'sky blue': '6EB5E6',
+  'baby blue': 'A8D1F0', 'royal blue': '2347B3', cobalt: '1F4FB8', azure: '2F80ED', navy: '1F3A5F', 'navy blue': '1F3A5F',
+  'midnight blue': '1B2647', indigo: '3F3D99', periwinkle: '8C93E0', purple: '6A3DA8', violet: '7D4CC2', lavender: 'B9A6E0',
+  lilac: 'C8A2D8', mauve: 'B07AA1', magenta: 'C2338F', fuchsia: 'D63AAF', pink: 'E0609A', 'hot pink': 'EB3F8B',
+  'baby pink': 'F4C2D2', 'electric teal': '00C9C3', 'electric blue': '2F6BFF', 'neon green': '39E07A', 'forest green': '2F5D3A', 'sea green': '2E8B57', 'burnt orange': 'C5561B', black: '1A1A1A',
+  charcoal: '36393D', grey: '7A8288', gray: '7A8288', white: 'FFFFFF',
+  // Also things: colours only for a named part or after "make it", "in", "colour"… ("a menu for my coffee shop" isn't brown).
+  coffee: '6F4E37', chocolate: '5A3622', caramel: 'B5793B', rust: 'B5652B', cream: 'F5EBD0', ivory: 'FBF6E9', tan: 'C9A77C',
+  khaki: 'BDB27A', olive: '6B7A3A', mint: '9ED9B5', sage: '9CAF88', jade: '2E8B6E', coral: 'F2735C', salmon: 'EE8E73',
+  peach: 'F2A97E', apricot: 'F4B183', lemon: 'F2DE4B', cherry: 'B3152B', wine: '72243A', plum: '7D3C6B', rose: 'D45B78',
+  blush: 'EBB3BE', silver: 'B8BEC4', slate: '5B6770',
+};
+const THINGS = new Set(['coffee', 'chocolate', 'caramel', 'rust', 'cream', 'ivory', 'tan', 'khaki', 'olive', 'mint', 'sage', 'jade', 'coral', 'salmon', 'peach', 'apricot', 'lemon', 'cherry', 'wine', 'plum', 'rose', 'blush', 'silver', 'slate']);
+const SHADE = { light: ['FFFFFF', 0.4], pale: ['FFFFFF', 0.6], pastel: ['FFFFFF', 0.55], soft: ['FFFFFF', 0.3], dark: ['000000', 0.35], deep: ['000000', 0.25] };
+const COLOUR = new RegExp(`(?:\\b(${Object.keys(SHADE).join('|')})\\s+)?(?:\\b(${Object.keys(COLOURS).sort((a, b) => b.length - a.length).join('|')})\\b|(#[0-9a-f]{6}\\b|#[0-9a-f]{3}\\b))`, 'gi');
+// A thing-word is a colour after these.
+const AS_COLOUR = /\b(make (?:it|them|this|that|everything|the whole thing)|turn (?:it|them)|in|colou?r(?:ed)?|paint(?:ed)?|to|go|shade of)\s+(?:a\s+)?(?:\w+\s+)?$/i;
+// The parts a colour can be for, and the look's colours they set (palette()).
+const PARTS = [
+  ['mountains', /\b(mountains?|hills?|peaks?|ridges?|cliffs?)\b/i], ['trees', /\b(trees?|pines?|forest)\b/i], ['sun', /\b(sun|moon)\b/i],
+  ['snow', /\b(snow(?:\s*caps?)?|snowcaps?|snowflakes?|flakes?)\b/i], ['waves', /\b(waves?|sea|water|ocean)\b/i], ['gulls', /\b(gulls?|seagulls?|birds?)\b/i],
+  ['flowers', /\b(flowers?|petals?)\b/i], ['leaves', /\b(leaves|leaf)\b/i], ['confetti', /\b(confetti|sprinkles)\b/i],
+  ['gingham', /\b(gingham|checks|checkered|chequered|tablecloth)\b/i], ['stripe', /\b(stripe|strip)\b/i],
+  ['headings', /\b(headings?|headers|section titles|subheadings?|titles)\b/i], ['title', /\b(title)\b/i],
+  ['banner', /\b(banner|header|sky|band|top bar|top)\b/i], ['text', /\b(text|writing|words|font|body)\b/i],
+  ['page', /\b(pages?|paper|background)\b/i], ['table', /\b(tables?)\b/i], ['lines', /\b(lines?|rules?|dividers?|underlines?)\b/i],
+  ['frame', /\b(frame|border|edges?)\b/i], ['icons', /\b(icons?|symbols?|hearts?|logo|emblem|motif|seal)\b/i], ['bullets', /\b(bullets?|bullet points?|dots)\b/i],
+  ['boxes', /\b(boxes|checkboxes|check ?boxes|ticks?)\b/i],
+];
+/** The colours a request asks for: { main: [hex], parts: { part: hex } }. */
+export function colourAsks(text) {
+  const out = { main: [], parts: {} };
+  let pending = [];
+  for (const clause of String(text ?? '').split(/\s*(?:[,;]|\.\s|\b(?:and|but|with|while|plus)\b)\s*/i)) {
+    const found = [];
+    for (const m of clause.matchAll(COLOUR)) {
+      const name = m[2]?.toLowerCase();
+      let hex = name ? COLOURS[name] : m[3].slice(1).toUpperCase();
+      if (hex.length === 3) hex = [...hex].map((c) => c + c).join('');
+      if (m[1]) hex = mix(hex, ...SHADE[m[1].toLowerCase()]);
+      found.push({ hex, thing: name && THINGS.has(name), at: m.index });
+    }
+    // The part named first in the phrase (and any named in a phrase before with no colour: "the mountains and trees").
+    const named = PARTS.map(([part, re]) => [part, re.exec(clause)?.index ?? -1]).filter(([, at]) => at >= 0).sort((a, b) => a[1] - b[1]);
+    const parts = [...new Set([...pending, ...(named.length ? [named[0][0]] : [])])];
+    const ok = found.filter((c) => !c.thing || parts.length || AS_COLOUR.test(clause.slice(0, c.at)));
+    if (!ok.length) {
+      // Only a short phrase naming a part waits for the next one's colour ("the mountains and trees purple"); a part
+      // in a longer one ("a contents page for a fintech") isn't asked to be coloured.
+      pending = named.length && clause.trim().split(/\s+/).length <= 4 ? [named[0][0]] : [];
+      continue;
+    }
+    if (parts.length) for (const p of parts) out.parts[p] = ok[0].hex;
+    else out.main.push(...ok.map((c) => c.hex));
+    pending = [];
+  }
+  return out;
+}
+const hasColour = (c) => c.main.length > 0 || Object.keys(c.parts).length > 0;
+// Ink that reads on `bg`: dark on a light colour, white on a dark one.
+const lum = (hex) => [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).reduce((a, v, i) => a + v * [0.299, 0.587, 0.114][i], 0);
+const readableOn = (bg) => (lum(bg) > 0.6 ? '1F1F1F' : 'FFFFFF');
+
+/** Hex colours `a` and `b` mixed, `t` of the way to `b`. */
+export function mix(a, b, t) {
+  const p = (h, i) => parseInt(h.slice(i, i + 2), 16);
+  return [0, 2, 4].map((i) => Math.round(p(a, i) + (p(b, i) - p(a, i)) * t).toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+
+// The looks. ink: text; head: headings; accent: rules, bullets, numbers; paper: the page; band (and bandInk): the
+// title's banner (none: the title on the page); line: table and frame lines; zebra: every other table row; sun: the
+// picture's second colour. headFont and bodyFont: sans (Helvetica, Calibri), serif (Times, Georgia) or mono (Courier).
+// rule: under a section heading (solid, dashed, double or none); frame: around the page; bullet: dot, tri (a pine),
+// diamond or square; art: the banner's picture; upper: headings in capitals; centre: the title centred.
+const LOOKS = {
+  plain: { ink: '1A1A1A', head: '1A1A1A', accent: '1A1A1A', paper: 'FFFFFF', band: null, bandInk: null, line: '999999', zebra: null, tableHead: 'EDEDED', tableHeadInk: '1A1A1A', headFont: 'sans', bodyFont: 'sans', rule: null, frame: null, bullet: null, art: null, upper: false, centre: false },
+  winter: { ink: '1E2A36', head: '1F4E79', accent: '3A7CA5', paper: 'F6F9FC', band: '2B5D86', bandInk: 'FFFFFF', line: 'BCD3E6', zebra: 'EAF2F8', sun: 'F4F7FA', headFont: 'sans', bodyFont: 'sans', rule: 'solid', frame: null, bullet: 'diamond', art: 'mountains', flakes: true, upper: true },
+  outdoors: { ink: '3B2F23', head: '2F5D3A', accent: 'B5652B', paper: 'F7F2E6', band: '2F5D3A', bandInk: 'F7F2E6', line: 'C9B48A', zebra: 'EFE6D2', sun: 'E2A74B', headFont: 'mono', bodyFont: 'sans', rule: 'dashed', frame: 'dashed', bullet: 'tri', art: 'mountains', upper: true },
+  ocean: { ink: '1E2A33', head: '12355B', accent: '1C7C8C', paper: 'F3F8FA', band: '1C6E8C', bandInk: 'FFFFFF', line: '9CC5D1', zebra: 'E3F0F4', sun: 'F4D58D', headFont: 'sans', bodyFont: 'sans', rule: 'solid', frame: null, bullet: 'dot', art: 'waves' },
+  kitchen: { ink: '3A2A20', head: 'A4442A', accent: '6B7A3A', paper: 'FFF9F0', band: 'A4442A', bandInk: 'FFF9F0', line: 'E0C2A8', zebra: 'F8EADB', sun: 'F3D9C8', headFont: 'serif', bodyFont: 'sans', rule: 'solid', frame: null, bullet: 'dot', art: 'gingham' },
+  party: { ink: '2B2140', head: '7B2CBF', accent: 'E5387A', paper: 'FFFBF2', band: '7B2CBF', bandInk: 'FFFFFF', line: 'D9C3F0', zebra: 'F5EDFC', sun: 'FFD166', headFont: 'sans', bodyFont: 'sans', rule: 'solid', frame: null, bullet: 'dot', art: 'confetti' },
+  festive: { ink: '2A1F1F', head: 'A3262A', accent: '1E5631', paper: 'FFFDF8', band: 'A3262A', bandInk: 'FFFFFF', line: 'E3C1C1', zebra: 'F7ECEC', sun: 'FFFFFF', headFont: 'serif', bodyFont: 'sans', rule: 'solid', frame: null, bullet: 'diamond', art: 'snow' },
+  elegant: { ink: '2B2B2B', head: '1F1F1F', accent: 'B08D57', paper: 'FFFEFA', band: null, bandInk: null, line: 'D8C7A6', zebra: 'F7F2E8', headFont: 'serif', bodyFont: 'serif', rule: 'double', frame: 'double', bullet: 'diamond', art: 'ornament', centre: true },
+  // 1920s Art Deco: gold on black, letter-spaced serif capitals, a stepped frame, a sunburst (layouts.js's deco parts).
+  artdeco: { ink: 'E9DDB5', head: 'D4AF37', accent: 'D4AF37', paper: '111111', band: null, bandInk: null, line: 'B8962E', zebra: '1C1C1C', headFont: 'serif', bodyFont: 'serif', rule: 'double', frame: 'deco', bullet: 'diamond', art: 'deco', upper: true, centre: true, deco: true },
+  modern: { ink: '1F2933', head: '1F3A5F', accent: '2F80ED', paper: 'FFFFFF', band: '1F3A5F', bandInk: 'FFFFFF', line: 'C9D6E8', zebra: 'EEF3FA', sun: '2F80ED', headFont: 'sans', bodyFont: 'sans', rule: 'solid', frame: null, bullet: 'square', art: 'stripe' },
+  garden: { ink: '2E3A2B', head: '4A7043', accent: 'D9668B', paper: 'FBFAF3', band: '6E9A62', bandInk: 'FFFFFF', line: 'C8D8B8', zebra: 'EEF4E6', sun: 'F2C14E', headFont: 'serif', bodyFont: 'sans', rule: 'solid', frame: null, bullet: 'dot', art: 'flowers' },
+  autumn: { ink: '33241A', head: '8A3B12', accent: 'D9822B', paper: 'FFF8EF', band: '8A3B12', bandInk: 'FFF3E2', line: 'E3C4A2', zebra: 'F8EAD9', sun: 'E8B04A', headFont: 'serif', bodyFont: 'sans', rule: 'solid', frame: null, bullet: 'diamond', art: 'leaves' },
+};
+// The order "a different theme" goes through.
+const CYCLE = ['outdoors', 'ocean', 'kitchen', 'party', 'festive', 'winter', 'elegant', 'artdeco', 'modern', 'garden', 'autumn'];
+
+/**
+ * The look a request asks for, as { name, main, accent, pictures, parts } (main and accent: colours asked for with no
+ * part, else null; parts: { part: colour } for those asked for by part, left out when none), or
+ * null for none. `prev`: the look the document has (a follow-up keeps it unless it asks for another); `about`: what
+ * the document is about (the request that made it), for a request that asks for a look and names none.
+ */
+export function themeFor(question, prev = null, about = '') {
+  const q = String(question ?? '');
+  if (PLAIN.test(q)) return null;
+  const asked = colourAsks(q), colours = asked.main, partly = Object.keys(asked.parts).length > 0;
+  // Pictures with every look but the elegant one, unless asked for or against.
+  const pictures = (name) => (NO_PICTURES.test(q) ? false : PICTURES.test(q) ? true : prev && name === prev.name ? prev.pictures : name !== 'elegant');
+  if (NO_PICTURES.test(q) && !STYLE.test(q) && !hasColour(asked)) return prev && { ...prev, pictures: false };
+  // Only where something goes: the look as it is, with that.
+  const moves = layoutAsks(q);
+  if (!STYLE.test(q) && !hasColour(asked) && !PICTURES.test(q)) return prev && Object.keys(moves).length ? { ...prev, layout: { ...prev.layout, ...moves } } : prev;
+  // A colour for a part keeps the look ("make the sea purple" on a camping document isn't the ocean look).
+  let name = partly && prev ? prev.name : topicOf(q);
+  if (!name) {
+    if (prev && OTHER.test(q) && !colours.length) name = CYCLE[(CYCLE.indexOf(prev.name) + 1) % CYCLE.length];
+    else name = prev?.name ?? topicOf(about) ?? 'modern';
+  }
+  // Colours named now replace the look's; a new look without any drops the ones asked for before. Parts' colours add
+  // to those asked for before.
+  const same = name === prev?.name;
+  const parts = { ...(same ? prev.parts : {}), ...asked.parts };
+  // Where things were moved survives a new look.
+  const layout = { ...prev?.layout, ...moves };
+  return { name, main: colours[0] ?? (same ? prev.main : null), accent: colours[1] ?? (same && !colours.length ? prev.accent : null), pictures: pictures(name), ...(Object.keys(parts).length ? { parts } : {}), ...(Object.keys(layout).length ? { layout } : {}), ...(prev?.card ? { card: true, piece: prev.piece } : {}) };
+}
+
+/** A printed piece's look (an invitation, a card, a poster: documents.js's DESIGN), asked for or not: the one its
+ *  words name (a wedding: elegant; a birthday: party), else elegant, in the card layout (`card`). */
+export function designTheme(question) {
+  const q = String(question ?? '');
+  const asked = themeFor(q, null, q);
+  if (asked) return { ...asked, card: true };
+  // No subject: an invitation, card or certificate is elegant; a poster, flyer, sign or menu modern.
+  const name = topicOf(q) ?? (/\b(invitations?|invites?|save[- ]the[- ]dates?|cards?|certificates?|announcements?|order of service)\b/i.test(q) ? 'elegant' : 'modern');
+  return { name, main: null, accent: null, pictures: name !== 'elegant', card: true };
+}
+
+/** The look's colours and typefaces (`spec` from themeFor; null: the plain look). */
+export function palette(spec) {
+  const look = { ...LOOKS.plain, ...(LOOKS[spec?.name] ?? {}), name: spec?.name ?? 'plain' };
+  look.pictures = look.name !== 'plain' && (spec?.pictures ?? look.name !== 'elegant');
+  // A printed piece (an invitation, a card): everything centred, larger, in the middle of the page.
+  if (spec?.card) Object.assign(look, { card: true, centre: true, piece: spec.piece ?? null });
+  look.layout = spec?.layout ?? {};
+  // Two colours, one near black ("gold and black"): the black is the page, the other the words and ornaments.
+  if (spec?.main && spec?.accent && Math.min(lum(spec.main), lum(spec.accent)) < 0.16 && Math.max(lum(spec.main), lum(spec.accent)) > 0.35) {
+    const [dark, light] = lum(spec.main) < lum(spec.accent) ? [spec.main, spec.accent] : [spec.accent, spec.main];
+    Object.assign(look, { paper: dark, ink: mix(light, 'FFFFFF', 0.45), head: light, accent: light, line: mix(light, dark, 0.25), band: look.band ? mix(dark, light, 0.12) : null, bandInk: light, zebra: mix(dark, light, 0.08), tableHead: light, tableHeadInk: dark });
+  } else if (spec?.main) {
+    const m = spec.main;
+    Object.assign(look, { head: mix(m, '000000', 0.15), band: look.band ? m : null, accent: spec.accent ?? m, line: mix(m, 'FFFFFF', 0.6), zebra: mix(m, 'FFFFFF', 0.9), tableHead: m, tableHeadInk: 'FFFFFF' });
+  } else if (spec?.accent) look.accent = spec.accent;
+  if (look.name !== 'plain' && !spec?.main) Object.assign(look, { tableHead: look.band ?? look.accent, tableHeadInk: look.bandInk ?? 'FFFFFF' });
+  // Colours asked for by part: first the ones the rest are drawn from, keeping the title and the table's header
+  // readable on a colour changed under them.
+  const P = spec?.parts ?? {};
+  const FIRST = { banner: 'band', title: 'bandInk', headings: 'head', text: 'ink', page: 'paper', table: 'tableHead', lines: 'accent', frame: 'line' };
+  for (const [part, field] of Object.entries(FIRST)) if (P[part] && (field !== 'band' || look.band)) look[field] = P[part];
+  if (P.banner && look.band && !P.title) look.bandInk = readableOn(look.band);
+  if (P.table || P.banner) look.tableHeadInk = readableOn(look.tableHead);
+  if (P.page) look.zebra = mix(look.paper, look.ink, 0.05);
+  // Then what the pictures, icons, bullets and boxes are drawn in.
+  const band = look.band ?? look.head, ink = look.bandInk ?? 'FFFFFF';
+  Object.assign(look, {
+    ridge: P.mountains ?? mix(band, ink, 0.22), pines: P.trees ?? mix(band, '000000', 0.35), snow: P.snow ?? mix(ink, band, 0.08),
+    wave: P.waves ?? mix(band, 'FFFFFF', 0.3), gulls: P.gulls ?? ink, sun: P.sun ?? look.sun ?? look.accent,
+    petals: P.flowers ?? null, leafColour: P.leaves ?? null, confettiColour: P.confetti ?? null,
+    gingham: P.gingham ?? mix(band, 'FFFFFF', 0.55), stripe: P.stripe ?? look.accent,
+    parts: P, icon: P.icons ?? look.head, bulletColour: P.bullets ?? (look.bullet === 'tri' ? look.head : look.accent),
+    box: P.boxes ?? (look.name === 'plain' ? look.ink : look.head),
+  });
+  return look;
+}
+
+// Typefaces by kind: Word and slides, and the page's CSS.
+export const OFFICE_FONTS = { sans: 'Calibri', serif: 'Georgia', mono: 'Courier New' };
+export const CSS_FONTS = { sans: 'Calibri, "Segoe UI", system-ui, sans-serif', serif: 'Georgia, "Times New Roman", serif', mono: '"Courier New", Courier, monospace' };

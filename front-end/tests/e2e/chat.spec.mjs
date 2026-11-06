@@ -131,6 +131,15 @@ test('a model that can think thinks first by default, its thoughts folded above 
 
 test('a question for a document gets its reply as a file: Generating while it is written, then the file to view, save or read as text, kept with the chat', async ({ page }) => {
   await openChat(page, '/');
+  // Whether the reply's text ever shows before it is folded under the file (it was typed out, then hidden: the
+  // user: "the text quickly shows then fades away"), looked at every frame.
+  await page.evaluate(() => {
+    const look = () => {
+      for (const md of document.querySelectorAll('.msg.bot > .md')) if (md.textContent.trim() && md.checkVisibility()) window.textShown = true;
+      requestAnimationFrame(look);
+    };
+    look();
+  });
   await page.locator('#input').fill('Write me a cover letter for a gardener job, slowly');
   await page.locator('#input').press('Enter');
   if (await page.locator('#load').isVisible().catch(() => false)) await page.locator('#load').click().catch(() => {});
@@ -144,6 +153,7 @@ test('a question for a document gets its reply as a file: Generating while it is
   await expect(card.locator('.fsize')).toHaveText(/\d+ KB/);
   await expect(card.locator('a.save')).toHaveAttribute('download', 'cover-letter.docx');
   await expect(card.locator('a.save')).toHaveAttribute('href', /^blob:/);
+  expect(await page.evaluate(() => window.textShown ?? false)).toBe(false);
   // The text is there, folded, and Text shows it.
   await expect(page.locator('.msg.bot .md')).toBeHidden();
   await card.locator('button.text').click();
@@ -160,6 +170,117 @@ test('a question for a document gets its reply as a file: Generating while it is
   await page.reload();
   await expect(page.locator('.msg.bot .file .fname')).toHaveText('cover-letter.docx');
   await expect(page.locator('.msg.bot .md')).toBeHidden();
+});
+
+test('a follow-up about a document writes it again as a file (the user: a PDF checklist, then "adjust the style … camping theme"), kept with the chat', async ({ page }) => {
+  await openChat(page, '/');
+  await page.locator('#input').fill('Make a PDF with a packing checklist for a week of camping.');
+  await page.locator('#input').press('Enter');
+  if (await page.locator('#load').isVisible().catch(() => false)) await page.locator('#load').click().catch(() => {});
+  await expect(page.locator('.msg.bot .file')).toHaveCount(1, { timeout: 30000 });
+  await expect(page.locator('.msg.bot .meta')).toHaveCount(1);
+  await page.locator('#input').fill('can you adjust the style of the document to give it kind of a camping theme');
+  await page.locator('#input').press('Enter');
+  // Only its look changes: the same checklist laid out again in the camping look, without the model.
+  await expect(page.locator('.msg.bot .file')).toHaveCount(2, { timeout: 30000 });
+  const first = await page.locator('.msg.bot .file .fname').first().textContent();
+  await expect(page.locator('.msg.bot .file .fname').nth(1)).toHaveText(first);
+  await expect(page.locator('.route').nth(1)).toContainText('no model needed');
+  await expect(page.locator('.msg.bot .meta')).toHaveCount(2);
+  // A change to what it says is written again by the model, as the document again: the reply's title says so.
+  await page.locator('#input').fill('can you add a section for cooking gear');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .file')).toHaveCount(3, { timeout: 30000 });
+  await expect(page.locator('.msg.bot .file .fname').nth(2)).toHaveText('camp-checklist-pdf.pdf');
+  // An ordinary question after it is answered as text.
+  await page.locator('#input').fill('How do I keep bears away?');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .meta')).toHaveCount(4);
+  await expect(page.locator('.msg.bot .file')).toHaveCount(3);
+  // Opened again from the kept chats, the three replies are files again.
+  await page.reload();
+  await expect(page.locator('.msg.bot .file .fname')).toHaveText([first, first, 'camp-checklist-pdf.pdf']);
+});
+
+test('a request for a picture gets the picture the model drew (as SVG): shown, to view, save, or save as PNG; a follow-up redraws it', async ({ page }) => {
+  await openChat(page, '/');
+  await page.locator('#input').fill('Draw a cat wearing a hat');
+  await page.locator('#input').press('Enter');
+  if (await page.locator('#load').isVisible().catch(() => false)) await page.locator('#load').click().catch(() => {});
+  const card = page.locator('.msg.bot .file');
+  await expect(card).toBeVisible({ timeout: 30000 });
+  await expect(page.locator('.route').first()).toHaveText('A picture: the base model draws it.');
+  await expect(card.locator('.kind')).toHaveText('SVG');
+  await expect(card.locator('.fname')).toHaveText('cat-wearing-a-hat.svg');
+  // The picture itself, drawn (an image that loaded, as wide as its card).
+  const thumb = card.locator('img.thumb');
+  await expect(thumb).toBeVisible();
+  expect(await thumb.evaluate((img) => img.complete && img.naturalWidth > 0)).toBe(true);
+  // PNG: a download of the picture drawn on a canvas.
+  const download = page.waitForEvent('download');
+  await card.locator('button.png').click();
+  expect((await download).suggestedFilename()).toBe('cat-wearing-a-hat.png');
+  // View: the picture in the side panel, as an image.
+  await card.locator('button.view').click();
+  await expect(page.frameLocator('aside.side iframe').locator('img')).toBeVisible();
+  await page.locator('aside.side .side-bar button').click();
+  // A follow-up redraws it: the worker was asked for the picture again.
+  await expect(page.locator('.msg.bot .meta')).toHaveCount(1);
+  await page.locator('#input').fill('make the sun blue');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .file img.thumb')).toHaveCount(2, { timeout: 30000 });
+  // Named as the picture it redraws, not by the follow-up's words.
+  await expect(page.locator('.msg.bot .file .fname').nth(1)).toHaveText('cat-wearing-a-hat.svg');
+  await expect(page.locator('.msg.bot .meta')).toHaveCount(2);
+  // A reply with no SVG in it stays text.
+  await page.locator('#input').fill('draw nothing');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .meta')).toHaveCount(3);
+  await expect(page.locator('.msg.bot').last().locator('.md')).toHaveText("I can't draw that.");
+  await expect(page.locator('.msg.bot').last().locator('.nopic')).toContainText('No picture came out of this reply');
+  await expect(page.locator('.msg.bot .file')).toHaveCount(2);
+});
+
+test('a request the word lists miss is judged by the model ("make me a handout"): a file, kept as one; an ordinary request stays in the chat', async ({ page }) => {
+  await openChat(page, '/');
+  await page.locator('#input').fill('Make me a handout for my class on the water cycle');
+  await page.locator('#input').press('Enter');
+  if (await page.locator('#load').isVisible().catch(() => false)) await page.locator('#load').click().catch(() => {});
+  await expect(page.locator('.msg.bot .file .kind')).toHaveText('DOCX', { timeout: 30000 });
+  await expect(page.locator('.msg.bot .meta')).toHaveCount(1);
+  await page.locator('#input').fill('write a haiku about autumn');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .meta')).toHaveCount(2);
+  await expect(page.locator('.msg.bot .file')).toHaveCount(1);
+  // Reopened, the judged reply is a file again (the lists alone would say it isn't).
+  await page.reload();
+  await expect(page.locator('.msg.bot .file .kind')).toHaveText('DOCX');
+  await expect(page.locator('.msg.bot .file')).toHaveCount(1);
+});
+
+test('a document with a form (forms.js): the page asks for the form, and the reply\'s header is laid out as one, named from its fields', async ({ page }) => {
+  await openChat(page, '/');
+  await page.locator('#input').fill('Create me some wedding invitations for Jayden & Conchita');
+  await page.locator('#input').press('Enter');
+  if (await page.locator('#load').isVisible().catch(() => false)) await page.locator('#load').click().catch(() => {});
+  const card = page.locator('.msg.bot .file');
+  await expect(card).toBeVisible({ timeout: 30000 });
+  await expect(card.locator('.kind')).toHaveText('PDF');
+  await expect(card.locator('.fname')).toHaveText('jayden-conchita-wedding-invitation.pdf');
+  // An A5 card: the invitation's own layout.
+  const head = await card.locator('a.save').evaluate(async (a) => new TextDecoder('latin1').decode(new Uint8Array(await (await fetch(a.href)).arrayBuffer())));
+  expect(head).toContain('/MediaBox [0 0 419.53 595.28]');
+  expect(head).toContain('(Jayden & Conchita) Tj');
+  // A change to its look only is laid out again from the reply before, without the model (the user's "move the heart
+  // to the bottom" had the 0.8B think 43 s and write its text twice).
+  await page.locator('#input').fill('Can you move the heart to the bottom');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .file')).toHaveCount(2);
+  await expect(page.locator('.route').last()).toContainText('no model needed');
+  await expect(page.locator('.msg.bot .meta').last()).toContainText('Laid out again');
+  const moved = await page.locator('.msg.bot .file a.save').last().evaluate(async (a) => new TextDecoder('latin1').decode(new Uint8Array(await (await fetch(a.href)).arrayBuffer())));
+  expect(moved).toContain('(Jayden & Conchita) Tj');
+  expect(moved).not.toEqual(head);
 });
 
 test('a model that can\'t think has no Think switch', async ({ page }) => {
@@ -369,6 +490,23 @@ test('a model the packages aren\'t for answers alone: no router line or packages
   await expect(page.locator('#model-text')).toContainText('226 MB to download once');
   await page.waitForTimeout(200);
   expect(await page.evaluate(() => window.shifts_)).toBeLessThan(0.01);
+});
+
+test('a model answering alone (the 2B, the 4B) chooses the kind of document and its form for a message the lists don\'t make a file', async ({ page }) => {
+  await openChat(page, '/', { base: { packages: false } });
+  // No verb the lists know, so the 0.8B's page wouldn't ask: the model says it is a card.
+  await page.locator('#input').fill("card to say thanks to my kid's teacher");
+  await page.locator('#input').press('Enter');
+  if (await page.locator('#load').isVisible().catch(() => false)) await page.locator('#load').click().catch(() => {});
+  const card = page.locator('.msg.bot .file');
+  await expect(card).toBeVisible({ timeout: 30000 });
+  await expect(card.locator('.kind')).toHaveText('PDF');
+  // A card's layout: A5.
+  const bytes = await card.locator('a.save').evaluate(async (a) => new TextDecoder('latin1').decode(new Uint8Array(await (await fetch(a.href)).arrayBuffer())));
+  expect(bytes).toContain('/MediaBox [0 0 419.53 595.28]');
+  // Reopened, the chosen form is kept.
+  await page.reload();
+  await expect(page.locator('.msg.bot .file .kind')).toHaveText('PDF');
 });
 
 test('another of the site\'s models can be chosen in the Model row, and the page starts again with it (a phone is warned, and can\'t choose the biggest)', async ({ page, isMobile }) => {
