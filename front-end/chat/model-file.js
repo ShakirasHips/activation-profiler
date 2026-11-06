@@ -139,15 +139,19 @@ export async function modelFile(name, bytes, keep = []) {
 // --- IndexedDB, where OPFS is refused ---
 
 const DB = 'tiny-ai-models';
-const req = (r) => new Promise((ok, no) => {
+// A request or transaction that neither completes nor fails within `ms` is given up on (a browser that refuses its
+// storage may just never answer; the user's iPhone sat on "Starting the model", 2026-11-06).
+const PATIENCE = 30000;
+const within = (ms, p, what) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`${what} didn't finish in ${ms / 1000} s`)), ms))]);
+const req = (r, what = 'a storage request') => within(PATIENCE, new Promise((ok, no) => {
   r.onsuccess = () => ok(r.result);
   r.onerror = () => no(r.error);
-});
-const settled = (tx) => new Promise((ok, no) => {
+}), what);
+const settled = (tx, what = 'a storage write') => within(PATIENCE, new Promise((ok, no) => {
   tx.oncomplete = () => ok();
   tx.onerror = () => no(tx.error);
   tx.onabort = () => no(tx.error ?? new Error('the transaction was aborted'));
-});
+}), what);
 
 async function db() {
   if (typeof indexedDB === 'undefined') return null;
@@ -157,7 +161,7 @@ async function db() {
       r.result.createObjectStore('files');
       r.result.createObjectStore('pieces');
     };
-    return await req(r);
+    return await req(r, 'opening the model store');
   } catch {
     return null;
   }
@@ -240,7 +244,10 @@ async function dbFile(name, bytes, keep) {
             put(staging.buffer.slice(0, filled), index++);
             filled = 0;
           }
-          await chain;
+          // (Each put has its own patience; the chain as a whole gets a little more.)
+          await within(2 * PATIENCE, chain, 'keeping the model').catch(() => {
+            ok = false;
+          });
           ok = ok && index * PIECE - PIECE < bytes && index === Math.ceil(bytes / PIECE);
           if (ok) {
             try {

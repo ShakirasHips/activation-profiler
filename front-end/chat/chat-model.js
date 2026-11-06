@@ -376,7 +376,7 @@ export class ChatModel {
     }
     for (const [k, b] of kept) blobs[k] = blobView(b, tail.buffer, b.byteOffset - tailFrom);
     const restream = file ? null : async function* () { yield* pieces(await fetchFn(url)); };
-    const src = { bytes: total, maxContext, mtpBytes, helpers, described: { meta, blobs }, source: file, restream };
+    const src = { bytes: total, maxContext, mtpBytes, helpers, described: { meta, blobs }, source: file, restream, progress: onProgress };
     const m = new ChatModel(gpu ? { ...src, gpu } : { ...src, wasm, file: fileAt });
     m.gpuError = gpuError;
     if (gpu) m.setContext(m.context);
@@ -425,6 +425,7 @@ export class ChatModel {
     this.gpuContext = this.gpu?.context ?? null;
     this.described = src.described ?? null;
     this.restream = src.restream ?? null;
+    this.progress = src.progress ?? null; // told of a download again (useCpu's restream), as of the first
     // Views of the module's memory last only until it grows: take addresses, and copy what is kept.
     const { meta, blobs } = this.read();
     const c = meta.config;
@@ -525,6 +526,7 @@ export class ChatModel {
         if (at + v.length > n) throw new Error('the model file downloaded again is longer than it was');
         new Uint8Array(wasm.memory.buffer, file + at, v.length).set(v);
         at += v.length;
+        this.progress?.(at, n);
       }
       if (at !== n) throw new Error(`the model file downloaded again ended at ${at} of ${n} bytes`);
       Object.assign(this, { wasm, file, fileBytes: n });
