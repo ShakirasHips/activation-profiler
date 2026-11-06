@@ -56,7 +56,7 @@ export const CHECKS = {
   ],
   "from": "chat-selftest-qwen3.5-2b-s8-qwen3.5-2b.json"
  },
- "qwen3.5-2b-400b6267.bin": {
+ "qwen3.5-2b-8526aea7.bin": {
   "ids": [
    140733,
    846,
@@ -82,7 +82,7 @@ export const CHECKS = {
    9418,
    18091
   ],
-  "from": "chat-selftest-qwen3.5-2b-phone2-qwen3.5-2b.json"
+  "from": "chat-selftest-qwen3.5-2b-phone3-qwen3.5-2b.json"
  },
  "qwen3.5-4b-c0c13761.bin": {
   "ids": [

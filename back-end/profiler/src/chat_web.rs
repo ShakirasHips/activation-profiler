@@ -195,14 +195,15 @@ pub fn export(s: &ExportSettings) -> Result<()> {
 /// Every quantized weight into the file: int8 matrices with a scale per row, f32 vectors, 4-bit matrices with a scale
 /// per 32 weights (f16, or a byte into a table of 256).
 fn pack_quantized(p: &mut web::Packer, q: &web::Quantized) {
-    for (name, [rows, cols], w, scales) in &q.matrices {
+    // The embedding first, whichever form it takes: the GPU binds the file in two windows, the first from the file's
+    // start to the embedding's end (chat-gpu.js), so an embedding at 4 bits written after the layers put every layer
+    // matrix outside its window (2026-11-06: the phones' 2B answered "!!!!" on the GPU).
+    let emb = "model.embed_tokens.weight";
+    let i8 = |p: &mut web::Packer, (name, [rows, cols], w, scales): &(String, [usize; 2], Vec<i8>, Vec<f32>)| {
         p.add(name, "i8", &[*rows, *cols], &w.iter().map(|&x| x as u8).collect::<Vec<_>>());
         p.f32(&format!("{name}.scale"), &[*rows], scales);
-    }
-    for (name, v) in &q.vectors {
-        p.f32(name, &[v.len()], v);
-    }
-    for (name, [rows, cols], packed, scales) in &q.q4 {
+    };
+    let q4 = |p: &mut web::Packer, (name, [rows, cols], packed, scales): &(String, [usize; 2], Vec<u8>, Vec<half::f16>)| {
         p.add(name, "q4", &[*rows, *cols], packed);
         // A scale per group of 32: f16, or (`scales_to_bytes`) a byte into the matrix's table of 256 f32.
         if let Some((bytes, table)) = q.tables.get(name) {
@@ -211,6 +212,21 @@ fn pack_quantized(p: &mut web::Packer, q: &web::Quantized) {
         } else {
             p.add(&format!("{name}.scale"), "f16", &[*rows, cols / 32], &scales.iter().flat_map(|s| s.to_bits().to_le_bytes()).collect::<Vec<_>>());
         }
+    };
+    for m in q.matrices.iter().filter(|m| m.0 == emb) {
+        i8(p, m);
+    }
+    for m in q.q4.iter().filter(|m| m.0 == emb) {
+        q4(p, m);
+    }
+    for m in q.matrices.iter().filter(|m| m.0 != emb) {
+        i8(p, m);
+    }
+    for (name, v) in &q.vectors {
+        p.f32(name, &[v.len()], v);
+    }
+    for m in q.q4.iter().filter(|m| m.0 != emb) {
+        q4(p, m);
     }
 }
 

@@ -828,7 +828,10 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     8-bit embedding and phones get a file of their own again (`phones: true`, "fits a phone's storage"): 8-bit
     scales and the GPTQ-rounded 4-bit embedding, 889.7 MB, KL 0.0579, 88.4%, perplexity 3.83 → 3.94, which the
     user's iPhone's 1,000 MB store keeps where the 1,025 MB file can't be (the user: "release 2 versions of 2b, one
-    for phones"). The MTP heads are unchanged (f16 scales, read as before). Self-tests: the page's model against
+    for phones"). The MTP heads are unchanged (f16 scales, read as before). One trap: the GPU binds the file in two
+    windows, the first from the file's start to the embedding's end, and `pack_quantized` wrote a 4-bit embedding
+    after the layers, so every layer matrix fell outside its window and the phone file answered "!!!!" on the GPU
+    (the self-test caught it); the embedding is written first whichever form it takes. Self-tests: the page's model against
     Rust's on every file, CPU and GPU, within the usual tolerances.
   - *Smaller and faster, measured* (the same night, the user's three agreed items; tracker #46-#48): the 0.8B as a
     draft model for the 2B and 4B (#46) was measured before building (`scripts/draft_agreement.py`,
