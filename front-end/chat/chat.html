@@ -35,6 +35,9 @@
 <style>
   /* The page keeps its place itself (chat-app.js); the browser's scroll anchoring would move it as well. */
   html, body { overflow-anchor: none; }
+  /* Nothing scrolls sideways (the user's phone did, 2026-11-06): what overflows is cut, never a second axis. `clip`,
+     not `hidden`: hidden makes the body a scroll container, and the page keeping its own place (above) broke. */
+  html, body { overflow-x: clip; overscroll-behavior-x: none; }
   /* dvh: a phone's window as it is, toolbars and all. */
   body { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
   main { width: 100%; flex: 1; display: flex; flex-direction: column; padding-bottom: 24px; }
@@ -52,9 +55,17 @@
      among the settings' switches, which looked odd: "move the model selection to where the download is"). */
   .model-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-width: 0; }
   .model-cell #model-text { flex: 1 1 12rem; }
-  #model { font: inherit; font-size: 0.72rem; padding: 1px 4px; max-width: 100%; }
+  /* The menus drawn as the page's own controls, not the browser's: the chip look, a small chevron of our own. */
+  #model, .foot select { font: inherit; font-size: 0.72rem; letter-spacing: 0.04em; color: var(--text); max-width: 100%; cursor: pointer;
+    appearance: none; -webkit-appearance: none; padding: 3px 24px 3px 9px; border: 1px solid var(--line-soft); border-radius: 6px;
+    background: var(--raise) no-repeat right 8px center / 10px 10px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M2 3.5l3 3 3-3' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+  #model:hover, .foot select:hover { border-color: var(--line); }
+  #model:focus-visible, .foot select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .foot select { font-size: 0.7rem; padding: 2px 22px 2px 8px; }
   /* A phone's narrow cell: the menu on a line of its own, the text under it. */
-  @media (max-width: 599px) { #model { flex-basis: 100%; font-size: 0.62rem; } }
+  @media (max-width: 599px) { #model { flex-basis: 100%; } }
   .status .meter { width: 90px; min-width: 0; flex: none; }
   #load { padding: 3px 10px; }
   .chips { grid-column: 2 / -1; display: flex; align-items: center; gap: 6px; overflow-x: auto;
@@ -166,7 +177,7 @@
   /* While the first download runs, what it is, under its meter. */
   .msg.bot .dl-note { margin: 10px 0 0; max-width: 46ch; font-size: 0.78rem; color: var(--faint); white-space: normal; }
   /* Think, for a model that could last time, shows before this one has loaded and said so. */
-  :root[data-thinks] #think-l { display: flex; }
+  :root[data-thinks] #think-l, :root[data-thinks] #think-tokens-l { display: flex; }
   /* Once a conversation starts the heading is the duck and the title: the line about the page has been read. */
   body.chatting header { margin-bottom: 18px; padding-bottom: 14px; }
   body.chatting header .lede, body.chatting header .kicker { display: none; }
@@ -291,7 +302,6 @@
   .foot label[hidden] { display: none; }
   .foot input[type=range] { width: 80px; }
   .foot button { font-size: 0.7rem; padding: 3px 8px; }
-  .foot select { font-size: 0.7rem; padding: 2px 4px; letter-spacing: 0.04em; }
 </style>
 </head>
 <body>
@@ -350,6 +360,7 @@
       <label id="private-l" title="Keep the router and every package in this browser (about 14 MB, once) and pick packages on your device, so nothing about your questions leaves it"><input id="private" type="checkbox"> On device</label>
       <label title="After each reply, suggest a few questions to ask next (the model writes them on your device)"><input id="followups" type="checkbox" checked> Follow-ups</label>
       <label id="think-l" hidden title="Think the question through before answering: Auto lets the model decide for each question whether it needs that, On always does (slower; the thinking shows above the reply)"><select id="think"><option value="auto">Auto</option><option value="on">On</option><option value="off">Off</option></select> Think</label>
+      <label id="think-tokens-l" hidden title="The most the model thinks before it answers, in tokens: more is slower, and a phone starts low"><select id="think-tokens"><option value="512">512</option><option value="1024">1K</option><option value="2048">2K</option><option value="3072">3K</option></select> thinking tokens</label>
       <label id="gpu-l" hidden title="Run the model on your graphics card with WebGPU"><input id="gpu" type="checkbox"> GPU</label>
       <label title="How many tokens of the conversation the model reads; older exchanges are dropped past it. Longer takes more memory and is slower"><select id="context"><option value="1024">1K</option><option value="2048">2K</option><option value="4096">4K</option><option value="8192">8K</option><option value="16384" selected>16K</option><option value="32768">32K</option><option value="65536">64K</option></select> context</label>
       <label title="How much the reply varies (a reply with the HTML, CSS or JavaScript package is written at 0.1 at most, 0.4 on Retry: its code works more often)">Temp <input id="temp" type="range" min="0" max="1.2" step="0.1" value="0.7"> <span id="temp-v">0.7</span></label>

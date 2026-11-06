@@ -617,7 +617,7 @@ function keepCode(r, users) {
   return p ? { ...r, picked: [{ ...p, score: r.picked[0]?.score ?? null }], kept: lang } : r;
 }
 
-async function ask({ id, chat, memo = null, temperature, again = false, maxTokens, packages = true, followUps = false, spoken = false, onDevice = false, pin = null, dry = true, thinking = false }) {
+async function ask({ id, chat, memo = null, temperature, again = false, maxTokens, packages = true, followUps = false, spoken = false, onDevice = false, pin = null, dry = true, thinking = false, thinkTokens = undefined }) {
   const m0 = memo;
   // Still summarising ahead of this question: say so while it finishes.
   if (early && !early.memo) post({ type: 'compacting', id });
@@ -722,8 +722,10 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
   const text = await session.reply(turns, unique, {
     temperature,
     maxTokens,
-    // Thinking first (a model that can, asked to; never a reply that will be heard): its thoughts as `thinking`.
+    // Thinking first (a model that can, asked to; never a reply that will be heard): its thoughts as `thinking`, at
+    // most `thinkTokens` of them (the page's menu; ChatSession.reply's own limit otherwise).
     thinking: thinking && !spoken,
+    thinkTokens,
     onThinking: (s) => {
       thought++;
       firstAt ||= performance.now();

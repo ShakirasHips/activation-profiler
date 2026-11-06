@@ -1208,7 +1208,9 @@ const askMessage = (id, chat, spoken, again = false) => ({ type: 'ask', id, chat
   // Sent with every question, the first too (asked while the model downloads, before it says it can think): a model
   // that can't ignores it (ChatSession.reply).
   // Auto: the worker asks the model first whether this question wants thinking through (ChatSession.needsThinking).
-  thinking: spoken ? false : $('think').value === 'on' ? true : $('think').value === 'auto' ? 'auto' : false });
+  thinking: spoken ? false : $('think').value === 'on' ? true : $('think').value === 'auto' ? 'auto' : false,
+  // The most it thinks, in tokens (the settings' menu; a phone starts at 512).
+  thinkTokens: Number($('think-tokens').value) || undefined });
 
 // Voice mode: `text` asked ahead, as the user pauses, without showing it (see `ahead`). Not while a reply is being
 // written (or stopped), whose end the conversation doesn't hold yet; the question is then asked when it comes.
@@ -1761,6 +1763,19 @@ try {
 $('think').onchange = () => {
   try {
     localStorage.setItem('chat-think', $('think').value);
+  } catch {}
+};
+// How much it thinks at most, in tokens: 3K (THINK_TOKENS) on a desktop, 512 on a phone (2026-11-06, the user: "cap
+// think on phones to 512 tokens", "also have a selection for this"), remembered in this browser.
+try {
+  const t = localStorage.getItem('chat-think-tokens');
+  $('think-tokens').value = [...$('think-tokens').options].some((o) => o.value === t) ? t : PHONE ? '512' : '3072';
+} catch {
+  $('think-tokens').value = PHONE ? '512' : '3072';
+}
+$('think-tokens').onchange = () => {
+  try {
+    localStorage.setItem('chat-think-tokens', $('think-tokens').value);
   } catch {}
 };
 // A reply's thinking is over: how long it took, in its summary.

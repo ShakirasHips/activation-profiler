@@ -106,8 +106,9 @@ test('a model that can think thinks first by default, its thoughts folded above 
   await thought.locator('summary').click();
   await expect(thought.locator('p')).toHaveText('The user asks about dense bread. Proofing is the usual cause.');
   await openSettings(page);
-  // On by default on a desktop; Auto (the model decides for each question) on a phone.
+  // On by default on a desktop; Auto (the model decides for each question) on a phone, which also thinks less.
   await expect(page.locator('#think')).toHaveValue(/phone/.test(info.project.name) ? 'auto' : 'on');
+  await expect(page.locator('#think-tokens')).toHaveValue(/phone/.test(info.project.name) ? '512' : '3072');
   await page.locator('#think').selectOption('off');
   await page.locator('#input').fill('Why does it need to rise?');
   await page.locator('#input').press('Enter');
