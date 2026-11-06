@@ -2,11 +2,12 @@
 # screenshots of every page in both themes at desktop and phone width (and on an iPhone, in WebKit, Safari's
 # engine), compared with the saved ones in
 # front-end/tests/__screenshots__/ci/. The browser tests run on the sources and again on the built site (Vite,
-# front-end/dist/), which is what gets deployed. Runs on a push or pull request that changes the front end (or this
-# file; since 2026-11-05: the month before, 160 runs of nine jobs on every push, half of them touching only the
-# back end or the notes, went past the plan's minutes), and in a front-end release (release-frontend.yml) whose
-# commit hasn't passed it on a push already, or isn't the same front end as one that did. A push on top of one still
-# being tested cancels that run.
+# front-end/dist/), which is what gets deployed. Runs on a pull request that changes the front end (or this file),
+# by hand, and in a front-end release (release-frontend.yml) whose front end differs from the last one released.
+# Not on a push (since 2026-11-06; the user: "we only get 3000 a month"): the month before, 160 runs of nine jobs
+# on every push went past the plan's minutes, and on 2026-11-05 pushes alone still cost ten runs of about 12 billable
+# minutes a day, while every change is tested locally before it is pushed and the release tests it again anyway.
+# Every job has a time limit: one WebKit job once ran 51 minutes on its own (2026-11-06).
 #
 # Six jobs at once (2026-11-02): the sources and the built site, each at desktop width, at phone width and on an
 # iPhone, each job with only the browser it needs (kept between runs); with the unit tests beside them, about 5
@@ -18,8 +19,6 @@
 name: Test
 
 on:
-  push:
-    paths: ['front-end/**', '.github/workflows/test.yml']
   pull_request:
     paths: ['front-end/**', '.github/workflows/test.yml']
   workflow_call:
@@ -33,15 +32,16 @@ on:
 permissions:
   contents: read
 
-# A push cancels the run of the push before it on the same branch (a release's call of this workflow is under the
+# A pull request's push cancels the run of the push before it (a release's call of this workflow is under the
 # release's own group, release-frontend.yml's, and isn't cancelled).
 concurrency:
   group: test-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   unit:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: front-end/tests
@@ -59,6 +59,8 @@ jobs:
   browser:
     name: browser (${{ matrix.site }}, ${{ matrix.project }})
     runs-on: ubuntu-24.04
+    # A job takes 3 to 4 minutes; one that hangs (WebKit, 51 minutes once) is cut off, not paid for.
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -135,6 +137,7 @@ jobs:
     needs: browser
     if: inputs.update-screenshots
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/upload-artifact/merge@v4
         with:

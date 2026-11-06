@@ -26,6 +26,7 @@ jobs:
   # The router's tests (its scoring and its HTTP service) pass first, or nothing is deployed.
   test:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -35,6 +36,7 @@ jobs:
   deploy:
     needs: test
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - name: Main only
         if: github.ref != 'refs/heads/main'
