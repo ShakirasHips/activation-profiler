@@ -217,6 +217,10 @@ file's "Current state" if that changes.
   matrix costs nothing (15.5 MB less; the format would have to change), 3 bits on any matrix kind costs too much
   (attention alone KL 0.060 → 0.080), and healing the 4-bit weights toward the original recovers a tenth of the
   rounding's cost (KL 0.0597 → 0.0540 in 1,500 steps, 4 minutes; short of text, not steps).
+- **Documents from replies** (2026-11-06, `front-end/chat/documents.js`, `docs/chat.md` *Documents from replies*): a
+  question for a letter, report, CV, spreadsheet, slides or PDF gets its reply as a file made in the page (Word,
+  .xlsx, .pptx and PDF written by us, `zip.js` for the zips; `md.js`'s `parse` gives the Markdown as blocks, tables
+  included), "Generating…" while it is written, then View (in the side panel), Save and Text.
 - **The code page** (2026-11-02, `front-end/code/`, `docs/chat.md`): Run under a reply's HTML, CSS and JavaScript (one
   Run per page they make) opens them in a panel that slides in on the chat's right (a sheet over the chat on a phone): the
   code in an editor, coloured, beside the page it makes in a sandboxed frame, with its console; the chat's code

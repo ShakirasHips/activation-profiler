@@ -813,6 +813,24 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     no-storage context, 386 MB of pieces write in 0.6 s against the same quota, survive a reload and read back whole
     (`runs/build/q35-sizes/wk-idb.mjs`; the reading held 470 MB of pieces before the detaching). The same `room()`
     rule applies, so the 0.8B is kept on that phone and the 2B isn't.
+  - *Documents from replies* (2026-11-06, #49; the user: "it should just show up as a file and they can also view
+    it in browser, and just say generating"). A question for a document (`documents.js`'s `documentKind`: a request
+    to write, draft, make… a letter, report, CV, memo, minutes, proposal and the like, a spreadsheet, slides or a
+    PDF; questions *about* documents aren't) gets its reply as a file: the page says "Generating the Word
+    document…" (spreadsheet, slides, PDF) while the reply is written, nothing of its text showing, then the file at
+    the top of the reply with its kind, name (the reply's first heading, else the question's words) and size, and
+    View, Save and Text. View shows the document in the side panel, which gains a bar with the file's name and a
+    Close of its own (a document page has none): a Word document as a page, a spreadsheet as a grid per sheet,
+    slides as cards, a PDF as itself. Save downloads it. Text unfolds the reply as written. A kept chat shows the
+    file again. Every file is written in the page with no library: `md.js`'s `parse` gives the Markdown as blocks
+    (headings, paragraphs, nested lists, code, and tables, which the chat renders now too); `zip.js` writes a zip of
+    stored entries; `documents.js` writes Word (document, styles, numbering, tables), the spreadsheet (a sheet per
+    table or CSV block, numbers typed, the header bold; the reply's lines when there is no table), slides (a slide
+    per heading, what follows as bullets, nested lists as levels; a master, layout and theme of our own) and PDF
+    (A4, Helvetica and Courier, wrapped by Helvetica's widths, lists, tables ruled, code on grey, WinAnsi text).
+    Checked with Python's readers (python-docx, openpyxl, python-pptx, pypdf in `runs/build/docs-venv`) on sample
+    files, besides the unit tests that read the zips back. Not yet: which model each kind of document wants (the
+    blind reading of ten document tasks, after tonight's GPU job).
   - *The model menu in the Model row* (2026-11-06; the user: "can we move the model selection to where the download
     is, also it looks kind of weird"): the site's models are chosen in the Model row itself, a small menu in front of
     its text (it was a select among the settings' switches), and the row's text no longer repeats the name the menu

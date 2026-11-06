@@ -123,3 +123,79 @@ test('the view in the browser is a page with the same structure', () => {
   assert.equal(d.name, 'cover-letter.docx');
   assert.ok(d.bytes.length > 1000 && d.html.includes('<h1>'));
 });
+
+import { pdf, pptx, sheets, sheetsHtml, slides, slidesHtml, xlsx } from '../../chat/documents.js';
+
+const BUDGET = `# Monthly budget
+
+| Item | Cost |
+| --- | --- |
+| Rent | 1,200 |
+| Food | 450.50 |
+| Fun | 12% |
+
+Notes below.
+
+\`\`\`csv
+day,steps
+Mon,8000
+Tue,"9,500"
+\`\`\``;
+
+test('sheets takes every table and CSV block, else the lines; xlsx types numbers and bolds the header', () => {
+  const ss = sheets(BUDGET);
+  assert.equal(ss.length, 2);
+  assert.deepEqual(ss[0].rows, [['Item', 'Cost'], ['Rent', '1,200'], ['Food', '450.50'], ['Fun', '12%']]);
+  assert.deepEqual(ss[1].rows, [['day', 'steps'], ['Mon', '8000'], ['Tue', '9,500']]);
+  assert.deepEqual(sheets('just a line\n\nand another')[0].rows, [['just a line'], ['and another']]);
+  const entries = unzip(xlsx(BUDGET));
+  const names = entries.map((e) => e.name);
+  assert.ok(names.includes('xl/worksheets/sheet1.xml') && names.includes('xl/worksheets/sheet2.xml'));
+  const sheet = new TextDecoder().decode(entries.find((e) => e.name === 'xl/worksheets/sheet1.xml').data);
+  assert.match(sheet, /<c r="A1" t="inlineStr" s="1"><is><t xml:space="preserve">Item<\/t><\/is><\/c>/);
+  assert.match(sheet, /<c r="B2"><v>1200<\/v><\/c>/);
+  assert.match(sheet, /<c r="B3"><v>450.50<\/v><\/c>/);
+  assert.match(sheet, /<c r="B4" t="inlineStr"><is><t xml:space="preserve">12%<\/t>/);
+  const wb = new TextDecoder().decode(entries.find((e) => e.name === 'xl/workbook.xml').data);
+  assert.match(wb, /<sheet name="Monthly budget" sheetId="1"/);
+  assert.match(wb, /<sheet name="Monthly budget 2" sheetId="2"/);
+  assert.match(sheetsHtml(BUDGET, 'budget'), /<td class="n h">Cost<\/td>|<td class=" h">Cost/);
+});
+
+test('slides start at each heading with what follows as bullets; pptx holds a slide each', () => {
+  const ss = slides(LETTER, 'fallback');
+  assert.deepEqual(ss.map((s) => s.title), ['Cover letter', 'Why me']);
+  assert.equal(ss[0].bullets[0].text, 'Dear Ms Lee,');
+  assert.deepEqual(ss[1].bullets.slice(0, 3).map((b) => [b.text, b.level]), [['Five years of planting', 0], ['A clean licence', 0], ['and a van', 1]]);
+  assert.deepEqual(slides('no headings here', 'The title').map((s) => s.title), ['The title']);
+  const entries = unzip(pptx(LETTER, 'x'));
+  const names = entries.map((e) => e.name);
+  assert.ok(names.includes('ppt/slides/slide1.xml') && names.includes('ppt/slides/slide2.xml') && !names.includes('ppt/slides/slide3.xml'));
+  const s2 = new TextDecoder().decode(entries.find((e) => e.name === 'ppt/slides/slide2.xml').data);
+  assert.match(s2, /<a:t>Why me<\/a:t>/);
+  assert.match(s2, /<a:pPr lvl="1"\/>.*<a:t>and a van<\/a:t>/);
+  const pres = new TextDecoder().decode(entries.find((e) => e.name === 'ppt/presentation.xml').data);
+  assert.equal((pres.match(/<p:sldId /g) ?? []).length, 2);
+  assert.match(slidesHtml(LETTER, 'x'), /<section class="slide"><h2>Cover letter<\/h2>/);
+});
+
+test('pdf is a PDF with a cross-reference table that points at its objects, and the text in its pages', () => {
+  const bytes = pdf(LETTER, 'Cover letter');
+  const text = new TextDecoder('latin1').decode(bytes);
+  assert.ok(text.startsWith('%PDF-1.4\n'));
+  assert.match(text, /\/Type \/Catalog/);
+  assert.match(text, /\/Count 1/);
+  assert.match(text, /\(Cover letter\) Tj/);
+  assert.match(text, /\(Head gardener\) Tj/);
+  assert.match(text, /\/F4 9.5 Tf .*\(code here\) Tj/);
+  const start = Number(/startxref\n(\d+)\n%%EOF/.exec(text)[1]);
+  assert.equal(text.slice(start, start + 4), 'xref');
+  const offsets = [...text.slice(start).matchAll(/(\d{10}) 00000 n/g)].map((m) => Number(m[1]));
+  offsets.forEach((o, i) => assert.equal(text.slice(o, o + `${i + 1} 0 obj`.length), `${i + 1} 0 obj`));
+  // Many paragraphs: more pages.
+  const long = pdf(Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1} with enough words to wrap onto a second line when set in eleven point Helvetica on an A4 page.`).join('\n\n'), 'Long');
+  assert.match(new TextDecoder('latin1').decode(long), /\/Count [3-9]/);
+  assert.equal(makeDocument('pdf', LETTER, 'make a pdf').html, null);
+  assert.equal(makeDocument('xlsx', BUDGET, 'make a spreadsheet').name, 'monthly-budget.xlsx');
+  assert.equal(makeDocument('pptx', LETTER, 'make slides').name, 'cover-letter.pptx');
+});
