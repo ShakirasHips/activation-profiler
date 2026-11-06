@@ -32,8 +32,9 @@ export const KIND_NAMES = { docx: 'Word document', xlsx: 'spreadsheet', pptx: 's
 
 /** A file name for the document: the reply's first heading, else the question's words, as a slug, with the kind's extension. */
 export function documentName(kind, markdown, question) {
+  // The reply's title: a heading it opens with (a heading further down is a section's).
   const blocks = parse(markdown);
-  const heading = blocks.find((b) => b.type === 'heading');
+  const heading = blocks[0]?.type === 'heading' ? blocks[0] : null;
   let base = heading ? plain(heading.runs) : String(question ?? '').replace(/^\s*(please\s+)?(write|draft|make|create|generate|prepare|produce|put together|compose|type up|give me|i need|i want)\s+(me\s+|us\s+)?(a|an|the|my|some)?\s*/i, '');
   base = base.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').split('-').slice(0, 6).join('-') || 'document';
   return `${base}.${kind}`;
@@ -67,6 +68,7 @@ function docxBody(blocks) {
     else if (b.type === 'para') out.push(docxPara(docxLines(b.lines)));
     else if (b.type === 'list') docxList(b, 0, out);
     else if (b.type === 'code') out.push(...b.code.split('\n').map((l) => docxPara(docxRuns([{ t: l, c: true }]), 'CodeBlock')));
+    else if (b.type === 'rule') out.push('<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="4" w:space="1" w:color="999999"/></w:pBdr></w:pPr></w:p>');
     else if (b.type === 'table') {
       const cols = Math.max(b.head.length, ...b.rows.map((r) => r.length));
       const cell = (rs, bold) => `<w:tc><w:tcPr><w:tcW w:w="${Math.floor(9000 / cols)}" w:type="dxa"/></w:tcPr>${docxPara(docxRuns(rs, bold ? '<w:b/>' : ''))}</w:tc>`;
@@ -136,6 +138,7 @@ function htmlBlocks(blocks) {
     if (b.type === 'list') return htmlList(b);
     if (b.type === 'code') return `<pre><code>${esc(b.code)}</code></pre>`;
     if (b.type === 'table') return `<table><thead><tr>${b.head.map((c) => `<th>${htmlRuns(c)}</th>`).join('')}</tr></thead><tbody>${b.rows.map((r) => `<tr>${r.map((c) => `<td>${htmlRuns(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    if (b.type === 'rule') return '<hr>';
     return '';
   }).join('\n');
 }
@@ -143,6 +146,7 @@ function htmlBlocks(blocks) {
 const PAGE_CSS = `
   :root { color-scheme: light; }
   body { margin: 0; padding: 32px 16px; background: #e9e7e2; font: 15px/1.55 Calibri, "Segoe UI", system-ui, sans-serif; color: #1a1a1a; }
+  hr { border: 0; border-top: 1px solid #bbb; margin: 16px 0; }
   .page { max-width: 720px; margin: 0 auto; background: #fff; padding: 64px 72px; box-shadow: 0 1px 3px rgb(0 0 0 / 0.2), 0 12px 32px -16px rgb(0 0 0 / 0.4); min-height: 900px; box-sizing: border-box; }
   h1 { font-size: 1.8em; margin: 0 0 16px; } h2 { font-size: 1.35em; margin: 24px 0 8px; } h3 { font-size: 1.1em; margin: 18px 0 6px; }
   p { margin: 0 0 11px; } ul, ol { margin: 0 0 11px; padding-left: 28px; } li { margin: 2px 0; }
@@ -255,12 +259,29 @@ export function sheetsHtml(markdown, title) {
 
 // --- Slides ---
 
+// How the models write slides without headings: "Slide 1: Title Slide", "Title: …", "Headline: …", and notes to a
+// designer ("Visual Suggestion: …", "Speaker Note: …") that aren't slide text.
+const SLIDE = /^\s*(?:\*\*)?slide\s*\d+\s*[:.)\u2013-]?\s*(.*?)(?:\*\*)?\s*$/i;
+const TITLED = /^\s*(?:\*\*)?(title|headline|heading|subtitle)\s*:\s*(?:\*\*)?\s*(.*?)(?:\*\*)?\s*$/i;
+const ASIDE = /^\s*(?:\*\*)?(visual suggestions?|speaker notes?|notes?|image|bullet points?|key points?|key concepts?)\s*:?\s*(?:\*\*)?\s*$/i;
+const ASIDE_LINE = /^\s*(?:\*\*)?(visual suggestions?|speaker notes?|image)\s*:/i;
+
 /** The reply as slides: a heading starts one (its text the title), what follows its bullets; no headings: one. */
 export function slides(markdown, fallbackTitle) {
   const blocks = parse(markdown), out = [];
   let cur = null;
   const open = (title) => out.push((cur = { title, bullets: [] }));
-  const bullet = (text, level = 0) => cur.bullets.push({ text, level });
+  const bullet = (text, level = 0) => {
+    if (!text.trim() || /^-{3,}$/.test(text.trim()) || ASIDE.test(text) || ASIDE_LINE.test(text)) return;
+    const m = SLIDE.exec(text);
+    if (m) return open(m[1] || `Slide ${out.length + 1}`);
+    const t = TITLED.exec(text);
+    if (t && /^(title|headline|heading)$/i.test(t[1]) && (!cur.bullets.length || !cur.title)) {
+      cur.title = t[2] || cur.title;
+      return;
+    }
+    cur.bullets.push({ text: t ? t[2] : text, level });
+  };
   const listBullets = (list, level) => {
     for (const it of list.items) {
       bullet(it.lines.map(plain).join(' '), level);
@@ -268,7 +289,7 @@ export function slides(markdown, fallbackTitle) {
     }
   };
   for (const b of blocks) {
-    if (b.type === 'heading') open(plain(b.runs));
+    if (b.type === 'heading') open(SLIDE.exec(plain(b.runs))?.[1] || plain(b.runs));
     else {
       if (!cur) open(fallbackTitle);
       if (b.type === 'para') for (const l of b.lines) bullet(plain(l));
@@ -278,7 +299,10 @@ export function slides(markdown, fallbackTitle) {
     }
   }
   if (!out.length) open(fallbackTitle);
-  return out;
+  // A slide the model titled "Title Slide" with a title line under it: the line is the title.
+  for (const sl of out) if (/^title slide$/i.test(sl.title) && sl.bullets.length) sl.title = sl.bullets.shift().text;
+  // A preamble before the first slide ("Here is a presentation.") isn't one.
+  return out.filter((sl) => out.length === 1 || sl.title !== fallbackTitle || sl.bullets.length > 1);
 }
 
 const P_NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
@@ -362,13 +386,16 @@ const WIN = { '\u2013': 150, '\u2014': 151, '\u2018': 145, '\u2019': 146, '\u201
 const pdfText = (s) => {
   let out = '';
   for (const ch of s) {
-    let c = ch.charCodeAt(0);
+    const cp = ch.codePointAt(0);
+    let c = cp;
+    // Emoji and other pictographs have no glyph in Helvetica: left out. Other characters past Latin-1: "?".
+    if (cp >= 0x1f000 || (cp >= 0x2600 && cp <= 0x27bf) || cp === 0xfe0f || cp === 0x200d) continue;
     if (c > 255) c = WIN[ch] ?? 63;
-    if (c === 40 || c === 41 || c === 92) out += `\\${ch}`;
+    if (c === 40 || c === 41 || c === 92) out += `\\${String.fromCharCode(c)}`;
     else if (c < 32 || c > 126) out += `\\${c.toString(8).padStart(3, '0')}`;
-    else out += ch;
+    else out += String.fromCharCode(c);
   }
-  return out;
+  return out.replace(/^ +/, '');
 };
 const wrap = (text, size, width, mono = false) => {
   const lines = [];
@@ -426,7 +453,12 @@ export function pdf(markdown, title = 'Document') {
     if (b.type === 'heading') lines(runsText(b.runs), { font: 'F2', size: [18, 13.5, 12][Math.min(b.level, 3) - 1], before: 8, after: 6 });
     else if (b.type === 'para') lines(b.lines.map(runsText).join('\n'), { font: boldish(b.lines[0]) ? 'F2' : 'F1' });
     else if (b.type === 'list') list(b, 0);
-    else if (b.type === 'code') {
+    else if (b.type === 'rule') {
+      need(14);
+      y -= 7;
+      ops.push(`0.7 G 0.5 w ${M} ${y.toFixed(2)} m ${(W - M).toFixed(2)} ${y.toFixed(2)} l S`);
+      y -= 7;
+    } else if (b.type === 'code') {
       const ls = b.code.split('\n').flatMap((l) => wrap(l, 9.5, W - 2 * M - 16, true));
       need(Math.min(ls.length, 3) * 9.5 * LINE + 10);
       let at = 0;
@@ -496,7 +528,7 @@ export function pdf(markdown, title = 'Document') {
  */
 export function makeDocument(kind, markdown, question) {
   const name = documentName(kind, markdown, question);
-  const title = name.replace(/\.\w+$/, '').replace(/-/g, ' ');
+  const title = name.replace(/\.\w+$/, '').replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase());
   if (kind === 'docx') return { name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: docx(markdown), html: documentHtml(markdown, title) };
   if (kind === 'xlsx') return { name, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', bytes: xlsx(markdown), html: sheetsHtml(markdown, title) };
   if (kind === 'pptx') return { name, mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', bytes: pptx(markdown, title), html: slidesHtml(markdown, title) };

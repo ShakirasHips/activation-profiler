@@ -1260,7 +1260,9 @@ const askMessage = (id, chat, spoken, again = false) => ({ type: 'ask', id, chat
   // Auto: the worker asks the model first whether this question wants thinking through (ChatSession.needsThinking).
   thinking: spoken ? false : $('think').value === 'on' ? true : $('think').value === 'auto' ? 'auto' : false,
   // The most it thinks, in tokens (the settings' menu; a phone starts at 512).
-  thinkTokens: Number($('think-tokens').value) || undefined });
+  thinkTokens: Number($('think-tokens').value) || undefined,
+  // A question for a document (documents.js): the worker tells the model its reply becomes the file.
+  document: current?.doc ?? null });
 
 // Voice mode: `text` asked ahead, as the user pauses, without showing it (see `ahead`). Not while a reply is being
 // written (or stopped), whose end the conversation doesn't hold yet; the question is then asked when it comes.

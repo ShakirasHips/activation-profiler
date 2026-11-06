@@ -18,6 +18,8 @@ const HEADING = /^[ \t]*(#{1,6})[ \t]+(.*)$/;
 // A table's row (| a | b |) and the line under its header (| --- | :-: |).
 const ROW = /^[ \t]*\|.*\|[ \t]*$/;
 const RULE = /^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(\|[ \t]*:?-{2,}:?[ \t]*)*\|?[ \t]*$/;
+// A horizontal rule (***, ---, ___): a break between parts, drawn as a line.
+const HR = /^[ \t]*([-*_])[ \t]*(?:\1[ \t]*){2,}$/;
 const indentOf = (s) => s.replace(/\t/g, '    ').length;
 const cells = (row) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
 
@@ -92,6 +94,9 @@ function blocks(src) {
     } else if (HEADING.test(line)) {
       out.push(`<p class="h">${inline(HEADING.exec(line)[2])}</p>`);
       i++;
+    } else if (HR.test(line)) {
+      out.push('<hr>');
+      i++;
     } else if (ROW.test(line) && RULE.test(lines[i + 1] ?? '')) {
       // A table: its header row, the rule under it, then rows until a line that isn't one.
       const head = cells(line);
@@ -105,7 +110,7 @@ function blocks(src) {
       i = l.next;
     } else {
       const para = [];
-      for (; i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !HEADING.test(lines[i]) && !ITEM.test(lines[i]) && !(ROW.test(lines[i]) && RULE.test(lines[i + 1] ?? '')); i++) {
+      for (; i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !HEADING.test(lines[i]) && !ITEM.test(lines[i]) && !HR.test(lines[i]) && !(ROW.test(lines[i]) && RULE.test(lines[i + 1] ?? '')); i++) {
         para.push(lines[i]);
       }
       out.push(`<p>${para.map(inline).join('<br>')}</p>`);
@@ -184,7 +189,7 @@ function listItems(lines, i, indent) {
 /**
  * The Markdown as blocks: { type: 'heading', level, runs }, { type: 'para', lines: [runs] }, { type: 'list',
  * ordered, start, items: [{ lines: [runs], sub: list or null }] }, { type: 'code', lang, code } and
- * { type: 'table', head: [runs], rows: [[runs]] }.
+ * { type: 'table', head: [runs], rows: [[runs]] } and { type: 'rule' } (***, ---).
  */
 export function parse(src) {
   const lines = src.split('\n'), out = [];
@@ -202,6 +207,9 @@ export function parse(src) {
       const m = HEADING.exec(line);
       out.push({ type: 'heading', level: m[1].length, runs: runs(m[2]) });
       i++;
+    } else if (HR.test(line)) {
+      out.push({ type: 'rule' });
+      i++;
     } else if (ROW.test(line) && RULE.test(lines[i + 1] ?? '')) {
       const head = cells(line).map(runs);
       const rows = [];
@@ -213,7 +221,7 @@ export function parse(src) {
       i = l.next;
     } else {
       const para = [];
-      for (; i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !HEADING.test(lines[i]) && !ITEM.test(lines[i]) && !(ROW.test(lines[i]) && RULE.test(lines[i + 1] ?? '')); i++) {
+      for (; i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !HEADING.test(lines[i]) && !ITEM.test(lines[i]) && !HR.test(lines[i]) && !(ROW.test(lines[i]) && RULE.test(lines[i + 1] ?? '')); i++) {
         para.push(runs(lines[i]));
       }
       out.push({ type: 'para', lines: para });

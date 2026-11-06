@@ -199,3 +199,26 @@ test('pdf is a PDF with a cross-reference table that points at its objects, and 
   assert.equal(makeDocument('xlsx', BUDGET, 'make a spreadsheet').name, 'monthly-budget.xlsx');
   assert.equal(makeDocument('pptx', LETTER, 'make slides').name, 'cover-letter.pptx');
 });
+
+test("slides the model wrote as 'Slide 1: …' lines, with titles, headlines and notes to a designer", () => {
+  const md = 'Here is a presentation.\n\nSlide 1: Title Slide\nTitle: The Vitality of Bees\nSubtitle: Why they matter\nVisual Suggestion: a honeycomb\nSpeaker Note: introduce bees\n\n---\n\n**Slide 2: The Global Food Source**\nHeadline: The Backbone of Nutrition\nBullet Points:\n- Food security\n- Economic impact\n\nSlide 3: Thanks\nQuestions?';
+  const ss = slides(md, 'Bees');
+  assert.deepEqual(ss.map((s) => [s.title, s.bullets.map((b) => b.text)]), [
+    ['The Vitality of Bees', ['Why they matter']],
+    ['The Backbone of Nutrition', ['Food security', 'Economic impact']],
+    ['Thanks', ['Questions?']],
+  ]);
+  assert.equal(documentName('docx', 'Dear Sir,\n\n## Experience\n\nLots.', 'write me a cover letter for a job'), 'cover-letter-for-a-job.docx');
+});
+
+test('rules (***, ---) are breaks, not text; emoji leave the PDF, other characters past Latin-1 become ?', () => {
+  const md = 'Before\n\n***\n\nAfter\n\n---\n\n# \u{1F3D5}\uFE0F Camp \u2014 \u4e2d';
+  assert.deepEqual(parse(md).map((b) => b.type), ['para', 'rule', 'para', 'rule', 'heading']);
+  assert.match(render(md).join(''), /<p>Before<\/p><hr><p>After<\/p><hr>/);
+  const text = new TextDecoder('latin1').decode(pdf(md, 'T'));
+  assert.match(text, /\(Camp \\227 \?\) Tj/);
+  assert.doesNotMatch(text, /\(\\360|\(\?\?/);
+  assert.match(text, / l S/); // the rule drawn
+  assert.match(documentHtml(md, 't'), /<hr>/);
+  assert.match(new TextDecoder().decode(unzip(docx(md)).find((e) => e.name === 'word/document.xml').data), /<w:pBdr>/);
+});

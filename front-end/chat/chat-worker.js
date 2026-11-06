@@ -61,6 +61,15 @@ const stopIds = new Set();
 const NEXT_QUESTION = 160;
 // Added to a question asked in voice mode (only in what the model reads; the conversation keeps the question).
 const SPOKEN = '\n\n(Answer briefly, in one to three short sentences, as in a conversation. No lists or headings.)';
+// A question for a document (documents.js): the reply is turned into the file, so the model writes the document
+// itself and nothing about making or saving one (asked for a PDF, Qwen3.5-0.8B wrote "I cannot directly generate or
+// send a downloadable PDF file" and a "How to save this as a PDF" section, 2026-11-06).
+const DOCUMENT = {
+  docx: '\n\n(Write the document itself, in Markdown: a # title first, then its text, with headings, lists and tables where they help. Say nothing about how to make, save or format a file: this reply is turned into a Word document as it is.)',
+  pdf: '\n\n(Write the document itself, in Markdown: a # title first, then its text, with headings, lists and tables where they help. Say nothing about how to make, save or format a file: this reply is turned into a PDF as it is.)',
+  xlsx: '\n\n(Write the spreadsheet as a Markdown table: a # title, then the table with a header row, numbers as plain numbers. Say nothing about how to make or save a file: this reply is turned into a spreadsheet as it is.)',
+  pptx: '\n\n(Write the slides in Markdown: a # heading for each slide with its points as a bulleted list under it, four to six slides. No notes about images or speakers, and nothing about how to make or save a file: this reply is turned into a slides file as it is.)',
+};
 // The questions asked by voice (their place in the conversation, and their text), which keep SPOKEN in the
 // conversation the model reads from then on.
 const spokenTurns = new Map();
@@ -617,7 +626,7 @@ function keepCode(r, users) {
   return p ? { ...r, picked: [{ ...p, score: r.picked[0]?.score ?? null }], kept: lang } : r;
 }
 
-async function ask({ id, chat, memo = null, temperature, again = false, maxTokens, packages = true, followUps = false, spoken = false, onDevice = false, pin = null, dry = true, thinking = false, thinkTokens = undefined }) {
+async function ask({ id, chat, memo = null, temperature, again = false, maxTokens, packages = true, followUps = false, spoken = false, onDevice = false, pin = null, dry = true, thinking = false, thinkTokens = undefined, document = null }) {
   const m0 = memo;
   // Still summarising ahead of this question: say so while it finishes.
   if (early && !early.memo) post({ type: 'compacting', id });
@@ -708,6 +717,7 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
   if ((code || !packages) && !spoken) maxTokens = Math.max(maxTokens, CODE_TOKENS);
   // Voice mode: the reply will be heard, not read.
   if (spoken) turns = [...turns.slice(0, -1), `${turns.at(-1)}${SPOKEN}`];
+  else if (DOCUMENT[document]) turns = [...turns.slice(0, -1), `${turns.at(-1)}${DOCUMENT[document]}`];
   // Think set to Auto: the model says first whether this question wants thinking through (`judgeMs`, for the page).
   let judgeMs = 0;
   if (thinking === 'auto') {
