@@ -210,24 +210,30 @@ async function dbFile(name, bytes, keep) {
       }
     },
     async writer() {
-      let ok = true, chain = Promise.resolve(), pending = 0;
-      // Each piece gathered whole before it is put (the network's pieces come in any size), the puts one after another.
-      let staging = new Uint8Array(PIECE), filled = 0, index = 0;
+      let ok = true, chain = dbRemove(x, name), pending = 0;
+      // Each piece gathered whole in one buffer (the network's pieces come in any size) and put at once: the store
+      // copies it as `put` is called (its transactions run in order, after the removal above), so the one buffer
+      // serves every piece. A fresh buffer a piece was a file's worth of copies WebKit frees late (440 MB over the
+      // model at iPhone size, 2026-11-06).
+      const staging = new Uint8Array(PIECE);
+      let filled = 0, index = 0;
       const put = (data, i) => {
         pending++;
-        chain = chain.then(async () => {
-          if (!ok) return;
+        let p;
+        try {
           const tx = x.transaction('pieces', 'readwrite');
           tx.objectStore('pieces').put(data, key(name, i));
-          await settled(tx);
-        }).catch(() => {
+          p = settled(tx);
+        } catch (e) {
+          p = Promise.reject(e);
+        }
+        const q = p.catch(() => {
           ok = false;
         }).finally(() => pending--);
+        chain = chain.then(() => q);
       };
-      chain = dbRemove(x, name);
       return {
-        // Gives back a promise to wait for when the store is behind (more than two pieces queued): a download that
-        // outran the writes held the queued pieces, 440 MB over the model in WebKit at iPhone size (2026-11-06).
+        // Gives back a promise to wait for when the store is behind (more than two pieces unsettled).
         write(chunk, at) {
           if (!ok || at !== index * PIECE + filled) {
             ok = false; // out of order: not a download this keeps
@@ -240,7 +246,6 @@ async function dbFile(name, bytes, keep) {
             o += n;
             if (filled === PIECE) {
               put(staging.buffer, index++);
-              staging = new Uint8Array(PIECE);
               filled = 0;
             }
           }
@@ -248,7 +253,7 @@ async function dbFile(name, bytes, keep) {
         },
         async done() {
           if (ok && filled) {
-            put(staging.buffer.slice(0, filled), index++);
+            put(staging.buffer.slice(0, filled), index++); // (the last piece, short)
             filled = 0;
           }
           // (Each put has its own patience; the chain as a whole gets a little more.)
