@@ -148,7 +148,8 @@ file's "Current state" if that changes.
   before 2026-11-04's fused kernels, sparse readback and drafting there; *The GPU: fewer dispatches*). Since 2026-11-02 (release
   `site-20261101-2157`) it answers with its own packages (below), and Think (settings, on by default since 2026-11-02;
   Auto, On or Off since 2026-11-06, Auto the default on phones: the model says first whether a question wants
-  thinking through, `ChatSession.needsThinking`, `docs/chat.md` *Think on Auto*) has it think first. Since 2026-11-03 the model is Qwen3.5 with the "Weight-Space Programming" edit (two rank-one changes to
+  thinking through, `ChatSession.needsThinking`, `docs/chat.md` *Think on Auto*; a "thinking tokens" menu caps it,
+  3K on a desktop, 512 on a phone) has it think first. Since 2026-11-03 the model is Qwen3.5 with the "Weight-Space Programming" edit (two rank-one changes to
   layers 15 and 19's down_proj, `models/qwen3.5-0.8b-856ff9b9.bin`; the unedited file is in `runs/build/q35-sizes/unedited-08b`, its
   base.json `runs/build/wsp/base-before-wsp.json`): its thinking no longer goes round in circles, so Think gets 3,072
   tokens (was 1,024) and the judge rates Qwen alone with Think +0.29 above before; packages without Think -0.16

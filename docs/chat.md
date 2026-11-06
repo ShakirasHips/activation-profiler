@@ -441,7 +441,9 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     examples (it said Yes to nearly everything). The instruction and examples are read once a session: the judge's
     sequence keeps its state after them (`checkpoint`), and each question reads only its own tokens after a
     `rewind`. The reply's summary says "thinking chosen" or "thinking skipped" and how long the choice took. Voice
-    mode never thinks, as before.
+    mode never thinks, as before. Since the same day a "thinking tokens" menu beside Think (512, 1K, 2K, 3K) is the
+    most it thinks: 3K on a desktop as before, 512 on a phone (the user: "cap think on phones to 512 tokens", "also
+    have a selection for this"), remembered in this browser and sent with each question (`thinkTokens`).
   - *Thinking that goes round in circles, and the edit that ends it* (2026-11-03). Qwen3.5-0.8B's thinking loops:
     given 8,192 tokens on the long typed questions (`pack-answer --think --think-budget 8192`, without the repetition
     guard), it ended its thinking by itself on 8 of 220 and 13 of 330 (4%); 211 and 317 ended in a loop (eight in ten
@@ -817,7 +819,11 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     shows ("364 MB to download once, then kept by your browser.", "ready on the GPU (2.1 s)…"). On a phone the menu
     takes a line of its own above the text and names the model without its size (form controls are 16 px there, so
     the browser doesn't zoom on focus, and the cell is narrow); the size is in the text and in the warning dialog.
-    The About page's "Built with" section went the same day (the user's call).
+    The About page's "Built with" section went the same day (the user's call). The menus (the model's, and the
+    settings' Think, thinking tokens and context) are drawn as the page's own controls, the chip look with a chevron
+    of its own, not the browser's; and the page clips anything that overflows sideways (`overflow-x: clip` on html
+    and body: the user's phone scrolled left and right; `hidden` would have made the body a scroll container and
+    broken the page keeping its own place).
   - *8-bit scales, and a 2B that fits a phone's store* (2026-11-06, #47; the user: "lets do 1"). A 4-bit matrix's
     group scales were f16, 2 bytes per 32 weights; `chat-export --scale-bits 8` keeps each matrix's scales as a byte
     each into a table of 256 of its own, spaced evenly in the log between its smallest and largest (each table value
