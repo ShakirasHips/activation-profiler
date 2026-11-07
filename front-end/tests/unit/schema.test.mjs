@@ -1362,3 +1362,21 @@ test('an essay is in the plain look unless one is asked for, and a length asked 
   assert.ok(d.short && d.short.asked === 1500 && d.short.words < 1000);
   assert.equal(shortOf(parseDoc(md), 'Write an essay on the war'), null, 'no length asked: nothing said');
 });
+
+test('CV and letter follow-ups the page does: "put education first", "remove the references section", Arial as a sans, "make the section headings smaller", and the same document as a PDF or in Word without the model (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const cvq = 'Make a resume for Priya Shah, a final-year nursing student';
+  const ts = documentTurns([cvq, 'put education first', 'remove the references section']);
+  assert.ok(ts[1].restyle && ts[2].restyle);
+  const md = '---\ntype: cv\nlook: modern\n---\n# Priya Shah\nGraduate nurse\n\n## Experience\n- Ward A\n\n## Education\n- BNurs\n\n## Skills\n- Care\n\n## References\n- On request';
+  const heads = [...makeDocument('docx', md, cvq, ts[2].theme, { revise: true }).html.matchAll(/<h2[^>]*>([\s\S]*?)<\/h2>/g)].map((m) => m[1].replace(/<[^>]+>/g, '').trim());
+  assert.deepEqual(heads, ['Education', 'Experience', 'Skills']);
+  const turn = (first, a) => documentTurns([first, a])[1];
+  assert.equal(turn(cvq, 'change the font to Arial').theme.font, 'sans');
+  assert.ok(turn(cvq, 'make the section headings smaller').restyle);
+  assert.ok(!turn(cvq, 'move the details to the top').theme.layout.drop, 'the details are a place, not a section');
+  const letter = 'Write a letter to my landlord asking for a repair to the heater';
+  const pdf = turn(letter, 'make it a pdf');
+  assert.ok(pdf.restyle && pdf.kind === 'pdf');
+  assert.ok(!turn(letter, 'make it a pdf and shorter').restyle, 'more than its format: the model');
+});

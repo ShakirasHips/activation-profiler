@@ -115,7 +115,7 @@ export function documentTurn(question, prev = null) {
     if (layoutAsks(q).sign) said = said.replace(/\b(add(?:ing)?|put|include|signed?|names?|lines?)\b/gi, '');
     // (A size, a line-up or a border asked of the text, the title or the name: the page's, not new words.)
     const moved = layoutAsks(q);
-    if (moved.textSize || moved.align || moved.frame || moved.titleSize || moved.headingsSize || moved.caps) said = said.replace(/\b(text|words|writing|fonts?|names?|title|headings?|border|frame)\b/gi, '');
+    if (moved.textSize || moved.align || moved.frame || moved.titleSize || moved.headingsSize || moved.caps) said = said.replace(/\b(text|words|writing|fonts?|names?|title|headings?|sections?|border|frame)\b/gi, '');
     if (moved.frame === 'add') said = said.replace(/\b(add(?:ing)?|put|draw)\b/gi, '');
     if (moved.inkDark) said = said.replace(/\b(text|words|writing|font)\b/gi, '');
     // ("Move the date to the top": where the details go, the page's, where the message gives no new value.)
@@ -124,6 +124,10 @@ export function documentTurn(question, prev = null) {
     if (moved.stress) said = said.replace(/\b(price|cost|fee|date|time|phone|number|address|venue|place|location|email|website|reward|deadline|discount|offer)s?\b/gi, '');
     // ("Add a picture of a lemon": the page's to draw, not new words.)
     if ((turn.theme?.layout?.picture || turn.theme?.layout?.backdrop) && PICTURE_OF.test(q)) said = said.replace(PICTURE_OF, '').replace(/\b(add(?:ing)?|put|background)\b/gi, '');
+    // The same document as a PDF or in Word, nothing else asked ("make it a pdf": the model wrote the letter again to
+    // change its format, 2026-11-07): laid out again by the page.
+    const swap = kind !== prev.kind && /^(pdf|docx)$/.test(kind) && /^(pdf|docx)$/.test(prev.kind) && /^\s*(?:can you\s+|could you\s+|please\s+)?(?:make|put|turn|give|send|save|export|convert|change)\s+(?:it|this|that|me)?\s*(?:as|in|into|to|it)?\s*(?:a\s+)?(?:pdf|word(?: doc(?:ument)?)?|docx)\b\s*(?:file|version|format|document)?\s*(?:instead|please|too)?\s*[.!?]*\s*$/i.test(q);
+    if (swap) return { ...turn, theme: turn.theme ?? prev.theme, restyle: true };
     return kind === prev.kind && !CONTENT.test(said) && !THIN.test(q) && JSON.stringify(turn.theme) !== JSON.stringify(prev.theme) ? { ...turn, restyle: true } : turn;
   }
   const kind = documentKind(q);
@@ -1716,7 +1720,8 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     for (const drop of moves.drop ?? []) {
       const heads = doc.blocks.map((b, k) => (b.type === 'heading' && b.level <= 2 ? k : -1)).filter((k) => k >= 0);
       const off = kind === 'pptx' && /^(slide|page)/.test(drop.what ?? '') && doc.title ? 2 : 1;
-      const index = (n) => (n < 0 ? heads.length - 1 : n - off);
+      // (A section named: the heading that says it, "Education" for "put education first".)
+      const index = (n) => (typeof n === 'string' ? heads.findIndex((h) => plain(doc.blocks[h].runs).toLowerCase().replace(/^\s*\d+[.)]\s*/, '').startsWith(n.toLowerCase().replace(/s$/, ''))) : n < 0 ? heads.length - 1 : n - off);
       const foot = doc.blocks.findIndex((b, k) => k > (heads.at(-1) ?? 0) && (b.type === 'bottom' || b.type === 'footer'));
       const span = (i) => [heads[i], heads[i + 1] ?? (foot >= 0 ? foot : doc.blocks.length)];
       if (drop.op === 'move') {

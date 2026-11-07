@@ -67,6 +67,13 @@ export function layoutAsks(text) {
   // A slide or section moved ("move slide 4 to the end", "move the last slide to the start"): in the same list.
   const mv = new RegExp(`\\bmove\\s+(?:the\\s+)?(?:(slide|section|page)\\s+(\\d{1,2})|(first|second|third|fourth|fifth|sixth|seventh|eighth|last|final)\\s+(slide|section|page))\\s+to\\s+(?:the\\s+)?(end|start|beginning|front|top|bottom)\\b`, 'i').exec(q);
   if (mv) out.drop = [...(out.drop ?? []), { op: 'move', what: (mv[1] ?? mv[4]).toLowerCase(), at: mv[2] ? Number(mv[2]) : ORD2[mv[3].toLowerCase()], to: /^(end|bottom)$/i.test(mv[5]) ? 'end' : 'start' }];
+  // A section named, moved or taken out ("put education first", "move the skills section to the top", "remove the
+  // references section": the model's, 2026-11-07).
+  const PLACE_WORDS = /^(?:details?|date|time|venue|address|info(?:rmation)?|title|heading|name|picture|photo|image|icon|logo|heart|it|this|everything|text|price|phone(?: number)?|contact)$/i;
+  const named = !mv && /\b(?:put|move)\s+(?:the\s+|my\s+)?([a-z][\w &-]{2,30}?)(?:\s+section)?\s+(first|last|(?:to\s+)?(?:the\s+)?(?:top|start|beginning|front|end|bottom))\b/i.exec(q);
+  if (named && !PLACE_WORDS.test(named[1].trim())) out.drop = [...(out.drop ?? []), { op: 'move', what: 'section', at: named[1].trim(), to: /last|end|bottom/i.test(named[2]) ? 'end' : 'start' }];
+  const gone = !cut && /\b(?:remove|delete|drop|take out|get rid of|lose)\s+(?:the\s+|my\s+)?([a-z][\w &-]{2,30}?)\s+section\b/i.exec(q);
+  if (gone) out.drop = [...(out.drop ?? []), { what: 'section', at: gone[1].trim() }];
   // Headings numbered ("number the headings", 2026-11-07: answered in the chat), or not.
   if (/\bnumber(?:ed)?\s+(?:the\s+|all\s+the\s+|my\s+)?(?:headings?|sections?)\b|\b(?:headings?|sections?)\s+numbered\b/i.test(q)) out.numbered = !/\b(?:un-?number|remove the numbers|no numbers|without numbers)\b/i.test(q);
   // Line spacing ("make it double spaced": an essay's).
@@ -390,7 +397,8 @@ export function themeFor(question, prev = null, about = '') {
   const minimal = MINIMAL.test(q) || (!!prev?.minimal && !/\b(decorat\w*|ornate|fancier|busier|more detail)\b/i.test(q));
   // A typeface asked for ("change the font to serif": nothing changed, 2026-11-07).
   const fontAsk = FONT.exec(q);
-  const font = fontAsk ? (/sans/i.test(fontAsk[0]) ? 'sans' : /mono|typewriter|courier/i.test(fontAsk[0]) ? 'mono' : 'serif') : prev?.font;
+  // (Arial and Helvetica are sans: "change the font to Arial" set a serif, 2026-11-07.)
+  const font = fontAsk ? (/sans|arial|helvetica/i.test(fontAsk[0]) ? 'sans' : /mono|typewriter|courier/i.test(fontAsk[0]) ? 'mono' : 'serif') : prev?.font;
   const less = asked.less.length ? asked.less : same && !colours.length ? prev?.less : undefined;
   const soft = SOFT.test(q) || (!!prev?.soft && !LOUD.test(q) && !colours.length);
   // ("Make it brighter", 2026-11-07: the model's, which can't; the look's colours more saturated, `vivid`.)
