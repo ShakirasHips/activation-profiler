@@ -6,7 +6,7 @@
 // and design tips for Word or Canva).
 
 // Asks for a look. Not "looks great" (thanks), "fun" alone or "more" alone (asking for more of the content).
-export const STYLE = /\b(look(?:s|ing)?\s+(?:more\s+|less\s+|a bit\s+|really\s+|very\s+)?(?:vintage|retro|classic|old[- ]fashioned|antique|rustic|modern|elegant|fancy|fun|playful|professional|minimal|festive|wintry|autumnal|tropical|nautical|floral|colou?rful|bright|cute|sleek|formal|cosy|cozy)|themes?|themed|styles?|styled|styling|restyle|redesign|(?:new|different|the|a nicer|a better) design|(?:a\s+)?(?:new|different|fresh|another) (?:look|style|vibe)|make (?:it|this) (?:look )?(?:more |a bit more |a little more |really |very )?(?:rustic|vintage|retro|classy|sleek|professional|formal|luxurious|upmarket|upscale|high[- ]end|premium|fancy|sophisticated|playful|cute|festive|wintry|autumnal|tropical|nautical|floral|elegant)|design it|colou?rs?|colou?rful|colou?red|fonts?|typefaces?|decorat\w*|aesthetic|vibes?|feel|feeling|mood|atmosphere|pretty|prettier|fancy|fancier|cute|cuter|nicer|beautiful|look (?:like|more|nicer|better|prettier|fun|good|great|professional|modern|elegant|festive)|more (?:fun|festive|elegant|professional|modern|playful|colou?rful|stylish)|less (?:plain|boring|bland|dull))\b/i;
+export const STYLE = /\b(look(?:s|ing)?\s+(?:more\s+|less\s+|a bit\s+|really\s+|very\s+)?(?:vintage|retro|classic|old[- ]fashioned|antique|rustic|modern|elegant|fancy|fun|playful|professional|minimal|festive|wintry|autumnal|tropical|nautical|floral|colou?rful|bright|cute|sleek|formal|cosy|cozy)|themes?|themed|styles?|styled|styling|restyle|redesign|(?:new|different|the|a nicer|a better) design|(?:a\s+)?(?:new|different|fresh|another) (?:look|style|vibe)|make (?:it|this) (?:look )?(?:more |a bit more |a little more |really |very )?(?:rustic|vintage|retro|classy|sleek|professional|formal|luxurious|upmarket|upscale|high[- ]end|premium|fancy|sophisticated|playful|cute|festive|wintry|wintery|autumnal|tropical|nautical|floral|elegant|beachy|summery|christmass?y|spooky|boho|cosy|cozy)|design it|colou?rs?|colou?rful|colou?red|fonts?|typefaces?|decorat\w*|aesthetic|vibes?|feel|feeling|mood|atmosphere|pretty|prettier|fancy|fancier|cute|cuter|nicer|beautiful|look (?:like|more|nicer|better|prettier|fun|good|great|professional|modern|elegant|festive)|more (?:fun|festive|elegant|professional|modern|playful|colou?rful|stylish)|less (?:plain|boring|bland|dull))\b/i;
 /** Whether a request asks for a look: a style, a colour by name, where something goes, or none ("plain"). */
 export const asksForLook = (text) => STYLE.test(text) || SOFT.test(text) || LOUD.test(text) || DARK.test(text) || LIGHT.test(text) || MINIMAL.test(text) || FONT.test(text) || PLAIN.test(text) || PICTURES.test(text) || hasColour(colourAsks(text)) || Object.keys(layoutAsks(text)).length > 0;
 
@@ -32,7 +32,7 @@ export function layoutAsks(text) {
   if (page) out.page = [...new Set(page.map((w) => w.toLowerCase()))].join(' ');
   // The words' size, where things line up, and a border ("make the text bigger", "centre everything", "add a border":
   // nothing changed, 2026-11-07).
-  if (/\b(text|words|writing|fonts?|type|everything|it all)\b[^.]*\b(bigger|larger|smaller)\b|\b(bigger|larger|smaller)\s+(text|fonts?|type|words|writing|letters)\b/i.test(q) && !/\b(title|headline|name)\b/i.test(q)) out.textSize = /smaller/i.test(q) ? 'small' : 'big';
+  if (/\b(text|words|writing|fonts?|type|everything|it all)\b[^.]*\b(bigger|larger|smaller)\b|\b(bigger|larger|smaller)\s+(text|fonts?|type|words|writing|letters)\b|\b(text|words|writing|letters|fonts?)\s+(?:really\s+)?(huge|massive|enormous|giant|big)\b/i.test(q) && !/\b(title|headline|name)\b/i.test(q)) out.textSize = /smaller/i.test(q) ? 'small' : 'big';
   if (/\b(left[- ]align(?:ed)?|align(?:ed)?\s+(?:it\s+|everything\s+|the text\s+)?(?:to the\s+)?left|on the left)\b/i.test(q)) out.align = 'left';
   else if (/\b(cent(?:er|re)(?:d)?\s+(?:it|everything|the text|all)|(?:everything|it all|the text|all of it)\s+(?:is\s+)?cent(?:er|re)d?|(?:align|put)\s+(?:it\s+|everything\s+)?(?:in the\s+)?(?:cent(?:er|re)|middle))\b/i.test(q)) out.align = 'centre';
   if (/\b(remove|no|without|drop|lose|get rid of)\b[^.]*\b(border|frame)\b/i.test(q)) out.frame = 'none';
@@ -105,7 +105,8 @@ export function layoutAsks(text) {
     out.sign = [`${name}, ${role}`];
   }
   const pic = !out.backdrop && PICTURE_OF.exec(q);
-  if (pic && !/\b(remove|delete|drop|no|without)\b/i.test(q)) out.picture = pic[1].trim();
+  // ("A photo of us": people, the page can't draw them as they are.)
+  if (pic && !/\b(remove|delete|drop|no|without)\b/i.test(q)) out.picture = /^(?:us|me|my family|the family|the couple|the kids|my kids|the team|our team|them)$/i.test(pic[1].trim()) ? 'people' : pic[1].trim();
   // Words added "in small text" ("add No early birds please at the bottom in small text": the 4B added them at the
   // usual size, 2026-11-07): those words set small wherever they are.
   const fine = /\b(?:add|put|include|write)\s+["“']?(.{3,80}?)["”']?\s+(?:(?:at|to|on)\s+the\s+(?:bottom|top|end|foot|back)\s+)?in\s+(?:small|tiny|smaller|fine|little)\s+(?:text|print|letters|font|writing|type)\b/i.exec(q);
@@ -167,7 +168,7 @@ const NO_PICTURES = /\b(?:no|without|remove|drop|lose|fewer|less)\b(?:\s+\w+){0,
 // ("Too plain" asks for the opposite: LOUD.)
 const PLAIN = /\b((?<!(?:too|so|very|bit|quite|rather|less|not|really)\s)plain(?![- ]?(?:looking|boring))|no theme|printer[- ]friendly|print[- ]friendly|(?:to )?save (?:on )?ink|ink[- ]saving|without (?:the |a |any )?(?:theme|style|colou?rs?)|remove the (?:theme|style|colou?rs?)|black and white|monochrome|default (?:look|style))\b/i;
 // Words that ask for a look, beside the subject that names one.
-const NAMES_LOOK = /\b(theme[sd]?|look(?:s|ing)?|retro|old[- ]fashioned|antique|fancy|styles?|styled|feel|vibe|aesthetic|colou?rful|vibrant|bright|playful|fun|modern|elegant|outdoorsy|rustic|festive|wintery|wintry|snowy|autumnal|art ?deco|vintage|sophisticated|classy|playful|tropical|nautical|floral)\b/i;
+const NAMES_LOOK = /\b(theme[sd]?|look(?:s|ing)?|retro|old[- ]fashioned|antique|fancy|styles?|styled|feel|vibe|aesthetic|colou?rful|vibrant|bright|playful|fun|modern|elegant|outdoorsy|rustic|festive|wintery|wintry|snowy|autumnal|art ?deco|vintage|sophisticated|classy|playful|tropical|nautical|floral|beachy|summery|christmass?y|spooky|boho|cosy|cozy|upmarket|upscale|luxurious|professional|formal)\b/i;
 // Asks for less of it ("make it more minimal"): the same look, without its pictures and ornaments (it turned an
 // elegant wedding invitation into the modern look's blue banner, 2026-11-07).
 // Calmer colours ("make it calmer looking": the 4B wrote "look: calm, serene, soft", laid out in the default look's
@@ -176,7 +177,7 @@ const SOFT = /\b(tone (?:it|this|things|the colou?rs?) down|(?:too|so) (?:much|l
 const LOUD = /\b(bolder|brighter|vibrant|vivid|louder|punchier|more (?:colou?rful|bold|bright|striking|vibrant|eye-?catching|exciting|lively|fun)|eye-?catching|pop(?:s|py)?(?: more| out)?|jazz(?:ed)? (?:it |this )?up|liven (?:it |this )?up|spice (?:it |this )?up|(?:too|so|very|a bit|quite|rather) (?:plain|boring|bland|dull|flat)|boring|bland)\b/i;
 const MINIMAL = /\b(minimal(?:ist)?|simpler|cleaner|less busy|less cluttered|understated|subtle|pared[- ]back|stripped[- ]back|declutter)\b/i;
 // Asks for a dark version of the look, or a light one again ("use a dark theme": nothing changed, 2026-11-07).
-const DARK = /\b(dark|night|black)[- ](theme|mode|look|style|background|version|design|colou?rs?)\b|\bin dark\b|\bmake it dark(er)?\b|\bbackground (?:to |in |go |be )?(?:dark|black)\b/i;
+const DARK = /\b(dark|night|black)[- ](theme|mode|look|style|background|version|design|colou?rs?)\b|\bin dark\b|\bmake it dark(er)?\b|\bbackground (?:to |in |go |be )?(?:dark|black)\b|\b(?:chalk|black)board\b/i;
 const LIGHT = /\b(light|white|bright)[- ](theme|mode|look|style|background|version|design)\b/i;
 // ("Change the font to something fancier", 2026-11-07: the model's; a fancier or more elegant face is the serif.)
 const FONT = /\b(sans[- ]?serif|sans|serif|serifs|monospace|mono|typewriter|courier|times|georgia|helvetica|arial|(?:fancier|fancy|elegant|classy|classic|decorative|formal|script|cursive|handwritten)\s+(?:font|typeface|lettering|writing)|(?:font|typeface|lettering|writing|text)\s+(?:to\s+|be\s+|look\s+)?(?:something\s+)?(?:fancier|more elegant|more formal|more classic|classier|cursive|script|handwritten|fancy))\b/i;
@@ -185,15 +186,16 @@ const OTHER = /\b(different|another|new|other)\b/i;
 
 // What a document is about, as a look: the one whose words come most often (ties: the first here).
 const TOPICS = [
-  ['festive', /\b(christmas|xmas|festive|santa|hanukkah|snowman|new year'?s?)\b/gi],
+  ['festive', /\b(christmass?y|christmas|xmas|festive|santa|hanukkah|snowman|new year'?s?)\b/gi],
   // Winter without Christmas (2026-11-07; the user's school camp "is in winter so can you give it a more snowy feel"
   // got the festive look's red).
   ['winter', /\b(winter|wint(?:e)?ry|snow(?:y|ing|fall)?|ski(?:ing|s)?|icy|frost(?:y)?|frozen|arctic|alpine)\b/gi],
-  ['autumn', /\b(autumn(?:al)?|fall|halloween|spooky|harvest|thanksgiving|pumpkins?|cosy|cozy)\b/gi],
+  // (Pumpkin soup is food: "pumpkin" an autumn word only as a patch or carving, a specials board was autumn, 2026-11-07.)
+  ['autumn', /\b(autumn(?:al)?|fall|halloween|spooky|harvest|thanksgiving|pumpkin (?:patch|carving|spice)|cosy|cozy)\b/gi],
   ['artdeco', /\b(art deco|deco|1920s|twenties|roaring (?:20s|twenties)|gatsby|jazz age|speakeasy|flapper)\b/gi],
   ['elegant', /\b(weddings?|bridal|invitations?|elegant|formal|gala|anniversary|luxur(?:y|ious)|upmarket|upscale|high[- ]end|premium|class(?:y|ic)|vintage|retro|old[- ]fashioned|antique|sophisticated|black tie|fancy)\b/gi],
   ['outdoors', /\b(camp(?:ing|site|sites|fire|er|ers)?|hik(?:e|es|ing|er|ers)|trails?|trek(?:king)?|backpack(?:ing)?|forest|woods|woodland|outdoors?|nature|wilderness|adventures?|mountains?|scouts?|cabin|rustic|fishing|national park|lodge)\b/gi],
-  ['ocean', /\b(beach(?:es)?|ocean|sea|seaside|coast(?:al)?|surf(?:ing)?|sail(?:ing)?|boat(?:ing)?|cruise|islands?|tropical|nautical|lake|swim(?:ming)?|diving|snorkell?ing|marine)\b/gi],
+  ['ocean', /\b(beach(?:es|y)?|summery|ocean|sea|seaside|coast(?:al)?|surf(?:ing)?|sail(?:ing)?|boat(?:ing)?|cruise|islands?|tropical|nautical|lake|swim(?:ming)?|diving|snorkell?ing|marine)\b/gi],
   ['kitchen', /\b(recipes?|cook(?:ing|book)?|kitchen|bak(?:e|ing|ery)|caf[eé]|restaurant|menu|food|meals?|dinner|lunch|breakfast|brunch|bbq|barbecue|coffee|grocer(?:y|ies)|picnic)\b/gi],
   ['garden', /\b(garden(?:ing)?|flowers?|floral|spring|plants?|botanical|blooms?|blossoms?)\b/gi],
   ['party', /\b(birthday|part(?:y|ies)|celebrat(?:e|ion)|fiesta|carnival|kids?|children|playful|colou?rful|bright|fun|confetti|baby shower)\b/gi],
@@ -265,6 +267,8 @@ const COLOURS = {
 };
 const THINGS = new Set(['coffee', 'chocolate', 'caramel', 'rust', 'cream', 'ivory', 'tan', 'khaki', 'olive', 'mint', 'sage', 'jade', 'coral', 'salmon', 'peach', 'apricot', 'lemon', 'cherry', 'wine', 'plum', 'rose', 'blush', 'silver', 'slate']);
 const SHADE = { light: ['FFFFFF', 0.4], lighter: ['FFFFFF', 0.4], pale: ['FFFFFF', 0.6], pastel: ['FFFFFF', 0.55], soft: ['FFFFFF', 0.3], dark: ['000000', 0.35], darker: ['000000', 0.35], deep: ['000000', 0.25] };
+// ("Colour code the subjects" isn't a colour: content, the model's.)
+const COLOUR_CODE = /\bcolou?r[- ]?cod(?:e|ed|ing)\b/i;
 const COLOUR = new RegExp(`(?:\\b(${Object.keys(SHADE).join('|')})\\s+)?(?:\\b(${Object.keys(COLOURS).sort((a, b) => b.length - a.length).join('|')})\\b|(#[0-9a-f]{6}\\b|#[0-9a-f]{3}\\b))`, 'gi');
 // A thing-word is a colour after these.
 const AS_COLOUR = /\b(make (?:it|them|this|that|everything|the whole thing)|turn (?:it|them)|in|colou?r(?:ed)?|paint(?:ed)?|to|go|shade of)\s+(?:a\s+)?(?:\w+\s+)?$/i;
@@ -366,7 +370,7 @@ const CYCLE = ['outdoors', 'ocean', 'kitchen', 'party', 'festive', 'winter', 'el
  * the document is about (the request that made it), for a request that asks for a look and names none.
  */
 export function themeFor(question, prev = null, about = '') {
-  const q = String(question ?? '');
+  const q = String(question ?? '').replace(COLOUR_CODE, ' ');
   // No look ("use black and white", "make it plain"): the plain look, asked for (null left a document in the layout
   // schema in the look its model chose, 2026-11-07).
   if (PLAIN.test(q)) return prev ? { name: 'plain', named: true, main: null, accent: null, pictures: false, ...(prev.layout ? { layout: prev.layout } : {}), ...(prev.card ? { card: prev.card, piece: prev.piece } : {}) } : null;

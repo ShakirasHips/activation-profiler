@@ -1644,3 +1644,15 @@ test('a slide never runs over onto a slide of one bullet, and six two-line bulle
   const titles = [...makeDocument('pptx', md, 'a deck on biases').html.matchAll(/<h2>([^<]*)<\/h2>/g)].map((m) => m[1]);
   assert.deepEqual(titles, ['Biases', 'Six', 'Seven']);
 });
+
+test('more design phrasings: a café specials board with pumpkin soup is the kitchen\'s look, "like a chalkboard" dark, "beachy" the ocean look as asked, "make the text huge", "a photo of us" people; "colour code the subjects" is no look (2026-11-07)', async () => {
+  const { documentTurn, documentTurns } = await import('../../chat/documents.js');
+  assert.equal(documentTurn('Make a specials board sign for our cafe: soup of the day pumpkin $9').theme.name, 'kitchen');
+  const turn = (f, a) => documentTurns([f, a])[1];
+  assert.ok(turn('Make a specials board sign for our cafe', 'make it look like a chalkboard').theme.dark);
+  const beach = turn('Make a save the date card for Mia and Tom, Byron Bay', 'make it beachy').theme;
+  assert.ok(beach.name === 'ocean' && beach.named);
+  assert.equal(turn('Make a sign for my office door saying back in 5 minutes', 'make the text huge').theme.layout.textSize, 'big');
+  assert.equal(turn('Make a save the date card for Mia and Tom', 'add a photo of us').theme.layout.picture, 'people');
+  assert.ok(!turn('Make a weekly timetable for my year 11 subjects', 'colour code the subjects').restyle);
+});
