@@ -1637,6 +1637,49 @@ export const schemaPdf = (text, theme = null) => docPdf(parseDoc(text), theme).b
  * "**value** label", a callout's or chart's title as a bold line, a picture as its caption, a pull quote as a quote,
  * an action in bold) and the ::: lines and the header left out.
  */
+/** The document as the page has it, after its own changes (headings numbered, a section moved or taken out, a title or
+ *  subtitle asked for), as plain Markdown: a Word document's view was made from the reply's words and showed none of
+ *  them (2026-11-07: "number the headings" numbered the file's, not the view's). */
+export function docMarkdown(doc) {
+  const md = (rs) => (rs ?? []).map((r) => (r.c ? `\`${r.t}\`` : r.b && r.i ? `***${r.t}***` : r.b ? `**${r.t}**` : r.i ? `*${r.t}*` : r.t)).join('');
+  const cell = (x) => (Array.isArray(x) ? md(x) : String(x ?? '')).replace(/\|/g, '\\|');
+  const out = [];
+  if (doc.title) out.push(`# ${doc.title}`);
+  if (doc.subtitle) out.push(doc.subtitle);
+  out.push('');
+  const list = (b, depth = 0) => b.items.forEach((it, k) => { out.push(`${'  '.repeat(depth)}${b.ordered ? `${(b.start ?? 1) + k}.` : '-'} ${it.lines.map(md).join(' ')}`); if (it.sub) list(it.sub, depth + 1); });
+  const walk = (bs) => { for (const b of bs) {
+    switch (b.type) {
+      case 'heading': out.push(`${'#'.repeat(Math.min(6, b.level))} ${md(b.runs)}`, ''); break;
+      case 'para': out.push(b.lines.map(md).join('  \n'), ''); break;
+      case 'list': list(b); out.push(''); break;
+      case 'table': case 'chart': {
+        const head = b.head ?? [];
+        if (b.type === 'chart' && b.title) out.push(`**${b.title}**`, '');
+        if (head.length || b.rows?.length) out.push(`| ${head.map(cell).join(' | ')} |`, `|${head.map(() => '---').join('|')}|`, ...(b.rows ?? []).map((r) => `| ${r.map(cell).join(' | ')} |`), '');
+        break;
+      }
+      case 'quote': out.push(`> ${b.text ?? ''}`, ...(b.by ? [`> — ${b.by}`] : []), ''); break;
+      case 'fields': out.push(...b.fields.map(([k, v]) => `${k ? `**${k}:** ` : ''}${v}  `), ''); break;
+      case 'stats': out.push(...b.tiles.map((x) => `- **${x.value}** ${x.label ?? ''}`), ''); break;
+      case 'signature': for (const p of b.people) out.push(`______________________  ${p}`, ''); break;
+      case 'action': out.push(`**${b.text}**`, ''); break;
+      case 'picture': if (b.caption) out.push(`*${b.caption}*`, ''); break;
+      case 'caption': if (b.text) out.push(`*${b.text}*`, ''); break;
+      case 'rule': out.push('---', ''); break;
+      case 'pagebreak': case 'contents': case 'header': case 'footer': case 'cover': break;
+      default: {
+        const label = b.type === 'unknown' ? unknownLabel(b) : b.title;
+        if (label && b.blocks?.length) out.push(`**${label}**`, '');
+        if (b.blocks) walk(b.blocks);
+        else if (b.lines) out.push(b.lines.map(md).join('  \n'), '');
+      }
+    }
+  } };
+  walk(doc.blocks);
+  return out.join('\n').replace(/\n{3,}/g, '\n\n');
+}
+
 export function schemaMarkdown(text) {
   const { meta, body } = front(text);
   const out = [], stack = [];

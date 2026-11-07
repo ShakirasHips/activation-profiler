@@ -13,7 +13,7 @@ import { CSS_FONTS, OFFICE_FONTS, PAGE_ASK, PICTURE_OF, asksForLook, layoutAsks,
 const hasColourAsk = (q) => { const c = colourAsks(q); return c.main.length > 0 || Object.keys(c.parts).length > 0; };
 import { FORMS, formLook, formOf, frontMatter } from './forms.js';
 import { formPdf, invoiceSums } from './layouts.js';
-import { CHANGE_HEAD, STATUS_HEAD, TONE, TOTAL_ROW, changeOf, docPdf, docSpec, docTheme, isSchema, menuItems, parseDoc, schemaMarkdown, statusTone, unknownLabel } from './schema.js';
+import { CHANGE_HEAD, STATUS_HEAD, TONE, TOTAL_ROW, changeOf, docMarkdown, docPdf, docSpec, docTheme, isSchema, menuItems, parseDoc, schemaMarkdown, statusTone, unknownLabel } from './schema.js';
 import { ART_ROOM, WORD_PICTURE_NS, artShapes, circle as circlePath, dmlShapes, iconFor, iconShapes, iconSvg, pdfShapes, svgShapes, wordPicture } from './pictures.js';
 
 const WRITE = /\b(write|draft|make|create|generate|prepare|produce|put together|compose|type up|give me|need|want|design|lay out|layout|typeset|style|render|redesign|do (?:me |us )?(?:a|an|some)|(?:can|could|may) (?:i|we) (?:have|get)|i'?d (?:like|love)|i would (?:like|love)|how about)\b/i;
@@ -1816,8 +1816,10 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     if (kind === 'docx') {
       // (Its view in the columns the file has, from the first heading on.)
       const n = Math.min(3, parseInt(doc.meta.columns, 10) || 1);
-      let html = documentHtml(plainMd, title, spec ?? docSpec(doc));
+      let html = documentHtml(docMarkdown(doc), title, spec ?? docSpec(doc));
       if (n > 1 && /<h2\b/.test(html)) html = html.replace(/<h2\b/, `<div style="column-count:${n};column-gap:28px">$&`).replace(/<\/div><\/body>/, '</div></div></body>');
+      // (And its line spacing.)
+      if (doc.meta.spacing === 'double' || doc.meta.spacing === 'onehalf') html = html.replace('</style>', `.page p, .page li { line-height: ${doc.meta.spacing === 'double' ? 2 : 1.5}; }</style>`);
       return { name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: docxSchema(doc, t), html, schema: true };
     }
     if (kind === 'pptx') return { name, mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', bytes: pptxSchema(doc, t), html: slidesHtmlSchema(doc, t), schema: true };

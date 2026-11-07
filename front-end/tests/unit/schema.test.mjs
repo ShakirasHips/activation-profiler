@@ -1306,3 +1306,14 @@ test('a university essay is an essay: its own note (a conclusion, references, no
   const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, q).bytes);
   assert.ok(pdf.includes('(Does Social Media Harm Democracy?)'));
 });
+
+test('a Word document\'s view shows the page\'s own changes: numbered headings, double spacing, no "=====" under the title (the 4B\'s essay, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const qs = ['Write a 1000-word university essay on whether social media harms democracy', 'number the headings', 'make it double spaced', 'remove the subtitle'];
+  const ts = documentTurns(qs);
+  const md = '---\ntype: report\nlook: modern\n---\n# Does Social Media Harm Democracy?\n===================\n\nThe digital age has reshaped politics.\n\n## Shared Reality\nAlgorithms reward **outrage**.\n\n## Conclusion\nIt harms it.';
+  const html = makeDocument('docx', md, qs[0], ts[3].theme, { revise: true }).html;
+  const heads = [...html.matchAll(/<h2[^>]*>([\s\S]*?)<\/h2>/g)].map((m) => m[1].replace(/<[^>]+>/g, '').trim());
+  assert.deepEqual(heads, ['1. Shared Reality', '2. Conclusion']);
+  assert.ok(/line-height: 2;/.test(html) && !html.includes('====') && /<strong>outrage<\/strong>|<b>outrage<\/b>/.test(html));
+});
