@@ -105,6 +105,12 @@ const documentNote = (doc, question = '') => {
     let note = base?.packages === false ? schemaNoteAlone(doc.what, kind, { revise: !!doc.revise }) : SCHEMA_NOTE;
     // A change to the document before: the change said again where the model starts writing, the rest kept (asked to
     // "add a line saying featuring the Sam Okafor Trio", the 4B wrote the poster back unchanged, 2026-11-07).
+    // A change to one part of a long document: that part alone, rewritten, which the page puts back (2026-11-07: asked
+    // to change an essay's introduction, the 4B wrote all of it again, unchanged, in three minutes).
+    if (doc.revise && doc.part) {
+      const asked = String(question ?? '').trim().replace(/\s+/g, ' ').slice(0, 400);
+      return `\n\n(Rewrite only this part of the document, with this change made: "${asked}". Reply with the new part alone, in Markdown, as it will stand in the document: no title, no header, no heading of its own, nothing before or after it.\n\nThe part as it is now:\n\n${doc.part})`;
+    }
     if (doc.revise) {
       const asked = String(question ?? '').trim().replace(/\s+/g, ' ').slice(0, 400);
       note = note.replace(/^\(Write the document itself( and nothing else)?, in this format|^\(Write the document itself in this format/, `(Write the whole document again with this change made: "${asked}". Make that change in the document itself (a list as - lines, a line as its own line), never by writing the request into it, and keep everything else as it was. Write it$1, in this format`);

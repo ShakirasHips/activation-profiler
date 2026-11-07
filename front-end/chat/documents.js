@@ -1588,6 +1588,47 @@ export function formMarkdown(form, f, body) {
  * The document of `kind` from a reply's Markdown: { name, mime, bytes, html (the view in the browser; null where
  * the file itself is viewed, as a PDF is) }; `theme`: its look (documentTurn's `theme`; null: plain).
  */
+/** The part of a long document a change is about ("make the introduction state the argument more clearly", "rewrite the
+ *  conclusion", "expand the methods section"), as it stands in `previous` (the reply that made the document): its exact
+ *  text, or null. The model is asked for that part alone and the page puts it back (2026-11-07: asked to change an
+ *  essay's introduction, the 4B wrote all 1,334 tokens of it again, unchanged, in three minutes). */
+export function partOf(question, previous) {
+  const q = String(question ?? ''), text = String(previous ?? '');
+  if (text.split(/\s+/).length < 350) return null;
+  const lines = text.split('\n'), heads = lines.map((l, k) => (/^##\s+\S/.test(l) ? k : -1)).filter((k) => k >= 0);
+  const title = lines.findIndex((l) => /^#\s+\S/.test(l));
+  // (Its text, and where it starts in the document: the same words could stand earlier.)
+  const offset = (k) => lines.slice(0, k).reduce((n, l) => n + l.length + 1, 0);
+  const body = (from, to) => { const raw = lines.slice(from, to).join('\n'), lead = raw.length - raw.replace(/^\s+/, '').length; const t = new String(raw.replace(/^\s+|\s+$/g, '')); t.at0 = offset(from) + lead; return t; };
+  const sectionOf = (re) => { const k = heads.find((h) => re.test(lines[h].replace(/^##\s+/, ''))); return k === undefined ? null : body(k + 1, heads.find((h) => h > k) ?? lines.length); };
+  if (/\b(introduction|intro|opening (?:paragraph|section)|first paragraph)\b/i.test(q) && title >= 0 && heads.length) {
+    let from = title + 1;
+    // (The line under the title, its subtitle, isn't the introduction.)
+    while (from < heads[0] && !lines[from].trim()) from++;
+    if (from < heads[0] && lines[from].split(/\s+/).length < 14) from++;
+    const part = body(from, heads[0]);
+    return part.split(/\s+/).length >= 20 ? { text: String(part), at: part.at0 } : null;
+  }
+  if (/\b(conclusion|concluding|closing (?:paragraph|section)|last paragraph|summing up)\b/i.test(q)) {
+    const part = sectionOf(/conclu|summary|final thoughts|closing/i);
+    if (part) return { text: String(part), at: part.at0 };
+  }
+  const named = /\b(?:the|my)\s+([a-z][\w &'-]{2,40}?)\s+(?:section|part|paragraph)\b|\b(?:section|part)\s+(?:on|about)\s+(?:the\s+)?([a-z][\w &'-]{2,40}?)(?=[.,!?]|\s+(?:and|to|so|more|less|shorter|longer)\b|$)/i.exec(q);
+  const name = (named?.[1] ?? named?.[2] ?? '').trim().replace(/^(?:the|my|this)\s+/i, '');
+  if (name && !/^(?:this|that|first|second|third|last|whole|each|every|new|another)$/i.test(name)) {
+    const part = sectionOf(new RegExp(name.split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/s$/, '')).join('.*'), 'i'));
+    if (part) return { text: String(part), at: part.at0 };
+  }
+  return null;
+}
+/** The document with a part rewritten (partOf): the model's reply put where the part was, its header, title or the
+ *  part's own heading taken off where it wrote them again. */
+export function withPart(previous, part, reply) {
+  let now = String(reply ?? '').replace(/^\s*---[\s\S]*?\n---\s*\n/, '').replace(/^\s*#\s+.*\n/, '').replace(/^\s*##\s+.*\n/, '').trim();
+  const text = String(previous), { text: was, at } = typeof part === 'string' ? { text: part, at: text.indexOf(part) } : part;
+  if (!now || now.split(/\s+/).length < 5 || at < 0 || text.slice(at, at + was.length) !== was) return previous;
+  return text.slice(0, at) + now + text.slice(at + was.length);
+}
 /** A length the request asked for ("a 1500-word essay") that the document falls well short of: { words, asked }, or
  *  null (the 4B wrote 1,068 words for 1,500, 2026-11-07, and nothing said so). */
 export function shortOf(doc, question) {

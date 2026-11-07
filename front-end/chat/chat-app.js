@@ -6,7 +6,7 @@ import { headDuck } from '../guesser/head-duck.js';
 import { pickScene } from './duck.js';
 import { intro } from './intro.js';
 import { isSchema, schemaMarkdown, withHeaderOf } from './schema.js';
-import { whatOf } from './documents.js';
+import { partOf, whatOf, withPart } from './documents.js';
 import { documentTurns, isChecklist, isPrintPiece, judgedTurn, makeDocument, mightWantFile, pieceOf, svgSize, writingText } from './documents.js';
 import { render } from './md.js';
 import { Meter, meterElement } from './meter.js';
@@ -1357,7 +1357,9 @@ const askMessage = (id, chat, spoken, again = false) => ({ type: 'ask', id, chat
   thinkTokens: current?.doc ? Math.min(Number($('think-tokens').value) || 3072, 1024) : Number($('think-tokens').value) || undefined,
   // A question for a document (documents.js): the worker tells the model its reply becomes the file (or, about the
   // one before, that it writes it again with the change).
-  document: current?.doc ? { kind: current.doc.kind, revise: current.doc.revise, card: !!current.doc.theme?.card, piece: pieceOf(current.doc.about), form: SCHEMA_ON ? null : current.doc.form ?? null, what: whatOf(current.doc.about, current.doc.form), list: isChecklist(current.doc.about), schema: SCHEMA_ON } : null,
+  // A change to one part of a long document ("make the introduction clearer"): that part alone, rewritten
+  // (documents.js's partOf; put back when the reply comes, withPart).
+  document: current?.doc ? { kind: current.doc.kind, revise: current.doc.revise, card: !!current.doc.theme?.card, piece: pieceOf(current.doc.about), form: SCHEMA_ON ? null : current.doc.form ?? null, what: whatOf(current.doc.about, current.doc.form), list: isChecklist(current.doc.about), schema: SCHEMA_ON, part: SCHEMA_ON && current.doc.revise && !current.doc.restyle ? partOf(chat.at(-1), chat.at(-2))?.text ?? null : null } : null,
   // None named: the model is asked what the message wants back, where it asks for something (documents.js's
   // mightWantFile; "make me a handout", "is it possible to make me a CV?"). `card`: laid out as a card if a file.
   // A model answering alone (the 2B, the 4B) is asked of every message, and chooses the form too (docs/chat.md,
@@ -1626,7 +1628,9 @@ function onWorker({ data: m }) {
     // Talked over: the conversation keeps what was said of the reply, and the page shows where it stopped.
     const cut = current.cut;
     if (cut !== null) m.text = cut;
-    // A document written again keeps the header of the one it rewrites where it lost its own (schema.js's withHeaderOf).
+    // A part rewritten alone, put back in the document (documents.js's withPart); a document written again keeps the
+    // header of the one it rewrites where it lost its own (schema.js's withHeaderOf).
+    else if (current.doc?.revise && !m.restyled && m.text && SCHEMA_ON && partOf(chat.at(-1), chat.at(-2))) m.text = withPart(chat.at(-2), partOf(chat.at(-1), chat.at(-2)), m.text);
     else if (current.doc?.revise && !m.restyled && m.text) m.text = withHeaderOf(m.text, chat.at(-2));
     else if (current.spoken) {
       // Stopped after three sentences: the start of a fourth goes.

@@ -1360,3 +1360,29 @@ test("the code page's page is walled off from the site, your own code is kept, a
   await tab.goto('/code/#notkept');
   await expect(tab.getByRole('textbox', { name: 'HTML' })).toHaveValue('<p id="out">waiting</p>');
 });
+
+test('a change to one part of a long document asks for that part alone and puts it back (the 4B wrote a whole essay again, unchanged, for "make the introduction state the argument more clearly")', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.parts_ = [];
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (m, ...rest) { if (m?.type === 'ask') window.parts_.push(m.document?.part ?? null); return send.call(this, m, ...rest); };
+  });
+  await openChat(page, '/?schema=1', { base: { packages: false } });
+  await page.locator('#input').fill('Write an essay on the causes of the First World War');
+  await page.locator('#input').press('Enter');
+  if (await page.locator('#load').isVisible().catch(() => false)) await page.locator('#load').click().catch(() => {});
+  await expect(page.locator('.msg.bot .file')).toHaveCount(1, { timeout: 30000 });
+  await page.locator('#input').fill('make the introduction state the argument more clearly');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .file')).toHaveCount(2, { timeout: 30000 });
+  const parts = await page.evaluate(() => window.parts_);
+  expect(parts[0]).toBeNull();
+  expect(parts.at(-1)).toMatch(/^The alliance system bound/);
+  // The new introduction in the document, the rest as it was.
+  await page.locator('.msg.bot').nth(1).locator('button.text').click();
+  const words = await page.locator('.msg.bot').nth(1).locator('.md').innerText();
+  expect(words).toContain('This essay argues that the alliances turned a local crisis into a general war.');
+  expect(words).toContain('Militarism');
+  expect(words).toContain('Conclusion');
+  await expect(page.locator('.msg.bot').nth(1).locator('.nochange')).toHaveCount(0);
+});

@@ -1380,3 +1380,20 @@ test('CV and letter follow-ups the page does: "put education first", "remove the
   assert.ok(pdf.restyle && pdf.kind === 'pdf');
   assert.ok(!turn(letter, 'make it a pdf and shorter').restyle, 'more than its format: the model');
 });
+
+test('the part of a long document a change is about, and the rewrite put back in its place (2026-11-07)', async () => {
+  const { partOf, withPart } = await import('../../chat/documents.js');
+  const P = 'The alliance system bound the great powers together, so that a quarrel in the Balkans could not stay local for long. ';
+  const essay = `---\ntype: essay\n---\n# The Causes of the War\nA first-year essay\n\n${P.repeat(5)}\n\n## The System of Alliances\n${P.repeat(12)}\n\n## Militarism and the Arms Race\n${P.repeat(12)}\n\n## Conclusion\n${P.repeat(3)}\n\n## References\n- Taylor (1963)`;
+  assert.equal(partOf('make the introduction state the argument more clearly', essay).text, P.repeat(5).trim(), 'not the subtitle');
+  assert.equal(partOf('rewrite the conclusion', essay).text, P.repeat(3).trim());
+  assert.equal(partOf('expand the militarism section', essay).text, P.repeat(12).trim());
+  assert.equal(partOf('make the section on alliances shorter', essay).text, P.repeat(12).trim());
+  assert.equal(partOf('make it shorter', essay), null, 'the whole');
+  assert.equal(partOf('rewrite the conclusion', '# Short\n\nA few words.'), null, 'a short document is written whole');
+  const part = partOf('rewrite the conclusion', essay);
+  const out = withPart(essay, part, '## Conclusion\nAlliances, arms and empire made the war.');
+  assert.ok(out.startsWith(essay.slice(0, essay.indexOf('## Conclusion'))), 'the same words earlier left as they were');
+  assert.match(out, /## Conclusion\nAlliances, arms and empire made the war\.\s*\n\n## References/);
+  assert.equal(withPart(essay, part, ''), essay, 'nothing came: as it was');
+});
