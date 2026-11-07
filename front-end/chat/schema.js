@@ -1071,7 +1071,8 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
         // run-on line each, centred): the name, the price beside it, what is in it under them, as a menu sets them.
         const dishes = menuItems(b, /\bmenu\b/i.test(meta.type ?? ''));
         if (dishes) return dishes.map(({ name, desc, price }) => {
-          const ns = S(11.5), ds = S(9.5), centre = al === 'centre';
+          // (Prices asked for on the right, or beside the names: "put the prices on the right", 2026-11-07.)
+          const ns = S(11.5), ds = S(9.5), centre = al === 'centre' && t.layout?.prices !== 'right', beside = centre || t.layout?.prices === 'beside';
           // The prices asked to stand out ("make the prices stand out"): larger.
           const ps = /^(price|cost|fee)$/.test(t.layout?.stress ?? '') ? ns * 1.35 : ns;
           const dl = desc ? c.wrap(desc, ds, centre ? w * 0.86 : w - S(70), body.i) : [];
@@ -1084,7 +1085,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
               const last = i === nl.length - 1, lw = c.width(l, ns, head.b);
               const x0 = centre ? x + (ww - lw - (last ? gap + pw : 0)) / 2 : x;
               c.text(l, x0, yy + ns + i * ns * 1.25, { font: head.b, size: ns, colour: t.head });
-              if (last && price) c.text(price, centre ? x0 + lw + gap : x + ww, yy + ns + i * ns * 1.25, { font: body.b, size: ps, colour: t.accent, align: centre ? 'left' : 'right' });
+              if (last && price) c.text(price, beside ? x0 + lw + gap : x + ww, yy + ns + i * ns * 1.25, { font: body.b, size: ps, colour: t.parts?.prices ?? t.accent, align: beside ? 'left' : 'right' });
             });
             dl.forEach((l, i) => c.text(l, centre ? x + ww / 2 : x, yy + nh + (i + 0.8) * ds * 1.3, { font: body.i, size: ds, colour: muted(t), align: centre ? 'centre' : 'left' }));
           } };

@@ -1728,3 +1728,38 @@ test('a banner\'s picture keeps off its title, not off the whole band: a short t
   const ends = [...pdf.matchAll(/(?:-?[\d.]+ ){4}(-?[\d.]+) (-?[\d.]+) c\b/g)].map((m) => [Number(m[1]), Number(m[2])]);
   assert.ok(ends.filter(([x, y]) => y > 520 && x > 330 && x < 780).length >= 20, 'flowers across the band');
 });
+
+test('a menu\'s follow-ups, the page\'s: "make the section headings gold" and "make the prices gold" colour those parts, "put the prices on the right" and "next to the dish names" set them there, "use a more elegant font" changes the font and keeps the look; "add an interval after the third item" goes into a running order written as a table (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const q = 'Create a menu for a Thai restaurant called Lotus, with starters, curries, noodles and desserts';
+  const turn = (a) => documentTurns([q, a])[1];
+  assert.equal(turn('make the section headings gold').theme.parts.headings, 'C9A227');
+  assert.ok(turn('make the section headings gold').restyle);
+  const gold = turn('make the prices gold');
+  assert.ok(gold.restyle && gold.theme.parts.prices === 'C9A227' && !gold.theme.main, 'the prices, not the whole look');
+  for (const [a, side] of [['put the prices on the right', 'right'], ['line the prices up on the right', 'right'], ['put the prices next to the dish names', 'beside']]) {
+    const t = turn(a);
+    assert.ok(t.restyle && t.theme.layout.prices === side && !t.theme.layout.align, a);
+  }
+  for (const a of ['use a more elegant font', 'change the font to something more elegant']) {
+    const t = turn(a);
+    assert.ok(t.restyle && t.theme.name === 'kitchen' && t.theme.font === 'serif' && t.theme.pictures, a);
+  }
+  assert.equal(turn('make it elegant').theme.name, 'elegant', 'a look asked for is still one');
+  // Laid out: a centred menu's prices beside the names, at the right edge when asked, in the colour asked.
+  const md = '---\ntype: menu\nlook: kitchen\nalign: centre\n---\n# Lotus\nThai kitchen\n\n## Curries\n- **Green Curry** - Chicken, Thai basil, coconut $18.50\n- **Massaman** - Beef, potato, peanuts $21.00\n';
+  const at = (theme) => {
+    const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, q, theme).bytes);
+    return Number(/(-?[\d.]+) -?[\d.]+ Td \(\$18\.50\)/.exec(pdf)?.[1]);
+  };
+  const base = turn('make it dark').theme, right = turn('put the prices on the right').theme;
+  assert.ok(at(right) > at({ ...base, dark: false }) + 60, `prices at the right edge: ${at(right)} against ${at({ ...base, dark: false })}`);
+  const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, q, gold.theme).bytes);
+  assert.match(pdf, /0\.788 0\.635 0\.153 rg[^]{0,80}\(\$18\.50\)/, 'the prices gold');
+  // A concert's running order as a table: the interval a row after the third act, in the act's column.
+  const prog = '---\ntype: programme\n---\n# Summer Concert\n\n## Running Order\n| Time | Performance |\n|---|---|\n| 6:00 | Choir |\n| 6:15 | Year 5 Recorders |\n| 6:30 | Jazz Band |\n| 6:50 | Drama |\n';
+  const pq = "Make a programme for our school's end-of-year concert";
+  const ins = documentTurns([pq, 'add an interval after the third item'])[1];
+  const doc = makeDocument('pdf', prog, pq, ins.theme);
+  assert.match(doc.words, /Jazz Band \|\s*\n\|\s*\|\s*\*\*Interval\*\*\s*\|\s*\n\|\s*6:50/, doc.words);
+});

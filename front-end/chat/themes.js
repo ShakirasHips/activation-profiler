@@ -33,7 +33,10 @@ export function layoutAsks(text) {
   // The words' size, where things line up, and a border ("make the text bigger", "centre everything", "add a border":
   // nothing changed, 2026-11-07).
   if (/\b(text|words|writing|fonts?|type|everything|it all)\b[^.]*\b(bigger|larger|smaller)\b|\b(bigger|larger|smaller)\s+(text|fonts?|type|words|writing|letters)\b|\b(text|words|writing|letters|fonts?)\s+(?:really\s+)?(huge|massive|enormous|giant|big)\b/i.test(q) && !/\b(title|headline|name)\b/i.test(q)) out.textSize = /smaller/i.test(q) ? 'small' : 'big';
-  if (/\b(left[- ]align(?:ed)?|align(?:ed)?\s+(?:it\s+|everything\s+|the text\s+)?(?:to the\s+)?left|on the left)\b/i.test(q)) out.align = 'left';
+  // Where a menu's prices go ("put the prices on the right": the 4B wrote its menu again, 2026-11-07).
+  const pr = /\b(?:prices?|costs?)\b[^.]*?\b(?:on|to|at|down) the right\b|\bright[- ]align(?:ed)?\s+(?:the\s+)?prices?\b|\bprices?\s+right[- ]align(?:ed)?\b|\b(?:prices?|costs?)\b[^.]*\b(?:next to|beside|after|by) the (?:names?|dish(?:es)?|items?)\b/i.exec(q);
+  if (pr) out.prices = /right/i.test(pr[0]) ? 'right' : 'beside';
+  if (!pr && /\b(left[- ]align(?:ed)?|align(?:ed)?\s+(?:it\s+|everything\s+|the text\s+)?(?:to the\s+)?left|on the left)\b/i.test(q)) out.align = 'left';
   else if (/\b(cent(?:er|re)(?:d)?\s+(?:it|everything|the text|all)|(?:everything|it all|the text|all of it)\s+(?:is\s+)?cent(?:er|re)d?|(?:align|put)\s+(?:it\s+|everything\s+)?(?:in the\s+)?(?:cent(?:er|re)|middle))\b/i.test(q)) out.align = 'centre';
   if (/\b(remove|no|without|drop|lose|get rid of)\b[^.]*\b(border|frame)\b/i.test(q)) out.frame = 'none';
   else if (/\b(add|put|give it|with|draw)\b[^.]*\b(border|frame)\b/i.test(q) && !hasColour(colourAsks(q))) out.frame = 'add';
@@ -281,7 +284,7 @@ const PARTS = [
   ['flowers', /\b(flowers?|petals?)\b/i], ['leaves', /\b(leaves|leaf)\b/i], ['confetti', /\b(confetti|sprinkles)\b/i],
   ['gingham', /\b(gingham|checks|checkered|chequered|tablecloth)\b/i], ['stripe', /\b(stripe|strip)\b/i],
   ['headings', /\b(headings?|headers|section titles|subheadings?|titles)\b/i], ['title', /\b(title)\b/i],
-  ['banner', /\b(banner|header|sky|band|top bar|top)\b/i], ['text', /\b(text|writing|words|font|body)\b/i],
+  ['prices', /\b(prices?|costs?)\b/i], ['banner', /\b(banner|header|sky|band|top bar|top)\b/i], ['text', /\b(text|writing|words|font|body)\b/i],
   ['page', /\b(pages?|paper|background)\b/i], ['table', /\b(tables?)\b/i], ['lines', /\b(lines?|rules?|dividers?|underlines?)\b/i],
   ['frame', /\b(frame|border|edges?)\b/i], ['icons', /\b(icons?|symbols?|hearts?|logo|emblem|motif|seal)\b/i], ['bullets', /\b(bullets?|bullet points?|dots)\b/i],
   ['boxes', /\b(boxes|checkboxes|check ?boxes|ticks?)\b/i],
@@ -393,7 +396,10 @@ export function themeFor(question, prev = null, about = '') {
   // (A document with no look of the page's, a report, keeps them too: they were dropped, 2026-11-07.)
   if (!STYLE.test(q) && !LOUD.test(q) && !hasColour(asked) && !PICTURES.test(q) && !DARK.test(q) && !LIGHT.test(q) && !FONT.test(q)) return Object.keys(moves).length ? { ...(prev ?? { name: topicOf(about) ?? 'modern', named: false, main: null, accent: null, pictures: true }), layout: mergeMoves(prev?.layout, moves) } : prev;
   // A colour for a part keeps the look ("make the sea purple" on a camping document isn't the ocean look).
-  let name = partly && prev ? prev.name : topicOf(q), cycled = false;
+  // (A word that says how the font should look isn't a look: "use a more elegant font" made the menu the elegant look,
+  // its colours and pictures gone, 2026-11-07.)
+  const lookQ = q.replace(new RegExp(FONT.source, 'gi'), ' ');
+  let name = partly && prev ? prev.name : topicOf(lookQ), cycled = false;
   if (!name) {
     // ("Times New Roman" isn't a new look: the essay went to the garden look, 2026-11-07.)
     // (The next look that suits it: a fun run's "new look" was Christmas.)
@@ -409,7 +415,7 @@ export function themeFor(question, prev = null, about = '') {
   // itself (2026-11-07: every follow-up turned the 4B's elegant poster modern, and "make it purple and pink" its party
   // invitation elegant).
   // (The kind of document isn't a look asked for: "a birthday invitation, unicorn theme" is a party, not elegant.)
-  const kindless = q.replace(/\b(invitations?|invites?|menus?|cards?|posters?|flyers?|certificates?)\b/gi, '');
+  const kindless = lookQ.replace(/\b(invitations?|invites?|menus?|cards?|posters?|flyers?|certificates?)\b/gi, '');
   if (!(partly && prev) && NAMES_LOOK.test(q) && topicOf(kindless) && topicOf(kindless) !== name) name = topicOf(kindless);
   const named = cycled || (!(partly && prev) && !!topicOf(kindless) && NAMES_LOOK.test(q)) || (name === prev?.name && !!prev?.named);
   // Colours named now replace the look's; a new look without any drops the ones asked for before. Parts' colours add

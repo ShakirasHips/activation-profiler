@@ -106,6 +106,8 @@ export function documentTurn(question, prev = null) {
     // background dark navy with gold text", wrote its poster four times with that in the titles, 2026-11-07.)
     // ("Make the name bigger": a size, not a new name.)
     let said = hasColourAsk(q) ? q.replace(/\b(text|writing|words|fonts?|lettering)\b/gi, '') : q;
+    // ("Make the section headings gold", "the prices in gold": a part's colour, not a new section or price.)
+    if (hasColourAsk(q) && !/\d/.test(q)) said = said.replace(/\b(sections?|prices?|costs?|names?|dates?|times?)\b/gi, '');
     if (/\b(bigger|larger|smaller|enlarge|shrink)\b/i.test(q)) said = said.replace(/\b(?:(?:the|my|our|their|his|her) (?:\w+'s )?|\w+'s )names?\b/gi, '');
     // (A slide taken out or a new title: the page's.)
     if (layoutAsks(q).drop || layoutAsks(q).title || layoutAsks(q).subtitle || layoutAsks(q).numbered !== undefined || layoutAsks(q).spacing) said = '';
@@ -126,6 +128,8 @@ export function documentTurn(question, prev = null) {
     if (moved.titleSize || moved.textSize) said = said.replace(/\b(?:on|in|onto|fit (?:on|in)) (?:one|a single) line\b|\b(?:easier|hard|difficult) to read\b/gi, '');
     // ("Move the date to the top": where the details go, the page's, where the message gives no new value.)
     if ((moved.details === 'top' || moved.details === 'bottom') && !/\d/.test(q)) said = said.replace(/\b(move|put|place|bring|date|time|venue|address|details|info(?:rmation)?|location|number|phone|contact)\b/gi, '');
+    // ("Put the prices on the right": where a menu's prices go, the page's.)
+    if (moved.prices) said = said.replace(/\b(prices?|costs?|put|move|place|line|align(?:ed)?|names?|dish(?:es)?|items?)\b/gi, '');
     // ("Make the price stand out": the page's.)
     if (moved.stress) said = said.replace(/\b(price|cost|fee|date|time|phone|number|address|venue|place|location|email|website|reward|deadline|discount|offer)s?\b/gi, '');
     // ("Add a picture of a lemon": the page's to draw, not new words.)
@@ -389,7 +393,7 @@ function docxBody(blocks, t, ids, nested = false) {
       // Dishes with prices (schema.js's menuItems): the name bold, the price at the right margin on a dotted
       // leader, what is in it in italics under them (the menu as Word was run-on lines, "[£6.50]" and all).
       for (const d of menuItems(b)) {
-        out.push(`<w:p><w:pPr><w:keepNext/><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${WORD_TEXT}"/></w:tabs><w:spacing w:before="120" w:after="0"/></w:pPr>${wRun(d.name, { b: true, colour: themed ? t.head : null })}<w:r><w:tab/></w:r>${wRun(d.price, { b: true, colour: themed ? t.accent : null, sz: /^(price|cost|fee)$/.test(t.layout?.stress ?? '') ? 30 : 0 })}</w:p>`);
+        out.push(`<w:p><w:pPr><w:keepNext/><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${WORD_TEXT}"/></w:tabs><w:spacing w:before="120" w:after="0"/></w:pPr>${wRun(d.name, { b: true, colour: themed ? t.head : null })}<w:r><w:tab/></w:r>${wRun(d.price, { b: true, colour: themed ? t.parts?.prices ?? t.accent : null, sz: /^(price|cost|fee)$/.test(t.layout?.stress ?? '') ? 30 : 0 })}</w:p>`);
         if (d.desc) out.push(wPara(wRun(d.desc, { i: true, sz: 19, colour: mix(t.ink, t.paper, 0.35) }), { after: 60 }));
       }
     } else if (b.type === 'list') docxList(b, 0, out, t);
@@ -1944,9 +1948,19 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       }
     } else if (moves.insert) {
       const list = doc.blocks.find((b) => b.type === 'list' && b.items.length >= Math.abs(moves.insert.at));
+      const said = moves.insert.text[0].toUpperCase() + moves.insert.text.slice(1);
       if (list && !list.items.some((it) => plain(it.lines[0]).toLowerCase().includes(moves.insert.text.toLowerCase()))) {
         const at = moves.insert.at < 0 ? list.items.length : moves.insert.at, k = moves.insert.where === 'after' ? at : at - 1;
-        list.items.splice(Math.max(0, k), 0, { lines: [[{ t: moves.insert.text[0].toUpperCase() + moves.insert.text.slice(1), b: true }]] });
+        list.items.splice(Math.max(0, k), 0, { lines: [[{ t: said, b: true }]] });
+      } else if (!list) {
+        // A running order written as a table (time, item): a row, its words in the first column that isn't a time.
+        const table = doc.blocks.find((b) => b.type === 'table' && b.rows.length >= Math.abs(moves.insert.at));
+        if (table && !table.rows.some((r) => r.some((cell) => plain(cell).toLowerCase().includes(moves.insert.text.toLowerCase())))) {
+          const at = moves.insert.at < 0 ? table.rows.length : moves.insert.at, k = Math.max(0, moves.insert.where === 'after' ? at : at - 1);
+          const timeCol = (j) => table.rows.every((r) => /^\s*(\d{1,2}([:.]\d{2})?\s*(am|pm)?|\d{1,2}[:.]\d{2}\s*[-–]\s*\d{1,2}[:.]\d{2}\s*(am|pm)?)\s*$/i.test(plain(r[j] ?? [])));
+          const col = Math.max(0, (table.rows[0] ?? []).findIndex((_, j) => !timeCol(j)));
+          table.rows.splice(k, 0, (table.rows[0] ?? [[]]).map((_, j) => (j === col ? [{ t: said, b: true }] : [{ t: '' }])));
+        }
       }
     }
     // A section (or all of it) as things to tick: its list, tiles or fields as items with boxes.
