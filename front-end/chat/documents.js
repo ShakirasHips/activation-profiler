@@ -97,7 +97,9 @@ export function documentTurn(question, prev = null) {
     // without the model (the user's "move the heart to the bottom" had the 0.8B think 43 s and write its text twice).
     // ("Gold text", "white writing": a colour for the words, not new words; the 4B, asked by the model to "make the
     // background dark navy with gold text", wrote its poster four times with that in the titles, 2026-11-07.)
-    const said = hasColourAsk(q) ? q.replace(/\b(text|writing|words|fonts?|lettering)\b/gi, '') : q;
+    // ("Make the name bigger": a size, not a new name.)
+    let said = hasColourAsk(q) ? q.replace(/\b(text|writing|words|fonts?|lettering)\b/gi, '') : q;
+    if (/\b(bigger|larger|smaller|enlarge|shrink)\b/i.test(q)) said = said.replace(/\b(the|my|their|his|her) names?\b/gi, '');
     return kind === prev.kind && !CONTENT.test(said) && !THIN.test(q) && JSON.stringify(turn.theme) !== JSON.stringify(prev.theme) ? { ...turn, restyle: true } : turn;
   }
   const kind = documentKind(q);

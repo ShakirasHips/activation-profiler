@@ -15,7 +15,7 @@ export const asksForLook = (text) => STYLE.test(text) || DARK.test(text) || LIGH
 // or bigger or smaller.
 // The title, a design's details (when and where) and its pictures too (2026-11-07: "make the title bigger" and "move
 // the details to the bottom" on the 4B's flyer changed nothing), and how many columns.
-const PLACES = [['icon', /\b(hearts?|icons?|symbols?|emblem|motif|logo|pictures?|images?|photos?|cake|star)\b/i], ['title', /\b(title|headline|main heading)\b/i],
+const PLACES = [['icon', /\b(hearts?|icons?|symbols?|emblem|motif|logo|pictures?|images?|photos?|cake|star)\b/i], ['title', /\b(title|headline|main heading|(?:the|my|their|his|her) name)\b/i],
   ['details', /\b(details|info(?:rmation)?|the date|date and time|time and place|when and where|the time|the venue|location|address|fields)\b/i]];
 export const PAGE_ASK = /\b(a[3-6]|us letter|letter|legal|square|landscape|portrait|postcard|tabloid)\b/gi;
 const COLUMNS = /\b(one|single|1|two|2|three|3)[- ]columns?\b/i;
@@ -193,7 +193,9 @@ const CYCLE = ['outdoors', 'ocean', 'kitchen', 'party', 'festive', 'winter', 'el
  */
 export function themeFor(question, prev = null, about = '') {
   const q = String(question ?? '');
-  if (PLAIN.test(q)) return null;
+  // No look ("use black and white", "make it plain"): the plain look, asked for (null left a document in the layout
+  // schema in the look its model chose, 2026-11-07).
+  if (PLAIN.test(q)) return prev ? { name: 'plain', named: true, main: null, accent: null, pictures: false, ...(prev.layout ? { layout: prev.layout } : {}), ...(prev.card ? { card: prev.card, piece: prev.piece } : {}) } : null;
   const asked = colourAsks(q), colours = asked.main, partly = Object.keys(asked.parts).length > 0;
   // Pictures with every look but the elegant one, unless asked for or against.
   const pictures = (name) => (NO_PICTURES.test(q) ? false : PICTURES.test(q) ? true : prev && name === prev.name ? prev.pictures : name !== 'elegant');

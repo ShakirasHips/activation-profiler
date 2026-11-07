@@ -518,7 +518,8 @@ export const isSchema = (text) => /^\s*:{3,}\s*\w/m.test(String(text ?? '')) || 
 const PAGES = { a4: [595.28, 841.89], a5: [419.53, 595.28], a3: [841.89, 1190.55], letter: [612, 792], legal: [612, 1008], square: [595.28, 595.28], 'business card': [255.12, 155.91], postcard: [419.53, 297.64], dl: [283.46, 595.28] };
 function pageSize(meta) {
   // A card or an invitation is A5 unless a page is named (as the forms make them).
-  const p = String(meta.page ?? meta.size ?? (/\b(card|invitation|invite|postcard|save the date)\b/i.test(meta.type ?? '') && !/business/i.test(meta.type ?? '') ? 'A5' : 'A4')).toLowerCase();
+  // A business card is one (85 by 55 mm; it came out on A4).
+  const p = String(meta.page ?? meta.size ?? (/business\s*card/i.test(meta.type ?? '') ? 'business card' : /\b(card|invitation|invite|postcard|save the date)\b/i.test(meta.type ?? '') ? 'A5' : 'A4')).toLowerCase();
   const px = /(\d{3,5})\s*[x×]\s*(\d{3,5})/.exec(p);
   let [w, h] = px ? (() => { const a = Number(px[1]), b = Number(px[2]), k = 841.89 / Math.max(a, b); return [a * k, b * k]; })()
     : PAGES[Object.keys(PAGES).find((k) => p.includes(k)) ?? 'a4'];
@@ -1516,6 +1517,15 @@ A slide with numbers can have one of these in place of points:
 ::: chart bar | <title>
 | <label> | <number> |
 :::`,
+  // (A business card got the report's shape: the 4B wrote a report about the card, with a chart of its phone number.)
+  businesscard: `# <the person's name>
+<their role or business>
+
+::: fields
+- Phone: <the phone number>
+- Email: <the email>
+- Web: <the web address, if the request gives one>
+:::`,
   cv: `# <the person's name>
 <the role they want>
 
@@ -1549,7 +1559,7 @@ A section with numbers can have one of these:
 |---|---|
 | <value> | <value> |`,
 };
-const SKELETON_OF = { menu: 'menu', flyer: 'poster', poster: 'poster', invitation: 'invitation', card: 'card', certificate: 'certificate', cv: 'cv' };
+const SKELETON_OF = { menu: 'menu', flyer: 'poster', poster: 'poster', invitation: 'invitation', card: 'card', certificate: 'certificate', cv: 'cv', businesscard: 'businesscard' };
 /** The note for a model answering alone, for the kind asked for (`what`: forms.js's kind or the printed piece; `kind`:
  *  the file). */
 export function schemaNoteAlone(what, kind) {
@@ -1557,7 +1567,7 @@ export function schemaNoteAlone(what, kind) {
   return `(Write the document itself and nothing else, in this format. The <…> are slots to fill from the request; copy nothing else from this note.
 
 ---
-type: <what it is: ${shape === 'report' ? 'report, handout, newsletter, letter, ...' : shape}>
+type: <what it is: ${shape === 'report' ? 'report, handout, newsletter, letter, ...' : shape === 'businesscard' ? 'business card' : shape}>
 look: <the one that suits it: party (birthdays, children), elegant (weddings, formal), artdeco (1920s, galas, jazz), festive (Christmas), winter (snow), autumn (harvest, Halloween), garden (spring, flowers), ocean (the beach, the sea), outdoors (camping, hiking), kitchen (food), modern (business), plain>
 ---
 ${SKELETONS[shape]}

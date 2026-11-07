@@ -394,3 +394,19 @@ test("the 4B's flyer and card, 2026-11-07: one light colour is the page, \"less 
   assert.ok(words.includes('Love, Ella'));
   assert.ok(!/Background|Paper|::: line|placeholder|printed file/.test(words), words);
 });
+
+test("the 4B's business card, 2026-11-07: its own shape and size, black and white the plain look, the name bigger a size", async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const { schemaNoteAlone } = await import('../../chat/schema.js');
+  const note = schemaNoteAlone('businesscard', 'pdf');
+  assert.ok(note.includes('- Phone: <the phone number>') && note.includes('type: <what it is: business card>') && !note.includes('<an opening paragraph'));
+  const pdf = latin(makeDocument('pdf', '---\ntype: business card\nlook: modern\n---\n# Sam Lee\nFreelance Photographer\n\n::: fields\n- Phone: 0412 000 111\n:::', 'Design a business card for Sam Lee').bytes);
+  assert.ok(pdf.includes('/MediaBox [0 0 255.12 155.91]'));
+  const ts = documentTurns(['Design a business card for Sam Lee, freelance photographer', 'use black and white', 'make the name bigger', 'change the name to Samuel Lee']);
+  assert.equal(ts[1].restyle, true);
+  assert.equal(ts[1].theme.name, 'plain');
+  assert.equal(ts[1].theme.named, true);
+  assert.equal(ts[2].restyle, true);
+  assert.equal(ts[2].theme.layout.titleSize, 'big');
+  assert.ok(ts[3].revise && !ts[3].restyle, 'a new name is new words');
+});

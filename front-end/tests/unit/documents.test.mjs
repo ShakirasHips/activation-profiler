@@ -276,7 +276,7 @@ test('themeFor picks a look by the words asked, by name, by colour, another one,
   const outdoors = { name: 'outdoors', main: null, accent: null };
   assert.notEqual(themeFor('try a different theme', outdoors).name, 'outdoors');
   assert.equal(themeFor('add more snacks', outdoors), outdoors);
-  assert.equal(themeFor('make it plain again', outdoors), null);
+  assert.equal(themeFor('make it plain again', outdoors).name, 'plain'); // asked for: it replaces a look the model chose (2026-11-07)
   assert.equal(themeFor('Make a PDF with a packing checklist for a week of camping.'), null);
   // The colours asked for replace the look's; an accent alone stays an accent.
   const blue = palette({ name: 'outdoors', main: '1F5FAD', accent: null });
