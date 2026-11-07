@@ -2132,3 +2132,12 @@ test('a weekday the person gave that its date isn\'t ("Saturday 14 March 2027", 
   assert.equal(d.dateClash, '14 March 2027 is a Sunday, not a Saturday: say which you meant.');
   assert.match(d.words, /Reply by Monday 8 March 2027/, "the model's own put right");
 });
+
+test('a slide named in a follow-up ("the title slide", "slide 2") on a document that isn\'t slides doesn\'t turn it into slides (a Word newsletter became a deck, 2026-11-07); "make it into slides" still does', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const q = 'Make a newsletter for our netball club, spring edition';
+  assert.equal(documentTurns([q, 'put the title slide in dark blue'])[1].kind, 'docx');
+  assert.equal(documentTurns([q, 'make slide 2 blue'])[1].kind, 'docx');
+  assert.equal(documentTurns([q, 'make it into slides'])[1].kind, 'pptx');
+  assert.equal(documentTurns([q, 'turn it into a presentation'])[1].kind, 'pptx');
+});

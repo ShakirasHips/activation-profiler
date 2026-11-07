@@ -97,7 +97,9 @@ export function documentTurn(question, prev = null) {
   if (prev && !ASKING_BACK.test(q) && (REVISE.test(q) || FEEDBACK.test(q) || THIN.test(q) || convert || (asksForLook(q) && !THANKS.test(q)))) {
     // A picture stays a picture ("make it blue", "add a hat"), and has no look of the page's: it is drawn as asked.
     if (prev.kind === 'svg') return { kind: 'svg', revise: true, about: prev.about, theme: null };
-    const kind = FORMATS.find(([, re]) => re.test(q))?.[0] ?? prev.kind;
+    // (A slide named, "the title slide", "slide 3", isn't asking for slides: a Word newsletter became a deck, 2026-11-07.)
+    const kindQ = prev.kind === 'pptx' ? q : q.replace(/\b(?:the\s+)?(?:title|first|last|cover|opening|closing|next|final|\d+(?:st|nd|rd|th)?)\s+slides?\b|\bslides?\s+\d+\b/gi, ' ');
+    const kind = FORMATS.find(([, re]) => re.test(kindQ))?.[0] ?? prev.kind;
     // Its form (forms.js) kept while it is a PDF or Word document.
     const turn = withForm({ kind, revise: true, about: prev.about, theme: themeFor(q, prev.theme, prev.about), form: kind === 'pdf' || kind === 'docx' ? prev.form ?? null : null });
     // Only its look changed ("make the heart black", "move the heart to the bottom"): the reply before laid out again,
