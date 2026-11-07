@@ -183,17 +183,22 @@ function tidyLines(lines) {
 const SLOTS = /^\s*(?:[-*]\s*)?(?:<[^<>]{1,60}>|[|:,\s*_–—-])*<[^<>]{1,60}>(?:<[^<>]{1,60}>|[|:,\s*_–—-])*$/;
 // The skeletons' slot words, copied into the text as words ("A warm message of a few sentences, for the person it is
 // to: I hope…"): taken out.
-const SLOT_WORDS = () => (SLOT_WORDS.list ??= [...new Set(Object.values(SKELETONS).flatMap((k) => [...k.matchAll(/<([^<>]{12,})>/g)].map((m) => m[1])))].sort((a, b) => b.length - a.length));
+const SLOT_WORDS = () => (SLOT_WORDS.list ??= [...new Set(Object.values(SKELETONS).flatMap((k) => [...k.matchAll(/<([^<>]{4,})>/g)].map((m) => m[1])))].sort((a, b) => b.length - a.length));
 const unslotWords = (l) => {
+  let cut = false;
   for (const w of SLOT_WORDS()) {
     const at = l.toLowerCase().indexOf(w.toLowerCase());
     if (at < 0) continue;
     const open = l[at - 1] === '<' && l[at + w.length] === '>';
+    // A short slot's words only where they are a slot (in brackets): "figure" or "title" are words too.
+    if (!open && w.length < 12) continue;
     const before = l.slice(0, at - (open ? 1 : 0)), after = l.slice(at + w.length + (open ? 1 : 0));
     // Where the slot began the line, the ": " that followed it goes too.
     l = (/^\s*(?:[-*]\s+)?$/.test(before) ? before + after.replace(/^\s*[:,–—-]\s*/, '') : before + after).replace(/ {2,}/g, ' ');
+    cut = true;
   }
-  return l;
+  // The bars a slot left ("- 20% | | "), on a line a slot was taken from (a table's own are kept).
+  return cut ? l.replace(/(\s*\|\s*)+$/, '').replace(/\|\s*\|/g, '|') : l;
 };
 // A slot the model filled but left in its brackets ("<the restaurant's food is simple, fresh…>"): its words.
 const unslot = (l) => l.replace(/<([^<>]{3,})>/g, (m, inner, at) => (/^\s*[a-z/!]|=|"/.test(inner) && inner.length < 25 ? m : !l.slice(0, at).trim() ? inner[0].toUpperCase() + inner.slice(1) : inner));
@@ -202,7 +207,7 @@ const unslot = (l) => l.replace(/<([^<>]{3,})>/g, (m, inner, at) => (/^\s*[a-z/!
 const NOTE_ECHO = /opens with a ::: line|slots to fill from the request|copy nothing else from this note|\[placeholder\] instead|this is a printed file|the page lays it out|how to make, style, save or print|set by the page: never write|write the rest in full|never on the ::: line|Say what each part is|can have one of these( in place of points)?:/i;
 function blocksIn(lines, notes) {
   // A line of = under a title (Markdown's other heading, "=================" under "# Mia's 7th Birthday") is no text.
-  lines = tidyLines(lines).filter((l) => !SLOTS.test(l) && !/^\s*={3,}\s*$/.test(l) && !NOTE_ECHO.test(l)).map((l) => (/<[^<>]{25,}>/.test(l) ? unslot(l) : l)).map(unslotWords);
+  lines = tidyLines(lines).filter((l) => !SLOTS.test(l) && !/^\s*={3,}\s*$/.test(l) && !NOTE_ECHO.test(l) && !/^\s*[-*]\s+\[(?:placeholder|tbd|todo|\.\.\.)\]\s*$/i.test(l)).map((l) => (/<[^<>]{25,}>/.test(l) ? unslot(l) : l)).map(unslotWords);
   const out = [];
   let md = [];
   const flush = () => {
@@ -1540,6 +1545,8 @@ Presented to
 :::`,
   slides: `# <the deck's title>
 <a line under it>
+
+As many slides as the request asks for, or about one for each minute of a talk.
 
 ## <a slide's title>
 - <a point that carries a fact, figure, step or example>

@@ -547,3 +547,14 @@ test("a deck's cover is readable on a look with no banner of its own (art deco: 
   assert.ok(/srgbClr val="1A1A1A"[^]*?<a:t>JAZZ NIGHT/i.test(cover) || /srgbClr val="1A1A1A"[^]*?<a:t>Jazz Night/.test(cover), 'dark words on the gold banner');
   assert.ok(/\.slide\.cover \.band \{[^}]*color: #1A1A1A/.test(d.html));
 });
+
+test("the 4B's sleep deck, 2026-11-07: short slots left half-filled taken out, a bullet that is only a placeholder dropped, enough slides asked for", async () => {
+  const { schemaNoteAlone } = await import('../../chat/schema.js');
+  const d = parseDoc('---\ntype: slides\n---\n# Sleep\n\n## Foundation\n- Most people under-sleep\n- [placeholder]\n\n## Brain\n- Toxins cleared\n::: stats\n- 20% | <figure> | <what it counts>\n:::');
+  const lists = d.blocks.filter((b) => b.type === 'list').map((b) => b.items.map((it) => plain(it.lines[0])));
+  assert.deepEqual(lists, [['Most people under-sleep'], ['Toxins cleared']]);
+  assert.deepEqual(d.blocks.find((b) => b.type === 'stats').tiles, [{ value: '20%', label: '' }]);
+  assert.ok(parseDoc('# T\nA line\n\nThe figure shows the title of the report.').blocks.length === 1, 'the words "figure" and "title" are kept');
+  assert.ok(schemaNoteAlone(null, 'pptx').includes('about one for each minute of a talk'));
+  assert.deepEqual(parseDoc('---\ntype: card\n---\n# Hi\n\n::: fields\n- Address: [placeholder]\n:::').blocks[0].fields, [['Address', '[placeholder]']], 'a placeholder as a value stays');
+});
