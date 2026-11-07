@@ -1271,6 +1271,20 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       page has it now (`docMarkdown`). A deck's "make the title all caps" didn't reach its slides, and its last slide
       listed the 4B's design notes as bullets ("Color Palette: Gold, deep red, and cream"). The ticket and the bakery
       flyer held every change.
+    - *First requests, CVs and letters read through the page, and the essay again* (`d20`). Thirty first requests:
+      a price list, a jar's label, a gift tag, a door hanger, a book cover, an infographic, a calendar, a packing list,
+      a quiz or score sheet, an award and a seating plan weren't taken as documents by the page's lists (they are
+      designs now, each its own shape), and "a programme for Greenfield High School's graduation ceremony" was a Word
+      report (a programme for any occasion is the printed one). On a CV and a letter: "put education first", "move
+      the skills section to the top" and "remove the references section" went to the model (a section named is the
+      page's to move or take out), "change the font to Arial" set a serif, "make the section headings smaller" went to
+      the model, and "make it a pdf" had the model write the letter again (the same document as a PDF or in Word is
+      laid out again). "Add the national anthem after the welcome" is placed after the item named where the model
+      leaves it out. The 4B's essay under its own note: a conclusion and references (one real-looking, one
+      [source]), prose a first-year marker would accept, but in the party look (an essay is plain now unless asked),
+      1,068 words of the 1,500 asked (said under the file now), and with errors of fact the page can't catch
+      ("Germany ordered France to declare war on Germany", a "1912 Anglo-Belgian treaty", a quotation attributed to
+      A.J.P. Taylor that looks invented).
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
