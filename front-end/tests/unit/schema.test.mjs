@@ -1397,3 +1397,14 @@ test('the part of a long document a change is about, and the rewrite put back in
   assert.match(out, /## Conclusion\nAlliances, arms and empire made the war\.\s*\n\n## References/);
   assert.equal(withPart(essay, part, ''), essay, 'nothing came: as it was');
 });
+
+test('"type: modern" on a résumé is no kind (a CV, plain-headed); a graduation cap and a campus draw a graduation cap, not a tent (the 4B\'s, 2026-11-07)', async () => {
+  const { iconFor } = await import('../../chat/pictures.js');
+  assert.equal(iconFor('graduation cap', 'modern', false), 'gradcap');
+  assert.equal(iconFor('Southbank Campus Open Day', 'modern', false), 'gradcap');
+  assert.equal(iconFor('summer camp', 'modern', false), 'tent');
+  const q = 'Make a resume for Priya Shah, a final-year nursing student looking for a graduate nurse position';
+  const md = (type) => `---\ntype: ${type}\nlook: modern\n---\n# Priya Shah\nGraduate Nurse\n\nA nursing student.\n\n## Skills\n- Care`;
+  const pdf = (type) => new TextDecoder('latin1').decode(makeDocument('pdf', md(type), q).bytes);
+  assert.equal(pdf('modern'), pdf('cv'));
+});

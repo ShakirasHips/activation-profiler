@@ -179,7 +179,7 @@ const WORDS = [
   ['soap', /hygiene|toiletr|cleanli|\bclean\b|wash|soap|shower|bath/i], ['bug', /insect|\bbugs?\b|mosquito|repellent|\bpests?\b|\bticks\b/i],
   ['flashlight', /lighting|flashlight|headlamp|torch|lantern|\blamps?\b/i], ['flame', /\bfire|flame|matches|lighter|\bstoves?\b|\bfuel\b|\bheat/i],
   ['umbrella', /\brain|weather|forecast|\bstorm|\bclouds?\b|condens|precipitat/i], ['snowflake', /\bsnow|winter|\bcold\b|\bice\b|freez/i], ['drop', /water|hydrat|drink|filter|evaporat|vapou?r|\bwet\b|\btaps?\b(?!\s+(?:dance|dancing|to pay|and go))|faucet|shower|\bbath(?:s|tub)?\b/i],
-  ['tent', /shelter|\btents?\b|\bcamp(?!fire)|campsite/i], ['mountain', /mountain|\bhik|\btrails?\b|climb|summit|\bpeaks?\b|trek|adventure/i], ['tree', /forest|\btrees?\b|nature|woods|outdoor|wild/i],
+  ['tent', /shelter|\btents?\b|\bcamp(?!fire|us(?:es)?\b)|campsite/i], ['mountain', /mountain|\bhik|\btrails?\b|climb|summit|\bpeaks?\b|trek|adventure/i], ['tree', /forest|\btrees?\b|nature|woods|outdoor|wild/i],
 
   ['backpack', /backpack|\bpack\b|\bbags?\b|\bgear\b|equipment|essentials/i], ['shirt', /cloth|\bwear|layers?\b|\bdress|outfit|apparel|wardrobe|shirt|jacket|uniform|footwear|shoes|boots/i],
   ['pot', /\bcook(?!ies?\b)|kitchen|recipe|\bpots?\b|\bpans?\b|ingredient|\bmethod\b/i], ['cutlery', /\bfood|\bmeals?\b|\beat|dinner|lunch|breakfast|\bmenu|snack|nutrition|feast|\bdiet/i],
@@ -189,7 +189,7 @@ const WORDS = [
   ['flag', /final|departure|finish|next steps|conclusion|milestone|getting started|before you (go|leave)/i], ['target', /objective|\baims?\b|target|\bgoals?\b|mission/i],
   ['lightbulb', /\btips?\b|\bideas?\b|advice|\bhints?\b|insight|introduction|(?<!in the |the )background|\bwhy\b/i], ['heart', /\blove|\bcare\b|wellbeing|wellness|thank|appreciat|\bvalues\b/i],
   ['money', /budget|\bcosts?\b|price|money|financ|\bpay|salary|expense|fund|income|saving/i], ['chart', /result|report|\bdata\b|statistic|growth|sales|performance|analys|metric|market/i],
-  ['briefcase', /\bwork|\bjobs?\b|career|experience|employ|business|professional|company/i], ['gradcap', /educat|school|degree|\bstudy|qualification|training|course|universit|college/i],
+  ['briefcase', /\bwork|\bjobs?\b|career|experience|employ|business|professional|company/i], ['gradcap', /educat|school|degree|\bstudy|qualification|training|course|universit|college|graduat|mortarboard|\bcampus|\bopen day|\bdiploma|\bacademic/i],
   ['book', /\bstor(?:y|ies)\b|\bread(?:ing|ers?)?\b|librar|\bbooks?\b|reading|\blearn|literature|chapter|story|reference/i], ['people', /\bteam|family|people|\bkids?\b|children|guests|members|staff|parents|friends|community|attendees/i],
   ['house', /\bhome|\bhouse|household|property|\brent|moving|apartment/i], ['car', /\bcars?\b|driving|\bdrive|vehicle|\broad|transport|parking/i],
   ['plane', /flight|\btravel|\bplane|airport|\btrip|journey|abroad/i], ['suitcase', /luggage|suitcase|packing/i], ['envelope', /e-?mail|\bletter|\bmail\b|message|invitation|rsvp/i],
