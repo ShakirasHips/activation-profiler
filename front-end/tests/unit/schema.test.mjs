@@ -834,7 +834,7 @@ test('deck and letter follow-ups: a new slide goes to the model, "remove the las
   assert.ok(ts[1].revise && !ts[1].restyle, 'a new slide is written by the model');
   assert.ok(ts.slice(2).every((t) => t.restyle));
   const md = '---\ntype: slides\n---\n# Reading\nAssembly\n\n## One\n- a\n\n## Two\n- b\n\n## Three\n- c\n\n## Four\n- d';
-  assert.deepEqual([...makeDocument('pptx', md, ts[0].about, ts[4].theme, { revise: true }).html.matchAll(/<h2>([^<]*)<\/h2>/g)].map((m) => m[1]), ['Why We Love Reading', 'One', 'Three']);
+  assert.deepEqual([...makeDocument('pptx', md, ts[0].about, ts[4].theme, { revise: true }).html.matchAll(/<h2>([^<]*)<\/h2>/g)].map((m) => m[1]), ['Why We Love Reading', 'Two', 'Three'], 'slide 2 is the one after the cover, as the view numbers them');
   const letter = documentTurns(['Write a cover letter for a junior designer job', 'make it fit on one page']);
   assert.equal(letter[0].theme?.layout?.page, undefined, 'no US Letter');
   assert.equal(letter[1].restyle, true);
@@ -1075,4 +1075,23 @@ test('a chart asked for and written as a list of figures is drawn as a chart; a 
   assert.notEqual(iconFor('The Power of Simple Habits'), 'battery');
   assert.equal(iconFor('power bills'), 'battery');
   assert.equal(iconFor('Fix Leaks Before They Become Habits'), 'wrench');
+});
+
+test('"swap slides 2 and 3" is the page\'s, counted from the cover and in order with slides taken out; "double the quantities" changes the recipe card (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const ts = documentTurns(['Make a 5-slide pitch deck for a dog-walking app called Walkies', 'swap slides 2 and 3', 'delete slide 2']);
+  assert.ok(ts[1].restyle && ts[2].restyle);
+  const md = '---\ntype: slides\n---\n# Walkies\nPitch\n\n## Problem\n- a\n\n## Solution\n- b\n\n## Market\n- c';
+  const titles = (theme) => [...makeDocument('pptx', md, ts[0].about, theme, { revise: true }).html.matchAll(/<h2>([^<]*)<\/h2>/g)].map((m) => m[1]);
+  assert.deepEqual(titles(ts[1].theme), ['Walkies', 'Solution', 'Problem', 'Market']);
+  assert.deepEqual(titles(ts[2].theme), ['Walkies', 'Problem', 'Market']);
+  const r = documentTurns(['Make a recipe card for chocolate chip cookies', 'double the quantities', 'make it serve 12']);
+  assert.ok(r[1]?.revise && r[2]?.revise && r[1].kind === r[0].kind);
+});
+
+test('"make the background light blue" is a pale blue page, not a mid blue (2026-11-07)', async () => {
+  const { colourAsks } = await import('../../chat/themes.js');
+  const lum = (h) => [0, 2, 4].reduce((n, i) => n + parseInt(h.slice(i, i + 2), 16), 0) / 765;
+  assert.ok(lum(colourAsks('make the background light blue').parts.page) > 0.8);
+  assert.equal(colourAsks('make the headings light blue').parts.headings, '799FCE', 'a heading\'s light blue as before');
 });

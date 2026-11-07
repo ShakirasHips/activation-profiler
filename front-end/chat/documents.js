@@ -57,7 +57,8 @@ export function documentKind(question) {
 // theme", "add a section on food", "make it shorter", "now as slides"): the reply is the document written again.
 // Asked to restyle a PDF, the chat took it for an ordinary question, the model wasn't told its reply becomes the
 // file, and it wrote "I cannot directly generate a downloadable .pdf file" (2026-11-06).
-const REVISE = /\b(move|put|place|centre|center|align|swap|hide|show|enlarge|shrink|resize|bigger|smaller|adjust(?:ing)?|chang(?:e|ing)|edit(?:ing)?|updat(?:e|ing)|revis(?:e|ing)|rewrit(?:e|ing)|redo|re-do|add(?:ing)?|remov(?:e|ing)|delet(?:e|ing)|drop(?:ping)?|includ(?:e|ing)|shorten(?:ing)?|lengthen(?:ing)?|expand(?:ing)?|extend(?:ing)?|cut(?:ting)?|trim(?:ming)?|fix(?:ing)?|turn(?:ing)?|convert(?:ing)?|put(?:ting)?|reformat|format|shorter|longer|simpler|replac(?:e|ing)|swap(?:ping)?|renam(?:e|ing)|translat(?:e|ing)|simplify|tweak|improv(?:e|ing)|modify|reword|rephrase|polish|tailor|reorder|sort|split|merg(?:e|ing)|combin(?:e|ing)|instead|mak(?:e|ing) (?:it|this|that|them|the|these|those|each|every|all|my|a bit|some))\b|\btoo (?:long|short|much|many|plain|boring|busy|wordy|formal|casual|bland|dull)\b/i;
+// (A recipe's quantities scaled, "double the quantities", 2026-11-07: answered in the chat, the card's look lost.)
+const REVISE = /\b(doubl(?:e|ing)|halv(?:e|ing)|tripl(?:e|ing)|scal(?:e|ing) (?:it|this|the recipe|(?:it |the recipe )?(?:up|down))|(?:to )?serves? \d+|for \d+ (?:people|servings|guests|kids|adults)|move|put|place|centre|center|align|swap|hide|show|enlarge|shrink|resize|bigger|smaller|adjust(?:ing)?|chang(?:e|ing)|edit(?:ing)?|updat(?:e|ing)|revis(?:e|ing)|rewrit(?:e|ing)|redo|re-do|add(?:ing)?|remov(?:e|ing)|delet(?:e|ing)|drop(?:ping)?|includ(?:e|ing)|shorten(?:ing)?|lengthen(?:ing)?|expand(?:ing)?|extend(?:ing)?|cut(?:ting)?|trim(?:ming)?|fix(?:ing)?|turn(?:ing)?|convert(?:ing)?|put(?:ting)?|reformat|format|shorter|longer|simpler|replac(?:e|ing)|swap(?:ping)?|renam(?:e|ing)|translat(?:e|ing)|simplify|tweak|improv(?:e|ing)|modify|reword|rephrase|polish|tailor|reorder|sort|split|merg(?:e|ing)|combin(?:e|ing)|instead|mak(?:e|ing) (?:it|this|that|them|the|these|those|each|every|all|my|a bit|some))\b|\btoo (?:long|short|much|many|plain|boring|busy|wordy|formal|casual|bland|dull)\b/i;
 // A question about it ("is there anything I've missed?") is answered as one; "what about adding a map?" isn't one.
 const ASKING_BACK = /^\s*(what|how|why|when|where|which|who|is|are|does|do|should)\b(?!\s+about\b)/i;
 // Thanks, which may name the look ("love the colours") without asking for another.
@@ -1667,10 +1668,23 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     if (moves.textSize) doc.meta.textsize = moves.textSize;
     if (moves.title) doc.title = moves.title;
     // A slide or section taken out: its heading and what follows it, to the next heading of its level.
+    // (A deck's slides are counted with its cover as the first, as its view numbers them: "delete slide 2" took out
+    // the third, 2026-11-07.) Two swapped: "swap slides 2 and 3".
     for (const drop of moves.drop ?? []) {
       const heads = doc.blocks.map((b, k) => (b.type === 'heading' && b.level <= 2 ? k : -1)).filter((k) => k >= 0);
-      const at = drop.at < 0 ? heads.length - 1 : drop.at - 1;
-      if (heads[at] !== undefined) doc.blocks.splice(heads[at], (heads[at + 1] ?? doc.blocks.length) - heads[at]);
+      const off = kind === 'pptx' && /^(slide|page)/.test(drop.what ?? '') && doc.title ? 2 : 1;
+      const index = (n) => (n < 0 ? heads.length - 1 : n - off);
+      const foot = doc.blocks.findIndex((b, k) => k > (heads.at(-1) ?? 0) && (b.type === 'bottom' || b.type === 'footer'));
+      const span = (i) => [heads[i], heads[i + 1] ?? (foot >= 0 ? foot : doc.blocks.length)];
+      if (drop.op === 'swap') {
+        let [i, j] = [index(drop.at), index(drop.with)].sort((x, y) => x - y);
+        if (i < 0 || i === j || heads[i] === undefined || heads[j] === undefined) continue;
+        const [a0, a1] = span(i), [b0, b1] = span(j), bs = doc.blocks;
+        doc.blocks = [...bs.slice(0, a0), ...bs.slice(b0, b1), ...bs.slice(a1, b0), ...bs.slice(a0, a1), ...bs.slice(b1)];
+        continue;
+      }
+      const at = index(drop.at);
+      if (at >= 0 && heads[at] !== undefined) doc.blocks.splice(...(([s0, s1]) => [s0, s1 - s0])(span(at)));
     }
     if (moves.backdrop) { if (moves.backdrop === 'none') delete doc.meta.backdrop; else doc.meta.backdrop = moves.backdrop; }
     // The page's size as asked (the request, or a follow-up's "make it A5 landscape"); one the model chose unasked

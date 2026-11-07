@@ -53,6 +53,14 @@ export function layoutAsks(text) {
   const ORD2 = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, last: -1, final: -1 };
   const cut = /\b(?:remove|delete|drop|take out|get rid of)\s+(?:the\s+)?(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|last|final)\s+(slide|section|page)|(slide|section)\s+(\d{1,2}))\b/i.exec(q);
   if (cut) out.drop = [{ what: (cut[2] ?? cut[3]).toLowerCase(), at: cut[1] ? ORD2[cut[1].toLowerCase()] : Number(cut[4]) }];
+  // Two slides or sections swapped ("swap slides 2 and 3", "swap the second and third slides"): in the same list as
+  // those taken out, so they apply in the order asked.
+  const NTH = '(\\d{1,2}|first|second|third|fourth|fifth|sixth|seventh|eighth|last|final)';
+  const swap = new RegExp(`\\b(?:swap|switch|exchange)\\s+(?:the\\s+)?(?:(slides?|sections?|pages?)\\s+${NTH}\\s+(?:and|with)\\s+(?:slide\\s+|section\\s+|page\\s+)?${NTH}|${NTH}\\s+and\\s+(?:the\\s+)?${NTH}\\s+(slides?|sections?|pages?))\\b`, 'i').exec(q);
+  if (swap) {
+    const n = (w) => (/^\d+$/.test(w) ? Number(w) : ORD2[w.toLowerCase()]);
+    out.drop = [...(out.drop ?? []), { op: 'swap', what: (swap[1] ?? swap[6]).toLowerCase().replace(/s$/, ''), at: n(swap[2] ?? swap[4]), with: n(swap[3] ?? swap[5]) }];
+  }
   const retitle = /\b(?:change|rename|make)\s+(?:the\s+)?(?:main\s+)?title\s+(?:to|into)\s+["“']?(.{2,80}?)["”']?\s*[.!]?\s*$/i.exec(q);
   if (retitle) out.title = retitle[1].trim();
   // "Make it fit on one page": kept to that many pages by the page.
@@ -229,11 +237,12 @@ export function colourAsks(text) {
       if (name && next && !AS_COLOUR.test(clause.slice(0, m.index)) && !ofDesign(next) && !ofDesign(then)) continue;
       let hex = name ? COLOURS[name] : m[3].slice(1).toUpperCase();
       if (hex.length === 3) hex = [...hex].map((c) => c + c).join('');
+      const base = hex;
       if (m[1]) hex = mix(hex, ...SHADE[m[1].toLowerCase()]);
       // "Less red", "no pink", "without the green": a colour to take out (2026-11-07: "make it less red" made a
       // Christmas card redder).
       if (/\b(less|no|not|without|fewer|too much|too)\s+(?:so\s+|the\s+|as\s+)?$/i.test(clause.slice(0, m.index))) { out.less.push(hex); continue; }
-      found.push({ hex, thing: name && THINGS.has(name), at: m.index });
+      found.push({ hex, base, shade: m[1]?.toLowerCase(), thing: name && THINGS.has(name), at: m.index });
     }
     // The part named first in the phrase (and any named in a phrase before with no colour: "the mountains and trees").
     const named = PARTS.map(([part, re]) => [part, re.exec(clause)?.index ?? -1]).filter(([, at]) => at >= 0).sort((a, b) => a[1] - b[1]);
@@ -245,7 +254,8 @@ export function colourAsks(text) {
       pending = named.length && clause.trim().split(/\s+/).length <= 4 ? [named[0][0]] : [];
       continue;
     }
-    if (parts.length) for (const p of parts) out.parts[p] = ok[0].hex;
+    // (A light or pale page is paler than a light heading: "make the background light blue" was a mid blue, #799FCE.)
+    if (parts.length) for (const p of parts) out.parts[p] = p === 'page' && /^(light|pale|pastel|soft)$/.test(ok[0].shade ?? '') ? mix(ok[0].base, 'FFFFFF', 0.78) : ok[0].hex;
     else out.main.push(...ok.map((c) => c.hex));
     pending = [];
   }
