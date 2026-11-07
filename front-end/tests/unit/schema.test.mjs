@@ -492,7 +492,7 @@ test('"make the text bigger", "centre everything", "add a border": the page does
   const { documentTurns } = await import('../../chat/documents.js');
   const ts = documentTurns(['Write a one page report on remote work', 'make the text bigger', 'centre everything', 'add a border', 'change the text to say hello']);
   assert.ok(ts.slice(1, 4).every((t) => t.restyle), 'laid out again by the page');
-  assert.deepEqual(ts[3].theme.layout, { textSize: 'big', align: 'centre', frame: 'add' });
+  assert.deepEqual(ts[3].theme.layout, { fit: 1, textSize: 'big', align: 'centre', frame: 'add' }); // ("a one page report": kept to one page)
   assert.ok(ts[4].revise && !ts[4].restyle, 'new words go to the model');
   const doc = '---\ntype: report\nlook: modern\n---\n# Remote Work\nPros and cons\n\nRemote work saves commuting time.\n\n## Pros\n- Flexibility';
   const a = latin(makeDocument('pdf', doc, ts[0].about, null).bytes), b = latin(makeDocument('pdf', doc, ts[0].about, ts[3].theme, { revise: true }).bytes);
@@ -826,4 +826,17 @@ test('a small design with more than its page holds moves up a size (A5, then A4)
   assert.equal((pdf.match(/\/Type \/Page\b/g) ?? []).length, 1);
   assert.ok(!pdf.includes('/MediaBox [0 0 255.12 155.91]'), 'not the business card size');
   assert.ok(latin(docPdf(parseDoc('---\ntype: business card\n---\n# Sam Lee\nPhotographer')).bytes).includes('/MediaBox [0 0 255.12 155.91]'), 'a short one keeps it');
+});
+
+test('deck and letter follow-ups: a new slide goes to the model, "remove the last slide" and "change the title to …" the page does (and they add up), "make it fit on one page" too, and a cover letter isn\'t US Letter paper (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const ts = documentTurns(['Make a 5-slide presentation on the benefits of reading', 'add a slide about choosing a good book after the second slide', 'remove the last slide', 'change the title to Why We Love Reading', 'delete slide 2']);
+  assert.ok(ts[1].revise && !ts[1].restyle, 'a new slide is written by the model');
+  assert.ok(ts.slice(2).every((t) => t.restyle));
+  const md = '---\ntype: slides\n---\n# Reading\nAssembly\n\n## One\n- a\n\n## Two\n- b\n\n## Three\n- c\n\n## Four\n- d';
+  assert.deepEqual([...makeDocument('pptx', md, ts[0].about, ts[4].theme, { revise: true }).html.matchAll(/<h2>([^<]*)<\/h2>/g)].map((m) => m[1]), ['Why We Love Reading', 'One', 'Three']);
+  const letter = documentTurns(['Write a cover letter for a junior designer job', 'make it fit on one page']);
+  assert.equal(letter[0].theme?.layout?.page, undefined, 'no US Letter');
+  assert.equal(letter[1].restyle, true);
+  assert.equal(letter[1].theme.layout.fit, 1);
 });

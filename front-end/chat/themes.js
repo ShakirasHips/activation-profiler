@@ -18,8 +18,9 @@ export const asksForLook = (text) => STYLE.test(text) || DARK.test(text) || LIGH
 const PLACES = [['icon', /\b(hearts?|icons?|symbols?|emblem|motif|logo|pictures?|images?|photos?|cake|star)\b/i], ['title', /\b(title|headline|main heading|(?:the|my|their|his|her) name)\b/i],
   ['details', /\b(details|info(?:rmation)?|the date|date and time|time and place|when and where|the time|the venue|location|address|fields|(?:phone )?number|contact)\b/i]];
 // Moves asked before and now: the later wins, but signature lines add up.
-const mergeMoves = (before = {}, now = {}) => ({ ...before, ...now, ...(before.sign || now.sign ? { sign: [...new Set([...(before.sign ?? []), ...(now.sign ?? [])])] } : {}) });
-export const PAGE_ASK = /\b(a[3-6]|us letter|letter|legal|square|landscape|portrait|postcard|tabloid)\b/gi;
+const mergeMoves = (before = {}, now = {}) => ({ ...before, ...now, ...(before.sign || now.sign ? { sign: [...new Set([...(before.sign ?? []), ...(now.sign ?? [])])] } : {}), ...(before.drop || now.drop ? { drop: [...(before.drop ?? []), ...(now.drop ?? [])] } : {}) });
+// ("Letter" only as a paper: "a cover letter" was set on US Letter, 2026-11-07.)
+export const PAGE_ASK = /\b(a[3-6]|us letter|letter[- ]size(?:d)?|letter paper|legal(?:[- ]size)?|square|landscape|portrait|postcard|tabloid)\b/gi;
 // "Add a picture of a lemon": what the picture shows, which the page sets itself.
 export const PICTURE_OF = /\b(?:picture|image|drawing|illustration|photo|icon|graphic)\s+of\s+(?:a |an |the |some )?([a-z][a-z' -]{1,40}?)(?=\s*(?:$|[.,!?]|\b(?:on|to|at|in|and|please)\b))/i;
 const COLUMNS = /\b(one|single|1|two|2|three|3)[- ]columns?\b/i;
@@ -45,7 +46,18 @@ export function layoutAsks(text) {
   // An item put at a place in a list ("add an interval after the third performance": the 4B appended a jumble).
   const ORD = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10, last: -1 };
   const ins = /\b(?:add|insert|put)\s+(?:an?\s+|the\s+)?([a-z][\w' -]{1,40}?)\s+(after|before)\s+(?:the\s+)?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|\d{1,2})(?:st|nd|rd|th)?\s*(?:one|item|performance|act|song|piece|talk|session|point|step|speaker|course|stop|day)?\b/i.exec(q);
-  if (ins) out.insert = { text: ins[1].trim(), where: ins[2].toLowerCase(), at: ORD[ins[3].toLowerCase()] ?? Number(ins[3]) };
+  // (A slide, page or section isn't an item: it is written by the model.)
+  if (ins && !/^(?:new\s+)?(?:slides?|pages?|sections?|chapters?|paragraphs?)\b/i.test(ins[1])) out.insert = { text: ins[1].trim(), where: ins[2].toLowerCase(), at: ORD[ins[3].toLowerCase()] ?? Number(ins[3]) };
+  // A slide or section taken out ("remove the last slide", "delete slide 3"), and a new title ("change the title to
+  // Why We Love Reading"): exact edits the page makes itself.
+  const ORD2 = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, last: -1, final: -1 };
+  const cut = /\b(?:remove|delete|drop|take out|get rid of)\s+(?:the\s+)?(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|last|final)\s+(slide|section|page)|(slide|section)\s+(\d{1,2}))\b/i.exec(q);
+  if (cut) out.drop = [{ what: (cut[2] ?? cut[3]).toLowerCase(), at: cut[1] ? ORD2[cut[1].toLowerCase()] : Number(cut[4]) }];
+  const retitle = /\b(?:change|rename|make)\s+(?:the\s+)?(?:main\s+)?title\s+(?:to|into)\s+["“']?(.{2,80}?)["”']?\s*[.!]?\s*$/i.exec(q);
+  if (retitle) out.title = retitle[1].trim();
+  // "Make it fit on one page": kept to that many pages by the page.
+  const fitAsk = /\b(?:fit|keep|get)\s+(?:it|this|everything|it all)?\s*(?:on|onto|to|in|into|within)\s+(one|1|a single|two|2|three|3)\s+pages?\b|\b(one|1|two|2)[- ]pager?\b/i.exec(q);
+  if (fitAsk) out.fit = { one: 1, '1': 1, 'a single': 1, two: 2, '2': 2, three: 3, '3': 3 }[(fitAsk[1] ?? fitAsk[2]).toLowerCase()];
   // A signature line for someone ("add a signature line for the instructor, Dana Wu": the 4B sent it back unchanged).
   const sig = /\b(?:add|put|include)\s+(?:a\s+|another\s+)?signature(?:\s+line)?s?\s+for\s+(?:the\s+|our\s+|my\s+)?(?:([a-z][\w ]{1,30}?),?\s+)?((?:(?:Dr|Mr|Mrs|Ms|Miss|Prof)\.?\s+)?[A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+)*)/.exec(q);
   if (sig) out.sign = [`${sig[2].trim()}${sig[1] ? `, ${sig[1].trim()[0].toUpperCase()}${sig[1].trim().slice(1)}` : ''}`];

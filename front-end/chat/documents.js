@@ -100,6 +100,10 @@ export function documentTurn(question, prev = null) {
     // ("Make the name bigger": a size, not a new name.)
     let said = hasColourAsk(q) ? q.replace(/\b(text|writing|words|fonts?|lettering)\b/gi, '') : q;
     if (/\b(bigger|larger|smaller|enlarge|shrink)\b/i.test(q)) said = said.replace(/\b(the|my|their|his|her) names?\b/gi, '');
+    // (A slide taken out or a new title: the page's.)
+    if (layoutAsks(q).drop || layoutAsks(q).title) said = '';
+    // ("Make it fit on one page": the page's.)
+    if (layoutAsks(q).fit) said = said.replace(/\b(fit|pages?)\b/gi, '');
     // (An item put at a place in a list, or a signature line: the page's, not new words.)
     if (layoutAsks(q).insert) said = said.replace(/\b(add(?:ing)?|insert|put)\b/gi, '');
     if (layoutAsks(q).sign) said = said.replace(/\b(add(?:ing)?|put|include|signed?|names?|lines?)\b/gi, '');
@@ -1589,6 +1593,14 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     // where) at the top or the bottom, pictures bigger or smaller (the title's size is the PDF's, schema.js).
     const moves = theme?.layout ?? {};
     if (moves.columns) doc.meta.columns = String(moves.columns);
+    if (moves.fit) doc.meta.fit = String(moves.fit);
+    if (moves.title) doc.title = moves.title;
+    // A slide or section taken out: its heading and what follows it, to the next heading of its level.
+    for (const drop of moves.drop ?? []) {
+      const heads = doc.blocks.map((b, k) => (b.type === 'heading' && b.level <= 2 ? k : -1)).filter((k) => k >= 0);
+      const at = drop.at < 0 ? heads.length - 1 : drop.at - 1;
+      if (heads[at] !== undefined) doc.blocks.splice(heads[at], (heads[at + 1] ?? doc.blocks.length) - heads[at]);
+    }
     if (moves.backdrop) { if (moves.backdrop === 'none') delete doc.meta.backdrop; else doc.meta.backdrop = moves.backdrop; }
     // The page's size as asked (the request, or a follow-up's "make it A5 landscape"); one the model chose unasked
     // left out (the 4B copied the note's "A5 landscape" onto a poster, 2026-11-07).
