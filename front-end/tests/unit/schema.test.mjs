@@ -454,3 +454,12 @@ test("a change to a document is asked without a skeleton, and a skeleton's slot 
   assert.ok(words.includes('I hope this holiday brings you warmth.') && words.includes('From Ella'));
   assert.ok(!/warm message of a few sentences|who it is from|line under it/.test(words));
 });
+
+test("a paragraph describing the design isn't the document's, and a look written with its description is read (the 4B's business card, 2026-11-07)", async () => {
+  const { docSpec } = await import('../../chat/schema.js');
+  const d = parseDoc('---\ntype: business card\nlook: modern (business)\n---\n# Sam Lee\nFreelance Photographer\n\n::: fields\n- Phone: 0412 000 111\n:::\n\nThe card features a clean, professional layout. The background is a solid dark charcoal colour. The text is printed in white using a crisp, sans-serif typeface.');
+  assert.deepEqual(d.blocks.map((b) => b.type), ['fields']);
+  assert.equal(docSpec(d).name, 'modern');
+  const kept = parseDoc('# Review\nQ3\n\nThis line mixes **bold**, *italic* and ***bold italic*** text with a layout note.\n\nOur design team grew, and the office layout and colour scheme changed.');
+  assert.equal(kept.blocks.length, 2, 'words about bold or a design team are kept');
+});

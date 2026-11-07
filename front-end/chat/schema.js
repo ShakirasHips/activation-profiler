@@ -149,6 +149,9 @@ export function menuItems(b, menu = false) {
 }
 // Blocks with content of their own (not a picture, a break or the contents).
 const TAKES = new Set(['stats', 'chart', 'callout', 'quote', 'fields', 'signature', 'action', 'panel', 'sidebar', 'bottom', 'caption', 'timeline', 'group', 'centre', 'columns', 'split']);
+// …said of the document itself ("the card features", "the text is printed", "the name … is centred").
+const DESIGN_SAID = /\b(the|this|its) (card|poster|flyer|invitation|menu|certificate|sign|design|layout|page|document|background|text|title|name|heading|contact details)\b[^.]*?\b(is|are|features?|uses?|appears?|printed|set|placed|sits?)\b/i;
+const DESIGN_WORDS = /\b(layout|background|typeface|fonts?|font size|sans-serif|serif|cent(?:er|re)d|aligned|contrast|colou?r(?:ed|s)?|printed in|bold|italic|margins?|white ?space|clutter|design|palette)\b/gi;
 // The note's own shorthand for what goes inside, copied as content.
 const PLACEHOLDER = /^[-*]?\s*(key\s*:\s*value|value\s*\|\s*label|name,?\s*role|label\s*\|\s*value|what sits at the foot|words|title)\s*$/i;
 const LEAF = new Set(['timeline', 'stats', 'chart', 'picture', 'fields', 'signature', 'contents', 'action', 'pagebreak', 'quote', 'caption', 'footer', 'header']);
@@ -293,6 +296,9 @@ function blocksIn(lines, notes) {
   const kept = [];
   for (const b of out) {
     if (b.type === 'chart' && !b.rows?.length) continue;
+    // A paragraph describing how the document looks ("The card features a clean, professional layout… printed in
+    // white using a crisp, sans-serif typeface…", the 4B's business card): not its words.
+    if (b.type === 'para' && (plain(b.lines.flat()).match(DESIGN_WORDS) ?? []).length >= 3 && DESIGN_SAID.test(plain(b.lines.flat()))) continue;
     if (b.type === 'stats' && !b.tiles.length) continue;
     // A box with a title and nothing in it ("::: callout tip | Chef's Note", closed at once) isn't drawn.
     if (b.type === 'callout' && !b.blocks?.length) continue;
@@ -558,7 +564,8 @@ const no = (v) => /^(no|false|off|0|none)$/i.test(String(v ?? ''));
 const LOOK_NAMES = ['modern', 'elegant', 'outdoors', 'ocean', 'kitchen', 'party', 'festive', 'winter', 'garden', 'autumn', 'artdeco', 'plain'];
 export function docSpec(doc) {
   const m = doc.meta, colours = [m.colours, m.colors, m.colour, m.color].filter(Boolean).join(', ');
-  const look = String(m.look ?? m.style ?? m.theme ?? '').toLowerCase();
+  // ("modern (business)": the note's description of the look copied with it.)
+  const look = String(m.look ?? m.style ?? m.theme ?? '').toLowerCase().replace(/\s*\(.*?\)\s*/g, ' ').trim();
   const spec = themeFor(`${look} theme ${colours ? `in ${colours}` : ''}`.trim(), null, `${doc.title} ${m.type ?? ''}`) ?? { name: 'modern' };
   // A look named as the note names them ("artdeco" in one word wasn't known: the 4B's art deco poster came out modern).
   const known = look.replace(/[\s_-]+/g, '');
