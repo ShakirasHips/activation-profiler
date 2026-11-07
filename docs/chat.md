@@ -1221,6 +1221,15 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       "10:00 AM" into a key and a value, the note's look description ("outdoor: camping, hiking, yoga") was printed
       before a second header, and a certificate was portrait with a made-up 2023 date (an award certificate is
       landscape and dated today, a long one with tables stays portrait). The dinosaur party's five changes all held.
+    - *A guitar school, a café menu, a water deck and a 30th* (`d16`; 13 of the 16 follow-ups were the page's, all
+      held). "Put it in two columns" on the menu left the second column empty (a page's columns only filled one after
+      another; a piece's are balanced now, each section kept whole), "add (GF) after the gluten-free dishes" put the
+      marks after the prices, which fell into the descriptions (marks go by the name), "(555) 123-4567" became
+      "([phone])", "add a slide with a chart of where household water goes" came back as bullets of percentages
+      (drawn as a chart where one was asked for; the 4B's add to 115%), "add a picture of a guitar" drew a music note
+      (a guitar icon), a tap slide had no icon and "The Power of Simple Habits" a battery. Found by the regression
+      check: a 2B "service ticket" was laid out as an event ticket on a postcard (a service, repair or job ticket is
+      a document now).
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
