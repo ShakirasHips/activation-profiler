@@ -15,7 +15,7 @@ export const asksForLook = (text) => STYLE.test(text) || SOFT.test(text) || LOUD
 // or bigger or smaller.
 // The title, a design's details (when and where) and its pictures too (2026-11-07: "make the title bigger" and "move
 // the details to the bottom" on the 4B's flyer changed nothing), and how many columns.
-const PLACES = [['headings', /\b(?:headings?|section titles?|sub-?headings?)\b/i], ['icon', /\b(hearts?|icons?|symbols?|emblem|motif|logo|pictures?|images?|photos?|cake|star)\b/i], ['title', /\b(title|headline|main heading|(?:the|my|our|their|his|her) (?:\w+'s )?names?|\w+'s names?)\b/i],
+const PLACES = [['headings', /\b(?:headings?|section titles?|sub-?headings?)\b/i], ['icon', /\b(hearts?|icons?|symbols?|emblem|motif|logo|pictures?|pics?|images?|photos?|cake|star)\b/i], ['title', /\b(title|headline|main heading|(?:the|my|our|their|his|her) (?:\w+'s )?names?|\w+'s names?)\b/i],
   ['details', /\b(details|info(?:rmation)?|the date|date and time|time and place|when and where|the time|the venue|location|address|fields|(?:phone )?number|contact)\b/i]];
 // Moves asked before and now: the later wins, but signature lines add up.
 const mergeMoves = (before = {}, now = {}) => ({ ...before, ...now, ...(before.small || now.small ? { small: [...new Set([...(before.small ?? []), ...(now.small ?? [])])] } : {}), ...(before.sign || now.sign ? { sign: [...new Set([...(before.sign ?? []), ...(now.sign ?? [])])] } : {}), ...(before.drop || now.drop ? { drop: [...(before.drop ?? []), ...(now.drop ?? [])] } : {}) });
@@ -109,6 +109,10 @@ export function layoutAsks(text) {
   // usual size, 2026-11-07): those words set small wherever they are.
   const fine = /\b(?:add|put|include|write)\s+["“']?(.{3,80}?)["”']?\s+(?:(?:at|to|on)\s+the\s+(?:bottom|top|end|foot|back)\s+)?in\s+(?:small|tiny|smaller|fine|little)\s+(?:text|print|letters|font|writing|type)\b/i.exec(q);
   if (fine) out.small = [fine[1].trim()];
+  // The words too small or hard to read ("everything is too small", "make the writing easier to read": chat, 2026-11-07).
+  if (/\b(?:text|writing|words|font|everything|it(?:'s| is)?)\s+(?:is\s+|are\s+)?(?:too|way too|a bit)\s+(?:small|tiny)\b|\b(?:hard|difficult)\s+to\s+read\b|\beasier\s+to\s+read\b|\bcan['’]?t\s+read\b/i.test(q)) out.textSize = 'big';
+  // The title on one line, or too long or big ("can the title be on one line"): smaller.
+  if (/\btitle\b[^.]{0,20}\b(?:on|in|onto|fit (?:on|in))\s+(?:one|a single)\s+line\b|\btitle\b[^.]{0,12}\btoo\s+(?:long|big|large)\b/i.test(q)) out.titleSize = 'small';
   // The whole piece smaller or bigger ("make it smaller" on a card: a size down, A5 to A6).
   const whole = /^\s*(?:can you\s+|please\s+)?make\s+(?:it|this|the (?:card|invitation|invite|poster|flyer|sign|ticket|page|design|certificate))\s+(?:a bit |a little |much |a size )?(smaller|bigger|larger)\s*(?:please)?[.!]?\s*$/i.exec(q);
   if (whole) out.pageStep = /smaller/i.test(whole[1]) ? -1 : 1;
@@ -117,7 +121,8 @@ export function layoutAsks(text) {
   // A detail made to stand out ("make the price stand out more": the 4B sent it back unchanged, 2026-11-07).
   const STRESSED = 'price|cost|fee|date|time|phone(?:\\s+number)?|number|address|venue|place|location|email|website|reward|deadline|discount|offer';
   const stress = new RegExp(`\\b(?:make|have|let|get)\\s+(?:the\\s+|our\\s+|my\\s+)?(?:[a-z]+\\s+)?(${STRESSED})s?\\s+(?:really\\s+|much\\s+)?(?:stand\\s+out|pop|more\\s+(?:visible|prominent|noticeable|obvious|eye-?catching)|easier\\s+to\\s+see|bolder|clearer|eye-?catching)`, 'i').exec(q)
-    ?? new RegExp(`\\b(?:highlight|emphasi[sz]e)\\s+(?:the\\s+)?(${STRESSED})\\b`, 'i').exec(q);
+    ?? new RegExp(`\\b(?:highlight|emphasi[sz]e)\\s+(?:the\\s+)?(${STRESSED})\\b`, 'i').exec(q)
+    ?? new RegExp(`\\b(?:put|make|set)\\s+(?:the\\s+|our\\s+|my\\s+)?(?:[a-z]+\\s+)?(${STRESSED})s?\\s+(?:in\\s+)?bold\\b`, 'i').exec(q);
   if (stress) out.stress = stress[1].toLowerCase().replace(/\s+number$/, '');
   // ("Make the details stand out": the details bigger.)
   if (!stress && /\b(?:details|info(?:rmation)?|when and where|date and time)\s+(?:really\s+)?(?:stand\s+out|pop|more\s+(?:visible|prominent|noticeable))/i.test(q)) out.detailsSize = 'big';
@@ -156,15 +161,16 @@ export function stressed(stress, key, value = '') {
 const PICTURES = /\b(pictures?|images?|icons?|illustrations?|illustrated|drawings?|graphics|clip ?art|visuals?)\b/i;
 const NO_PICTURES = /\b(?:no|without|remove|drop|lose|fewer|less)\b(?:\s+\w+){0,2}\s+(?:pictures?|images?|icons?|illustrations?|drawings?|graphics|clip ?art|visuals?)\b/i;
 // Asks for no look.
-const PLAIN = /\b(plain|no theme|printer[- ]friendly|print[- ]friendly|(?:to )?save (?:on )?ink|ink[- ]saving|without (?:the |a |any )?(?:theme|style|colou?rs?)|remove the (?:theme|style|colou?rs?)|black and white|monochrome|default (?:look|style))\b/i;
+// ("Too plain" asks for the opposite: LOUD.)
+const PLAIN = /\b((?<!(?:too|so|very|bit|quite|rather|less|not|really)\s)plain(?![- ]?(?:looking|boring))|no theme|printer[- ]friendly|print[- ]friendly|(?:to )?save (?:on )?ink|ink[- ]saving|without (?:the |a |any )?(?:theme|style|colou?rs?)|remove the (?:theme|style|colou?rs?)|black and white|monochrome|default (?:look|style))\b/i;
 // Words that ask for a look, beside the subject that names one.
 const NAMES_LOOK = /\b(theme[sd]?|look(?:s|ing)?|retro|old[- ]fashioned|antique|fancy|styles?|styled|feel|vibe|aesthetic|colou?rful|vibrant|bright|playful|fun|modern|elegant|outdoorsy|rustic|festive|wintery|wintry|snowy|autumnal|art ?deco|vintage|sophisticated|classy|playful|tropical|nautical|floral)\b/i;
 // Asks for less of it ("make it more minimal"): the same look, without its pictures and ornaments (it turned an
 // elegant wedding invitation into the modern look's blue banner, 2026-11-07).
 // Calmer colours ("make it calmer looking": the 4B wrote "look: calm, serene, soft", laid out in the default look's
 // navy, 2026-11-07): the same look, its colours muted and lighter (`soft`), until something bolder is asked.
-const SOFT = /\b(water ?colou?rs?|calm(?:er|ing)?|serene|peaceful|relax(?:ed|ing)|soothing|tranquil|muted|pastels?|softer|toned?[- ]down|less (?:loud|bright|busy|intense|garish|harsh|bold))\b/i;
-const LOUD = /\b(bolder|brighter|vibrant|vivid|louder|punchier|more (?:colou?rful|bold|bright|striking|vibrant))\b/i;
+const SOFT = /\b(tone (?:it|this|things|the colou?rs?) down|(?:too|so) (?:much|loud|busy|bright|colou?rful|garish|intense|overwhelming)|overwhelming|water ?colou?rs?|calm(?:er|ing)?|serene|peaceful|relax(?:ed|ing)|soothing|tranquil|muted|pastels?|softer|toned?[- ]down|less (?:loud|bright|busy|intense|garish|harsh|bold))\b/i;
+const LOUD = /\b(bolder|brighter|vibrant|vivid|louder|punchier|more (?:colou?rful|bold|bright|striking|vibrant|eye-?catching|exciting|lively|fun)|eye-?catching|pop(?:s|py)?(?: more| out)?|jazz(?:ed)? (?:it |this )?up|liven (?:it |this )?up|spice (?:it |this )?up|(?:too|so|very|a bit|quite|rather) (?:plain|boring|bland|dull|flat)|boring|bland)\b/i;
 const MINIMAL = /\b(minimal(?:ist)?|simpler|cleaner|less busy|less cluttered|understated|subtle|pared[- ]back|stripped[- ]back|declutter)\b/i;
 // Asks for a dark version of the look, or a light one again ("use a dark theme": nothing changed, 2026-11-07).
 const DARK = /\b(dark|night|black)[- ](theme|mode|look|style|background|version|design|colou?rs?)\b|\bin dark\b|\bmake it dark(er)?\b|\bbackground (?:to |in |go |be )?(?:dark|black)\b/i;
@@ -295,7 +301,8 @@ export function colourAsks(text) {
       if (m[1]) hex = mix(hex, ...SHADE[m[1].toLowerCase()]);
       // "Less red", "no pink", "without the green": a colour to take out (2026-11-07: "make it less red" made a
       // Christmas card redder).
-      if (/\b(less|no|not|without|fewer|too much|too)\s+(?:so\s+|the\s+|as\s+)?$/i.test(clause.slice(0, m.index))) { out.less.push(hex); continue; }
+      // ("I don't like the green", "get rid of the red", "hate the pink": 2026-11-07, "i dont like the green" made it green.)
+      if (/\b(less|no|not|without|fewer|too much|too|(?:do ?n['’]?t|do not|didn['’]?t) (?:like|want|love)|hate|dislike|get rid of|remove|lose)\s+(?:so\s+|the\s+|as\s+|all\s+the\s+|that\s+)?$/i.test(clause.slice(0, m.index))) { out.less.push(hex); continue; }
       found.push({ hex, base, shade: m[1]?.toLowerCase(), thing: name && THINGS.has(name), at: m.index });
     }
     // The part named first in the phrase (and any named in a phrase before with no colour: "the mountains and trees").

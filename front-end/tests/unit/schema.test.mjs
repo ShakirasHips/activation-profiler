@@ -1449,3 +1449,21 @@ test('a section asked for by name that the document hasn\'t is reported, not pas
   assert.deepEqual(makeDocument('docx', md, ts[0].about, ts[2].theme, { revise: true }).unmatched, ['recommendations', 'conclusion']);
   assert.deepEqual(makeDocument('docx', md.replace('## Food', '## Conclusion'), ts[0].about, ts[2].theme, { revise: true }).unmatched, ['recommendations']);
 });
+
+test('casual design asks: "too plain" is brighter (not the plain look), "I don\'t like the green" takes green away, "make it pop", "jazz it up", "tone it down", "bigger pic", "everything is too small", "put the phone number in bold", "can the title be on one line" are the page\'s (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const first = 'Make a poster for a trivia night at the Royal Oak, Thursday 7pm, teams of up to 6';
+  const turn = (a) => documentTurns([first, a])[1];
+  assert.ok(turn('too plain').theme.vivid && turn('too plain').theme.name !== 'plain');
+  assert.equal(turn('make it plain').theme.name, 'plain');
+  const green = turn('i dont like the green').theme;
+  assert.equal(green.main, null);
+  assert.deepEqual(green.less, ['2E8B3E']);
+  for (const a of ['can u make it pop more', 'jazz it up a bit', 'make it more eye-catching']) assert.ok(turn(a).restyle && turn(a).theme.vivid, a);
+  assert.ok(turn('it is too much, tone it down').theme.soft);
+  assert.equal(turn('bigger pic').theme.layout.iconSize, 'big');
+  for (const a of ['everything is too small', 'make the writing easier to read']) assert.ok(turn(a).restyle && turn(a).theme.layout.textSize === 'big', a);
+  assert.equal(turn('put the phone number in bold').theme.layout.stress, 'number');
+  assert.ok(turn('can the title be on one line').restyle && turn('can the title be on one line').theme.layout.titleSize === 'small');
+  assert.ok(turn('less text please')?.revise, 'a change, the model\'s');
+});
