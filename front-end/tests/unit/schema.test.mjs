@@ -1637,3 +1637,10 @@ test('"Header: Minimalist, dark grey" and "Footer: Contact details placeholder" 
   const text = JSON.stringify(d.blocks);
   assert.ok(!text.includes('Minimalist') && !text.includes('Contact details placeholder') && text.includes('Thanks for reading'));
 });
+
+test('a slide never runs over onto a slide of one bullet, and six two-line bullets fit one slide (the 4B\'s tutorial deck, 2026-11-07)', async () => {
+  const b = (n) => `- Point ${n}: a bias is a systematic error in thinking that affects judgment and decision-making in daily life`;
+  const md = `---\ntype: slides\nlook: modern\n---\n# Biases\nA tutorial\n\n## Six\n${[1, 2, 3, 4, 5, 6].map(b).join('\n')}\n\n## Seven\n${[1, 2, 3, 4, 5, 6, 7].map(b).join('\n')}`;
+  const titles = [...makeDocument('pptx', md, 'a deck on biases').html.matchAll(/<h2>([^<]*)<\/h2>/g)].map((m) => m[1]);
+  assert.deepEqual(titles, ['Biases', 'Six', 'Seven']);
+});

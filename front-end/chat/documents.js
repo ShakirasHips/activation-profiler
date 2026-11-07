@@ -982,12 +982,18 @@ export function schemaSlides(doc) {
   for (const [i, sl] of out.entries()) {
     if (i === 0 || (!sl.bullets.length && !sl.visual)) { if (i === 0 || sl.visual) fitted.push(sl); continue; }
     const v = sl.visual?.kind, side = v === 'picture' || v === 'chart';
-    const room = !v ? 10 : side ? 9 : v === 'table' ? Math.max(1, 8 - sl.visual.rows.length) : 5, cpl = side ? 40 : v ? 80 : 58;
+    // (Room for 12 lines where there's nothing beside them: at 10, six two-line bullets were split with half the slide
+    // empty, 2026-11-07.)
+    // (A slide with an icon by its words, from its title, has them narrower: 12 lines overflowed one, "The Golden Rules
+    // of Hiking".)
+    const iconish = !v && !!iconFor(sl.title ?? '', 'modern', false);
+    const room = !v ? (iconish ? 10 : 12) : side ? 9 : v === 'table' ? Math.max(1, 8 - sl.visual.rows.length) : 5, cpl = side ? 40 : v ? 80 : iconish ? 44 : 58;
     const lines = (bs, k) => bs.reduce((n, b) => n + Math.ceil((b.text.length * k) / (cpl - b.level * 4)), 0);
     // ("Make the text bigger": its words a fifth larger where they fit, then as the rest.)
     let k = /big/.test(doc.meta.textsize ?? '') ? 1.2 : /small/.test(doc.meta.textsize ?? '') ? 0.88 : 1;
     while (k > 0.72 && lines(sl.bullets, k) > room / k) k = Math.round((k - 0.04) * 100) / 100;
     let page = { ...sl, bullets: [], scale: k };
+    const start = fitted.length;
     fitted.push(page);
     let used = 0;
     for (const b of sl.bullets) {
@@ -995,6 +1001,13 @@ export function schemaSlides(doc) {
       if (used + c > room / k && page.bullets.length) { page = { title: sl.title, bullets: [], visual: null, scale: k }; fitted.push(page); used = 0; }
       page.bullets.push(b);
       used += c;
+    }
+    // (Never a slide for one bullet: it goes back on the slide before, set a little smaller.)
+    const made = fitted.slice(start);
+    if (made.length >= 2 && made.at(-1).bullets.length === 1) {
+      made.at(-2).bullets.push(...made.at(-1).bullets);
+      made.at(-2).scale = Math.min(made.at(-2).scale ?? k, 0.66);
+      fitted.pop();
     }
   }
   return fitted;
