@@ -724,3 +724,15 @@ test("a field whose value is the items under it takes them in a line (the bake s
   const d = parseDoc("---\ntype: poster\n---\n# Bake Sale\n\n::: fields\n- When: Friday 3pm\n- What we're selling:\n  - Cupcakes\n  - Brownies\n  - Cookies\n- Where: The hall\n:::");
   assert.deepEqual(d.blocks[0].fields, [['When', 'Friday 3pm'], ["What we're selling", 'Cupcakes, Brownies, Cookies'], ['Where', 'The hall']]);
 });
+
+test('"undo that", "change it back", "go back to how it was": the turn before the last change, laid out again; "actually make it smaller" after a resize resizes the same part (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const t = (...qs) => documentTurns(['Design a flyer for a bake sale', ...qs]).at(-1);
+  for (const q of ['undo that', 'change it back', 'go back to how it was', 'actually, undo that']) {
+    const u = t('make it blue', q);
+    assert.ok(u.undo && u.restyle, q);
+    assert.equal(u.theme.main, null, `${q}: the look before the blue`);
+  }
+  assert.equal(t('make the title bigger', 'actually make it smaller').theme.layout.titleSize, 'small');
+  assert.equal(t('what does undo mean?'), null);
+});

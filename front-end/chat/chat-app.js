@@ -1310,7 +1310,8 @@ function ask(text, { again = false, id: given = null, enough = false } = {}) {
   }
   // Only the look of the document before changed: it is laid out again from that reply, with no model (and so also
   // while the model loads).
-  const before = chat.length >= 3 ? chat.at(-2) : null;
+  // (Undone: the reply before the last change.)
+  const before = current.doc?.undo ? (chat.length >= 5 ? chat.at(-4) : null) : chat.length >= 3 ? chat.at(-2) : null;
   if (current.doc?.restyle && before && given === null) {
     route.textContent = 'The same document in its new look: laid out again, no model needed.';
     queueMicrotask(() => onWorker({ data: { type: 'done', id, text: before, tokens: 0, ms: 0, restyled: true } }));

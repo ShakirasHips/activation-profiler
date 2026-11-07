@@ -163,10 +163,26 @@ export const pieceOf = (question) => (DESIGN.test(String(question ?? '')) ? PIEC
  *  i-th ('chat' or a kind of file), is taken as it is. */
 export function documentTurns(questions, judged = []) {
   const out = [];
-  // A judged turn: its kind, or { kind, form } where the model chose a form too.
-  questions.forEach((q, i) => out.push(judged[i] !== undefined && judged[i] !== null ? judgedTurn(q, judged[i].kind ?? judged[i], judged[i].form) : documentTurn(q, out.at(-1) ?? null)));
+  questions.forEach((q, i) => {
+    // A judged turn: its kind, or { kind, form } where the model chose a form too.
+    if (judged[i] !== undefined && judged[i] !== null) return out.push(judgedTurn(q, judged[i].kind ?? judged[i], judged[i].form));
+    const prev = out.at(-1) ?? null, before = out.at(-2) ?? null;
+    // "Undo that", "change it back": the document as it was before the last change, its look too (2026-11-07: "undo
+    // that" was answered in the chat, "change it back" kept the blue). The page lays out the reply before it again.
+    if (prev && before && UNDO.test(q)) return out.push({ ...before, revise: true, restyle: true, undo: true });
+    let turn = documentTurn(q, prev);
+    // "Actually make it smaller" after a size was changed: the same part (it went to the model).
+    const resize = /\b(?:make|set)\s+(?:it|that|them)\s+(?:a\s+(?:bit|little)\s+)?(bigger|larger|smaller)\b/i.exec(q);
+    if (prev?.theme?.layout && resize && turn) {
+      const last = ['titleSize', 'textSize', 'detailsSize', 'iconSize'].find((k) => prev.theme.layout[k] && prev.theme.layout[k] !== before?.theme?.layout?.[k]);
+      if (last) turn = { ...turn, revise: true, restyle: true, theme: { ...turn.theme, layout: { ...turn.theme?.layout, [last]: /smaller/i.test(resize[1]) ? 'small' : 'big' } } };
+    }
+    out.push(turn);
+  });
   return out;
 }
+// Asks for the change before to be taken back.
+const UNDO = /^\s*(?:(?:please|ok|hmm|actually|no),?\s+)*(?:undo(?: that| it| the last (?:change|one))?|change it back|put it back|revert(?: it| that)?|go back(?: to (?:how it was|what it was|the (?:old|previous|last|original|first)(?: one| version)?|before)|\s*[.!]?\s*$)|take that back|i (?:liked|preferred) (?:it )?(?:better )?before|the (?:old|previous|original|first) (?:one|version) was better)\b/i;
 
 // A message that may want a file though the lists above name none ("make me a handout", "is it possible to make me a
 // CV?", "something I can print"): the model is asked (chat-model.js's formatOf). Others, most of the chat, aren't.

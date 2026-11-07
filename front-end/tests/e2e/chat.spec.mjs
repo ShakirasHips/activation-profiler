@@ -340,6 +340,25 @@ test('a change to a document is written without thinking first, on a model answe
   expect(asks.at(-1)).toMatchObject({ thinking: false, revise: true });
 });
 
+test('"undo that" takes a document back to how it was before the last change, laid out by the page', async ({ page }) => {
+  await openChat(page, '/?schema=1');
+  const pdfOf = (k) => page.locator('.msg.bot .file a.save').nth(k).evaluate(async (a) => new TextDecoder('latin1').decode(new Uint8Array(await (await fetch(a.href)).arrayBuffer())));
+  await page.locator('#input').fill('Make an operations review report as a PDF');
+  await page.locator('#input').press('Enter');
+  if (await page.locator('#load').isVisible().catch(() => false)) await page.locator('#load').click().catch(() => {});
+  await expect(page.locator('.msg.bot .file')).toHaveCount(1, { timeout: 30000 });
+  await page.locator('#input').fill('make it green');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .file')).toHaveCount(2, { timeout: 30000 });
+  await page.locator('#input').fill('undo that');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .file')).toHaveCount(3, { timeout: 30000 });
+  const [first, green, undone] = [await pdfOf(0), await pdfOf(1), await pdfOf(2)];
+  expect(green).not.toBe(first);
+  expect(undone).toBe(first);
+  await expect(page.locator('.msg.bot').nth(2).locator('.meta')).toContainText('Laid out again');
+});
+
 test('a document with a form (forms.js): the page asks for the form, and the reply\'s header is laid out as one, named from its fields', async ({ page }) => {
   await openChat(page, '/');
   await page.locator('#input').fill('Create me some wedding invitations for Jayden & Conchita');
