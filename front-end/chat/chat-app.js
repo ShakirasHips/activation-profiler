@@ -8,10 +8,15 @@ import { intro } from './intro.js';
 import { isSchema, schemaMarkdown, withHeaderOf } from './schema.js';
 import { partOf, whatOf, withPart } from './documents.js';
 import { documentTurns, isChecklist, isPrintPiece, judgedTurn, makeDocument, mightWantFile, pieceOf, svgSize, writingText } from './documents.js';
+import { loadDocFonts } from './doc-fonts.js';
 import { render } from './md.js';
 import { Meter, meterElement } from './meter.js';
 import { TalkScreen } from './talk-screen.js';
 import { Voice } from './voice.js';
+
+// The documents' own fonts (a display serif and a script), loaded in the background: a document made before they are
+// in uses Times in their place.
+loadDocFonts().catch(() => {});
 
 const $ = (id) => document.getElementById(id);
 const server = new URLSearchParams(location.search).get('server') ?? location.origin;

@@ -409,15 +409,15 @@ const LOOKS = {
   winter: { ink: '1E2A36', head: '1F4E79', accent: '3A7CA5', paper: 'F6F9FC', band: '2B5D86', bandInk: 'FFFFFF', line: 'BCD3E6', zebra: 'EAF2F8', sun: 'F4F7FA', headFont: 'sans', bodyFont: 'sans', rule: 'solid', frame: null, bullet: 'diamond', art: 'mountains', flakes: true, upper: true },
   outdoors: { ink: '3B2F23', head: '2F5D3A', accent: 'B5652B', paper: 'F7F2E6', band: '2F5D3A', bandInk: 'F7F2E6', line: 'C9B48A', zebra: 'EFE6D2', sun: 'E2A74B', headFont: 'mono', bodyFont: 'sans', rule: 'dashed', frame: 'dashed', bullet: 'tri', art: 'mountains', upper: true },
   ocean: { ink: '1E2A33', head: '12355B', accent: '1C7C8C', paper: 'F3F8FA', band: '1C6E8C', bandInk: 'FFFFFF', line: '9CC5D1', zebra: 'E3F0F4', sun: 'F4D58D', headFont: 'sans', bodyFont: 'sans', rule: 'solid', frame: null, bullet: 'dot', art: 'waves' },
-  kitchen: { ink: '3A2A20', head: 'A4442A', accent: '6B7A3A', paper: 'FFF9F0', band: 'A4442A', bandInk: 'FFF9F0', line: 'E0C2A8', zebra: 'F8EADB', sun: 'F3D9C8', headFont: 'serif', bodyFont: 'sans', rule: 'solid', frame: null, bullet: 'dot', art: 'gingham' },
+  kitchen: { ink: '3A2A20', head: 'A4442A', accent: '6B7A3A', paper: 'FFF9F0', band: 'A4442A', bandInk: 'FFF9F0', line: 'E0C2A8', zebra: 'F8EADB', sun: 'F3D9C8', headFont: 'display', bodyFont: 'sans', rule: 'solid', frame: null, bullet: 'dot', art: 'gingham' },
   party: { ink: '2B2140', head: '7B2CBF', accent: 'E5387A', paper: 'FFFBF2', band: '7B2CBF', bandInk: 'FFFFFF', line: 'D9C3F0', zebra: 'F5EDFC', sun: 'FFD166', headFont: 'sans', bodyFont: 'sans', rule: 'solid', frame: null, bullet: 'dot', art: 'confetti' },
-  festive: { ink: '2A1F1F', head: 'A3262A', accent: '1E5631', paper: 'FFFDF8', band: 'A3262A', bandInk: 'FFFFFF', line: 'E3C1C1', zebra: 'F7ECEC', sun: 'FFFFFF', headFont: 'serif', bodyFont: 'sans', rule: 'solid', frame: null, bullet: 'diamond', art: 'snow' },
-  elegant: { ink: '2B2B2B', head: '1F1F1F', accent: 'B08D57', paper: 'FFFEFA', band: null, bandInk: null, line: 'D8C7A6', zebra: 'F7F2E8', headFont: 'serif', bodyFont: 'serif', rule: 'double', frame: 'double', bullet: 'diamond', art: 'ornament', centre: true },
+  festive: { ink: '2A1F1F', head: 'A3262A', accent: '1E5631', paper: 'FFFDF8', band: 'A3262A', bandInk: 'FFFFFF', line: 'E3C1C1', zebra: 'F7ECEC', sun: 'FFFFFF', headFont: 'display', bodyFont: 'sans', rule: 'solid', frame: null, bullet: 'diamond', art: 'snow' },
+  elegant: { ink: '2B2B2B', head: '1F1F1F', accent: 'B08D57', paper: 'FFFEFA', band: null, bandInk: null, line: 'D8C7A6', zebra: 'F7F2E8', headFont: 'display', bodyFont: 'serif', rule: 'double', frame: 'double', bullet: 'diamond', art: 'ornament', centre: true },
   // 1920s Art Deco: gold on black, letter-spaced serif capitals, a stepped frame, a sunburst (layouts.js's deco parts).
-  artdeco: { ink: 'E9DDB5', head: 'D4AF37', accent: 'D4AF37', paper: '111111', band: null, bandInk: null, line: 'B8962E', zebra: '1C1C1C', headFont: 'serif', bodyFont: 'serif', rule: 'double', frame: 'deco', bullet: 'diamond', art: 'deco', upper: true, centre: true, deco: true },
+  artdeco: { ink: 'E9DDB5', head: 'D4AF37', accent: 'D4AF37', paper: '111111', band: null, bandInk: null, line: 'B8962E', zebra: '1C1C1C', headFont: 'display', bodyFont: 'serif', rule: 'double', frame: 'deco', bullet: 'diamond', art: 'deco', upper: true, centre: true, deco: true },
   modern: { ink: '1F2933', head: '1F3A5F', accent: '2F80ED', paper: 'FFFFFF', band: '1F3A5F', bandInk: 'FFFFFF', line: 'C9D6E8', zebra: 'EEF3FA', sun: '2F80ED', headFont: 'sans', bodyFont: 'sans', rule: 'solid', frame: null, bullet: 'square', art: 'stripe' },
-  garden: { ink: '2E3A2B', head: '4A7043', accent: 'D9668B', paper: 'FBFAF3', band: '6E9A62', bandInk: 'FFFFFF', line: 'C8D8B8', zebra: 'EEF4E6', sun: 'F2C14E', headFont: 'serif', bodyFont: 'sans', rule: 'solid', frame: null, bullet: 'dot', art: 'flowers' },
-  autumn: { ink: '33241A', head: '8A3B12', accent: 'D9822B', paper: 'FFF8EF', band: '8A3B12', bandInk: 'FFF3E2', line: 'E3C4A2', zebra: 'F8EAD9', sun: 'E8B04A', headFont: 'serif', bodyFont: 'sans', rule: 'solid', frame: null, bullet: 'diamond', art: 'leaves' },
+  garden: { ink: '2E3A2B', head: '4A7043', accent: 'D9668B', paper: 'FBFAF3', band: '6E9A62', bandInk: 'FFFFFF', line: 'C8D8B8', zebra: 'EEF4E6', sun: 'F2C14E', headFont: 'display', bodyFont: 'sans', rule: 'solid', frame: null, bullet: 'dot', art: 'flowers' },
+  autumn: { ink: '33241A', head: '8A3B12', accent: 'D9822B', paper: 'FFF8EF', band: '8A3B12', bandInk: 'FFF3E2', line: 'E3C4A2', zebra: 'F8EAD9', sun: 'E8B04A', headFont: 'display', bodyFont: 'sans', rule: 'solid', frame: null, bullet: 'diamond', art: 'leaves' },
 };
 // The order "a different theme" goes through.
 const CYCLE = ['outdoors', 'ocean', 'kitchen', 'party', 'festive', 'winter', 'elegant', 'artdeco', 'modern', 'garden', 'autumn'];
@@ -488,7 +488,9 @@ export function themeFor(question, prev = null, about = '') {
   // A typeface asked for ("change the font to serif": nothing changed, 2026-11-07).
   const fontAsk = FONT.exec(q);
   // (Arial and Helvetica are sans: "change the font to Arial" set a serif, 2026-11-07.)
-  const font = fontAsk ? (/sans|arial|helvetica/i.test(fontAsk[0]) ? 'sans' : /mono|typewriter|courier/i.test(fontAsk[0]) ? 'mono' : 'serif') : prev?.font;
+  // (A script, cursive or handwritten one is the script; a fancier, elegant, decorative or display one the display
+  // serif; Times, Georgia or plain "serif" the serif.)
+  const font = fontAsk ? (/sans|arial|helvetica/i.test(fontAsk[0]) ? 'sans' : /mono|typewriter|courier/i.test(fontAsk[0]) ? 'mono' : /script|cursive|handwrit|calligraph/i.test(fontAsk[0]) ? 'script' : /fanc|elegant|class|decorative|formal|display/i.test(fontAsk[0]) ? 'display' : 'serif') : prev?.font;
   const less = asked.less.length ? asked.less : same && !colours.length ? prev?.less : undefined;
   // (Pastel: light tints, not the look greyed: "use pastel colours" gave a slate banner, 2026-11-07.)
   const soft = SOFT.test(q) ? (/\bpastels?\b/i.test(q) ? 'pastel' : true) : !!prev?.soft && !LOUD.test(q) && !colours.length ? prev.soft : false;
@@ -533,7 +535,8 @@ export function palette(spec) {
     Object.assign(look, { head: mix(m, '000000', 0.15), band: look.band ? m : null, accent: spec.accent ?? m, line: mix(m, 'FFFFFF', 0.6), zebra: mix(m, 'FFFFFF', 0.9), tableHead: m, tableHeadInk: 'FFFFFF' });
   } else if (spec?.accent) look.accent = spec.accent;
   if (look.name !== 'plain' && !spec?.main) Object.assign(look, { tableHead: look.band ?? look.accent, tableHeadInk: look.bandInk ?? 'FFFFFF' });
-  if (spec?.font) Object.assign(look, { headFont: spec.font, bodyFont: spec.font });
+  // (The display serif and the script are for titles and headings: words in them are hard to read.)
+  if (spec?.font) Object.assign(look, spec.font === 'display' || spec.font === 'script' ? { headFont: spec.font, bodyFont: look.bodyFont === 'mono' ? 'sans' : look.bodyFont } : { headFont: spec.font, bodyFont: spec.font });
   if (/^(add|thick|thin)$/.test(spec?.layout?.frame ?? '') && !look.frame) look.frame = 'solid';
   if (spec?.layout?.frame === 'none') look.frame = null;
   // Less of a colour: what is near it in the look turns to the look's other colour, or a grey if that is near too.
@@ -611,5 +614,7 @@ export function palette(spec) {
 }
 
 // Typefaces by kind: Word and slides, and the page's CSS.
-export const OFFICE_FONTS = { sans: 'Calibri', serif: 'Georgia', mono: 'Courier New' };
-export const CSS_FONTS = { sans: 'Calibri, "Segoe UI", system-ui, sans-serif', serif: 'Georgia, "Times New Roman", serif', mono: '"Courier New", Courier, monospace' };
+// (The display serif and the script are the documents' own, doc-fonts.js: embedded in the PDF, named in Word and
+// slides, loaded by the views.)
+export const OFFICE_FONTS = { sans: 'Calibri', serif: 'Georgia', mono: 'Courier New', display: 'DM Serif Display', script: 'Great Vibes' };
+export const CSS_FONTS = { sans: 'Calibri, "Segoe UI", system-ui, sans-serif', serif: 'Georgia, "Times New Roman", serif', mono: '"Courier New", Courier, monospace', display: '"DM Serif Display", Georgia, serif', script: '"Great Vibes", "Brush Script MT", cursive' };

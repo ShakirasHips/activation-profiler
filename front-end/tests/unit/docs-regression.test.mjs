@@ -18,6 +18,9 @@ import { unzip } from '../../chat/zip.js';
 import { widthOf } from '../../chat/pdf-kit.js';
 import { tidy, judgeDoc } from '../../../scripts/docschema_data.mjs';
 import { convert } from '../../../scripts/doc_schema.mjs';
+import { loadDocFonts } from '../../chat/doc-fonts.js';
+// The documents' own fonts, as the page has them (a display serif, a script).
+await loadDocFonts();
 
 const HERE = new URL('../', import.meta.url).pathname, FIX = `${HERE}fixtures/docs`, SNAP = `${HERE}__docsnap__`;
 const UPDATE = process.env.UPDATE_DOCSNAP === '1';

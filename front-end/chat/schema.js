@@ -863,6 +863,13 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     if (contrast(t.accent, dark) < 3) t.accent = mix(t.accent, 'FFFFFF', 0.55);
   }
   const body = FACES[t.bodyFont] ?? FACES.sans, head = FACES[t.headFont] ?? FACES.sans;
+  // Names in the script (doc-fonts.js): a certificate's recipient, and the title of a short card or invitation, in the
+  // elegant look ("Sam & Alex", "Thank You") or where the script was asked for (2026-11-07: every design was set in
+  // Helvetica or Times).
+  // (Not where another face was asked for: "use a sans serif font" on an elegant invitation is that.)
+  const nameFace = (t.name === 'elegant' && t.headFont === 'display') || t.headFont === 'script' ? FACES.script : null;
+  const scriptTitle = t.headFont === 'script' || (t.name === 'elegant' && t.headFont === 'display' && piece && /\b(invitation|invite|card|save the date)\b/i.test(meta.type ?? '') && String(doc.title ?? '').split(/\s+/).length <= 5);
+  const titleFace = scriptTitle ? FACES.script : head;
   const M = Math.max(18, Math.min(56, Math.min(W, H) * 0.085));
   // The words bigger or smaller where asked (a piece is fitted to its page: there its pictures give way, docPdf).
   const tk = !piece && t.layout?.textSize === 'big' ? 1.15 : !piece && t.layout?.textSize === 'small' ? 0.9 : 1;
@@ -917,7 +924,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
       let cur = '';
       for (const w of ws) { if (cur && (cur + ' ' + w).length > per && lines.length < n - 1) { lines.push(cur); cur = w; } else cur = cur ? `${cur} ${w}` : w; }
       lines.push(cur);
-      const size = Math.min((width * (tsz < 1 ? 0.7 : 0.94)) / Math.max(...lines.map((l) => c.width(l, 1, head.b))), (H * 0.3 * tsz) / (lines.length * 1.1), titleSize * 2.6);
+      const size = Math.min((width * (tsz < 1 ? 0.7 : 0.94)) / Math.max(...lines.map((l) => c.width(l, 1, titleFace.b))), (H * 0.3 * tsz) / (lines.length * 1.1), titleSize * 2.6);
       // No line of a short word alone ("Certificate / of / Achievement"), and another line only for a clearly larger
       // title.
       if (n > 1 && lines.some((l) => l.length <= 3)) continue;
@@ -931,15 +938,17 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     // (A long title whose lines fit only below the usual size is wrapped at that size, in more lines: forced up to it,
     // the 4B's "You Are Invited to Celebrate the Marriage of Sarah and James" ran off both sides, 2026-11-07.)
     const fits = big && big.size >= titleSize;
-    let tl = fits ? big.lines : c.wrap(doc.title, titleSize, width, head.b), ts = fits ? big.size : titleSize;
+    let tl = fits ? big.lines : c.wrap(doc.title, titleSize, width, titleFace.b), ts = fits ? big.size : titleSize;
     // (On one line, asked for: the size it fits the width at, "can the title be on one line", 2026-11-07.)
-    if (t.layout?.titleLine === 1 && doc.title) { tl = [doc.title]; ts = Math.min(ts, (width * 0.97) / Math.max(1, c.width(doc.title, 1, head.b))); }
+    if (t.layout?.titleLine === 1 && doc.title) { tl = [doc.title]; ts = Math.min(ts, (width * 0.97) / Math.max(1, c.width(doc.title, 1, titleFace.b))); }
     let yy = y;
     // (Capitals asked for, or none: "make the title all caps".)
-    const upper = t.layout?.caps === 'title' || (t.upper && !piece && t.layout?.caps !== 'none');
+    // (Never a script in capitals.)
+    const upper = !scriptTitle && (t.layout?.caps === 'title' || (t.upper && !piece && t.layout?.caps !== 'none'));
     // (Its own line-up where asked: "centre the title" on a report, 2026-11-07.)
     const ta = titleAlign;
-    for (const l of tl) { yy += ts * 1.08; c.text(upper ? l.toUpperCase() : l, ta === 'centre' ? x + width / 2 : x, yy, { font: head.b, size: ts, colour: ink, align: ta }); }
+    // (A script's own space is narrow: "Sam & Alex" read "Sam &Alex". A little more between its words.)
+    for (const l of tl) { yy += ts * 1.08; c.text(upper ? l.toUpperCase() : l, ta === 'centre' ? x + width / 2 : x, yy, { font: titleFace.b, size: ts, colour: ink, align: ta, words: scriptTitle ? ts * 0.14 : 0 }); }
     // The line under it clear of a large title's descenders (it touched "Birthday"'s y).
     if (doc.subtitle) yy = c.para(doc.subtitle, x, yy + Math.max(S(4), ts * 0.22), width, { font: body.i, size: subSize, colour: sub, align: ta, leading: 1.3 });
     const by = [meta.author, meta.organisation ?? meta.organization, meta.date].filter(Boolean).map(inl).join('  ·  ');
@@ -950,8 +959,8 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     if (banner) {
       const room = ART_ROOM[t.art] ?? 0, inner = W - 2 * M;
       // (One line asked for: the banner as tall as one line at the size it fits at.)
-      const one = t.layout?.titleLine === 1 && doc.title ? Math.min(titleSize, (inner * 0.97) / Math.max(1, c.width(doc.title, 1, head.b))) : 0;
-      const tl = one ? one / titleSize : c.wrap(doc.title, titleSize, inner, head.b).length;
+      const one = t.layout?.titleLine === 1 && doc.title ? Math.min(titleSize, (inner * 0.97) / Math.max(1, c.width(doc.title, 1, titleFace.b))) : 0;
+      const tl = one ? one / titleSize : c.wrap(doc.title, titleSize, inner, titleFace.b).length;
       // The line under the title as many lines as it wraps to (a second ran off the banner, white on white).
       const sl = doc.subtitle ? c.wrap(doc.subtitle, subSize, inner, body.i).length : 0;
       const bh = Math.min(H * 0.6, M * 0.7 + tl * titleSize * 1.12 + (sl ? Math.max(S(4), titleSize * 0.22) + sl * subSize * 1.3 + subSize * 0.3 : 0) + (meta.date || meta.author ? 14 : 0) + S(14) + room);
@@ -961,7 +970,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
       // As wide as the title's lines and the lines under it, not the page's (a short title's flowers were pushed into
       // the margin, three stacked by "Bright Smiles Dental" and the rest of the band empty, 2026-11-07).
       const by = [meta.author, meta.organisation ?? meta.organization, meta.date].filter(Boolean).map(inl).join('  ·  ');
-      const tw = Math.min(inner, Math.max(...(one ? [doc.title] : c.wrap(doc.title, titleSize, inner, head.b)).map((l) => c.width(l, one || titleSize, head.b) * (t.upper ? 1.15 : 1)), ...(doc.subtitle ? c.wrap(doc.subtitle, subSize, inner, body.i).map((l) => c.width(l, subSize, body.i)) : []), by ? Math.min(inner, c.width(by, S(9.5), body.r)) : 0));
+      const tw = Math.min(inner, Math.max(...(one ? [doc.title] : c.wrap(doc.title, titleSize, inner, titleFace.b)).map((l) => c.width(l, one || titleSize, titleFace.b) * (t.upper ? 1.15 : 1)), ...(doc.subtitle ? c.wrap(doc.subtitle, subSize, inner, body.i).map((l) => c.width(l, subSize, body.i)) : []), by ? Math.min(inner, c.width(by, S(9.5), body.r)) : 0));
       const [cx0, cx1] = titleAlign === 'centre' ? [(W - tw) / 2, (W + tw) / 2] : [M, M + tw];
       if (t.pictures) c.art(t, 0, 0, W, bh, { x0: cx0 - 16, x1: cx1 + 16, y0: bh - M * 0.7 - tl * titleSize * 1.2 - under - 4, y1: bh });
       y = M * 0.7;
@@ -1058,17 +1067,19 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
         // (Only after "Presented to" or the like: the yoga certificate's first heading was "Annual Membership Certificate".)
         const before = doc.blocks[doc.blocks.indexOf(b) - 1], to = /\b(presented|awarded|given) to\b|\bthis (?:is to )?certif(?:y|ies) that\b|\bin recognition of\b/i;
         const named = piece && /certificate|award|diploma/i.test(meta.type ?? '') && b === doc.blocks.find((x) => x.type === 'heading') && (to.test(doc.subtitle ?? '') || (before?.type === 'para' && to.test(plain(before.lines.flat()))));
-        const lvl = Math.min(3, b.level), size = S(named ? 30 * (t.layout?.byName ? sized(t.layout?.titleSize) : 1) : [20, 15, 12.5][lvl - 1] * (piece ? 1.2 : 1) * sized(t.layout?.headingsSize)), text = inl(plain(b.runs));
+        // (A name in the script larger: its letters are small for their size.)
+        const lvl = Math.min(3, b.level), size = S(named ? 30 * (nameFace ? 1.4 : 1) * (t.layout?.byName ? sized(t.layout?.titleSize) : 1) : [20, 15, 12.5][lvl - 1] * (piece ? 1.2 : 1) * sized(t.layout?.headingsSize)), text = inl(plain(b.runs));
         // (An infographic's points have their icons, as a page's sections do: it is pictures and few words.)
         const icon = t.pictures && lvl <= 2 && (!piece || /infographic/i.test(meta.type ?? '')) ? iconFor(text, t.name) : null, is = size * 1.35;
         const tx = icon && al !== 'centre' ? is + 6 : 0;
-        const ls = c.wrap(((t.upper && t.layout?.caps !== 'none') || t.layout?.caps === 'headings') && lvl <= 2 ? text.toUpperCase() : text, size, w - tx, head.b);
+        const hf = named ? nameFace?.r ?? head.bi ?? head.b : head.b;
+        const ls = c.wrap(((t.upper && t.layout?.caps !== 'none') || t.layout?.caps === 'headings') && lvl <= 2 && !named ? text.toUpperCase() : text, size, w - tx, hf);
         const rule = lvl <= 2 && t.rule && !piece;
-        const h = S(lvl === 1 ? 14 : 10) + ls.length * size * 1.22 + (rule ? S(8) : S(4));
+        const h = S(lvl === 1 ? 14 : 10) + ls.length * size * 1.22 + (rule ? S(8) : S(4)) + (named && nameFace ? size * 0.25 : 0);
         return [{ h, keep: true, heading: { text, lvl }, draw: (x, yy, ww) => {
           let by = yy + S(lvl === 1 ? 14 : 10);
           if (icon && al !== 'centre') c.icon(icon, x, by + size * 1.05 - is * 0.86, is, t.icon);
-          for (const l of ls) { by += size * 1.22; c.text(l, al === 'centre' ? x + ww / 2 : x + tx, by - size * 0.2, { font: named ? head.bi ?? head.b : head.b, size, colour: named ? t.accent : t.head, align: al }); }
+          for (const l of ls) { by += size * 1.22; c.text(l, al === 'centre' ? x + ww / 2 : x + tx, by - size * 0.2, { font: hf, size, colour: named ? t.accent : t.head, align: al, words: named && nameFace ? size * 0.14 : 0 }); }
           if (rule) c.line(x, by + S(4), x + ww, by + S(4), t.accent, 0.7, t.rule === 'dashed' ? '4 3' : null);
         } }];
       }

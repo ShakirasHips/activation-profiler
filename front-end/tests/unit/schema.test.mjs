@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseDoc, docPdf, isSchema, schemaMarkdown, SCHEMA_NOTE } from '../../chat/schema.js';
 import { makeDocument } from '../../chat/documents.js';
+import { loadDocFonts } from '../../chat/doc-fonts.js';
+// The documents' own fonts, as the page has them (a display serif, a script).
+await loadDocFonts();
 
 const latin = (b) => new TextDecoder('latin1').decode(b);
 const pages = (b) => (latin(b).match(/\/Type \/Page\b/g) ?? []).length;
@@ -646,7 +649,8 @@ test('"make the ingredients a checklist": that section\'s items, tiles or fields
 
 test("a certificate's name, its first heading, is set large in the title's italic (2026-11-07)", () => {
   const pdf = latin(docPdf(parseDoc('---\ntype: certificate\nlook: elegant\n---\n# Certificate of Completion\nPresented to\n\n## Jordan Lee\n\nCompleted the First Aid Course')).bytes);
-  const size = Number(/\/F9 ([\d.]+) Tf[^(]*\(Jordan Lee\) Tj/.exec(pdf)?.[1]);
+  // (In the script since 2026-11-07, doc-fonts.js: F12.)
+  const size = Number(/\/F12 ([\d.]+) Tf[^(]*\(Jordan Lee\) Tj/.exec(pdf)?.[1]);
   assert.ok(size > 30, `large (${size})`);
 });
 
@@ -1188,7 +1192,7 @@ test('common design follow-ups the page does: a darker blue, a fancier font, all
   const turn = (a) => documentTurns([first, a])[1];
   const lum = (h) => [0, 2, 4].reduce((n, i) => n + parseInt(h.slice(i, i + 2), 16), 0) / 765;
   assert.ok(lum(turn('use a darker blue').theme.main) < lum('1F5FAD'));
-  assert.equal(turn('change the font to something fancier').theme.font, 'serif');
+  assert.equal(turn('change the font to something fancier').theme.font, 'display', 'the display serif, since 2026-11-07');
   assert.equal(turn('make the title all caps').theme.layout.caps, 'title');
   assert.equal(turn('make it printer friendly').theme.name, 'plain');
   assert.equal(turn('make the details stand out').theme.layout.detailsSize, 'big');
@@ -1281,7 +1285,7 @@ test('invitation and menu follow-ups: "make it rustic" and "more upmarket" are l
   const turn = (first, a) => documentTurns([first, a])[1];
   assert.equal(turn(inv, 'make it rustic').theme.name, 'outdoors');
   assert.equal(turn('Make a menu for a Thai restaurant called Lotus', 'make it look more upmarket').theme.name, 'elegant');
-  assert.equal(turn(inv, 'make the font cursive').theme.font, 'serif');
+  assert.equal(turn(inv, 'make the font cursive').theme.font, 'script', 'the script, since 2026-11-07');
   assert.ok(turn(inv, 'make it look like a watercolour').theme.soft);
   const del = turn(inv, 'remove the date');
   assert.ok(del.revise && !del.restyle && del.theme?.layout?.details !== 'none', 'only the date, by the model');
@@ -1744,7 +1748,7 @@ test('a menu\'s follow-ups, the page\'s: "make the section headings gold" and "m
   }
   for (const a of ['use a more elegant font', 'change the font to something more elegant']) {
     const t = turn(a);
-    assert.ok(t.restyle && t.theme.name === 'kitchen' && t.theme.font === 'serif' && t.theme.pictures, a);
+    assert.ok(t.restyle && t.theme.name === 'kitchen' && t.theme.font === 'display' && t.theme.pictures, a);
   }
   assert.equal(turn('make it elegant').theme.name, 'elegant', 'a look asked for is still one');
   // Laid out: a centred menu's prices beside the names, at the right edge when asked, in the colour asked.
@@ -1994,7 +1998,7 @@ test('"make it sage green and cream" is sage green with a cream page (it was sag
   const gold = documentTurns([q, 'make the names gold'])[1];
   assert.ok(gold.restyle && gold.theme.parts.title === 'C9A227' && !gold.theme.main, JSON.stringify(gold.theme));
   const script = documentTurns([q, 'use a script font for the names'])[1];
-  assert.ok(script.restyle && script.theme.font === 'serif', JSON.stringify(script));
+  assert.ok(script.restyle && script.theme.font === 'script', JSON.stringify(script));
 });
 
 test('the worker\'s note for a document (schemaDocNote): references asked for are asked of the model ("a report… with references" came back with none, the 4B, 2026-11-07); a change restated; a part alone', async () => {
@@ -2158,4 +2162,33 @@ test('"put the date under the title" puts the details at the top, under it; the 
   assert.deepEqual(documentTurns([q, 'put the date under the title'])[1].theme.layout, { details: 'top' });
   assert.deepEqual(documentTurns([q, 'move the title to the bottom'])[1].theme.layout, { title: 'bottom' });
   assert.deepEqual(documentTurns([q, 'move the date to the bottom'])[1].theme.layout, { details: 'bottom' });
+});
+
+test('the documents\' own fonts: both parse (widths for the Windows-1252 codes), a PDF embeds one only where it uses it, an elegant invitation\'s names are in the script and its headings in the display serif, and before they load Times stands in (2026-11-07, the user: "do 1 and 2")', async () => {
+  const { EMBEDDED, FACES, widthOf } = await import('../../chat/pdf-kit.js');
+  for (const id of ['F11', 'F12']) {
+    const f = EMBEDDED[id];
+    assert.ok(f && f.widths.length === 224 && f.widths['A'.charCodeAt(0) - 32] > 300 && f.widths[233 - 32] > 0 && f.ascent > 500, id);
+  }
+  assert.ok(widthOf('Sam & Alex', 40, 'F11') > 100 && widthOf('Sam & Alex', 40, 'F12') > 50);
+  const invite = latin(makeDocument('pdf', '---\ntype: invitation\nlook: elegant\n---\n# Sam & Alex\nrequest the pleasure of your company\n\n## The Day\nA garden wedding.', 'Make a wedding invitation for Sam and Alex').bytes);
+  assert.ok(/\/BaseFont \/GreatVibes-Regular/.test(invite) && /\/BaseFont \/DMSerifDisplay-Regular/.test(invite) && (invite.match(/\/FontFile2/g) ?? []).length === 2, 'both embedded');
+  assert.ok(/\/F12 [\d.]+ Tf[^]{0,80}\(Sam & Alex\) Tj/.test(invite), 'the names in the script');
+  assert.ok(/\/F11 [\d.]+ Tf[^]{0,80}\(The Day\) Tj/.test(invite), 'a heading in the display serif');
+  const report = latin(makeDocument('pdf', '---\ntype: report\nlook: modern\n---\n# Sales\n\nUp.', 'Write a sales report').bytes);
+  assert.ok(!/FontFile2/.test(report), 'none embedded where none is used');
+  assert.ok(report.length < 20000, `small without them (${report.length})`);
+  // Not loaded (yet): Times in their place.
+  const kept = { F11: EMBEDDED.F11, F12: EMBEDDED.F12 };
+  delete EMBEDDED.F11; delete EMBEDDED.F12;
+  try {
+    assert.deepEqual(FACES.display, { r: 'F6', b: 'F6', i: 'F9', bi: 'F9' });
+    const bare = latin(makeDocument('pdf', '---\ntype: invitation\nlook: elegant\n---\n# Sam & Alex\nrequest the pleasure of your company', 'Make a wedding invitation').bytes);
+    assert.ok(!/F11|F12|FontFile2/.test(bare), 'Times in their place');
+  } finally { Object.assign(EMBEDDED, kept); }
+  // "Use a sans serif font" on it: no script.
+  const { documentTurns } = await import('../../chat/documents.js');
+  const q = 'Make a wedding invitation for Sam and Alex';
+  const sans = latin(makeDocument('pdf', '---\ntype: invitation\nlook: elegant\n---\n# Sam & Alex\nrequest the pleasure of your company', q, documentTurns([q, 'use a sans serif font'])[1].theme).bytes);
+  assert.ok(!/\/F12 /.test(sans), 'no script where sans was asked for');
 });

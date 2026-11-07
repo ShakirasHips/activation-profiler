@@ -1,18 +1,18 @@
-p1 88,476 F6 77.5 Gala of
-p1 61,392 F6 77.5 Elegance
-p1 36,359 F7 13.9 Join us in celebrating the finest in the arts and sciences with a
-p1 43,341 F7 13.9 symmetrical invitation designed in the style of the 1920s Art
-p1 193,323 F7 13.9 Deco.
-p1 113,222 F7 8.4 A symmetrical invitation in the style of the 100s Art Deco
-p1 45,202 F5 10.4 This invitation is for a special evening of fine dining, live music, and exclusive
-p1 38,187 F5 10.4 performances. The venue is located at the grand ballroom of the City Hall, and the
-p1 41,172 F5 10.4 schedule is carefully planned to ensure a memorable experience for all attendees.
-p1 36,149 F6 9.4 Date
-p1 93,149 F5 9.9 [date]
-p1 36,131 F6 9.4 Time
-p1 93,131 F5 9.9 [time]
-p1 36,114 F6 9.4 Venue
-p1 93,114 F5 9.9 [venue]
-p1 36,96 F6 9.4 Dress Code
-p1 93,96 F5 9.9 [dress code]
-p1 167,55 F6 12.9 RSVP by [date]
+p2 90,476 F11 77.5 Gala of
+p2 56,392 F11 77.5 Elegance
+p2 36,359 F7 13.9 Join us in celebrating the finest in the arts and sciences with a
+p2 43,341 F7 13.9 symmetrical invitation designed in the style of the 1920s Art
+p2 193,323 F7 13.9 Deco.
+p2 113,222 F7 8.4 A symmetrical invitation in the style of the 100s Art Deco
+p2 45,202 F5 10.4 This invitation is for a special evening of fine dining, live music, and exclusive
+p2 38,187 F5 10.4 performances. The venue is located at the grand ballroom of the City Hall, and the
+p2 41,172 F5 10.4 schedule is carefully planned to ensure a memorable experience for all attendees.
+p2 36,149 F6 9.4 Date
+p2 93,149 F5 9.9 [date]
+p2 36,131 F6 9.4 Time
+p2 93,131 F5 9.9 [time]
+p2 36,114 F6 9.4 Venue
+p2 93,114 F5 9.9 [venue]
+p2 36,96 F6 9.4 Dress Code
+p2 93,96 F5 9.9 [dress code]
+p2 167,55 F6 12.9 RSVP by [date]

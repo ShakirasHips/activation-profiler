@@ -1,52 +1,52 @@
-p1 221,788 F6 17.3 Plant-Based Delights
-p1 253,775 F3 8.1 Seasonal Vegan Cuisine
-p1 259,616 F3 4.9 A colorful selection of vegan dishes
-p1 274,594 F6 10.4 Appetizers
-p1 222,583 F1 6.1 Start your meal with these fresh and flavorful appetizers.
-p1 258,570 F6 6.6 Avocado Toast with Berries
-p1 234,562 F3 5.5 Sliced avocado, fresh berries, and a drizzle of honey
-p1 243,550 F6 6.6 Tofu Tacos with Cilantro Lime Crema
-p1 241,542 F3 5.5 Tofu, cilantro, lime, and a creamy herb mixture
-p1 261,530 F6 6.6 Chickpea Stuffed Peppers
-p1 212,522 F3 5.5 Stuffed with a variety of vegetables and topped with a spicy chili sauce
-p1 250,510 F6 6.6 Miso Soup with Tofu and Noodles
-p1 233,502 F3 5.5 A comforting soup made with miso, tofu, and noodles
-p1 267,480 F6 10.4 Main Courses
-p1 187,469 F1 6.1 Delicious and hearty main dishes that celebrate the power of plant-based proteins.
-p1 265,456 F6 6.6 Lentil Curry with Tofu
-p1 238,448 F3 5.5 A rich curry with lentils, tofu, and aromatic spices
-p1 234,436 F6 6.6 Grilled Chicken with Quinoa and Asparagus
-p1 223,428 F3 5.5 A healthy and flavorful grilled dish with quinoa and asparagus
-p1 239,416 F6 6.6 Baked Veggie Burgers with Tofu Pansers
-p1 233,408 F3 5.5 A hearty burger made with baked vegetables and tofu
-p1 263,396 F6 6.6 Lentil and Tomato Stew
-p1 234,388 F3 5.5 A hearty stew made with lentils, tomatoes, and herbs
-p1 266,376 F6 6.6 Tofu and Lentil Curry
-p1 244,368 F3 5.5 A flavorful curry with a mix of tofu and lentils
-p1 279,346 F6 10.4 Desserts
-p1 204,335 F1 6.1 Sweet treats made with plant-based ingredients and seasonal flavors.
-p1 243,322 F6 6.6 Mango Sticky Rice with Coconut Milk
-p1 224,314 F3 5.5 A sweet sticky rice dish made with mango, coconut, and milk
-p1 267,302 F6 6.6 Mint Chocolate Cake
-p1 233,294 F3 5.5 A classic chocolate cake infused with mint and vanilla
-p1 248,282 F6 6.6 Berry Tart with Vanilla Ice Cream
-p1 229,274 F3 5.5 A refreshing tart made with berries and vanilla ice cream
-p1 256,262 F6 6.6 Banana Bread with Meringue
-p1 236,254 F3 5.5 A fluffy banana bread with a light meringue topping
-p1 255,242 F6 6.6 Mango and Coconut Smoothie
-p1 214,234 F3 5.5 A refreshing smoothie made with mango, coconut milk, and fresh fruit
-p1 262,212 F6 10.4 Dietary Options
-p1 228,201 F1 6.1 We offer a variety of dishes to suit all dietary needs.
-p1 268,188 F6 6.6 Gluten-Free Options
-p1 231,180 F3 5.5 Our menu includes gluten-free versions of many dishes
-p1 273,168 F6 6.6 Nut-Free Options
-p1 205,160 F3 5.5 We offer nut-free versions of many dishes, including almond-based desserts
-p1 270,148 F6 6.6 Vegetarian Options
-p1 227,140 F3 5.5 All dishes are plant-based and suitable for vegetarian diets
-p1 59,124 F2 5.8 Dietary Notes
-p1 59,114 F6 6.6 Gluten-Free
-p1 59,106 F3 5.5 Check the menu for gluten-free options
-p1 59,94 F6 6.6 Nut-Free
-p1 59,86 F3 5.5 We offer nut-free options for those with nut allergies
-p1 59,74 F6 6.6 Vegetarian
-p1 59,66 F3 5.5 All dishes are vegetarian and suitable for vegetarians
+p2 219,788 F11 17.3 Plant-Based Delights
+p2 253,775 F3 8.1 Seasonal Vegan Cuisine
+p2 259,616 F3 4.9 A colorful selection of vegan dishes
+p2 273,594 F11 10.4 Appetizers
+p2 222,583 F1 6.1 Start your meal with these fresh and flavorful appetizers.
+p2 257,570 F11 6.6 Avocado Toast with Berries
+p2 234,562 F3 5.5 Sliced avocado, fresh berries, and a drizzle of honey
+p2 243,550 F11 6.6 Tofu Tacos with Cilantro Lime Crema
+p2 241,542 F3 5.5 Tofu, cilantro, lime, and a creamy herb mixture
+p2 260,530 F11 6.6 Chickpea Stuffed Peppers
+p2 212,522 F3 5.5 Stuffed with a variety of vegetables and topped with a spicy chili sauce
+p2 249,510 F11 6.6 Miso Soup with Tofu and Noodles
+p2 233,502 F3 5.5 A comforting soup made with miso, tofu, and noodles
+p2 267,480 F11 10.4 Main Courses
+p2 187,469 F1 6.1 Delicious and hearty main dishes that celebrate the power of plant-based proteins.
+p2 265,456 F11 6.6 Lentil Curry with Tofu
+p2 238,448 F3 5.5 A rich curry with lentils, tofu, and aromatic spices
+p2 234,436 F11 6.6 Grilled Chicken with Quinoa and Asparagus
+p2 223,428 F3 5.5 A healthy and flavorful grilled dish with quinoa and asparagus
+p2 238,416 F11 6.6 Baked Veggie Burgers with Tofu Pansers
+p2 233,408 F3 5.5 A hearty burger made with baked vegetables and tofu
+p2 263,396 F11 6.6 Lentil and Tomato Stew
+p2 234,388 F3 5.5 A hearty stew made with lentils, tomatoes, and herbs
+p2 266,376 F11 6.6 Tofu and Lentil Curry
+p2 244,368 F3 5.5 A flavorful curry with a mix of tofu and lentils
+p2 278,346 F11 10.4 Desserts
+p2 204,335 F1 6.1 Sweet treats made with plant-based ingredients and seasonal flavors.
+p2 243,322 F11 6.6 Mango Sticky Rice with Coconut Milk
+p2 224,314 F3 5.5 A sweet sticky rice dish made with mango, coconut, and milk
+p2 267,302 F11 6.6 Mint Chocolate Cake
+p2 233,294 F3 5.5 A classic chocolate cake infused with mint and vanilla
+p2 248,282 F11 6.6 Berry Tart with Vanilla Ice Cream
+p2 229,274 F3 5.5 A refreshing tart made with berries and vanilla ice cream
+p2 255,262 F11 6.6 Banana Bread with Meringue
+p2 236,254 F3 5.5 A fluffy banana bread with a light meringue topping
+p2 254,242 F11 6.6 Mango and Coconut Smoothie
+p2 214,234 F3 5.5 A refreshing smoothie made with mango, coconut milk, and fresh fruit
+p2 262,212 F11 10.4 Dietary Options
+p2 228,201 F1 6.1 We offer a variety of dishes to suit all dietary needs.
+p2 268,188 F11 6.6 Gluten-Free Options
+p2 231,180 F3 5.5 Our menu includes gluten-free versions of many dishes
+p2 273,168 F11 6.6 Nut-Free Options
+p2 205,160 F3 5.5 We offer nut-free versions of many dishes, including almond-based desserts
+p2 269,148 F11 6.6 Vegetarian Options
+p2 227,140 F3 5.5 All dishes are plant-based and suitable for vegetarian diets
+p2 59,124 F2 5.8 Dietary Notes
+p2 59,114 F11 6.6 Gluten-Free
+p2 59,106 F3 5.5 Check the menu for gluten-free options
+p2 59,94 F11 6.6 Nut-Free
+p2 59,86 F3 5.5 We offer nut-free options for those with nut allergies
+p2 59,74 F11 6.6 Vegetarian
+p2 59,66 F3 5.5 All dishes are vegetarian and suitable for vegetarians

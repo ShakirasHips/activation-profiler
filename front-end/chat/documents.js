@@ -9,6 +9,7 @@
 import { parse, plain } from './md.js';
 import { zip } from './zip.js';
 import { FACES, RG, circle, clean, n2, pdfFile, pdfText, poly, rg, widthOf, wrap } from './pdf-kit.js';
+import { docFontFaces } from './doc-fonts.js';
 import { CSS_FONTS, OFFICE_FONTS, PAGE_ASK, PICTURE_OF, asksForLook, layoutAsks, colourAsks, designTheme, lookFor, lookSuits, mix, stressed, palette, themeFor, topicLook, FONT_ASK } from './themes.js';
 const hasColourAsk = (q) => { const c = colourAsks(q); return c.main.length > 0 || Object.keys(c.parts).length > 0; };
 import { FORMS, formLook, formOf, frontMatter } from './forms.js';
@@ -760,7 +761,7 @@ export function documentHtml(markdown, title, theme = null) {
     }
     at = o.at;
   }
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><style>${PAGE_CSS}${themeCss(t)}</style></head><body><div class="page">${head}${htmlBlocks(blocks.slice(at), t)}</div></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><style>${docFontFaces()}${PAGE_CSS}${themeCss(t)}</style></head><body><div class="page">${head}${htmlBlocks(blocks.slice(at), t)}</div></body></html>`;
 }
 
 // --- Spreadsheet ---
@@ -881,7 +882,7 @@ export function sheetsHtml(markdown, title, theme = null) {
   const t = palette(theme), themed = t.name !== 'plain';
   const ss = sheets(markdown);
   const body = ss.map((sh, i) => `<h2>${esc(sheetName(sh.title, i))}</h2><table class="sheet"><thead><tr><th></th>${(sh.rows[0] ?? []).map((_, c) => `<th>${col(c)}</th>`).join('')}</tr></thead><tbody>${sh.rows.map((r, ri) => `<tr><th>${ri + 1}</th>${r.map((c) => `<td class="${NUMBER.test(c) ? 'n' : ''}${ri === 0 ? ' h' : ''}">${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`).join('');
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><style>${PAGE_CSS}
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><style>${docFontFaces()}${PAGE_CSS}
   .page { padding: 32px; max-width: none; min-height: 0; }
   .sheet th { background: #eee; color: #555; font-weight: 500; font-size: 0.85em; text-align: center; }
   .sheet td.n { text-align: right; font-variant-numeric: tabular-nums; } .sheet td.h { font-weight: 700; }
@@ -1260,7 +1261,7 @@ function slidesPage(ss, title, t) {
     const vis = sl.visual ? visualHtml(sl.visual, t) : '';
     return `<section class="slide${icon ? ' pictured' : ''}${sl.visual ? ` has-${sl.visual.kind}` : ''}"${t.layout?.frame === 'add' ? ` style="outline:2px solid #${t.parts?.frame ?? t.accent};outline-offset:-8px"` : ''}><h2${sizeOf(t.layout?.headingsSize, 1.22) !== 1 ? ` style="font-size:${(1.7 * sizeOf(t.layout?.headingsSize, 1.22)).toFixed(2)}em"` : ''}>${heading(sl)}</h2>${sl.visual && (sl.visual.kind === 'picture' || sl.visual.kind === 'chart') && list ? `<div class="pair">${list}${vis}</div>` : `${vis}${list}`}${icon ? `<div class="pic">${iconSvg(icon, t.icon)}</div>` : ''}${n}</section>`;
   }).join('');
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><style>
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><style>${docFontFaces()}
   :root { color-scheme: light; } body { margin: 0; padding: 24px 16px; background: #e9e7e2; font: 15px/1.5 Calibri, "Segoe UI", system-ui, sans-serif; color: #1a1a1a; }
   .slide { position: relative; max-width: 720px; aspect-ratio: 16 / 9; margin: 0 auto 20px; background: #fff; padding: 36px 48px; box-sizing: border-box; box-shadow: 0 1px 3px rgb(0 0 0 / 0.2), 0 12px 32px -16px rgb(0 0 0 / 0.4); overflow: hidden; display: flex; flex-direction: column; }
   .slide h2 { margin: 0 0 16px; font-size: 1.7em; } .slide ul { margin: 0; padding-left: 22px; font-size: 1.05em; } .slide li { margin: 4px 0; list-style: disc; }

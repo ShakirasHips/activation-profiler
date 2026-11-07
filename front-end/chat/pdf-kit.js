@@ -12,15 +12,72 @@ export const TIMES_I = [250, 333, 420, 500, 500, 833, 778, 214, 333, 333, 500, 6
 export const TIMES_BI = [250, 389, 555, 500, 500, 833, 778, 278, 333, 333, 500, 570, 250, 333, 250, 278, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 333, 333, 570, 570, 570, 500, 832, 667, 667, 667, 722, 667, 667, 722, 778, 389, 500, 667, 611, 889, 722, 722, 611, 722, 667, 556, 611, 722, 667, 889, 667, 611, 611, 333, 278, 333, 570, 500, 333, 500, 500, 444, 500, 444, 333, 500, 556, 278, 278, 500, 278, 778, 556, 500, 500, 500, 389, 389, 278, 556, 444, 667, 500, 444, 389, 348, 220, 348, 570];
 export const PDF_FONTS = [['F1', 'Helvetica', HELV], ['F2', 'Helvetica-Bold', HELV_B], ['F3', 'Helvetica-Oblique', HELV], ['F4', 'Courier', null], ['F5', 'Times-Roman', TIMES], ['F6', 'Times-Bold', TIMES_B], ['F7', 'Times-Italic', TIMES_I], ['F8', 'Courier-Bold', null], ['F9', 'Times-BoldItalic', TIMES_BI], ['F10', 'Helvetica-BoldOblique', HELV_B]];
 export const WIDTHS = Object.fromEntries(PDF_FONTS.map(([id, , w]) => [id, w]));
-export const FACES = { sans: { r: 'F1', b: 'F2', i: 'F3', bi: 'F10' }, serif: { r: 'F5', b: 'F6', i: 'F7', bi: 'F9' }, mono: { r: 'F4', b: 'F8', i: 'F4', bi: 'F8' } };
+// Fonts of our own embedded in the PDF where a document uses them (doc-fonts.js loads them; 2026-11-07, the user:
+// a display serif for titles and a script for names, where the standard fonts made every design look the same):
+// { id: { name, bytes, widths (codes 32 to 255, in thousandths), ascent, descent, capHeight, italic, bbox, flags } }.
+export const EMBEDDED = {};
+const face = (id, fallback) => (EMBEDDED[id] ? { r: id, b: id, i: id, bi: id } : fallback);
+export const FACES = {
+  sans: { r: 'F1', b: 'F2', i: 'F3', bi: 'F10' }, serif: { r: 'F5', b: 'F6', i: 'F7', bi: 'F9' }, mono: { r: 'F4', b: 'F8', i: 'F4', bi: 'F8' },
+  // Until they are loaded (or where they can't be): Times, bold for the display face, italic for the script.
+  get display() { return face('F11', { r: 'F6', b: 'F6', i: 'F9', bi: 'F9' }); },
+  get script() { return face('F12', { r: 'F7', b: 'F9', i: 'F7', bi: 'F9' }); },
+};
+// A Windows-1252 code's character (the PDF's text is written in it).
+const UNICODE_OF = (code) => (code < 127 || code >= 160 ? code : Object.entries(WIN).find(([, c]) => c === code)?.[0].codePointAt(0) ?? 0);
+/** A TrueType font's measures for the PDF: each Windows-1252 code's advance (cmap format 4, hmtx), its heights and box. */
+export function ttfInfo(bytes) {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), tables = {};
+  for (let i = 0, n = v.getUint16(4); i < n; i++) {
+    const o = 12 + 16 * i;
+    tables[String.fromCharCode(...bytes.subarray(o, o + 4))] = v.getUint32(o + 8);
+  }
+  if (tables.head === undefined || tables.hhea === undefined || tables.hmtx === undefined || tables.cmap === undefined) throw new Error('not a TrueType font');
+  const upm = v.getUint16(tables.head + 18), k = 1000 / upm;
+  const bbox = [36, 38, 40, 42].map((o) => Math.round(v.getInt16(tables.head + o) * k));
+  const ascent = v.getInt16(tables.hhea + 4), descent = v.getInt16(tables.hhea + 6), metrics = v.getUint16(tables.hhea + 34);
+  const advance = (g) => v.getUint16(tables.hmtx + 4 * Math.min(g, metrics - 1));
+  // The Windows Unicode map (format 4).
+  let sub = null;
+  for (let i = 0, n = v.getUint16(tables.cmap + 2); i < n && sub === null; i++) {
+    const pid = v.getUint16(tables.cmap + 4 + 8 * i), eid = v.getUint16(tables.cmap + 6 + 8 * i), at = tables.cmap + v.getUint32(tables.cmap + 8 + 8 * i);
+    if ((pid === 3 && (eid === 1 || eid === 0)) || pid === 0) if (v.getUint16(at) === 4) sub = at;
+  }
+  const glyph = (u) => {
+    if (sub === null) return 0;
+    const two = v.getUint16(sub + 6), ends = sub + 14, starts = ends + two + 2, deltas = starts + two, ranges = deltas + two;
+    for (let i = 0; i < two / 2; i++) {
+      if (u > v.getUint16(ends + 2 * i)) continue;
+      const start = v.getUint16(starts + 2 * i);
+      if (u < start) return 0;
+      const delta = v.getInt16(deltas + 2 * i), ro = v.getUint16(ranges + 2 * i);
+      if (!ro) return (u + delta) & 0xffff;
+      const g = v.getUint16(ranges + 2 * i + ro + 2 * (u - start));
+      return g ? (g + delta) & 0xffff : 0;
+    }
+    return 0;
+  };
+  const widths = [];
+  for (let code = 32; code <= 255; code++) { const u = UNICODE_OF(code); widths.push(u ? Math.round(advance(glyph(u)) * k) : 0); }
+  const os2 = tables['OS/2'];
+  const capHeight = os2 !== undefined && v.getUint16(os2) >= 2 ? v.getInt16(os2 + 88) : ascent * 0.7;
+  const italic = tables.post !== undefined ? v.getInt32(tables.post + 4) / 65536 : 0;
+  return { widths, ascent: Math.round(ascent * k), descent: Math.round(descent * k), capHeight: Math.round(capHeight * k), italic, bbox };
+}
+/** A font of our own, for the PDF to measure with and embed (`id`: F11 the display face, F12 the script). */
+export function registerFont(id, name, bytes, { script = false } = {}) {
+  EMBEDDED[id] = { name, bytes, ...ttfInfo(bytes), flags: script ? 40 : 34 };
+}
 // Emoji and other pictographs have no glyph in these fonts: left out.
 export const pictograph = (cp) => cp >= 0x1f000 || (cp >= 0x2600 && cp <= 0x27bf) || cp === 0xfe0f || cp === 0x200d || (cp >= 0x2b00 && cp <= 0x2bff);
 export const widthOf = (text, size, font = 'F1') => {
+  const own = EMBEDDED[font];
   const table = WIDTHS[font];
   let w = 0;
   for (const ch of text) {
     const c = ch.codePointAt(0);
     if (pictograph(c)) continue;
+    if (own) { const code = c < 127 ? c : WIN[ch] ?? (c >= 160 && c <= 255 ? c : 0); w += code >= 32 ? own.widths[code - 32] || 500 : 500; continue; }
     w += !table ? 600 : c >= 32 && c < 127 ? table[c - 32] : 556;
   }
   return (w * size) / 1000;
@@ -81,6 +138,13 @@ export function pdfFile(pages, W, H) {
   const add = (s) => objs.push(s) && objs.length;
   const catalog = add(null), pagesObj = add(null);
   const fonts = PDF_FONTS.map(([id, f]) => [id, add(`<< /Type /Font /Subtype /Type1 /BaseFont /${f} /Encoding /WinAnsiEncoding >>`)]);
+  // Our own fonts, embedded whole (they are subsets already, fonts/), where a page uses them.
+  for (const [id, f] of Object.entries(EMBEDDED)) {
+    if (!pages.some((p) => p.some((op) => op.includes(`/${id} `)))) continue;
+    const file = add({ dict: `<< /Length ${f.bytes.length} /Length1 ${f.bytes.length} >>`, data: f.bytes });
+    const desc = add(`<< /Type /FontDescriptor /FontName /${f.name} /Flags ${f.flags} /FontBBox [${f.bbox.join(' ')}] /ItalicAngle ${f.italic} /Ascent ${f.ascent} /Descent ${f.descent} /CapHeight ${f.capHeight} /StemV 80 /FontFile2 ${file} 0 R >>`);
+    fonts.push([id, add(`<< /Type /Font /Subtype /TrueType /BaseFont /${f.name} /FirstChar 32 /LastChar 255 /Widths [${f.widths.join(' ')}] /FontDescriptor ${desc} 0 R /Encoding /WinAnsiEncoding >>`)]);
+  }
   const res = `<< /Font << ${fonts.map(([id, n]) => `/${id} ${n} 0 R`).join(' ')} >> >>`;
   const pageIds = pages.map((p) => {
     const content = p.join('\n');
@@ -98,9 +162,9 @@ export function pdfFile(pages, W, H) {
   let pos = bytes[0].length;
   objs.forEach((o, i) => {
     offsets.push(pos);
-    const b = enc.encode(`${i + 1} 0 obj\n${o}\nendobj\n`);
-    bytes.push(b);
-    pos += b.length;
+    // (A stream of bytes, a font's file: written as it is.)
+    const parts = o?.data ? [enc.encode(`${i + 1} 0 obj\n${o.dict}\nstream\n`), o.data, enc.encode('\nendstream\nendobj\n')] : [enc.encode(`${i + 1} 0 obj\n${o}\nendobj\n`)];
+    for (const b of parts) { bytes.push(b); pos += b.length; }
   });
   const xref = `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length + 1} /Root ${catalog} 0 R >>\nstartxref\n${pos}\n%%EOF\n`;
   bytes.push(enc.encode(xref));

@@ -4,6 +4,9 @@ import { parse, plain, runs } from '../../chat/md.js';
 import { render } from '../../chat/md.js';
 import { crc32, unzip, zip } from '../../chat/zip.js';
 import { documentKind, documentName, docx, documentHtml, makeDocument } from '../../chat/documents.js';
+import { loadDocFonts } from '../../chat/doc-fonts.js';
+// The documents' own fonts, as the page has them (a display serif, a script).
+await loadDocFonts();
 
 const LETTER = `# Cover letter
 
