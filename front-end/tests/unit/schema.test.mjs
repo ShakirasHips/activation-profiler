@@ -569,3 +569,9 @@ test("the 2B's slots, 2026-11-07: a value filled in its brackets is the value (t
   assert.ok(!words.includes('warm sentence') && !words.includes('line under it'));
   assert.ok(words.includes('<br>') || words.includes('Line one'), 'a tag left as it is');
 });
+
+test("the 2B's header and fields, 2026-11-07: a slot's words with the value (\"<what it is: poster>\") give the value, an empty field is left out", () => {
+  const d = parseDoc('type: <what it is: poster>\nlook: <the one that suits it: garden>\n---\n# Garage Sale\n\n::: fields\n- Phone: 0412 000 111\n- Web: (none)\n- Fax: N/A\n:::');
+  assert.deepEqual(d.meta, { type: 'poster', look: 'garden' });
+  assert.deepEqual(d.blocks[0].fields, [['Phone', '0412 000 111']]);
+});

@@ -103,7 +103,14 @@ function front(text) {
     if (!kv) { if (lines[i].trim()) break; continue; }
     // A slot of the note left unfilled ("colours: <the colours named>") isn't a value; one filled in its brackets
     // ("type: <invitation>", the 2B) is.
-    if (/^<[^<>]*>$/.test(kv[2].trim())) { const v = kv[2].trim().slice(1, -1).trim(); if (isSlot(v) || /^(what it is|the one that suits it)\b/i.test(v)) continue; kv[2] = v; }
+    if (/^<[^<>]*>$/.test(kv[2].trim())) {
+      let v = kv[2].trim().slice(1, -1).trim();
+      // "<what it is: poster>", "<the one that suits it: garden>" (the 2B): the value after the slot's words.
+      const said = /^(?:what it is|the one that suits it)\s*:\s*(.+)$/i.exec(v);
+      if (said && !/[,(]/.test(said[1])) v = said[1].trim();
+      if (isSlot(v) || /^(what it is|the one that suits it)\b/i.test(v)) continue;
+      kv[2] = v;
+    }
     meta[kv[1].toLowerCase().replace(/[ -]+/g, '_')] = kv[2].replace(/^["'](.*)["']$/, '$1').trim();
   }
   // Header lines written under the header, before the title ("page: A5; landscape" printed as words, the 4B).
@@ -446,7 +453,8 @@ function block(type, name, args, inner, notes) {
         const m = /^([^:]{1,40}):\s*(.*)$/.exec(list[k]);
         fields.push(m ? [m[1].trim(), m[2].trim()] : ['', list[k]]);
       }
-      return { type, fields };
+      // A field with nothing in it ("Web: (none)", the 2B's business card) isn't one.
+      return { type, fields: fields.filter(([k, v]) => !(k && /^\(?\s*(none|n\/?a|not given|not provided|-+|—)\s*\)?\.?$/i.test(v.trim()))) };
     }
     case 'signature': {
       // "- Name: Sarah & James" then "- Role: The Couple" (the note's words as keys): one person, "Sarah & James, The Couple".
