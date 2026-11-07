@@ -1309,6 +1309,16 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       plain" choosing the plain look and "I don't like the green" making it green (both the other way now), and "make
       it pop", "jazz it up", "tone it down", "bigger pic", "everything is too small", "easier to read", "put the phone
       number in bold" and "can the title be on one line" sent to the model or answered in the chat (the page's now).
+    - *The kinds the lists missed, made* (`d24`: a jam label, a price list, a book cover, a seating plan, an
+      infographic). With only the shape of a card or a poster to go on, the 4B wrote the jam label as a greeting card
+      ("Dear Friend, … With all my love"), the novel's cover as an event poster (a date, a venue, a price), the
+      seating plan as a grid of guest groups against tables ("Left Side", "(3)") with a guide to using it, and the
+      recycling infographic as an event poster in a 1920s look ("When: Every Sunday", "Where: Your Home Kitchen";
+      its type "artdeco (1920s, galas, jazz)", the note's description). Each has a note of its own now (a label: what
+      it is, who made it, a few details; a cover: title, author, picture, tagline; a seating plan: a section a table
+      with a line a seat; an infographic: a few points and a tip), a label its own small page, a seating plan its
+      tables three to a row on a landscape page with lines to write names on, and a lighthouse its icon. The price
+      list was good; its "::: contact" sentence was being dropped since "contact" became a details block (kept).
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
