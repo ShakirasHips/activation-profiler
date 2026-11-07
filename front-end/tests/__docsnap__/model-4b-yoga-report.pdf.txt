@@ -36,45 +36,44 @@ p2 93,523 F1 8.0 New Members
 p2 183,523 F1 8.0 Total Members
 p2 57,491 F2 9.5 April
 p2 139,491 F2 9.5 May
-p2 220,491 F2 9.5 June
+p2 218,491 F2 9.5 June
 p2 57,469 F1 9.5 Focus on
 p2 57,456 F1 9.5 introductory
 p2 57,444 F1 9.5 classes
 p2 139,469 F1 9.5 Focus on
 p2 139,456 F1 9.5 advanced
 p2 139,444 F1 9.5 sessions
-p2 220,469 F1 9.5 Focus on
-p2 220,456 F1 9.5 group
-p2 220,444 F1 9.5 workshops
+p2 218,469 F1 9.5 Focus on
+p2 218,456 F1 9.5 group
+p2 218,444 F1 9.5 workshops
 p2 57,422 F1 9.5 22 new sign-ups
 p2 139,422 F1 9.5 30 new
 p2 139,410 F1 9.5 sign-ups
-p2 220,422 F1 9.5 15 new
-p2 220,410 F1 9.5 sign-ups
+p2 218,422 F1 9.5 15 new
+p2 218,410 F1 9.5 sign-ups
 p2 57,388 F1 9.5 Low attendance
 p2 57,376 F1 9.5 initially
 p2 139,388 F1 9.5 Steady
 p2 139,376 F1 9.5 attendance
-p2 220,388 F1 9.5 Peak
-p2 220,376 F1 9.5 attendance
-p2 220,363 F1 9.5 day
-p2 77,315 F2 15.0 Class Attendance & Performance
-p2 51,293 F1 10.5 Attendance rates remain robust, with specific classes seeing higher engagement than others. The studio
-p2 51,278 F1 10.5 is now operating at full capacity during peak hours.
-p2 63,236 F2 22.0 24
-p2 63,221 F1 8.5 Peak Class Size
-p2 231,236 F2 22.0 12
-p2 231,221 F1 8.5 Lowest Attendance
-p2 399,236 F2 22.0 85%
-p2 399,221 F1 8.5 Most Attended Class
-p2 51,171 F2 12.5 Most Popular Classes
-p2 51,154 F1 10.5 The following classes have generated the highest engagement and revenue during the reporting period:
-p2 65,132 F2 10.5 Sunrise Flow
-p2 130,132 F1 10.5 : Consistently fills to capacity on Saturday mornings.
-p2 65,114 F2 10.5 Vinyasa Fusion
-p2 142,114 F1 10.5 : Highly rated by members for its moderate intensity.
-p2 65,97 F2 10.5 Corporate Wellness
-p2 163,97 F1 10.5 : A new initiative that has secured 30 recurring corporate clients.
+p2 218,388 F1 9.5 Peak
+p2 218,376 F1 9.5 attendance day
+p2 77,327 F2 15.0 Class Attendance & Performance
+p2 51,305 F1 10.5 Attendance rates remain robust, with specific classes seeing higher engagement than others. The studio
+p2 51,290 F1 10.5 is now operating at full capacity during peak hours.
+p2 63,249 F2 22.0 24
+p2 63,233 F1 8.5 Peak Class Size
+p2 231,249 F2 22.0 12
+p2 231,233 F1 8.5 Lowest Attendance
+p2 399,249 F2 22.0 85%
+p2 399,233 F1 8.5 Most Attended Class
+p2 51,184 F2 12.5 Most Popular Classes
+p2 51,167 F1 10.5 The following classes have generated the highest engagement and revenue during the reporting period:
+p2 65,145 F2 10.5 Sunrise Flow
+p2 130,145 F1 10.5 : Consistently fills to capacity on Saturday mornings.
+p2 65,127 F2 10.5 Vinyasa Fusion
+p2 142,127 F1 10.5 : Highly rated by members for its moderate intensity.
+p2 65,109 F2 10.5 Corporate Wellness
+p2 163,109 F1 10.5 : A new initiative that has secured 30 recurring corporate clients.
 p2 529,28 F1 8.0 2 / 3
 p3 77,766 F2 15.0 Action Items & Goals
 p3 51,744 F1 10.5 To sustain this momentum, the following actions are recommended for the next quarter:

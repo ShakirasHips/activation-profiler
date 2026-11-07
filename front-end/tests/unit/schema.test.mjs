@@ -1222,3 +1222,17 @@ test('an A6 card whose picture sits under a large title stays on its page; "<Jo>
   assert.ok(sizes[0] < 30, `the line under the title fitted, not at the largest scale (${sizes[0]})`);
   assert.equal((pdf.match(/\/Type \/Page\b/g) ?? []).length, 1);
 });
+
+test('a meal plan table wider than its page keeps its first column readable; "make the headings blue" colours a table\'s header where it has no other headings; the note echoed in backticks and a page size recommended aren\'t printed (the 2B\'s, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const cell = (d) => `Roast Chicken With Sweet Potatoes & Spinach ${d}`;
+  const md = `---\ntype: chart\nlook: kitchen\n---\n# Weekly Meal Plan\n\n| Time of Day | Monday | Tuesday | Wednesday | Thursday | Friday | Saturday | Sunday |\n|---|---|---|---|---|---|---|---|\n| Breakfast | ${['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(cell).join(' | ')} |\n| Dinner | ${['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(cell).join(' | ')} |\n\n---\nA part that isn't Markdown opens with a \`:::\` line naming it and closes with a \`:::\` line; what is in it goes on the lines between.\n\nA page size of A4 is recommended for this chart, allowing space for notes.`;
+  const d = parseDoc(md);
+  assert.ok(!JSON.stringify(d.blocks).includes('opens with') && !JSON.stringify(d.blocks).includes('recommended'));
+  const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, 'a weekly meal plan').bytes);
+  const size = (w) => Number(new RegExp(`/F\\d+ ([\\d.]+) Tf [^\\n]*?Td \\(${w}`).exec(pdf)?.[1]);
+  assert.ok(size('Breakfast') > size('Monday') * 0.75, `Breakfast ${size('Breakfast')} against Monday ${size('Monday')}`);
+  const ts = documentTurns(['Make a weekly meal plan for a family of four', 'make the headings blue']);
+  const blue = new TextDecoder('latin1').decode(makeDocument('pdf', md, ts[0].about, ts[1].theme, { revise: true }).bytes);
+  assert.match(blue, /0\.12\d* 0\.37\d* 0\.67\d* rg/, 'the table\'s header blue');
+});

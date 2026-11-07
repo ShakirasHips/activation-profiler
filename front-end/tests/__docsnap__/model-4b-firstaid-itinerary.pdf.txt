@@ -39,27 +39,27 @@ p2 231,705 F1 8.5 Participants
 p2 399,730 F2 13.3 Immediate life support
 p2 399,714 F1 8.5 Focus
 p2 57,664 F2 9.5 Component
-p2 124,664 F2 9.5 Duration
-p2 175,664 F2 9.5 Key Focus
+p2 134,664 F2 9.5 Duration
+p2 185,664 F2 9.5 Key Focus
 p2 57,642 F1 9.5 Emergency
 p2 57,630 F1 9.5 Contact
-p2 124,642 F1 9.5 30 min
-p2 175,642 F1 9.5 Scene safety & calling
+p2 134,642 F1 9.5 30 min
+p2 185,642 F1 9.5 Scene safety & calling
 p2 57,608 F1 9.5 CPR
-p2 124,608 F1 9.5 60 min
-p2 175,608 F1 9.5 Chest compressions &
-p2 175,595 F1 9.5 rescue breaths
+p2 134,608 F1 9.5 60 min
+p2 185,608 F1 9.5 Chest compressions &
+p2 185,595 F1 9.5 rescue breaths
 p2 57,574 F1 9.5 Wound Care
-p2 124,574 F1 9.5 60 min
-p2 175,574 F1 9.5 Bleeding control &
-p2 175,561 F1 9.5 dressing
+p2 134,574 F1 9.5 60 min
+p2 185,574 F1 9.5 Bleeding control &
+p2 185,561 F1 9.5 dressing
 p2 57,539 F1 9.5 AED Demo
-p2 124,539 F1 9.5 30 min
-p2 175,539 F1 9.5 Pad placement &
-p2 175,527 F1 9.5 activation
+p2 134,539 F1 9.5 30 min
+p2 185,539 F1 9.5 Pad placement &
+p2 185,527 F1 9.5 activation
 p2 57,505 F1 9.5 Practice
-p2 124,505 F1 9.5 60 min
-p2 175,505 F1 9.5 Skill application
+p2 134,505 F1 9.5 60 min
+p2 185,505 F1 9.5 Skill application
 p2 63,471 F1 10.0 Emergency protocols
 p2 63,453 F1 10.0 CPR guidelines
 p2 63,435 F1 10.0 Wound management

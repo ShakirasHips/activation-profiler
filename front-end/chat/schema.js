@@ -235,7 +235,8 @@ const isSlot = (v) => (isSlot.set ??= new Set([...Object.values(SKELETONS).flatM
 const unslot = (l) => l.replace(/<([^<>]{2,})>/g, (m, inner, at) => (/^\/?[a-z][a-z0-9]*(\s[^<>]*)?$/.test(inner) && !/\s/.test(inner.trim()) ? m : isSlot(inner) ? '' : !l.slice(0, at).trim() ? inner[0].toUpperCase() + inner.slice(1) : inner)).replace(/(\S) {2,}/g, '$1 ');
 // A line of the note itself copied into the document (the 4B's Christmas card carried the note's rules paragraph,
 // 2026-11-07): not the document's.
-const NOTE_ECHO = /opens with a ::: line|slots to fill from the request|copy nothing else from this note|\[placeholder\] instead|this is a printed file|the page lays it out|how to make, style, save or print|set by the page: never write|write the rest in full|never on the ::: line|Say what each part is|can have one of these( in place of points)?:/i;
+// (With the marks in backticks too: "opens with a `:::` line", the 2B's meal plan, 2026-11-07.)
+const NOTE_ECHO = /opens with a `?:::`? line|closes with a `?:::`? line|slots to fill from the request|copy nothing else from this note|\[placeholder\] instead|this is a printed file|the page lays it out|how to make, style, save or print|set by the page: never write|write the rest in full|never on the ::: line|Say what each part is|can have one of these( in place of points)?:/i;
 function blocksIn(lines, notes) {
   // A line of = under a title (Markdown's other heading, "=================" under "# Mia's 7th Birthday") is no text.
   // (A line of slots only where they are the note's: "<Jo>", the 2B's card signed in its slot, 2026-11-07, was dropped.)
@@ -326,6 +327,8 @@ function blocksIn(lines, notes) {
     // Notes on how it should look, written as lines of the document ("Background: Soft snowy white…", "Paper:
     // 5.5x7.5 inches", the 4B's Christmas card): not its words.
     if (/^\s*(background|paper|page size|paper size|fonts?|font size|typeface|colou?r palette|palette|layout|border|margins?|columns?|orientation|alignment)\s*:\s*\S/i.test(line)) continue;
+    // A page size recommended in a sentence ("A page size of A4 is recommended for this chart", the 2B's).
+    if (/\b(?:page|paper) size\b[^.]{0,40}\b(?:is |are )?(?:recommended|suggested|best|ideal|works best)\b|\b(?:recommend|suggest)(?:ed)? (?:an? )?(?:A[3-6]|letter)\b[^.]{0,20}\b(?:page|paper|size)\b/i.test(line) && line.length < 220) continue;
     // "Type: Standard Cover Letter", "Size: 11pt": what kind and size it is, as notes under a cover letter.
     if (/^\s*type\s*:\s*.*\b(letter|document|design|layout|template|poster|card|flyer|cv|resume|report)\b/i.test(line) || /^\s*(?:font\s+)?size\s*:\s*\d+(?:\.\d+)?\s*(?:pt|px|points?)\b/i.test(line)) continue;
     // The note's description of a look echoed ("outdoor: camping, hiking, yoga", the 4B's yoga flyer, 2026-11-07).
@@ -694,6 +697,9 @@ export function docTheme(doc, spec = null) {
   else if (/mono|typewriter|courier/i.test(m.font ?? '')) t.headFont = t.bodyFont = 'mono';
   else if (/sans|helvetica|arial|grotesk/i.test(m.font ?? '')) t.headFont = t.bodyFont = 'sans';
   if (t.name === 'plain') Object.assign(t, { head: t.head ?? '1A1A1A', accent: t.accent ?? '444444' });
+  // Headings coloured where its only headings are a table's ("make the headings blue" on the 2B's meal plan, a title
+  // and a table, changed nothing, 2026-11-07).
+  if (t.parts?.headings && !doc.blocks.some((b) => b.type === 'heading') && doc.blocks.some((b) => b.type === 'table')) { t.tableHead = t.parts.headings; t.tableHeadInk = lum(t.parts.headings) > 0.45 ? '1A1A1A' : 'FFFFFF'; }
   // Words always read on their page: a colour too close to the page's gives way to black or white (WCAG's ratios).
   const on = lum(t.paper) > 0.45 ? '1A1A1A' : 'FFFFFF';
   if (contrast(t.ink, t.paper) < 4.5) t.ink = on;
@@ -1255,9 +1261,15 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     const empty = rows.length > 0 && rows.every((r) => r.every((x) => !String(x ?? '').trim()));
     const want = Array.from({ length: n }, (_, i) => (empty ? 1 : Math.max(c.width(head[i] ?? '', size, body.b), ...rows.map((r) => c.width(r[i] ?? '', size, body.r))) + 2 * pad));
     const total = want.reduce((s, v) => s + v, 0);
+    // Too wide for the page: each column its longest word first, the room left shared by what each wants beyond that
+    // (a meal plan's "Breakfast" column, just over a fair share, was squeezed to a third of it by the long cells).
     const widths = total <= w ? want.map((v) => (v * w) / total) : (() => {
-      const fair = w / n, small = want.filter((v) => v <= fair), rest = w - small.reduce((s, v) => s + v, 0), big = want.filter((v) => v > fair).reduce((s, v) => s + v, 0);
-      return want.map((v) => (v <= fair ? v : (v / big) * rest));
+      const words = (x, f) => String(x ?? '').split(/\s+/).reduce((m, wd) => Math.max(m, c.width(wd, size, f)), 0);
+      const least = Array.from({ length: n }, (_, i) => Math.min(want[i], (empty ? 0 : Math.max(words(head[i], body.b), ...rows.map((r) => words(r[i], body.r)))) + 2 * pad));
+      const floor = least.reduce((s, v) => s + v, 0);
+      if (floor >= w) return least.map((v) => (v * w) / floor);
+      const extra = want.map((v, i) => v - least[i]), more = extra.reduce((s, v) => s + v, 0);
+      return least.map((v, i) => v + (more ? (extra[i] / more) * (w - floor) : 0));
     })();
     // What the columns say: a status column's cells tinted by how things stand, a change column's signed figures
     // green or red, a totals row bold over a rule.
