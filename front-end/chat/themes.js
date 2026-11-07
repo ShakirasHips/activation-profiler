@@ -18,12 +18,16 @@ export const asksForLook = (text) => STYLE.test(text) || DARK.test(text) || LIGH
 const PLACES = [['icon', /\b(hearts?|icons?|symbols?|emblem|motif|logo|pictures?|images?|photos?|cake|star)\b/i], ['title', /\b(title|headline|main heading|(?:the|my|their|his|her) name)\b/i],
   ['details', /\b(details|info(?:rmation)?|the date|date and time|time and place|when and where|the time|the venue|location|address|fields)\b/i]];
 export const PAGE_ASK = /\b(a[3-6]|us letter|letter|legal|square|landscape|portrait|postcard|tabloid)\b/gi;
+// "Add a picture of a lemon": what the picture shows, which the page sets itself.
+export const PICTURE_OF = /\b(?:picture|image|drawing|illustration|photo|icon|graphic)\s+of\s+(?:a |an |the |some )?([a-z][a-z' -]{1,40}?)(?=\s*(?:$|[.,!?]|\b(?:on|to|at|in|and|please)\b))/i;
 const COLUMNS = /\b(one|single|1|two|2|three|3)[- ]columns?\b/i;
 export function layoutAsks(text) {
   const q = String(text ?? ''), out = {};
   // A page size or way round ("make it A5 landscape"), which the page sets itself.
   const page = q.match(PAGE_ASK);
   if (page) out.page = [...new Set(page.map((w) => w.toLowerCase()))].join(' ');
+  const pic = PICTURE_OF.exec(q);
+  if (pic && !/\b(remove|delete|drop|no|without)\b/i.test(q)) out.picture = pic[1].trim();
   const cols = COLUMNS.exec(q);
   if (cols) out.columns = { one: 1, single: 1, two: 2, three: 3 }[cols[1].toLowerCase()] ?? Number(cols[1]);
   for (const [part, re] of PLACES) {

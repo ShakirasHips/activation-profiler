@@ -304,7 +304,7 @@ test('a model answering alone is shown the shape of the kind asked for, in slots
   for (const n of [menu, deck, poster, report]) {
     assert.ok(n.startsWith('(Write the document itself and nothing else, in this format.'), 'the opening a revise rewrites');
     assert.ok(n.includes('never on the ::: line') && n.includes('[placeholder]'));
-    assert.ok(n.length < 1600, `short (${n.length})`);
+    assert.ok(n.length < 1800, `short (${n.length})`); // the looks described and the rules grew it from 1,200
     // Every line of the skeleton that is all slots is one the page drops if left unfilled.
   }
   // A skeleton line left unfilled is dropped; one with words of its own is kept.
@@ -462,4 +462,19 @@ test("a paragraph describing the design isn't the document's, and a look written
   assert.equal(docSpec(d).name, 'modern');
   const kept = parseDoc('# Review\nQ3\n\nThis line mixes **bold**, *italic* and ***bold italic*** text with a layout note.\n\nOur design team grew, and the office layout and colour scheme changed.');
   assert.equal(kept.blocks.length, 2, 'words about bold or a design team are kept');
+});
+
+test('"add a picture of a lemon": the page sets what the picture shows (or adds one), with a fruit to draw (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const { iconFor } = await import('../../chat/pictures.js');
+  const { schemaNoteAlone } = await import('../../chat/schema.js');
+  const ts = documentTurns(['Make a sign for my lemonade stand, 50 cents a cup', 'add a picture of a lemon', 'add a picture of a cat and a line saying open daily']);
+  assert.equal(ts[1].restyle, true);
+  assert.equal(ts[1].theme.layout.picture, 'lemon');
+  assert.ok(ts[2].revise && !ts[2].restyle, 'new words go to the model');
+  assert.equal(iconFor('lemon'), 'fruit');
+  const sign = '---\ntype: poster\nlook: kitchen\n---\n# Lemonade\n50 cents\n\nCold and fresh.\n\n::: fields\n- Price: 50 cents\n:::';
+  const pdf = latin(makeDocument('pdf', sign, ts[1].about, ts[1].theme, { revise: true }).bytes);
+  assert.ok(/ c [\d.]+ [\d.]+ [\d.]+ [\d.]+ [\d.]+ [\d.]+ c /.test(pdf), 'a picture added where there was none');
+  assert.ok(schemaNoteAlone('poster', 'pdf').includes('dates, times, places'));
 });

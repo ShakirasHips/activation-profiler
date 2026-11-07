@@ -1607,7 +1607,7 @@ ${SKELETONS[shape]}
 
 A part that isn't Markdown opens with a ::: line naming it and closes with a ::: line; what is in it goes on the lines between, never on the ::: line. If the request names colours, a page size or columns, put them in the header as it names them.
 
-Colours, fonts, sizes and where things go are set by the page: never write them into the document's words. Use what the request gives, and write the rest in full. Never make up people's names, quotes, phone numbers, emails or web addresses: a short [placeholder] instead. No buttons: this is a printed file. Say what each part is, never where it goes or how big: the page lays it out. Say nothing about how to make, style, save or print it.)`;
+Colours, fonts, sizes and where things go are set by the page: never write them into the document's words. Use what the request gives, and write the rest in full. Never make up people's names, dates, times, places, quotes, phone numbers, emails or web addresses the request doesn't give: a short [placeholder] instead. No buttons: this is a printed file. Say what each part is, never where it goes or how big: the page lays it out. Say nothing about how to make, style, save or print it.)`;
 }
 /** The note for a document of no known kind (a report), as tests and the page's checks read it. */
 export const SCHEMA_NOTE_ALONE = schemaNoteAlone(null, 'pdf');

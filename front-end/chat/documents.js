@@ -9,7 +9,7 @@
 import { parse, plain } from './md.js';
 import { zip } from './zip.js';
 import { FACES, RG, circle, clean, n2, pdfFile, pdfText, poly, rg, widthOf, wrap } from './pdf-kit.js';
-import { CSS_FONTS, OFFICE_FONTS, PAGE_ASK, asksForLook, colourAsks, designTheme, mix, palette, themeFor, topicLook } from './themes.js';
+import { CSS_FONTS, OFFICE_FONTS, PAGE_ASK, PICTURE_OF, asksForLook, colourAsks, designTheme, mix, palette, themeFor, topicLook } from './themes.js';
 const hasColourAsk = (q) => { const c = colourAsks(q); return c.main.length > 0 || Object.keys(c.parts).length > 0; };
 import { FORMS, formLook, formOf, frontMatter } from './forms.js';
 import { formPdf, invoiceSums } from './layouts.js';
@@ -100,6 +100,8 @@ export function documentTurn(question, prev = null) {
     // ("Make the name bigger": a size, not a new name.)
     let said = hasColourAsk(q) ? q.replace(/\b(text|writing|words|fonts?|lettering)\b/gi, '') : q;
     if (/\b(bigger|larger|smaller|enlarge|shrink)\b/i.test(q)) said = said.replace(/\b(the|my|their|his|her) names?\b/gi, '');
+    // ("Add a picture of a lemon": the page's to draw, not new words.)
+    if (turn.theme?.layout?.picture && PICTURE_OF.test(q)) said = said.replace(PICTURE_OF, '').replace(/\badd(?:ing)?\b/gi, '');
     return kind === prev.kind && !CONTENT.test(said) && !THIN.test(q) && JSON.stringify(turn.theme) !== JSON.stringify(prev.theme) ? { ...turn, restyle: true } : turn;
   }
   const kind = documentKind(q);
@@ -1522,6 +1524,12 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     if (moves.icon === 'top' || moves.icon === 'bottom') doc.blocks = moved(doc.blocks, (b) => b.type === 'picture', moves.icon);
     if (moves.details === 'top' || moves.details === 'bottom') doc.blocks = moved(doc.blocks, (b) => b.type === 'fields', moves.details);
     if (moves.iconSize) for (const b of doc.blocks) if (b.type === 'picture') b.size = moves.iconSize === 'big' ? 'whole' : 'third';
+    // A picture of what was asked for: the one it has shows that, or one is added after the opening words.
+    if (moves.picture && !theme?.nopics) {
+      const pic = doc.blocks.find((b) => b.type === 'picture');
+      if (pic) pic.about = moves.picture;
+      else doc.blocks.splice(doc.blocks.findIndex((b) => b.type !== 'para') === -1 ? doc.blocks.length : Math.max(0, doc.blocks.findIndex((b) => b.type !== 'para')), 0, { type: 'picture', about: moves.picture, caption: '', shape: 'wide', size: null, side: null });
+    }
     // A page count in the request ("a one-page Q3 report": the 4B's ran to three) keeps the PDF to it, unless the
     // header says otherwise.
     const pagesAsked = /\b(one|1|single|two|2|three|3)[- ]page(?:s|r)?\b/i.exec(question ?? '');

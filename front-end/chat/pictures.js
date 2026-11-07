@@ -117,6 +117,8 @@ export const ICONS = {
   shield: [[0, path('M50 6 L86 18 L86 46 C86 68 72 84 50 94 C28 84 14 68 14 46 L14 18 Z')], [2, poly([32, 50], [44, 62], [68, 36], [74, 42], [44, 72], [26, 56])]],
   warning: [[0, path('M45 12 C47 8 53 8 55 12 L93 80 C95 84 92 89 88 89 L12 89 C8 89 5 84 7 80 Z')], [2, join(rect(46, 34, 8, 30, 4), circle(50, 75, 5))]],
   fish: [[0, poly([68, 50], [94, 28], [88, 50], [94, 72])], [0, ellipse(44, 50, 32, 20)], [1, path('M36 32 C42 22 52 22 58 32 Z')], [2, circle(28, 46, 4.5)], [1, path('M44 50 C48 58 48 62 44 68 C52 64 54 56 50 50 Z')]],
+  // A lemon (a sign's "add a picture of a lemon", 2026-11-07, had no fruit to draw).
+  fruit: [[0, path('M10 54 C12 32 32 20 52 20 C72 20 88 32 90 50 C92 53 94 55 96 56 C94 58 91 59 89 61 C84 78 68 86 50 86 C30 86 14 74 10 60 C8 58 5 57 4 56 C6 55 8 55 10 54 Z')], [2, ellipse(38, 40, 11, 6)], [-1, path('M52 21 C56 10 68 5 78 8 C72 17 62 22 52 21 Z')]],
   leaf: [[0, path('M16 84 C14 44 44 14 88 12 C88 54 62 82 22 84 Z')], [1, path('M18 84 C34 64 52 44 78 22 L81 25 C56 47 38 66 22 86 Z')]],
   flower: [[1, join(...[0, 1, 2, 3, 4].map((k) => circle(50 + 22 * Math.cos((k * 2 * Math.PI) / 5 - Math.PI / 2), 46 + 22 * Math.sin((k * 2 * Math.PI) / 5 - Math.PI / 2), 15)))], [-1, rect(48, 66, 4, 30, 2)], [0, circle(50, 46, 12)]],
   paw: [[0, path('M50 50 C64 50 80 64 80 76 C80 86 70 90 62 87 C56 85 54 83 50 83 C46 83 44 85 38 87 C30 90 20 86 20 76 C20 64 36 50 50 50 Z')], [0, join(ellipse(22, 44, 9, 12), ellipse(38, 26, 9, 12), ellipse(62, 26, 9, 12), ellipse(78, 44, 9, 12))]],
@@ -177,6 +179,7 @@ const WORDS = [
   ['cake', /\bcake|dessert|celebrat|\bpart(y|ies)\b|birthday/i], ['music', /music|\bsongs?\b|playlist|\bdanc|entertainment|\bjazz|\bband\b|concert|\bgig\b|saxophon|guitar|piano|orchestra|choir|singer|\bdj\b|karaoke|festival/i], ['camera', /photo|camera|picture|memories/i],
   ['cart', /shopping|grocer|\bbuy|purchase|supplies|\bstores?\b/i], ['trash', /trash|waste|garbage|recycl|rubbish|litter/i], ['globe', /\bworld|global|international|language|culture|countr/i],
   ['star', /highlight|feature|\bkey\b|\bbest\b|overview|summary/i], ['clipboard', /checklist|instruction|\blists?\b|requirement|\btasks?\b|to-?do|\bsteps?\b|agenda|\bplan\b|prepar/i],
+  ['fruit', /\blemons?\b|\blimes?\b|citrus|\bfruits?\b|\boranges?\b|grapefruit|\bapples?\b|\bpeach(es)?\b/i],
   // Times of day and rooms last: words a subject's picture mentions in passing ("a dimly lit room… a crowd enjoying
   // music" drew a bed on a jazz poster, 2026-11-07).
   ['sun', /\bsun|summer|\bday\b|daytime|morning/i], ['moon', /sleep|night|bedtime|evening|\brest\b/i], ['bed', /\bbeds?\b|accommodation|hotel|lodging|\brooms?\b/i],
