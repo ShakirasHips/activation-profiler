@@ -1293,6 +1293,13 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       for a university open day (a graduation cap now), "type: modern" on a résumé lost it the CV's plain heading (a
       look's name is no kind), and a graduation programme sat in small type at the top of an empty page (a programme
       is a printed piece).
+    - *Parts in the real page, and sections that aren't there* (`d21`). The 4B's next essay had no section headings
+      at all, so the introduction couldn't be found and it was written whole again (94 s; it did change): an essay
+      in plain paragraphs now has its first paragraph as its introduction and the one that concludes as its
+      conclusion. "Put the recommendations first" and "remove the conclusion section" on a report with neither did
+      nothing, silently: a section asked for by name that isn't there is said under the file. "Remove slides 5 and
+      6" and "change slide 2 title to …" are the page's. The beach clean-up poster (a turtle now) and the vegan menu
+      (two columns, "(GF)" by the names, the prices standing out) held every change.
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
