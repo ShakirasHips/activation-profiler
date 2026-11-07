@@ -1328,3 +1328,14 @@ test('a deck\'s "make the title all caps" is in capitals on its slides; design n
   const cv = parseDoc('---\ntype: cv\n---\n# Sam\n\n## About\n- Background: ten years in nursing');
   assert.equal(cv.blocks[1].items.length, 1);
 });
+
+test('a programme for a graduation ceremony is a printed programme; "add the national anthem after the welcome" goes after the welcome, where the model left it out (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const ts = documentTurns(["Create a programme for Greenfield High School's graduation ceremony on 5 December at 6pm", 'add the national anthem after the welcome']);
+  assert.equal(ts[0].kind, 'pdf');
+  assert.ok(ts[0].theme.card);
+  assert.ok(ts[1].revise && !ts[1].restyle, 'the model writes it; the page makes sure');
+  const md = "---\ntype: programme\nlook: elegant\n---\n# Graduation\n\n## Running Order\n1. Welcome\n2. Principal's address\n3. Awards";
+  const doc = makeDocument('pptx', md, ts[0].about, ts[1].theme, { revise: true }).html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.ok(/Welcome National anthem Principal/.test(doc), doc);
+});

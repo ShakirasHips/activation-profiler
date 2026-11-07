@@ -48,6 +48,9 @@ export function layoutAsks(text) {
   const ins = /\b(?:add|insert|put)\s+(?:an?\s+|the\s+)?([a-z][\w' -]{1,40}?)\s+(after|before)\s+(?:the\s+)?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|\d{1,2})(?:st|nd|rd|th)?\s*(?:one|item|performance|act|song|piece|talk|session|point|step|speaker|course|stop|day)?\b/i.exec(q);
   // (A slide, page or section isn't an item: it is written by the model.)
   if (ins && !/^(?:new\s+)?(?:slides?|pages?|sections?|chapters?|paragraphs?)\b/i.test(ins[1])) out.insert = { text: ins[1].trim(), where: ins[2].toLowerCase(), at: ORD[ins[3].toLowerCase()] ?? Number(ins[3]) };
+  // After or before an item named ("add the national anthem after the welcome").
+  const near = !ins && /\b(?:add|insert|put)\s+(?:an?\s+|the\s+)?([a-z][\w' -]{1,40}?)\s+(after|before)\s+(?:the\s+|our\s+)?([a-z][\w' -]{2,40}?)\s*[.!]?\s*$/i.exec(q);
+  if (near && !/^(?:new\s+)?(?:slides?|pages?|sections?|chapters?|paragraphs?)\b/i.test(near[1]) && !/\b(slides?|sections?|pages?|paragraphs?|title|heading)\b/i.test(near[3])) out.insert = { text: near[1].trim(), where: near[2].toLowerCase(), at: near[3].trim() };
   // A slide or section taken out ("remove the last slide", "delete slide 3"), and a new title ("change the title to
   // Why We Love Reading"): exact edits the page makes itself.
   const ORD2 = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, last: -1, final: -1 };

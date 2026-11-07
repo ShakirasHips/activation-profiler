@@ -25,7 +25,9 @@ const KINDS = [
 ];
 // Printed pieces (2026-11-06; the user: "Create me some wedding invitations for Jayden & Conchita, this does not result
 // in a pdf"): a PDF unless another kind is named, in the card layout and a look of their own (themes.js's designTheme).
-const DESIGN = /\b((?<!(?:service|support|repair|job|help ?desk|work|it|maintenance|trouble|bug|parking|speeding) )tickets?|vouchers?|coupons?|bookmarks?|name (?:tags?|badges?)|(?:concert|event|wedding|school|church|theatre|theater|gala|recital|ceremony|show|play|graduation|awards?) (?:programmes?|programs?)|programmes? for (?:our |the |a |my |his |her |their )?(?:[\w'-]+ )?(?:concert|event|wedding|recital|ceremony|gala|show|play|graduation|service|awards?)|invitations?|invites?|save[- ]the[- ]dates?|(?:greeting|birthday|thank[- ]you|wedding|christmas|holiday|place|get[- ]well|anniversary|valentine'?s?|sympathy|congratulations|name|business|menu|rsvp) ?cards?|postcards?|flyers?|posters?|certificates?|brochures?|leaflets?|order of service|bookmarks?|gift tags?|name tags?|menus?|announcements?|signs?(?!\s+(?:up|in|of|off|out|for me)\b)|printables?|colou?ring (?:pages?|sheets?))\b/i;
+// (A programme for an occasion, named however: "a programme for Greenfield High School's graduation ceremony" was a
+// Word report, 2026-11-07.)
+const DESIGN = /\b(programm?es? for\b[^.?!]{0,60}?\b(?:concert|event|wedding|recital|ceremony|show|graduation|assembly|gala|service|festival|play|musical|awards?|night|prize-?giving|speech day)|(?<!(?:service|support|repair|job|help ?desk|work|it|maintenance|trouble|bug|parking|speeding) )tickets?|vouchers?|coupons?|bookmarks?|name (?:tags?|badges?)|(?:concert|event|wedding|school|church|theatre|theater|gala|recital|ceremony|show|play|graduation|awards?) (?:programmes?|programs?)|programmes? for (?:our |the |a |my |his |her |their )?(?:[\w'-]+ )?(?:concert|event|wedding|recital|ceremony|gala|show|play|graduation|service|awards?)|invitations?|invites?|save[- ]the[- ]dates?|(?:greeting|birthday|thank[- ]you|wedding|christmas|holiday|place|get[- ]well|anniversary|valentine'?s?|sympathy|congratulations|name|business|menu|rsvp) ?cards?|postcards?|flyers?|posters?|certificates?|brochures?|leaflets?|order of service|bookmarks?|gift tags?|name tags?|menus?|announcements?|signs?(?!\s+(?:up|in|of|off|out|for me)\b)|printables?|colou?ring (?:pages?|sheets?))\b/i;
 // A printed piece asked for with no verb: the message leads with it ("Christmas card for my grandma", "a flyer for my
 // bake sale"), not someone's news of one ("I got a lovely Christmas card from my grandma").
 const BARE = new RegExp(`^\\s*(?!(?:i|we|she|he|they|you|it|my \\w+ (?:sent|gave|got|made))\\b)(?:(?:a|an|some|the|my)\\s+)?(?:[\\w'&-]+\\s+){0,3}?${DESIGN.source.replace(/^\\b/, '')}`, 'i');
@@ -106,7 +108,7 @@ export function documentTurn(question, prev = null) {
     // ("Make it fit on one page": the page's.)
     if (layoutAsks(q).fit) said = said.replace(/\b(fit|pages?)\b/gi, '');
     // (An item put at a place in a list, or a signature line: the page's, not new words.)
-    if (layoutAsks(q).insert) said = said.replace(/\b(add(?:ing)?|insert|put)\b/gi, '');
+    if (layoutAsks(q).insert && typeof layoutAsks(q).insert.at === 'number') said = said.replace(/\b(add(?:ing)?|insert|put)\b/gi, '');
     if (layoutAsks(q).sign) said = said.replace(/\b(add(?:ing)?|put|include|signed?|names?|lines?)\b/gi, '');
     // (A size, a line-up or a border asked of the text, the title or the name: the page's, not new words.)
     const moved = layoutAsks(q);
@@ -1773,7 +1775,15 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       if (tags.length) { doc.blocks = [{ type: 'columns', n: 2, blocks: tags }]; doc.meta.type = 'name tags'; doc.meta.flow = 'yes'; }
     }
     // An item put in the list at the place asked (the first list with that many items; its own numbering follows).
-    if (moves.insert) {
+    // (After or before an item named, "after the welcome": that item's list, where the model didn't put it there.)
+    if (moves.insert && typeof moves.insert.at === 'string') {
+      const name = moves.insert.at.toLowerCase(), has = (it) => plain(it.lines[0]).toLowerCase().includes(name);
+      const list = doc.blocks.find((b) => b.type === 'list' && b.items.some(has));
+      if (list && !list.items.some((it) => plain(it.lines[0]).toLowerCase().includes(moves.insert.text.toLowerCase()))) {
+        const k = list.items.findIndex(has) + (moves.insert.where === 'after' ? 1 : 0);
+        list.items.splice(k, 0, { lines: [[{ t: moves.insert.text[0].toUpperCase() + moves.insert.text.slice(1), b: true }]] });
+      }
+    } else if (moves.insert) {
       const list = doc.blocks.find((b) => b.type === 'list' && b.items.length >= Math.abs(moves.insert.at));
       if (list && !list.items.some((it) => plain(it.lines[0]).toLowerCase().includes(moves.insert.text.toLowerCase()))) {
         const at = moves.insert.at < 0 ? list.items.length : moves.insert.at, k = moves.insert.where === 'after' ? at : at - 1;
