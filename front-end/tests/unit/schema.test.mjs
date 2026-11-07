@@ -127,7 +127,7 @@ test('Word and slides take the blocks as their own: tiles and fields as tables, 
   assert.ok(p.html.includes('class="tiles"'));
 });
 
-import { runs, plain } from '../../chat/md.js';
+import { runs, plain, parse, render } from '../../chat/md.js';
 import { tileOf, changeOf, statusTone } from '../../chat/schema.js';
 test('inline styles: bold, italic, bold italic, struck, code and links read as runs, drawn in their own fonts, links clickable', () => {
   assert.deepEqual(runs('a **b** *i* ***bi*** ~~s~~ `c` [l](https://x.org) [n](javascript:alert(1))'), [{ t: 'a ' }, { t: 'b', b: true }, { t: ' ' }, { t: 'i', i: true }, { t: ' ' }, { t: 'bi', b: true, i: true }, { t: ' ' }, { t: 's', s: true }, { t: ' ' }, { t: 'c', c: true }, { t: ' ' }, { t: 'l', href: 'https://x.org' }, { t: ' [n](javascript:alert(1))' }]);
@@ -793,4 +793,16 @@ test('a ticket written as "type: poster" is a ticket (laid out on A4 before), an
   const t = documentTurn('Design a ticket for our school disco on 28 November at 6pm, entry $5');
   const pdf = latin(makeDocument('pdf', '---\ntype: poster\nlook: party\n---\n# School Disco\n28 November\n\nDance!', t.about, t.theme).bytes);
   assert.ok(pdf.includes('/MediaBox [0 0 419.53 297.64]'));
+});
+
+test("a table's rows without a closing bar stay in it (most of a chore chart became a paragraph of bars), and a word too wide for its column is set smaller (2026-11-07)", () => {
+  const md = '| Chore | Monday | Tuesday | Wednesday | Thursday | Friday | Saturday | Sunday |\n|---|---|---|---|---|---|---|---|\n| Make bed | [ ] | [ ] | [ ] | [ ] | [ ] | [ ] | [ ] |\n| Clean toys | [ ] | [ ] | [ ] | [ ] | [ ] | [ ] | [ ]\n| Feed pet | [ ] | Feed | [ ] | Walk | [ ] | Walk | Feed';
+  const t = parse(md).find((b) => b.type === 'table');
+  assert.equal(t.rows.length, 3);
+  assert.ok(render(md).join('').includes('<td>Feed pet</td>'));
+  assert.ok(parse('| a | b |\n|---|---|\n| 1 | 2\n\nNot a row.').find((b) => b.type === 'para'), 'a paragraph after it is still one');
+  const pdf = latin(docPdf(parseDoc(`---\ntype: chore chart\n---\n# Chores\n\n${md}`)).bytes);
+  const xs = ['Wednesday', 'Thursday'].map((w) => Number(new RegExp(`([\\d.]+) [\\d.]+ Td \\(${w}\\) Tj`).exec(pdf)[1]));
+  const size = Number(/\/F2 ([\d.]+) Tf[^(]*\(Wednesday\) Tj/.exec(pdf)[1]);
+  assert.ok(xs[0] + size * 4.6 < xs[1] + 1, 'Wednesday ends before Thursday starts');
 });

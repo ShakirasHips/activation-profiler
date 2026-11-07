@@ -1164,10 +1164,13 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     const row = (cells, k) => {
       const total = k >= 0 && k === rows.length - 1 && TOTAL_ROW.test(cells[0] ?? ''); // the last row only ("Total revenue" first in the 4B's metrics was no total)
       const fontOf = k < 0 || total ? body.b : body.r;
-      const ls = cells.map((s, i) => c.wrap(s ?? '', size, widths[i] - 2 * pad, fontOf));
+      // A word too wide for its column ("Wednesday" in a chore chart's narrow day column ran into "Thursday"): that
+      // cell's words set smaller to fit, down to 60%.
+      const sizes = cells.map((x, i) => { const room = widths[i] - 2 * pad, wide = Math.max(0, ...c.wrap(x ?? '', size, room, fontOf).map((l) => c.width(l, size, fontOf))); return wide > room ? Math.max(size * 0.6, (size * room) / wide) : size; });
+      const ls = cells.map((x, i) => c.wrap(x ?? '', sizes[i], widths[i] - 2 * pad, fontOf));
       // A blank row (a sign-up sheet's) tall enough to write in.
       const blank = k >= 0 && cells.every((x) => !String(x ?? '').trim());
-      const h = blank ? S(24) : Math.max(1, ...ls.map((l) => l.length)) * size * 1.3 + 2 * pad * 0.8;
+      const h = blank ? S(24) : Math.max(1, ...ls.map((l, i) => l.length * sizes[i] / size)) * size * 1.3 + 2 * pad * 0.8;
       return { h, draw: (x, yy) => {
         const all = widths.reduce((s, v) => s + v, 0);
         if (k < 0) c.rect(x, yy, all, h, t.tableHead ?? t.accent);
@@ -1184,7 +1187,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
             const bs = size * 0.95, bx = cx + (widths[i] - bs) / 2, by = yy + (h - bs) / 2;
             c.rect(bx, by, bs, bs, 'FFFFFF', t.box ?? t.ink, 0.8);
             if (box[1].trim()) c.line(bx + 1.5, by + bs * 0.55, bx + bs * 0.4, by + bs - 1.5, t.accent, 1.2), c.line(bx + bs * 0.4, by + bs - 1.5, bx + bs - 1.2, by + 1.5, t.accent, 1.2);
-          } else l.forEach((s, j) => c.text(s, num[i] ? cx + widths[i] - pad : cx + pad, yy + pad * 0.8 + size * (1.05 + j * 1.3), { font: fontOf, size, colour, align: num[i] ? 'right' : 'left' }));
+          } else l.forEach((s, j) => c.text(s, num[i] ? cx + widths[i] - pad : cx + pad, yy + pad * 0.8 + sizes[i] * (1.05 + j * 1.3), { font: fontOf, size: sizes[i], colour, align: num[i] ? 'right' : 'left' }));
           cx += widths[i];
         });
         if (k >= 0) c.line(x, yy + h, x + all, yy + h, mix(t.paper, t.line, 0.7), 0.4);

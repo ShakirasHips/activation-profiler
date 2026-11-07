@@ -17,6 +17,9 @@ const FENCE = /^[ \t]*```/;
 const HEADING = /^[ \t]*(#{1,6})[ \t]+(.*)$/;
 // A table's row (| a | b |) and the line under its header (| --- | :-: |).
 const ROW = /^[ \t]*\|.*\|[ \t]*$/;
+// A row after the header may leave out its closing bar ("| Clean toys | [ ] | [ ]", the 4B's chore chart: the rest of
+// its table became a paragraph of bars, 2026-11-07).
+const BODY_ROW = /^[ \t]*\|[^|]*\|/;
 const RULE = /^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(\|[ \t]*:?-{2,}:?[ \t]*)*\|?[ \t]*$/;
 // A horizontal rule (***, ---, ___): a break between parts, drawn as a line.
 const HR = /^[ \t]*([-*_])[ \t]*(?:\1[ \t]*){2,}$/;
@@ -101,7 +104,7 @@ function blocks(src) {
       // A table: its header row, the rule under it, then rows until a line that isn't one.
       const head = cells(line);
       const rows = [];
-      for (i += 2; i < lines.length && ROW.test(lines[i]); i++) rows.push(cells(lines[i]));
+      for (i += 2; i < lines.length && BODY_ROW.test(lines[i]); i++) rows.push(cells(lines[i]));
       const tr = (r, tag) => `<tr>${r.map((c) => `<${tag}>${inline(c)}</${tag}>`).join('')}</tr>`;
       out.push(`<table><thead>${tr(head, 'th')}</thead><tbody>${rows.map((r) => tr(r, 'td')).join('')}</tbody></table>`);
     } else if (ITEM.test(line)) {
@@ -217,7 +220,7 @@ export function parse(src) {
     } else if (ROW.test(line) && RULE.test(lines[i + 1] ?? '')) {
       const head = cells(line).map(runs);
       const rows = [];
-      for (i += 2; i < lines.length && ROW.test(lines[i]); i++) rows.push(cells(lines[i]).map(runs));
+      for (i += 2; i < lines.length && BODY_ROW.test(lines[i]); i++) rows.push(cells(lines[i]).map(runs));
       out.push({ type: 'table', head, rows });
     } else if (ITEM.test(line)) {
       const l = listItems(lines, i, indentOf(ITEM.exec(line)[1]));
