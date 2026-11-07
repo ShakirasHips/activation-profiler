@@ -1,15 +1,15 @@
-p1 104,735 F2 65.9 Science Fair
-p1 202,664 F2 65.9 Ticket
-p1 122,614 F3 30.8 Annual Science Fair 2025
-p1 136,383 F3 18.7 A vibrant science lab with students and
-p1 161,358 F3 18.7 teachers working on experiments
-p1 51,313 F2 20.9 Event
-p1 164,313 F1 22.0 Annual Science Fair
-p1 51,273 F2 20.9 Date
-p1 164,273 F1 22.0 April 5th, 2025
-p1 51,234 F2 20.9 Location
-p1 164,234 F1 22.0 Greenfield High School, School
-p1 164,203 F1 22.0 Gymnasium
-p1 51,163 F2 20.9 Price
-p1 164,163 F1 22.0 $10 for students | $15 for adults
-p1 188,92 F2 28.6 Purchase Ticket
+p1 104,735 F2 65.8 Science Fair
+p1 203,664 F2 65.8 Ticket
+p1 122,615 F3 30.7 Annual Science Fair 2025
+p1 137,382 F3 18.6 A vibrant science lab with students and
+p1 161,357 F3 18.6 teachers working on experiments
+p1 51,312 F2 20.8 Event
+p1 164,312 F1 21.9 Annual Science Fair
+p1 51,273 F2 20.8 Date
+p1 164,273 F1 21.9 April 5th, 2025
+p1 51,233 F2 20.8 Location
+p1 164,233 F1 21.9 Greenfield High School, School
+p1 164,203 F1 21.9 Gymnasium
+p1 51,163 F2 20.8 Price
+p1 164,163 F1 21.9 $10 for students | $15 for adults
+p1 188,92 F2 28.5 Purchase Ticket

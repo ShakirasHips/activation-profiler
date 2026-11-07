@@ -15,7 +15,7 @@ slide 2 (13 shapes)
   ☐ Activate emergency services
   ☐ Provide clear location details
   ☐ Manage the scene until help arrives
-slide 3 (7 shapes)
+slide 3 (9 shapes)
   Day 1 Schedule
   09:30 – 10:30 | CPR Workshop (2 Hours)
   An intensive session on Cardiopulmonary Resuscitation techniques.
@@ -23,7 +23,7 @@ slide 3 (7 shapes)
   ☐ Chest compression depth and rate
   ☐ Rescue breathing techniques
   ☐ When to switch compressors
-slide 4 (7 shapes)
+slide 4 (9 shapes)
   Day 1 Schedule
   10:30 – 11:30 | Wound Care Session (1 Hour)
   Practical skills for managing common injuries and preventing infection.
@@ -31,7 +31,7 @@ slide 4 (7 shapes)
   ☐ Dealing with bleeding wounds
   ☐ Managing burns and frostbite
   ☐ Bandaging techniques
-slide 5 (7 shapes)
+slide 5 (9 shapes)
   Day 1 Schedule
   11:30 – 12:00 | AED Demo (30 Minutes)
   A demonstration on using an Automated External Defibrillator.
@@ -39,7 +39,7 @@ slide 5 (7 shapes)
   ☐ Placing pads correctly
   ☐ Initiating the device
   ☐ Post-shock procedures
-slide 6 (7 shapes)
+slide 6 (9 shapes)
   Day 1 Schedule
   12:00 – 13:00 | Hands-On Practice
   Apply all learned skills in a controlled environment.
@@ -71,7 +71,7 @@ slide 7 (4 shapes)
   CPR guidelines
   Wound management
   Signed: John Doe, First Aid Instructor
-slide 8 (7 shapes)
+slide 8 (9 shapes)
   Day 1 Schedule
   → Register for the workshop
   Please bring your own water bottle and comfortable clothing for the hands-on session.

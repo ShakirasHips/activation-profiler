@@ -1,52 +1,52 @@
 p1 51,778 F2 26.0 Harmony Yoga Studio Quarterly Report
 p1 51,759 F3 12.0 April to June 2024
-p1 77,691 F2 15.0 Membership Growth Overview
-p1 51,669 F1 10.5 This quarter, we saw a steady increase in our membership base, reflecting the growing popularity of our
-p1 51,654 F1 10.5 offerings.
-p1 57,628 F2 9.5 Month
-p1 204,628 F2 9.5 New Members
-p1 352,628 F2 9.5 Total Members
-p1 488,628 F2 9.5 Growth (%)
-p1 57,606 F1 9.5 April
-p1 252,606 F1 9.5 120
-p1 403,606 F1 9.5 450
-p1 520,606 F1 9.5 33%
-p1 57,584 F1 9.5 May
-p1 252,584 F1 9.5 150
-p1 403,584 F1 9.5 600
-p1 520,584 F1 9.5 50%
-p1 57,562 F1 9.5 June
-p1 252,562 F1 9.5 180
-p1 403,562 F1 9.5 840
-p1 520,562 F1 9.5 55%
-p1 63,515 F2 22.0 120 (April)
-p1 63,499 F1 8.5 New Members
-p1 231,515 F2 22.0 150 (May)
-p1 231,499 F1 8.5 New Members
-p1 399,515 F2 22.0 180 (June)
-p1 399,499 F1 8.5 New Members
-p1 77,447 F2 15.0 Class Attendance Trends
-p1 51,426 F1 10.5 Attendance rates have been consistent throughout the quarter, with a slight increase in June.
-p1 57,399 F2 9.5 Month
-p1 439,399 F2 9.5 Total Class Attendees
-p1 57,377 F1 9.5 April
-p1 523,377 F1 9.5 280
-p1 57,355 F1 9.5 May
-p1 523,355 F1 9.5 320
-p1 57,333 F1 9.5 June
-p1 523,333 F1 9.5 360
-p1 51,304 F2 10.5 Class Attendance by Month
-p1 72,145 F1 7.5 0
-p1 66,183 F1 7.5 9.5
-p1 68,220 F1 7.5 19
-p1 68,258 F1 7.5 29
-p1 68,295 F1 7.5 38
-p1 153,262 F1 7.5 28
-p1 306,285 F1 7.5 34
-p1 460,301 F1 7.5 38
-p1 149,136 F1 8.0 April
-p1 303,136 F1 8.0 May
-p1 455,136 F1 8.0 June
+p1 77,685 F2 15.0 Membership Growth Overview
+p1 51,664 F1 10.5 This quarter, we saw a steady increase in our membership base, reflecting the growing popularity of our
+p1 51,648 F1 10.5 offerings.
+p1 57,622 F2 9.5 Month
+p1 204,622 F2 9.5 New Members
+p1 352,622 F2 9.5 Total Members
+p1 488,622 F2 9.5 Growth (%)
+p1 57,600 F1 9.5 April
+p1 252,600 F1 9.5 120
+p1 403,600 F1 9.5 450
+p1 520,600 F1 9.5 33%
+p1 57,578 F1 9.5 May
+p1 252,578 F1 9.5 150
+p1 403,578 F1 9.5 600
+p1 520,578 F1 9.5 50%
+p1 57,556 F1 9.5 June
+p1 252,556 F1 9.5 180
+p1 403,556 F1 9.5 840
+p1 520,556 F1 9.5 55%
+p1 63,509 F2 22.0 120 (April)
+p1 63,493 F1 8.5 New Members
+p1 231,509 F2 22.0 150 (May)
+p1 231,493 F1 8.5 New Members
+p1 399,509 F2 22.0 180 (June)
+p1 399,493 F1 8.5 New Members
+p1 77,442 F2 15.0 Class Attendance Trends
+p1 51,420 F1 10.5 Attendance rates have been consistent throughout the quarter, with a slight increase in June.
+p1 57,394 F2 9.5 Month
+p1 439,394 F2 9.5 Total Class Attendees
+p1 57,372 F1 9.5 April
+p1 523,372 F1 9.5 280
+p1 57,350 F1 9.5 May
+p1 523,350 F1 9.5 320
+p1 57,328 F1 9.5 June
+p1 523,328 F1 9.5 360
+p1 51,299 F2 10.5 Class Attendance by Month
+p1 72,140 F1 7.5 0
+p1 66,177 F1 7.5 9.5
+p1 68,215 F1 7.5 19
+p1 68,252 F1 7.5 29
+p1 68,290 F1 7.5 38
+p1 153,256 F1 7.5 28
+p1 306,280 F1 7.5 34
+p1 460,296 F1 7.5 38
+p1 149,131 F1 8.0 April
+p1 303,131 F1 8.0 May
+p1 455,131 F1 8.0 June
 p1 529,28 F1 8.0 1 / 2
 p2 77,766 F2 15.0 Most Popular Classes
 p2 51,744 F1 10.5 Our most popular classes reflect our diverse membership base and the variety of offerings we provide.

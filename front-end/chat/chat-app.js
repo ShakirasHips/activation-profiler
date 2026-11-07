@@ -1343,7 +1343,7 @@ const askMessage = (id, chat, spoken, again = false) => ({ type: 'ask', id, chat
   thinkTokens: Number($('think-tokens').value) || undefined,
   // A question for a document (documents.js): the worker tells the model its reply becomes the file (or, about the
   // one before, that it writes it again with the change).
-  document: current?.doc ? { kind: current.doc.kind, revise: current.doc.revise, card: !!current.doc.theme?.card, piece: pieceOf(current.doc.about), form: SCHEMA_ON ? null : current.doc.form ?? null, list: isChecklist(current.doc.about), schema: SCHEMA_ON } : null,
+  document: current?.doc ? { kind: current.doc.kind, revise: current.doc.revise, card: !!current.doc.theme?.card, piece: pieceOf(current.doc.about), form: SCHEMA_ON ? null : current.doc.form ?? null, what: current.doc.form ?? pieceOf(current.doc.about) ?? null, list: isChecklist(current.doc.about), schema: SCHEMA_ON } : null,
   // None named: the model is asked what the message wants back, where it asks for something (documents.js's
   // mightWantFile; "make me a handout", "is it possible to make me a CV?"). `card`: laid out as a card if a file.
   // A model answering alone (the 2B, the 4B) is asked of every message, and chooses the form too (docs/chat.md,

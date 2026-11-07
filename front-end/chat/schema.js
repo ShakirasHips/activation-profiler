@@ -89,6 +89,10 @@ const ALIAS = Object.fromEntries(Object.entries(BLOCKS).flatMap(([k, names]) => 
 // field: an invoice's, a card's).
 function front(text) {
   let s = String(text ?? '').replace(/^\s*```(?:ya?ml|markdown|md|text)?[ \t]*\n/i, '').replace(/\n?```\s*$/, '');
+  // Its opening --- left out ("type: poster", "look: artdeco", "---", the 4B): a header all the same, where it starts with
+  // a type or look and a --- closes it.
+  const bare = /^\s*(?=(?:type|look)\s*:)/i.exec(s);
+  if (bare && /^(?:\s*[A-Za-z][\w -]{0,30}\s*:.*\n){1,8}\s*---[ \t]*(\n|$)/.test(s.slice(bare[0].length))) s = `---\n${s.slice(bare[0].length)}`;
   const open = /^\s*---[ \t]*\n/.exec(s);
   if (!open) return { meta: {}, body: s };
   const lines = s.slice(open[0].length).split('\n'), meta = {};
@@ -115,7 +119,10 @@ function front(text) {
       else if (/^(landscape|portrait)$/i.test(part.trim())) meta.orientation = part.trim().toLowerCase();
     }
   }
-  return { meta, body: lines.slice(i).join('\n') };
+  // One document: a second header after it (the 4B wrote its poster again three times under the first, each with a
+  // header of its own) ends it.
+  const body = lines.slice(i).join('\n'), again = /\n\s*(?:---\s*\n\s*)?type\s*:[^\n]*\n\s*(?:look|colou?rs?|page)\s*:/i.exec(body);
+  return { meta, body: again ? body.slice(0, again.index) : body };
 }
 
 // The blocks that hold no blocks of their own.
@@ -166,7 +173,7 @@ function tidyLines(lines) {
 }
 
 // A line of the note's slots left unfilled ("- <figure> | <what it counts>", "<words>"): not the document's.
-const SLOTS = /^\s*(?:[-*]\s*)?(?:<[^<>]{1,60}>|[|:,\s])*<[^<>]{1,60}>(?:<[^<>]{1,60}>|[|:,\s])*$/;
+const SLOTS = /^\s*(?:[-*]\s*)?(?:<[^<>]{1,60}>|[|:,\s*_–—-])*<[^<>]{1,60}>(?:<[^<>]{1,60}>|[|:,\s*_–—-])*$/;
 function blocksIn(lines, notes) {
   lines = tidyLines(lines).filter((l) => !SLOTS.test(l));
   const out = [];
@@ -508,10 +515,14 @@ const no = (v) => /^(no|false|off|0|none)$/i.test(String(v ?? ''));
 
 /** The look for a document: the front matter's look and colours (themes.js), else one from what it is about. */
 /** The look its header asks for, as themes.js's spec ({ name, main, accent }). */
+const LOOK_NAMES = ['modern', 'elegant', 'outdoors', 'ocean', 'kitchen', 'party', 'festive', 'winter', 'garden', 'autumn', 'artdeco', 'plain'];
 export function docSpec(doc) {
   const m = doc.meta, colours = [m.colours, m.colors, m.colour, m.color].filter(Boolean).join(', ');
   const look = String(m.look ?? m.style ?? m.theme ?? '').toLowerCase();
   const spec = themeFor(`${look} theme ${colours ? `in ${colours}` : ''}`.trim(), null, `${doc.title} ${m.type ?? ''}`) ?? { name: 'modern' };
+  // A look named as the note names them ("artdeco" in one word wasn't known: the 4B's art deco poster came out modern).
+  const known = look.replace(/[\s_-]+/g, '');
+  if (LOOK_NAMES.includes(known)) spec.name = known;
   if (/\bplain\b/.test(look)) spec.name = 'plain';
   return spec;
 }
@@ -685,7 +696,9 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     if (banner) {
       const room = ART_ROOM[t.art] ?? 0, inner = W - 2 * M;
       const tl = c.wrap(doc.title, titleSize, inner, head.b).length;
-      const bh = Math.min(H * 0.42, M * 0.7 + tl * titleSize * 1.12 + (doc.subtitle ? subSize * 1.6 : 0) + (meta.date || meta.author ? 14 : 0) + S(14) + room);
+      // The line under the title as many lines as it wraps to (a second ran off the banner, white on white).
+      const sl = doc.subtitle ? c.wrap(doc.subtitle, subSize, inner, body.i).length : 0;
+      const bh = Math.min(H * 0.42, M * 0.7 + tl * titleSize * 1.12 + (sl ? Math.max(S(4), titleSize * 0.22) + sl * subSize * 1.3 + subSize * 0.3 : 0) + (meta.date || meta.author ? 14 : 0) + S(14) + room);
       c.rect(0, 0, W, bh, t.band);
       // The picture kept off the title and the lines under it.
       const under = (doc.subtitle ? c.wrap(doc.subtitle, subSize, inner, body.i).length * subSize * 1.3 + S(4) : 0) + (meta.date || meta.author ? 14 : 0);
@@ -1390,46 +1403,147 @@ Fill it from the request above, not from this example; a short [placeholder] whe
 
 /** The note for a model answering alone (the 2B and 4B; 2026-11-07, the user: "I expect high quality", "this is mostly
  *  just for designs, ask follow ups and see if it follows instructions"). SCHEMA_NOTE is the 0.8B's, short and in a
- *  shorthand the 4B copied ("::: stats (- 60% | Brown Material)", the content lost); this one shows each block as it
- *  is written, says what a good one of each kind holds, and forbids what made its designs look unfinished: invented
- *  people, quotes and contact details, web buttons in a printed file, tables and signatures on a poster. */
-export const SCHEMA_NOTE_ALONE = `(Write the document itself and nothing else, in this format. The <…> are slots to fill from the request; copy nothing else from this note.
+ *  shorthand the 4B copied ("::: stats (- 60% | Brown Material)", the content lost). A note with an example of each
+ *  part had its values copied ("colours: navy and gold" on a poster nobody asked to colour), and one of every kind in
+ *  slots left a menu without its prices and an invitation without a title: so the model is shown the shape of the one
+ *  kind asked for (`what`: the page's forms.js kind or printed piece), in slots it fills. */
+const SKELETONS = {
+  menu: `# <the restaurant's name>
+<a line about its food>
 
-A header between --- lines:
----
-type: <what it is: poster, flyer, invitation, card, menu, certificate, report, newsletter, slides, ...>
-look: <one of modern, elegant, outdoors, ocean, kitchen, party, festive, winter, garden, autumn, artdeco, plain>
----
-If the request names colours, a page size or columns, put those in the header too, as it names them.
+<a sentence welcoming the diner>
 
-Then Markdown: a # title, a short line under it, ## headings, paragraphs, - lists, | tables |. Other parts open with a ::: line naming the part and close with a ::: line; what is in them goes on the lines between, never on the ::: line:
+## <a course>
+- **<dish>** - <what is in it> <price>
+- **<dish>** - <what is in it> <price>
+
+## <the next course>
+- **<dish>** - <what is in it> <price>
+
+::: bottom
+<opening hours, address or bookings, as the request gives them>
+:::`,
+  poster: `# <the event's name>
+<what it is, in a line>
+
+<two or three short sentences that make people want to come>
+
+::: picture wide | <what the picture shows>
+:::
+
+::: fields
+- When: <day, date and time>
+- Where: <the place>
+- Price: <the price, or Free>
+:::
+
+::: bottom
+<how to book or get in touch>
+:::`,
+  invitation: `# <the person and the occasion>
+<a line under it>
+
+<a warm sentence or two inviting the guest>
+
+::: picture wide | <what the picture shows>
+:::
+
+::: fields
+- Date: <the day and date>
+- Time: <the time>
+- Place: <the place>
+:::
+
+<how to reply, and by when>`,
+  card: `# <the greeting>
+<a line under it>
+
+<a warm message of a few sentences, for the person it is to>
+
+<who it is from>`,
+  certificate: `# Certificate of <what it is for>
+Presented to
+
+## <the person's name>
+
+<what they did to earn it, in a sentence>
+
+<the date>
+
+::: signature
+- <name, role>
+- <name, role>
+:::`,
+  slides: `# <the deck's title>
+<a line under it>
+
+## <a slide's title>
+- <a point that carries a fact, figure, step or example>
+- <another point>
+- <another point>
+
+## <the next slide's title>
+- <a point>
+
+A slide with numbers can have one of these in place of points:
+::: stats
+- <figure> | <what it counts>
+:::
+::: chart bar | <title>
+| <label> | <number> |
+:::`,
+  cv: `# <the person's name>
+<the role they want>
+
+<a short profile, in two or three sentences>
+
+## Experience
+### <role> - <where>, <years>
+- <something they achieved there>
+
+## Skills
+- <a skill>
+
+## Education
+- <a qualification, where and when>`,
+  report: `# <the title>
+<a line under it>
+
+<an opening paragraph saying what it covers and what it finds>
+
+## <a section>
+<paragraphs in full sentences, with specific facts and figures>
+
+A section with numbers can have one of these:
 ::: stats
 - <figure> | <what it counts>
 :::
 ::: chart bar | <title>
 | <label> | <number> |
 :::
-::: fields
-- <name>: <value>
-:::
-::: picture wide | <what the picture shows>
-:::
-::: callout tip | <title>
-<words>
-:::
-::: bottom
-<what sits at the foot>
-:::
+| <column> | <column> |
+|---|---|
+| <value> | <value> |`,
+};
+const SKELETON_OF = { menu: 'menu', flyer: 'poster', poster: 'poster', invitation: 'invitation', card: 'card', certificate: 'certificate', cv: 'cv' };
+/** The note for a model answering alone, for the kind asked for (`what`: forms.js's kind or the printed piece; `kind`:
+ *  the file). */
+export function schemaNoteAlone(what, kind) {
+  const shape = kind === 'pptx' ? 'slides' : SKELETON_OF[what] ?? 'report';
+  return `(Write the document itself and nothing else, in this format. The <…> are slots to fill from the request; copy nothing else from this note.
 
-What a good one holds:
-- A poster or flyer: the title, a line of what it is, one picture, the when, where and price as fields, two or three short lines, and how to book or contact. No tables, stats, quotes, signatures or boxes.
-- An invitation or card: who it is for and from, the occasion, the date, time and place as fields, and how to reply.
-- A menu: a ## heading for each course and its dishes as "- <dish> - <what is in it> <price>".
-- A certificate: the title, "presented to" and the name, what it is for, the date, and a signature line for each person named.
-- Slides: a ## heading for each slide, each with three to five points that carry a fact, figure, step or example.
-- A report or handout: ## sections in full sentences with specific facts and figures, a table or chart for numbers.
+---
+type: <what it is: ${shape === 'report' ? 'report, handout, newsletter, letter, ...' : shape}>
+look: <one of modern, elegant, outdoors, ocean, kitchen, party, festive, winter, garden, autumn, artdeco, plain>
+---
+${SKELETONS[shape]}
 
-Use only what the request gives: never make up names, people, quotes, prices, phone numbers, emails or web addresses; write a short [placeholder] instead. No buttons: this is a printed file. Pictures only on posters, flyers, invitations, cards and covers. Say what each part is, never where it goes or how big: the page lays it out. Say nothing about how to make, style, save or print it.)`;
+A part that isn't Markdown opens with a ::: line naming it and closes with a ::: line; what is in it goes on the lines between, never on the ::: line. If the request names colours, a page size or columns, put them in the header as it names them.
+
+Use what the request gives, and write the rest in full. Never make up people's names, quotes, phone numbers, emails or web addresses: a short [placeholder] instead. No buttons: this is a printed file. Say what each part is, never where it goes or how big: the page lays it out. Say nothing about how to make, style, save or print it.)`;
+}
+/** The note for a document of no known kind (a report), as tests and the page's checks read it. */
+export const SCHEMA_NOTE_ALONE = schemaNoteAlone(null, 'pdf');
 
 /** The teacher's guide to the schema (Qwen3-8B writes the training documents with it). */
 export const SCHEMA_GUIDE = `You write documents in a layout format. Your whole reply is the document: a header between --- lines, then the document in Markdown with a few extra blocks. The page is laid out for you from what each part is.

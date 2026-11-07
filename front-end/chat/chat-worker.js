@@ -35,7 +35,7 @@ import { cacheReadable, dropOtherModels, modelFile } from './model-file.js';
 import { canGunzip, gunzipped } from './unzip.js';
 import { pictureNote } from './picture-note.js';
 import { formNote, forcer } from './forms.js';
-import { SCHEMA_NOTE, SCHEMA_NOTE_ALONE } from './schema.js';
+import { SCHEMA_NOTE, schemaNoteAlone } from './schema.js';
 import { CHECKS } from './model-checks.js';
 
 const CACHE = 'tiny-ai-chat-v1';
@@ -101,14 +101,13 @@ const documentNote = (doc, question = '') => {
   if (doc?.schema && kind !== 'xlsx') {
     // A model answering alone (the 2B and 4B) gets the fuller note (SCHEMA_NOTE_ALONE), the 0.8B the short one its
     // package learnt.
-    let note = base?.packages === false ? SCHEMA_NOTE_ALONE : SCHEMA_NOTE;
+    let note = base?.packages === false ? schemaNoteAlone(doc.what, kind) : SCHEMA_NOTE;
     // A change to the document before: the change said again where the model starts writing, the rest kept (asked to
     // "add a line saying featuring the Sam Okafor Trio", the 4B wrote the poster back unchanged, 2026-11-07).
     if (doc.revise) {
       const asked = String(question ?? '').trim().replace(/\s+/g, ' ').slice(0, 400);
       note = note.replace(/^\(Write the document itself( and nothing else)?, in this format|^\(Write the document itself in this format/, `(Write the whole document again with this change made: "${asked}". Do exactly that, and keep everything else as it was. Write it$1, in this format`);
     }
-    if (kind === 'pptx') note = note.replace(/\)$/, ' It is a slide deck: type: slides.)');
     return `\n\n${note}`;
   }
   // A document with a form (forms.js: a card, an invitation, a CV, an invoice…): the header of fields to fill, then its body.

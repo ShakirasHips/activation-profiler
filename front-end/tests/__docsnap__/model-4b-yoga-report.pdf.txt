@@ -1,24 +1,24 @@
 p1 51,778 F2 26.0 Harmony Yoga Studio Quarterly Report
 p1 51,759 F3 12.0 April  June 2024
-p1 77,691 F2 15.0 Executive Summary
-p1 51,669 F1 10.5 This report outlines the growth trajectory and operational highlights of the Harmony Yoga Studio for the
-p1 51,654 F1 10.5 first quarter of the year. Membership numbers have shown consistent upward momentum, driven primarily
-p1 51,639 F1 10.5 by the introduction of our new afternoon sessions and community outreach initiatives.
-p1 63,597 F2 22.0 145
-p1 63,582 F1 8.5 Total Members
-p1 231,597 F2 22.0 +18%
-p1 231,582 F1 8.5 Growth Rate
-p1 399,597 F2 22.0 87%
-p1 399,582 F1 8.5 Average Attendance
-p1 51,256 F1 10.5 The studio has successfully maintained high retention rates while expanding its reach to new
-p1 51,241 F1 10.5 demographics, particularly families and corporate groups.
-p1 51,218 F2 9.5 Membership Growth
-p1 154,218 F1 10.0 145 active members
-p1 51,200 F2 9.5 Class Attendance
-p1 154,200 F1 10.0 87% average
-p1 64,163 F3 15.0 We are thrilled to see such a strong commitment from our community
-p1 224,142 F3 15.0 as we grow together.
-p1 232,125 F1 9.5  Sarah Jenkins, Studio Owner
+p1 77,685 F2 15.0 Executive Summary
+p1 51,664 F1 10.5 This report outlines the growth trajectory and operational highlights of the Harmony Yoga Studio for the
+p1 51,648 F1 10.5 first quarter of the year. Membership numbers have shown consistent upward momentum, driven primarily
+p1 51,633 F1 10.5 by the introduction of our new afternoon sessions and community outreach initiatives.
+p1 63,591 F2 22.0 145
+p1 63,576 F1 8.5 Total Members
+p1 231,591 F2 22.0 +18%
+p1 231,576 F1 8.5 Growth Rate
+p1 399,591 F2 22.0 87%
+p1 399,576 F1 8.5 Average Attendance
+p1 51,250 F1 10.5 The studio has successfully maintained high retention rates while expanding its reach to new
+p1 51,235 F1 10.5 demographics, particularly families and corporate groups.
+p1 51,212 F2 9.5 Membership Growth
+p1 154,212 F1 10.0 145 active members
+p1 51,194 F2 9.5 Class Attendance
+p1 154,194 F1 10.0 87% average
+p1 64,157 F3 15.0 We are thrilled to see such a strong commitment from our community
+p1 224,137 F3 15.0 as we grow together.
+p1 232,119 F1 9.5  Sarah Jenkins, Studio Owner
 p1 529,28 F1 8.0 1 / 3
 p2 77,766 F2 15.0 Membership Growth Analysis
 p2 51,744 F1 10.5 Membership numbers have increased steadily across all three months, with the most significant jump

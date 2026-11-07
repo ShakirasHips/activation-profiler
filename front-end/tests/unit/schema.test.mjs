@@ -127,7 +127,7 @@ test('Word and slides take the blocks as their own: tiles and fields as tables, 
   assert.ok(p.html.includes('class="tiles"'));
 });
 
-import { runs } from '../../chat/md.js';
+import { runs, plain } from '../../chat/md.js';
 import { tileOf, changeOf, statusTone } from '../../chat/schema.js';
 test('inline styles: bold, italic, bold italic, struck, code and links read as runs, drawn in their own fonts, links clickable', () => {
   assert.deepEqual(runs('a **b** *i* ***bi*** ~~s~~ `c` [l](https://x.org) [n](javascript:alert(1))'), [{ t: 'a ' }, { t: 'b', b: true }, { t: ' ' }, { t: 'i', i: true }, { t: ' ' }, { t: 'bi', b: true, i: true }, { t: ' ' }, { t: 's', s: true }, { t: ' ' }, { t: 'c', c: true }, { t: ' ' }, { t: 'l', href: 'https://x.org' }, { t: ' [n](javascript:alert(1))' }]);
@@ -292,4 +292,42 @@ test("the 4B's second round, 2026-11-07: header lines under the header, colour n
   const m = parseDoc('---\ntype: menu\n---\n# M\n\n- **Avocado Toast**\n  Sliced avocado on rye.\n- **Miso Soup**\n  Miso, tofu and noodles.');
   assert.deepEqual(menuItems(m.blocks.find((b) => b.type === 'list'), true), [{ name: 'Avocado Toast', desc: 'Sliced avocado on rye', price: '' }, { name: 'Miso Soup', desc: 'Miso, tofu and noodles', price: '' }]);
   assert.equal(menuItems(m.blocks.find((b) => b.type === 'list'), false), null);
+});
+
+test('a model answering alone is shown the shape of the kind asked for, in slots (2026-11-07)', async () => {
+  const { schemaNoteAlone } = await import('../../chat/schema.js');
+  const menu = schemaNoteAlone('menu', 'pdf'), deck = schemaNoteAlone(null, 'pptx'), poster = schemaNoteAlone('flyer', 'pdf'), report = schemaNoteAlone(null, 'docx');
+  assert.ok(menu.includes('- **<dish>** - <what is in it> <price>') && !menu.includes('<a slide'));
+  assert.ok(deck.includes("## <a slide's title>") && deck.includes('type: <what it is: slides>'));
+  assert.ok(poster.includes('- When: <day, date and time>') && poster.includes('::: picture wide'));
+  assert.ok(report.includes('<an opening paragraph'));
+  for (const n of [menu, deck, poster, report]) {
+    assert.ok(n.startsWith('(Write the document itself and nothing else, in this format.'), 'the opening a revise rewrites');
+    assert.ok(n.includes('never on the ::: line') && n.includes('[placeholder]'));
+    assert.ok(n.length < 1600, `short (${n.length})`);
+    // Every line of the skeleton that is all slots is one the page drops if left unfilled.
+  }
+  // A skeleton line left unfilled is dropped; one with words of its own is kept.
+  const left = parseDoc(`---\ntype: menu\n---\n# Nonna's\n\n## Starters\n- **<dish>** - <what is in it> <price>\n- **Bruschetta** - tomato $9\n- **Ribollita** - <what is in it> $12`);
+  assert.deepEqual(left.blocks.find((b) => b.type === 'list').items.map((it) => plain(it.lines[0])), ['Bruschetta - tomato $9', 'Ribollita - <what is in it> $12']);
+});
+
+test("the 4B's third round, 2026-11-07: a header without its opening ---, \"artdeco\" as a look, one document of several, colours of the text a restyle, the banner as tall as its lines, a subject's icon over a room's", async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const { iconFor } = await import('../../chat/pictures.js');
+  const { docSpec } = await import('../../chat/schema.js');
+  const bare = parseDoc('type: poster\nlook: artdeco\n---\n# Jazz Night\nAn evening\n\nWords.');
+  assert.deepEqual(bare.meta, { type: 'poster', look: 'artdeco' });
+  assert.equal(bare.title, 'Jazz Night');
+  assert.ok(isSchema('type: poster\nlook: artdeco\n---\n# Jazz Night'));
+  assert.deepEqual(parseDoc('Type: notes about it\n\nMore text.').meta, {}, 'a line that only looks like a key is no header');
+  assert.equal(docSpec(bare).name, 'artdeco');
+  const twice = parseDoc('---\ntype: poster\nlook: artdeco\n---\n# Jazz Night\n\nFirst.\n\n---\n\ntype: poster\nlook: artdeco\n---\n# Jazz Night with navy\n\nSecond.');
+  assert.equal(twice.title, 'Jazz Night');
+  assert.ok(!JSON.stringify(twice.blocks).includes('Second'), 'the copy after it left out');
+  for (const [q, restyle] of [['make the background dark navy with gold text', true], ['make the writing white', true], ['change the text to say Late Jazz', false]]) assert.equal(!!documentTurns(['Design a poster for a jazz night', q])[1].restyle, restyle, q);
+  assert.equal(iconFor('A warm, dimly lit room with vintage art deco furniture, soft jazz instruments, and a crowd enjoying music'), 'music');
+  // The banner grows with a line under the title that wraps: the words under it move down a line.
+  const wordsY = (sub) => Number(new RegExp('([\\d.]+) Td \\(Words\\.\\) Tj').exec(latin(docPdf(parseDoc(`---\ntype: report\nlook: modern\n---\n# Jazz Night at The Blue Room\n${sub}\n\nWords.`)).bytes))[1]);
+  assert.ok(wordsY('An evening of jazz') - wordsY('An evening of smooth jazz and live music with friends and the whole of the neighbourhood together and more') > 10);
 });

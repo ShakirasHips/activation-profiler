@@ -1,23 +1,23 @@
 p1 51,778 F2 26.0 Q4 Sales Performance Report
 p1 51,759 F3 12.0 Fiscal Year 2023 | November  December
-p1 63,688 F2 20.0 £1,245,000
-p1 63,673 F1 8.5 Total Revenue
-p1 189,686 F2 22.0 3,450
-p1 189,671 F1 8.5 New Customers
-p1 315,686 F2 22.0 £89.50
-p1 315,671 F1 8.5 Average Order Value
-p1 441,686 F2 22.0 4.2%
-p1 441,671 F1 8.5 Conversion Rate
-p1 51,632 F2 10.5 Q4 Revenue Trend
-p1 72,473 F1 7.5 0
-p1 54,511 F1 7.5 206.3k
-p1 54,548 F1 7.5 412.5k
-p1 54,586 F1 7.5 618.8k
-p1 60,623 F1 7.5 825k
-p1 187,556 F1 7.5 420k
-p1 418,629 F1 7.5 825k
-p1 177,464 F1 8.0 November
-p1 407,464 F1 8.0 December
+p1 63,682 F2 20.0 £1,245,000
+p1 63,667 F1 8.5 Total Revenue
+p1 189,680 F2 22.0 3,450
+p1 189,665 F1 8.5 New Customers
+p1 315,680 F2 22.0 £89.50
+p1 315,665 F1 8.5 Average Order Value
+p1 441,680 F2 22.0 4.2%
+p1 441,665 F1 8.5 Conversion Rate
+p1 51,626 F2 10.5 Q4 Revenue Trend
+p1 72,467 F1 7.5 0
+p1 54,505 F1 7.5 206.3k
+p1 54,542 F1 7.5 412.5k
+p1 54,580 F1 7.5 618.8k
+p1 60,617 F1 7.5 825k
+p1 187,550 F1 7.5 420k
+p1 418,623 F1 7.5 825k
+p1 177,458 F1 8.0 November
+p1 407,458 F1 8.0 December
 p1 529,28 F1 8.0 1 / 2
 p2 65,548 F1 10.5 Background: Light Grey
 p2 65,532 F1 10.5 Text: Dark Slate

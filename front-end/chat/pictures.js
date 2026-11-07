@@ -157,7 +157,7 @@ const WORDS = [
   ['flashlight', /lighting|flashlight|headlamp|torch|lantern|\blamps?\b/i], ['flame', /\bfire|flame|matches|lighter|\bstoves?\b|\bfuel\b|\bheat/i],
   ['umbrella', /\brain|weather|forecast|\bstorm/i], ['snowflake', /\bsnow|winter|\bcold\b|\bice\b|freez/i], ['drop', /water|hydrat|drink|filter/i],
   ['tent', /shelter|\btents?\b|\bcamp(?!fire)|campsite/i], ['mountain', /mountain|\bhik|\btrails?\b|climb|summit|\bpeaks?\b|trek|adventure/i], ['tree', /forest|\btrees?\b|nature|woods|outdoor|wild/i],
-  ['sun', /\bsun|summer|\bday\b|daytime|morning/i], ['moon', /sleep|night|bedtime|evening|\brest\b/i], ['bed', /\bbeds?\b|accommodation|hotel|lodging|\brooms?\b/i],
+
   ['backpack', /backpack|\bpack\b|\bbags?\b|\bgear\b|equipment|essentials/i], ['shirt', /cloth|\bwear|layers?\b|\bdress|outfit|apparel|wardrobe|shirt|jacket|uniform|footwear|shoes|boots/i],
   ['pot', /\bcook|kitchen|recipe|\bpots?\b|\bpans?\b|ingredient|\bmethod\b/i], ['cutlery', /\bfood|\bmeals?\b|\beat|dinner|lunch|breakfast|\bmenu|snack|nutrition|feast|\bdiet/i],
   ['cup', /coffee|\btea\b|beverage|\bcaf[eé]/i], ['phone', /phone|mobile|contact|\bcall|communicat|connect|electronic|device/i], ['battery', /batter|charg|\bpower/i],
@@ -174,9 +174,12 @@ const WORDS = [
   ['shield', /safety|secur|protect|insurance|emergenc|\bsafe\b/i], ['warning', /warning|caution|hazard|danger|\bavoid|don'?t|mistake|\brisks?\b|\bbears?\b|wildlife/i],
   ['fish', /\bfish|seafood|aquarium/i], ['leaf', /garden|\bplants?\b|\bleaf|leaves|environment|\beco|sustainab|leave no trace|trace/i], ['flower', /flower|bloom|floral|spring|bouquet/i],
   ['paw', /\bpets?\b|\bdogs?\b|\bcats?\b|animal|pupp|kitten|\bvet\b/i], ['dumbbell', /fitness|exercise|workout|\bgym|strength|\bsports?\b/i], ['gift', /\bgifts?\b|present|surprise/i],
-  ['cake', /\bcake|dessert|celebrat|\bpart(y|ies)\b|birthday/i], ['music', /music|\bsongs?\b|playlist|\bdanc|entertainment/i], ['camera', /photo|camera|picture|memories/i],
+  ['cake', /\bcake|dessert|celebrat|\bpart(y|ies)\b|birthday/i], ['music', /music|\bsongs?\b|playlist|\bdanc|entertainment|\bjazz|\bband\b|concert|\bgig\b|saxophon|guitar|piano|orchestra|choir|singer|\bdj\b|karaoke|festival/i], ['camera', /photo|camera|picture|memories/i],
   ['cart', /shopping|grocer|\bbuy|purchase|supplies|\bstores?\b/i], ['trash', /trash|waste|garbage|recycl|rubbish|litter/i], ['globe', /\bworld|global|international|language|culture|countr/i],
   ['star', /highlight|feature|\bkey\b|\bbest\b|overview|summary/i], ['clipboard', /checklist|instruction|\blists?\b|requirement|\btasks?\b|to-?do|\bsteps?\b|agenda|\bplan\b|prepar/i],
+  // Times of day and rooms last: words a subject's picture mentions in passing ("a dimly lit room… a crowd enjoying
+  // music" drew a bed on a jazz poster, 2026-11-07).
+  ['sun', /\bsun|summer|\bday\b|daytime|morning/i], ['moon', /sleep|night|bedtime|evening|\brest\b/i], ['bed', /\bbeds?\b|accommodation|hotel|lodging|\brooms?\b/i],
 ];
 // The look's own icon, for a heading that names nothing drawn.
 const DEFAULT_ICON = { winter: 'tree', outdoors: 'tree', ocean: 'wave', kitchen: 'pot', party: 'gift', festive: 'star', elegant: 'star', modern: 'star', garden: 'flower', autumn: 'leaf', plain: 'star' };

@@ -9,7 +9,8 @@
 import { parse, plain } from './md.js';
 import { zip } from './zip.js';
 import { FACES, RG, circle, clean, n2, pdfFile, pdfText, poly, rg, widthOf, wrap } from './pdf-kit.js';
-import { CSS_FONTS, OFFICE_FONTS, PAGE_ASK, asksForLook, designTheme, mix, palette, themeFor, topicLook } from './themes.js';
+import { CSS_FONTS, OFFICE_FONTS, PAGE_ASK, asksForLook, colourAsks, designTheme, mix, palette, themeFor, topicLook } from './themes.js';
+const hasColourAsk = (q) => { const c = colourAsks(q); return c.main.length > 0 || Object.keys(c.parts).length > 0; };
 import { FORMS, formLook, formOf, frontMatter } from './forms.js';
 import { formPdf, invoiceSums } from './layouts.js';
 import { CHANGE_HEAD, STATUS_HEAD, TONE, TOTAL_ROW, changeOf, docPdf, docSpec, docTheme, isSchema, parseDoc, schemaMarkdown, statusTone } from './schema.js';
@@ -94,7 +95,10 @@ export function documentTurn(question, prev = null) {
     const turn = withForm({ kind, revise: true, about: prev.about, theme: themeFor(q, prev.theme, prev.about), form: kind === 'pdf' || kind === 'docx' ? prev.form ?? null : null });
     // Only its look changed ("make the heart black", "move the heart to the bottom"): the reply before laid out again,
     // without the model (the user's "move the heart to the bottom" had the 0.8B think 43 s and write its text twice).
-    return kind === prev.kind && !CONTENT.test(q) && !THIN.test(q) && JSON.stringify(turn.theme) !== JSON.stringify(prev.theme) ? { ...turn, restyle: true } : turn;
+    // ("Gold text", "white writing": a colour for the words, not new words; the 4B, asked by the model to "make the
+    // background dark navy with gold text", wrote its poster four times with that in the titles, 2026-11-07.)
+    const said = hasColourAsk(q) ? q.replace(/\b(text|writing|words|fonts?|lettering)\b/gi, '') : q;
+    return kind === prev.kind && !CONTENT.test(said) && !THIN.test(q) && JSON.stringify(turn.theme) !== JSON.stringify(prev.theme) ? { ...turn, restyle: true } : turn;
   }
   const kind = documentKind(q);
   if (!kind) return null;
