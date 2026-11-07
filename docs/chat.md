@@ -1230,6 +1230,19 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       (a guitar icon), a tap slide had no icon and "The Power of Simple Habits" a battery. Found by the regression
       check: a 2B "service ticket" was laid out as an event ticket on a postcard (a service, repair or job ticket is
       a document now).
+    - *A garage sale, a recipe card, a pitch deck and a school newsletter* (`d17`). Read before the model was asked:
+      "double the quantities" wasn't a change to the recipe card (answered in the chat, the card's look lost after
+      it; scaling a recipe is a change now, and the 4B doubled every quantity and the servings), "swap slides 2 and 3"
+      went to the model (the page's now, in order with slides taken out; and "delete slide 2" had counted from the
+      first slide after the cover, unlike the view), and a light blue background was a mid blue. Then: "All items are
+      sold as-is" was folded into the list of what's for sale (only items indented under a detail join it), words
+      asked "in small text" were the usual size (those words are set small), the garage sale's emblem was a cooking
+      pot from its picture's "kitchenware" (a price tag; a title's particular subject before a picture's list),
+      "add a picture of cookies" drew a birthday cake and pushed the recipe card's method onto a second page (a
+      cookie, as a small emblem, the card kept to one page), "make the headings orange" came out black on the
+      cream deck (an asked colour is darkened only as far as it reads), and "put it in two columns" did nothing to
+      the Word newsletter (Word gets the columns from the first heading on, and its view). A dinosaur party now has
+      a dinosaur, and the 4B's garden for it gives way to the party look even where "dinosaur theme" named a look.
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
