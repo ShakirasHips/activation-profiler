@@ -28,7 +28,8 @@ export const widthOf = (text, size, font = 'F1') => {
 // Characters the PDF's standard fonts don't have, as the nearest they do (2026-11-07: a report's "−0.2 pts", "≤ 4.5" and
 // "▲ A$0.16M" printed "?"): the minus as an en dash, signs spelt out, arrows as ASCII, invisible spaces dropped.
 const NEAR = { '−': '–', '≤': '<=', '≥': '>=', '≈': '~', '≠': '!=', '→': '->', '←': '<-', '↑': '+', '↓': '-', '▲': '+', '▼': '-', '△': '+', '▽': '-', '′': "'", '″': '"', '‑': '-', '‐': '-', '\u2009': ' ', '\u202f': ' ', '\u2007': ' ', '\u200b': '', '\u2060': '', '\ufeff': '' };
-export const nearest = (s) => String(s).replace(/[−≤≥≈≠→←↑↓▲▼△▽′″‑‐\u2009\u202f\u2007\u200b\u2060\ufeff]/g, (ch) => NEAR[ch]);
+// (Box-drawing lines, "─────" under the 4B's wedding title, printed as "?????": a dash.)
+export const nearest = (s) => String(s).replace(/[−≤≥≈≠→←↑↓▲▼△▽′″‑‐\u2009\u202f\u2007\u200b\u2060\ufeff]/g, (ch) => NEAR[ch]).replace(/[\u2500-\u257f]/g, (ch) => (/[│┃║]/.test(ch) ? '|' : /[┼╋╬┬┴├┤┌┐└┘╔╗╚╝]/.test(ch) ? '+' : '-'));
 // Text without the pictographs, and without the spaces they leave ("🏕️ THE TRAIL" is "THE TRAIL").
 export const clean = (s) => [...nearest(s)].filter((ch) => !pictograph(ch.codePointAt(0))).join('').replace(/ {2,}/g, ' ').trim();
 // WinAnsi: Latin-1 as it is, Windows-1252's typographic characters mapped, the rest "?".

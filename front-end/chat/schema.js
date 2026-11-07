@@ -158,7 +158,10 @@ const PICTURE = /^\s*!\[([^\]]*)\]\(([^)]*)\)\s*$/, NOTE = /^\s*\[\^([^\]]+)\]:\
 
 // Lines as the bigger models wrote them, set right: a block closed on its last line ("- Until: 31 December :::"),
 // an item with the block's marks before it ("::: - [ ] Pack a snack").
+// A line drawn with characters ("─────", "═══", "~~~~", "* * *") is a rule.
+const DRAWN_RULE = /^\s*(?:[\u2500-\u257f—–~_•·*=]\s*){3,}$/;
 function tidyLines(lines) {
+  lines = lines.map((l) => (DRAWN_RULE.test(l) && !/^\s*\*{3}\s*$/.test(l) && !/^\s*={3,}\s*$/.test(l) ? '---' : l));
   const out = [];
   for (const l of lines) {
     const tail = /^(.*\S)\s+:{3,}\s*$/.exec(l);

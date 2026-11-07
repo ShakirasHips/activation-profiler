@@ -1,0 +1,15 @@
+p1 46,505 F6 50.8 Priya and Tom
+p1 76,450 F6 50.8 invite you to
+p1 60,395 F6 50.8 their wedding
+p1 38,343 F5 14.1 We cordially invite you to share in our joy as we tie the knot
+p1 67,323 F5 14.1 in a beautiful celebration of love and commitment.
+p1 36,204 F6 12.8 Date
+p1 81,204 F5 13.5 Saturday 6 June 2027
+p1 36,180 F6 12.8 Time
+p1 81,180 F5 13.5 3pm
+p1 36,156 F6 12.8 Place
+p1 81,156 F5 13.5 Rosewood Gardens, Melbourne
+p1 118,132 F5 14.1 Kindly respond by [placeholder]
+p1 100,102 F5 14.1 Your presence is the greatest gift of all
+p1 52,72 F5 14.1 Please let us know if you require any assistance or have
+p1 154,52 F5 14.1 dietary preferences.

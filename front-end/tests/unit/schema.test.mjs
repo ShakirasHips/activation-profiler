@@ -436,3 +436,11 @@ test('a menu as Word: each dish its name, a dotted tab to its price, what is in 
   assert.ok(!xml.includes('[£6.50]'));
   assert.ok(/<w:i\/>[\s\S]{0,120}toasted sourdough/.test(xml));
 });
+
+test('a line drawn with characters is a rule, and box-drawing characters never print as "?" (the 4B\'s wedding invitation, 2026-11-07)', async () => {
+  const { pdfText } = await import('../../chat/pdf-kit.js');
+  const d = parseDoc('---\ntype: invitation\n---\n# Priya and Tom\n─────────────────\n\nWe invite you.\n\n═══════\n\nMore.');
+  assert.equal(d.subtitle, '');
+  assert.deepEqual(d.blocks.map((b) => b.type), ['rule', 'para', 'rule', 'para']);
+  assert.ok(!pdfText('a ─ b │ c ┼').includes('?'));
+});
