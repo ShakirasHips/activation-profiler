@@ -105,7 +105,7 @@ export function documentTurn(question, prev = null) {
     if (moved.textSize || moved.align || moved.frame || moved.titleSize) said = said.replace(/\b(text|words|writing|fonts?|names?|title|border|frame)\b/gi, '');
     if (moved.frame === 'add') said = said.replace(/\b(add(?:ing)?|put|draw)\b/gi, '');
     // ("Add a picture of a lemon": the page's to draw, not new words.)
-    if (turn.theme?.layout?.picture && PICTURE_OF.test(q)) said = said.replace(PICTURE_OF, '').replace(/\badd(?:ing)?\b/gi, '');
+    if ((turn.theme?.layout?.picture || turn.theme?.layout?.backdrop) && PICTURE_OF.test(q)) said = said.replace(PICTURE_OF, '').replace(/\b(add(?:ing)?|put|background)\b/gi, '');
     return kind === prev.kind && !CONTENT.test(said) && !THIN.test(q) && JSON.stringify(turn.theme) !== JSON.stringify(prev.theme) ? { ...turn, restyle: true } : turn;
   }
   const kind = documentKind(q);
@@ -1551,6 +1551,7 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     // where) at the top or the bottom, pictures bigger or smaller (the title's size is the PDF's, schema.js).
     const moves = theme?.layout ?? {};
     if (moves.columns) doc.meta.columns = String(moves.columns);
+    if (moves.backdrop) { if (moves.backdrop === 'none') delete doc.meta.backdrop; else doc.meta.backdrop = moves.backdrop; }
     // The page's size as asked (the request, or a follow-up's "make it A5 landscape"); one the model chose unasked
     // left out (the 4B copied the note's "A5 landscape" onto a poster, 2026-11-07).
     if (moves.page) doc.meta.page = moves.page;

@@ -663,3 +663,15 @@ test("a part of the model's own naming keeps its name as a small heading (\"::: 
   assert.ok(xml.includes('>Member Attendance<'));
   assert.ok(schemaNoteAlone(null, 'docx').includes('real books, dishes or places'));
 });
+
+test('"put a picture of mountains in the background": the page puts it behind the poster; "add a picture of a tent" is its picture (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const ts = documentTurns(['Design a poster for a hiking club open day', 'put a picture of mountains in the background', 'add a picture of a tent', 'remove the background picture']);
+  assert.ok(ts.slice(1).every((t) => t.restyle));
+  assert.equal(ts[1].theme.layout.backdrop, 'mountains');
+  assert.equal(ts[2].theme.layout.picture, 'tent');
+  assert.equal(ts[3].theme.layout.backdrop, 'none');
+  const md = '---\ntype: poster\nlook: outdoors\n---\n# Hiking Club\nSaturday\n\nCome along.';
+  const a = latin(makeDocument('pdf', md, ts[0].about, ts[0].theme).bytes), b = latin(makeDocument('pdf', md, ts[1].about, ts[1].theme, { revise: true }).bytes);
+  assert.ok(/0\.957 0\.957 0\.957 rg/.test(b) && !/0\.957 0\.957 0\.957 rg/.test(a), 'light words on a dark page with the picture behind them');
+});

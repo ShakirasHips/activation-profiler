@@ -36,7 +36,11 @@ export function layoutAsks(text) {
   // A section, or all of it, as a checklist ("make the ingredients a checklist": the 4B sent it back unchanged).
   const boxes = /\b(?:make|turn|change|put)\s+(?:(?:the|my)\s+([a-z][a-z ]{1,30}?)|(it|everything))\s+(?:into\s+)?(?:a\s+)?(?:check ?list|tick ?boxes|tick ?list|to-?do list)\b/i.exec(q);
   if (boxes) out.checklist = boxes[2] ? '*' : boxes[1].trim();
-  const pic = PICTURE_OF.exec(q);
+  // A picture behind everything ("put a picture of mountains in the background"), or none.
+  const behind = /\b(?:picture|photo|image|illustration)\s+of\s+(?:a |an |the |some )?([a-z][a-z' -]{1,40}?)\s+(?:in|as|for)\s+the\s+background\b|\bbackground\s+(?:of|with|showing)\s+(?:a |an )?(?:picture|photo|image)?\s*(?:of\s+)?(?:a |an |the |some )?([a-z][a-z' -]{1,40}?)(?=\s*(?:$|[.,!?]))/i.exec(q);
+  if (behind && !/\b(remove|delete|drop|no|without)\b/i.test(q)) out.backdrop = (behind[1] ?? behind[2]).trim();
+  else if (/\b(remove|delete|drop|no|without|plain)\b[^.]*\b(background (?:picture|photo|image)|picture behind)\b/i.test(q)) out.backdrop = 'none';
+  const pic = !out.backdrop && PICTURE_OF.exec(q);
   if (pic && !/\b(remove|delete|drop|no|without)\b/i.test(q)) out.picture = pic[1].trim();
   const cols = COLUMNS.exec(q);
   if (cols) out.columns = { one: 1, single: 1, two: 2, three: 3 }[cols[1].toLowerCase()] ?? Number(cols[1]);
@@ -221,7 +225,7 @@ export function themeFor(question, prev = null, about = '') {
   // Pictures with every look but the elegant one, unless asked for or against.
   const pictures = (name) => (NO_PICTURES.test(q) ? false : PICTURES.test(q) ? true : prev && name === prev.name ? prev.pictures : name !== 'elegant');
   // ("remove the picture": its pictures go too, not only the look's art, 2026-11-07: the picture stayed.)
-  if (NO_PICTURES.test(q) && !STYLE.test(q) && !hasColour(asked)) return prev && { ...prev, pictures: false, nopics: true };
+  if (NO_PICTURES.test(q) && !/\bbackground\b/i.test(q) && !STYLE.test(q) && !hasColour(asked)) return prev && { ...prev, pictures: false, nopics: true };
   if (MINIMAL.test(q) && !hasColour(asked) && !topicOf(q.replace(MINIMAL, '')) && !FONT.test(q)) return prev ? { ...prev, pictures: false, nopics: true, minimal: true } : { name: 'plain', named: true, main: null, accent: null, pictures: false, minimal: true };
   // Only where something goes: the look as it is, with that.
   const moves = layoutAsks(q);
