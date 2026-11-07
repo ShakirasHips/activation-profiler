@@ -1433,6 +1433,14 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       test now makes every restyle of a list of asks, asked first, on a poster, a report and a deck, and fails on
       any that changes nothing; it also found that slides drew no border asked for and a poster's text didn't go
       smaller. "Make the masthead bigger" is the title's size.
+    - *Look changes asked first, live* (`d36`: "make it dark" on a book club poster, "use pastel colours" on a café
+      menu, "make it elegant" on a thank-you card, each first). All held in the real page. The poster's emblem was a
+      torch, from the picture's "warm glow from a lamp" (a title that names books, a library or reading gives the
+      picture its book first; "Learn to Surf" stays the surf's). Word now honours the title's and the words' sizes
+      ("make the title bigger" changed nothing in a Word report; the restyle test covers a Word report too). Read
+      first: "put a unicorn picture at the top" was taken for a section called "a unicorn picture" (a picture of one
+      now, where pictures go; there's no unicorn icon, so it shows the look's own), and "put the title slide in dark
+      blue" turned the deck dark ("dark blue" is a colour). The heavy check after: nothing got worse.
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
