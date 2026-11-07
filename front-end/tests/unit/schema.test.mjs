@@ -331,3 +331,14 @@ test("the 4B's third round, 2026-11-07: a header without its opening ---, \"artd
   const wordsY = (sub) => Number(new RegExp('([\\d.]+) Td \\(Words\\.\\) Tj').exec(latin(docPdf(parseDoc(`---\ntype: report\nlook: modern\n---\n# Jazz Night at The Blue Room\n${sub}\n\nWords.`)).bytes))[1]);
   assert.ok(wordsY('An evening of jazz') - wordsY('An evening of smooth jazz and live music with friends and the whole of the neighbourhood together and more') > 10);
 });
+
+test("the 4B's menu and invitation, 2026-11-07: bracketed prices, a filled slot unwrapped, a stray = line and a style-only block left out, looks described in the note", async () => {
+  const { menuItems, schemaNoteAlone } = await import('../../chat/schema.js');
+  const m = parseDoc("---\ntype: menu\n---\n# Nonna's\n<the restaurant's food is simple, fresh, and filled with warmth>\n\n## Antipasti\n- **Bruschetta** - toasted sourdough [£6.50]\n- **Arancini** - rice balls (£7.00)");
+  assert.equal(m.subtitle, "The restaurant's food is simple, fresh, and filled with warmth");
+  assert.deepEqual(menuItems(m.blocks.find((b) => b.type === 'list'), true).map((d) => d.price), ['£6.50', '£7.00']);
+  const inv = parseDoc("---\ntype: invitation\nlook: party\n---\n# Mia's 7th Birthday\n=================\n\nWe warmly invite you.\n\n::: colour palette | Pink, Gold, and White\n:::");
+  assert.deepEqual(inv.blocks.map((b) => b.type), ['para']);
+  assert.ok(!JSON.stringify(inv.blocks).includes('==='));
+  assert.ok(schemaNoteAlone('invitation', 'pdf').includes('party (birthdays, children)') && schemaNoteAlone('invitation', 'pdf').includes('festive (Christmas)'));
+});

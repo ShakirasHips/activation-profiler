@@ -1,0 +1,13 @@
+p1 109,516 F6 50.1 Mia's 7th
+p1 114,462 F6 50.1 Birthday
+p1 86,424 F3 23.4 We warmly invite you to
+p1 42,394 F3 23.4 celebrate Mia turning seven with
+p1 194,363 F3 23.4 us.
+p1 36,170 F2 15.9 Date
+p1 97,170 F1 16.7 Sunday 14 December
+p1 36,140 F2 15.9 Time
+p1 97,140 F1 16.7 2pm
+p1 36,110 F2 15.9 Place
+p1 97,110 F1 16.7 12 Rose St
+p1 37,81 F1 17.5 Kindly RSVP to Sam on 0400 111 222 by 10
+p1 169,56 F1 17.5 December

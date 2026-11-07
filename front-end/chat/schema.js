@@ -127,7 +127,7 @@ function front(text) {
 
 // The blocks that hold no blocks of their own.
 // A list whose every item ends in a price, as dishes: [{ name, desc, price }], or null.
-const PRICE_END = /^(.*?)[\s.·…]*[-–—:]?\s*((?:[£$€]|A\$|AU\$|US\$)\s?\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*\.\d{2}(?:\s?(?:€|eur|aud|usd|gbp))?)\s*\)?\s*$/i;
+const PRICE_END = /^(.*?)[\s.·…]*[-–—:]?\s*[[(]?((?:[£$€]|A\$|AU\$|US\$)\s?\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*\.\d{2}(?:\s?(?:€|eur|aud|usd|gbp))?)\s*[\])]?\s*$/i;
 export function menuItems(b, menu = false) {
   if (b.ordered || b.items.length < 2 || b.items.some((it) => it.sub)) return null;
   const out = [];
@@ -174,8 +174,11 @@ function tidyLines(lines) {
 
 // A line of the note's slots left unfilled ("- <figure> | <what it counts>", "<words>"): not the document's.
 const SLOTS = /^\s*(?:[-*]\s*)?(?:<[^<>]{1,60}>|[|:,\s*_–—-])*<[^<>]{1,60}>(?:<[^<>]{1,60}>|[|:,\s*_–—-])*$/;
+// A slot the model filled but left in its brackets ("<the restaurant's food is simple, fresh…>"): its words.
+const unslot = (l) => l.replace(/<([^<>]{3,})>/g, (m, inner, at) => (/^\s*[a-z/!]|=|"/.test(inner) && inner.length < 25 ? m : !l.slice(0, at).trim() ? inner[0].toUpperCase() + inner.slice(1) : inner));
 function blocksIn(lines, notes) {
-  lines = tidyLines(lines).filter((l) => !SLOTS.test(l));
+  // A line of = under a title (Markdown's other heading, "=================" under "# Mia's 7th Birthday") is no text.
+  lines = tidyLines(lines).filter((l) => !SLOTS.test(l) && !/^\s*={3,}\s*$/.test(l)).map((l) => (/<[^<>]{25,}>/.test(l) ? unslot(l) : l));
   const out = [];
   let md = [];
   const flush = () => {
@@ -204,6 +207,8 @@ function blocksIn(lines, notes) {
       const name = open[1].toLowerCase();
       let args = open[2].replace(/^\|\s*/, '').replace(/\s*\|\s*$/, '').split(/\s+\|\s+/).map((s) => s.trim()).filter(Boolean);
       const type = ALIAS[name] ?? 'unknown';
+      // A block that only says how it should look ("::: colour palette | Pink, Gold, and White", the 4B): not content.
+      if (type === 'unknown' && /^(colou?rs?|palette|theme|style|look|fonts?|design|layout)$/.test(name)) { i = j; continue; }
       // Its content written into the opener in the note's shorthand ("::: stats (- 60% | Brown Material)",
       // "::: signature (- Jane Doe, Compost Expert)", the 4B, 2026-11-07; it was lost): a line inside, the note's own
       // placeholders ("(- Key: value)") left out.
@@ -698,7 +703,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
       const tl = c.wrap(doc.title, titleSize, inner, head.b).length;
       // The line under the title as many lines as it wraps to (a second ran off the banner, white on white).
       const sl = doc.subtitle ? c.wrap(doc.subtitle, subSize, inner, body.i).length : 0;
-      const bh = Math.min(H * 0.42, M * 0.7 + tl * titleSize * 1.12 + (sl ? Math.max(S(4), titleSize * 0.22) + sl * subSize * 1.3 + subSize * 0.3 : 0) + (meta.date || meta.author ? 14 : 0) + S(14) + room);
+      const bh = Math.min(H * 0.6, M * 0.7 + tl * titleSize * 1.12 + (sl ? Math.max(S(4), titleSize * 0.22) + sl * subSize * 1.3 + subSize * 0.3 : 0) + (meta.date || meta.author ? 14 : 0) + S(14) + room);
       c.rect(0, 0, W, bh, t.band);
       // The picture kept off the title and the lines under it.
       const under = (doc.subtitle ? c.wrap(doc.subtitle, subSize, inner, body.i).length * subSize * 1.3 + S(4) : 0) + (meta.date || meta.author ? 14 : 0);
@@ -815,17 +820,18 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
         if (dishes) return dishes.map(({ name, desc, price }) => {
           const ns = S(11.5), ds = S(9.5), centre = al === 'centre';
           const dl = desc ? c.wrap(desc, ds, centre ? w * 0.86 : w - S(70), body.i) : [];
-          return { h: ns * 1.35 + dl.length * ds * 1.3 + S(7), draw: (x, yy, ww) => {
-            if (centre) {
-              const nw = c.width(name, ns, head.b), pw = price ? c.width(price, ns, body.b) : 0, gap = price ? S(10) : 0, x0 = x + (ww - nw - gap - pw) / 2;
-              c.text(name, x0, yy + ns, { font: head.b, size: ns, colour: t.head });
-              c.text(price, x0 + nw + gap, yy + ns, { font: body.b, size: ns, colour: t.accent });
-              dl.forEach((l, i) => c.text(l, x + ww / 2, yy + ns * 1.35 + (i + 0.8) * ds * 1.3, { font: body.i, size: ds, colour: muted(t), align: 'centre' }));
-            } else {
-              c.text(name, x, yy + ns, { font: head.b, size: ns, colour: t.head });
-              c.text(price, x + ww, yy + ns, { font: body.b, size: ns, colour: t.accent, align: 'right' });
-              dl.forEach((l, i) => c.text(l, x, yy + ns * 1.35 + (i + 0.8) * ds * 1.3, { font: body.i, size: ds, colour: muted(t) }));
-            }
+          // The name wrapped beside its price (a long one ran into the next column, 2026-11-07).
+          const pw = price ? c.width(price, ns, body.b) : 0, gap = price ? S(10) : 0;
+          const nl = c.wrap(name, ns, Math.max(w * 0.4, w - pw - gap - (centre ? 0 : S(8))), head.b);
+          const nh = nl.length * ns * 1.25 + ns * 0.1;
+          return { h: nh + dl.length * ds * 1.3 + S(7), draw: (x, yy, ww) => {
+            nl.forEach((l, i) => {
+              const last = i === nl.length - 1, lw = c.width(l, ns, head.b);
+              const x0 = centre ? x + (ww - lw - (last ? gap + pw : 0)) / 2 : x;
+              c.text(l, x0, yy + ns + i * ns * 1.25, { font: head.b, size: ns, colour: t.head });
+              if (last && price) c.text(price, centre ? x0 + lw + gap : x + ww, yy + ns + i * ns * 1.25, { font: body.b, size: ns, colour: t.accent, align: centre ? 'left' : 'right' });
+            });
+            dl.forEach((l, i) => c.text(l, centre ? x + ww / 2 : x, yy + nh + (i + 0.8) * ds * 1.3, { font: body.i, size: ds, colour: muted(t), align: centre ? 'centre' : 'left' }));
           } };
         });
         const out = [];
@@ -1212,7 +1218,11 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     if (a.heading) headings.push({ ...a.heading, page: pages.length });
     a.draw(fx(), y, w);
     y += a.h;
+    if (pages.length !== lowPage) { lowPage = pages.length; low = 0; }
+    low = Math.max(low, y);
   };
+  // How far down the page any column has reached (the foot goes under the deepest, not the last, column).
+  let low = 0, lowPage = 0;
   const flow = (atoms) => {
     for (let k = 0; k < atoms.length; k++) {
       const a = atoms[k];
@@ -1280,6 +1290,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   }
   const mark = c.mark();
   flow(doc.blocks.flatMap((b) => atomsOf(b, colW(frame.n))));
+  if (lowPage === pages.length) y = Math.max(y, low);
   let end = y;
   // What sits at the page's foot: under the flow on its last page (a page more if there's no room).
   const foot = doc.blocks.filter((b) => b.type === 'bottom').flatMap((b) => b.blocks.flatMap((x) => atomsOf(x, W - 2 * M)));
@@ -1534,7 +1545,7 @@ export function schemaNoteAlone(what, kind) {
 
 ---
 type: <what it is: ${shape === 'report' ? 'report, handout, newsletter, letter, ...' : shape}>
-look: <one of modern, elegant, outdoors, ocean, kitchen, party, festive, winter, garden, autumn, artdeco, plain>
+look: <the one that suits it: party (birthdays, children), elegant (weddings, formal), artdeco (1920s, galas, jazz), festive (Christmas), winter (snow), autumn (harvest, Halloween), garden (spring, flowers), ocean (the beach, the sea), outdoors (camping, hiking), kitchen (food), modern (business), plain>
 ---
 ${SKELETONS[shape]}
 

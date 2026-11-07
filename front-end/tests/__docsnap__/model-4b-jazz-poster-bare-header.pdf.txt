@@ -1,0 +1,15 @@
+p1 102,705 F6 69.7 Jazz Night at
+p1 65,630 F6 69.7 The Blue Room
+p1 85,579 F7 30.6 An evening of smooth jazz and live
+p1 262,540 F7 30.6 music
+p1 67,481 F5 22.9 Join us for an intimate night of sophisticated tunes
+p1 62,448 F5 22.9 and vibrant energy. Experience the perfect blend of
+p1 59,415 F5 22.9 classic sounds and relaxed atmosphere in a stunning
+p1 264,382 F5 22.9 setting.
+p1 51,204 F6 20.7 When
+p1 137,204 F5 21.8 Friday 21 November, 8pm
+p1 51,165 F6 20.7 Where
+p1 137,165 F5 21.8 The Blue Room
+p1 51,125 F6 20.7 Price
+p1 137,125 F5 21.8 $15
+p1 63,76 F5 22.9 Contact [placeholder] for tickets and further details

@@ -90,6 +90,7 @@ const PIECES = {
 };
 const CARD = (piece) => `in Markdown: a # title that is the piece's own headline (for a card, its greeting, such as Merry Christmas, Grandma!), then the piece itself in a few short lines as it should read: ${PIECES[piece] ?? PIECES.poster}. No lists or tables; where a detail isn't given and is needed, a short placeholder in brackets such as [Name]`;
 // A tag of a picture's that has run on past 1,500 characters (a path drawn back and forth for ever).
+const againDoc = (text) => /\S[\s\S]*\n\s*(?:---\s*\n\s*)?type\s*:[^\n]*\n\s*(?:look|colou?rs?|page)\s*:/i.test(String(text).replace(/^\s*(?:---\s*\n)?\s*type\s*:/i, ''));
 const runaway = (text) => text.length - Math.max(text.lastIndexOf('>'), text.lastIndexOf('<svg')) > 1500;
 const documentNote = (doc, question = '') => {
   const kind = typeof doc === 'string' ? doc : doc?.kind;
@@ -821,7 +822,9 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
     force: document?.form && (document.kind === 'pdf' || document.kind === 'docx') ? forcer(document.form) : null,
     // A picture stops at a tag that runs away (the 4B zig-zagged one path to the 4,000-token cap and drew only the
     // sky and sun): the page keeps what came before it (documents.js's svgFrom).
-    shouldStop: () => stop || (document?.kind === 'svg' && runaway(written)),
+    // A document in the layout schema stops where a second one begins (the 4B wrote its poster five times over, each
+    // under a header of its own, 2026-11-07; the page keeps the first, schema.js).
+    shouldStop: () => stop || (document?.kind === 'svg' && runaway(written)) || (!!document?.schema && againDoc(written)),
     onText: (s) => {
       n++;
       firstAt ||= performance.now();
