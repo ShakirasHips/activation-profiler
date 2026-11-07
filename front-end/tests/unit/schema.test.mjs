@@ -840,3 +840,13 @@ test('deck and letter follow-ups: a new slide goes to the model, "remove the las
   assert.equal(letter[1].restyle, true);
   assert.equal(letter[1].theme.layout.fit, 1);
 });
+
+test('"make the text bigger" on a deck sets its words larger; a slide\'s icon comes from its title, not words in passing (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const ts = documentTurns(['Make a 5-slide presentation on the benefits of reading', 'make the text bigger']);
+  const md = '---\ntype: slides\nlook: party\n---\n# Reading\nAssembly\n\n## Stories that change lives\n- Seeing different cultures and experiences\n\n## Odds and ends\n- Work through the briefcase of tasks';
+  const before = makeDocument('pptx', md, ts[0].about, ts[0].theme).html, after = makeDocument('pptx', md, ts[0].about, ts[1].theme, { revise: true }).html;
+  assert.ok(!/<ul style="font-size/.test(before) && /<ul style="font-size:1\.2\d?em"/.test(after));
+  assert.ok(/<section class="slide pictured"><h2>Stories that change lives/.test(after), 'stories: a book');
+  assert.ok(/<section class="slide"><h2>Odds and ends/.test(after), 'no icon from the words under a title that names none');
+});

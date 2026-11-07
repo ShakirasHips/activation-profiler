@@ -1,7 +1,7 @@
 slide 1 (3 shapes)
   THE GOLDEN ERA GALA
   An Evening of Elegance and Symmetry
-slide 2 (7 shapes)
+slide 2 (4 shapes)
   EVENT DETAILS
   Date: [Insert Date]
   Time: 7:00 PM – Late Night
@@ -24,7 +24,7 @@ slide 5 (7 shapes)
   Guest List: [Number of Guests]
   Dietary Requirements: [None / Vegetarian / Other]
   → RSVP Now
-slide 6 (7 shapes)
+slide 6 (4 shapes)
   CLOSING
   Signed: Host, The Gala Committee
   Thank you for your distinguished presence.

@@ -942,7 +942,8 @@ export function schemaSlides(doc) {
     const v = sl.visual?.kind, side = v === 'picture' || v === 'chart';
     const room = !v ? 10 : side ? 9 : v === 'table' ? Math.max(1, 8 - sl.visual.rows.length) : 5, cpl = side ? 40 : v ? 80 : 58;
     const lines = (bs, k) => bs.reduce((n, b) => n + Math.ceil((b.text.length * k) / (cpl - b.level * 4)), 0);
-    let k = 1;
+    // ("Make the text bigger": its words a fifth larger where they fit, then as the rest.)
+    let k = /big/.test(doc.meta.textsize ?? '') ? 1.2 : /small/.test(doc.meta.textsize ?? '') ? 0.88 : 1;
     while (k > 0.72 && lines(sl.bullets, k) > room / k) k = Math.round((k - 0.04) * 100) / 100;
     let page = { ...sl, bullets: [], scale: k };
     fitted.push(page);
@@ -1059,7 +1060,7 @@ function slideXml(sl, n, t, cover = false) {
   } else {
     // A themed slide: a band of the look's colour along its top, a thin line of its accent under it, and its icon on
     // a soft circle at the right, the text beside it (not where the slide has a block of its own to show).
-    const icon = themed && t.pictures && !sl.visual ? iconFor(sl.title, t.name, false) ?? iconFor(sl.bullets.map((b) => b.text).join(' '), t.name, false) : null;
+    const icon = themed && t.pictures && !sl.visual ? iconFor(sl.title, t.name, false) : null;
     if (themed) shapes = rectSp('Band', 0, 0, SW, 228600, t.band ?? t.head) + rectSp('Accent', 0, 228600, SW, 45720, t.accent);
     if (icon) {
       const d = 190, cx = SLIDE_PT.w - 66 - d / 2, cy = 315, is = 118;
@@ -1160,8 +1161,8 @@ function slidesPage(ss, title, t) {
       const art = t.pictures ? `<svg class="art" viewBox="0 0 ${SLIDE_PT.w} ${SLIDE_PT.band}" preserveAspectRatio="none" aria-hidden="true">${svgShapes(shapes, map)}</svg>` : '';
       return `<section class="slide cover"><div class="band">${art}<h2>${heading(sl)}</h2>${sl.bullets.map((b) => `<p>${esc(b.text)}</p>`).join('')}</div>${n}</section>`;
     }
-    const icon = themed && t.pictures && !sl.visual ? iconFor(sl.title, t.name, false) ?? iconFor(sl.bullets.map((b) => b.text).join(' '), t.name, false) : null;
-    const list = sl.bullets.length ? `<ul${sl.scale && sl.scale < 1 ? ` style="font-size:${(1.05 * sl.scale).toFixed(2)}em"` : ''}>${sl.bullets.map((b) => `<li style="margin-left:${b.level * 1.4}em">${esc(b.text)}</li>`).join('')}</ul>` : '';
+    const icon = themed && t.pictures && !sl.visual ? iconFor(sl.title, t.name, false) : null;
+    const list = sl.bullets.length ? `<ul${sl.scale && sl.scale !== 1 ? ` style="font-size:${(1.05 * sl.scale).toFixed(2)}em"` : ''}>${sl.bullets.map((b) => `<li style="margin-left:${b.level * 1.4}em">${esc(b.text)}</li>`).join('')}</ul>` : '';
     const vis = sl.visual ? visualHtml(sl.visual, t) : '';
     return `<section class="slide${icon ? ' pictured' : ''}${sl.visual ? ` has-${sl.visual.kind}` : ''}"><h2>${heading(sl)}</h2>${sl.visual && (sl.visual.kind === 'picture' || sl.visual.kind === 'chart') && list ? `<div class="pair">${list}${vis}</div>` : `${vis}${list}`}${icon ? `<div class="pic">${iconSvg(icon, t.icon)}</div>` : ''}${n}</section>`;
   }).join('');
@@ -1594,6 +1595,7 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     const moves = theme?.layout ?? {};
     if (moves.columns) doc.meta.columns = String(moves.columns);
     if (moves.fit) doc.meta.fit = String(moves.fit);
+    if (moves.textSize) doc.meta.textsize = moves.textSize;
     if (moves.title) doc.title = moves.title;
     // A slide or section taken out: its heading and what follows it, to the next heading of its level.
     for (const drop of moves.drop ?? []) {

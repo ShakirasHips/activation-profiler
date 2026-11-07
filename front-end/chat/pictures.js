@@ -171,7 +171,7 @@ const WORDS = [
   ['lightbulb', /\btips?\b|\bideas?\b|advice|\bhints?\b|insight|introduction|(?<!in the |the )background|\bwhy\b/i], ['heart', /\blove|\bcare\b|wellbeing|wellness|thank|appreciat|\bvalues\b/i],
   ['money', /budget|\bcosts?\b|price|money|financ|\bpay|salary|expense|fund|income|saving/i], ['chart', /result|report|\bdata\b|statistic|growth|sales|performance|analys|metric|market/i],
   ['briefcase', /\bwork|\bjobs?\b|career|experience|employ|business|professional|company/i], ['gradcap', /educat|school|degree|\bstudy|qualification|training|course|universit|college/i],
-  ['book', /\bbooks?\b|reading|\blearn|literature|chapter|story|reference/i], ['people', /\bteam|family|people|\bkids?\b|children|guests|members|staff|parents|friends|community|attendees/i],
+  ['book', /\bstor(?:y|ies)\b|\bread(?:ing|ers?)?\b|librar|\bbooks?\b|reading|\blearn|literature|chapter|story|reference/i], ['people', /\bteam|family|people|\bkids?\b|children|guests|members|staff|parents|friends|community|attendees/i],
   ['house', /\bhome|\bhouse|household|property|\brent|moving|apartment/i], ['car', /\bcars?\b|driving|\bdrive|vehicle|\broad|transport|parking/i],
   ['plane', /flight|\btravel|\bplane|airport|\btrip|journey|abroad/i], ['suitcase', /luggage|suitcase|packing/i], ['envelope', /e-?mail|\bletter|\bmail\b|message|invitation|rsvp/i],
   ['pencil', /writing|\bwrite|\bnotes?\b|draft|\bedit|signature/i], ['wrench', /\btools?\b|repair|maintenance|\bfix|\bdiy\b|setup|install/i],
