@@ -1408,6 +1408,19 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       a table of contents", "add a cover page", "add page numbers", "put the references on a new page", "justify
       the text" (not taken as a change at all) and "centre the title" went to the model; all the page's now, with
       "put the details in a box" (the details in a tinted panel).
+    - *A report with references, a trivia flyer, a history deck* (`d34`). Every follow-up was the page's. The report
+      "with references" came back with none and invented figures (the note asks for a References section where the
+      request does: the worker's schema note is `schemaDocNote` in schema.js now, and tested), so "put the
+      references on a new page" found nothing and said so; its Word view showed neither the table of contents nor
+      the justified text the .docx had (the view and the words show the contents, a page begun anew as a rule, and
+      justified text; Word's Normal style is justified where asked; "number the slides" puts the numbers in the
+      .pptx). The flyer was right through four follow-ups (the date standing out, the details boxed, a darker
+      purple, the title on one line, the festive look the model chose for a trivia night replaced); its emblem was
+      the moon of "Night" (trivia and quizzes are a lightbulb). Colours as people say them (read first): "sage green
+      and cream" was sage, then green, the cream lost (two-word names, and a light colour after another is the
+      page's), "make the names gold" recoloured the look (the names now), "use a script font for the names" went
+      to the model. Not done: "add a timeline slide" gives a slide of dated bullets, as slides draw a timeline;
+      a timeline of years (not months) would need the timeline block to read years.
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,

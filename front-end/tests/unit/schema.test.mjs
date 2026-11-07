@@ -2018,3 +2018,10 @@ test('a Word report\'s view and words show what was asked: its table of contents
   assert.match(d.words, /Words\.\n\n---\n\n## Conclusion/);
   assert.match(d.html, /text-align: justify/);
 });
+
+test('a trivia night or a quiz is a lightbulb, not the moon of its "Night" (the 4B\'s trivia flyer, 2026-11-07)', async () => {
+  const { iconFor } = await import('../../chat/pictures.js');
+  assert.equal(iconFor('Psychology Society Trivia Night', 'modern', false), 'lightbulb');
+  assert.equal(iconFor('Pub Quiz', 'modern', false), 'lightbulb');
+  assert.equal(iconFor('Movie Night', 'modern', false), 'moon');
+});
