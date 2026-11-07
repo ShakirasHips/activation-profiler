@@ -33,6 +33,9 @@ export function layoutAsks(text) {
   else if (/\b(cent(?:er|re)(?:d)?\s+(?:it|everything|the text|all)|(?:align|put)\s+(?:it\s+|everything\s+)?(?:in the\s+)?(?:cent(?:er|re)|middle))\b/i.test(q)) out.align = 'centre';
   if (/\b(remove|no|without|drop|lose|get rid of)\b[^.]*\b(border|frame)\b/i.test(q)) out.frame = 'none';
   else if (/\b(add|put|give it|with|draw)\b[^.]*\b(border|frame)\b/i.test(q) && !hasColour(colourAsks(q))) out.frame = 'add';
+  // A section, or all of it, as a checklist ("make the ingredients a checklist": the 4B sent it back unchanged).
+  const boxes = /\b(?:make|turn|change|put)\s+(?:(?:the|my)\s+([a-z][a-z ]{1,30}?)|(it|everything))\s+(?:into\s+)?(?:a\s+)?(?:check ?list|tick ?boxes|tick ?list|to-?do list)\b/i.exec(q);
+  if (boxes) out.checklist = boxes[2] ? '*' : boxes[1].trim();
   const pic = PICTURE_OF.exec(q);
   if (pic && !/\b(remove|delete|drop|no|without)\b/i.test(q)) out.picture = pic[1].trim();
   const cols = COLUMNS.exec(q);

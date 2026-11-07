@@ -629,3 +629,16 @@ test('every form the page knows has a shape for a model answering alone (a recip
   const report = schemaNoteAlone(null, 'pdf');
   for (const form of Object.keys(FORMS)) if (!['article', 'cover'].includes(form)) assert.notEqual(schemaNoteAlone(form, 'pdf'), report, `${form} has its own shape`);
 });
+
+test('"make the ingredients a checklist": that section\'s items, tiles or fields get boxes, by the page (the 4B sent the recipe back unchanged, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const ts = documentTurns(['Design a recipe card for banana bread', 'make the ingredients a checklist', 'make it a checklist']);
+  assert.equal(ts[1].restyle, true);
+  assert.equal(ts[1].theme.layout.checklist, 'ingredients');
+  assert.equal(ts[2].theme.layout.checklist, '*');
+  const md = '---\ntype: recipe\n---\n# Banana Bread\nA loaf\n\n## Ingredients\n::: stats\n- 3 | ripe bananas\n- 2 cups | flour\n:::\n\n## Method\n1. Mash the bananas.\n2. Mix in the flour.';
+  const pdf = latin(makeDocument('pdf', md, ts[1].about, ts[1].theme, { revise: true }).bytes);
+  assert.ok(pdf.includes('(3 \\(ripe bananas\\)) Tj') && pdf.includes('(2 cups \\(flour\\)) Tj'), 'the tiles as items');
+  assert.ok(pdf.includes('(Mash the bananas.) Tj'), 'the method untouched');
+  assert.ok(/re B|re S/.test(pdf), 'boxes drawn');
+});

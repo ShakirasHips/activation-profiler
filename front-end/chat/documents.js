@@ -1564,6 +1564,19 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     if (moves.icon === 'top' || moves.icon === 'bottom') doc.blocks = moved(doc.blocks, (b) => b.type === 'picture', moves.icon);
     if (moves.details === 'top' || moves.details === 'bottom') doc.blocks = moved(doc.blocks, (b) => b.type === 'fields', moves.details);
     if (moves.iconSize) for (const b of doc.blocks) if (b.type === 'picture') b.size = moves.iconSize === 'big' ? 'whole' : 'third';
+    // A section (or all of it) as things to tick: its list, tiles or fields as items with boxes.
+    if (moves.checklist) {
+      const named = moves.checklist === '*' ? -1 : doc.blocks.findIndex((b) => b.type === 'heading' && new RegExp(moves.checklist.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/s$/, ''), 'i').test(plain(b.runs)));
+      const level = named >= 0 ? doc.blocks[named].level : 0;
+      const box = (runs) => (/^\s*\[[ xX]?\]/.test(plain(runs)) ? runs : [{ t: '[ ] ' }, ...runs]);
+      for (let k = named + 1; k < doc.blocks.length; k++) {
+        const b = doc.blocks[k];
+        if (named >= 0 && b.type === 'heading' && b.level <= level) break;
+        if (b.type === 'list') doc.blocks[k] = { ...b, ordered: false, items: b.items.map((it) => ({ ...it, lines: [box(it.lines[0]), ...it.lines.slice(1)] })) };
+        else if (b.type === 'stats') doc.blocks[k] = { type: 'list', ordered: false, items: b.tiles.map((x) => ({ lines: [[{ t: `[ ] ${x.value}${x.label ? ` (${x.label})` : ''}` }]] })) };
+        else if (b.type === 'fields') doc.blocks[k] = { type: 'list', ordered: false, items: b.fields.map(([key, v]) => ({ lines: [[{ t: `[ ] ${key ? `${key}: ` : ''}${v}` }]] })) };
+      }
+    }
     // A picture of what was asked for: the one it has shows that, or one is added after the opening words.
     if (moves.picture && !theme?.nopics) {
       const pic = doc.blocks.find((b) => b.type === 'picture');
