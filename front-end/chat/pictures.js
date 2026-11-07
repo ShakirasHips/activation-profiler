@@ -132,6 +132,8 @@ export const ICONS = {
   tag: [[0, turn(join(poly([8, 32], [62, 32], [92, 50], [62, 68], [8, 68])), -25, 50, 50)], [2, turn(circle(70, 50, 6), -25, 50, 50)], [2, turn(join(rect(18, 44, 30, 4, 2), rect(18, 53, 22, 4, 2)), -25, 50, 50)]],
   // A cookie with its chips ("add a picture of cookies" drew a birthday cake, 2026-11-07).
   cookie: [[0, path('M50 10 C72 10 90 28 90 50 C90 72 72 90 50 90 C28 90 10 72 10 50 C10 28 28 10 50 10 Z')], [2, join(circle(36, 34, 5), circle(60, 30, 4.5), circle(66, 54, 5.5), circle(40, 60, 5), circle(54, 74, 4.5), circle(26, 52, 3.5), circle(72, 72, 3.5))]],
+  // A laptop with code on its screen (2026-11-07: a coding club's emblem was a star).
+  laptop: [[0, join(rect(18, 22, 64, 44, 5), path('M8 72 L92 72 L86 82 L14 82 Z'))], [2, rect(23, 27, 54, 34, 2)], [0, join(path('M38 38 L31 44 L38 50 L40 48 L35 44 L40 40 Z'), path('M62 38 L69 44 L62 50 L60 48 L65 44 L60 40 Z'), path('M52 36 L55 37 L48 52 L45 51 Z'))]],
   // A lighthouse with its beam (a mystery novel's cover drew an umbrella from its fog).
   lighthouse: [[0, join(poly([42, 34], [58, 34], [64, 88], [36, 88]), rect(40, 22, 20, 12, 2), poly([38, 22], [50, 10], [62, 22]), rect(28, 88, 44, 6, 2))], [2, join(rect(44, 26, 12, 6, 1), poly([40, 52], [60, 52], [61, 60], [39, 60]), poly([38, 72], [62, 72], [63, 80], [37, 80]))], [1, join(poly([60, 24], [96, 14], [96, 34]), poly([40, 24], [4, 14], [4, 34]))]],
   // A carrot, for vegetables (2026-11-07: a farmers market's "basket of vegetables" had none).
@@ -176,6 +178,7 @@ const WORDS = [
   // (A subject as particular as a dinosaur first: "Dinosaur Adventure" drew a mountain, a dinosaur birthday a cake.)
   ['guitar', /guitar|ukulele|\bbass\b(?![\s-]*(?:fish|ing))/i],
   // (Lowercase in the singular: "Biscuit" and "Cookie" are pets' names, the lost cat's poster.)
+  ['laptop', /\bcoding\b|(?<!(?:dress|post|promo|discount|qr|zip|area|bar|voucher|colour|color|access|country|source) )\bcode\b(?! of (?:conduct|practice))|\bprogramm(?:ing|ers?)\b|\blaptops?\b|\bcomputers?\b|\bsoftware\b|\bhackathon|\bweb ?site design|\bapp development|\bdevelopers?\b|\bpython\b|\bjavascript\b|\bscratch club/i],
   ['lighthouse', /\blighthouses?\b|\blight ?house keeper\b/i],
   ['carrot', /\bcarrots?\b|\bvegetables?\b|\bveggies?\b|\bveg\b|farmers'? market|\bproduce\b|\bharvest box/i],
   ['turtle', /\b(?:sea )?turtles?\b|\btortoises?\b/i],

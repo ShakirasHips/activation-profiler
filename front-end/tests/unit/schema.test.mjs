@@ -1591,3 +1591,15 @@ test('"bigger pic" on a printed piece makes its emblem bigger, not a pale box wi
   assert.ok(ring(b) > 0, 'drawn as an emblem (curves), not a box');
   assert.notEqual(a, b);
 });
+
+test('"can the title be on one line" puts it on one line, its banner as tall as that; coding draws a laptop, a dress code doesn\'t (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const { iconFor } = await import('../../chat/pictures.js');
+  const ts = documentTurns(['Make a flyer for a free coding club for teens at the library', 'can the title be on one line']);
+  assert.equal(ts[1].theme.layout.titleLine, 1);
+  const md = '---\ntype: flyer\nlook: modern\n---\n# Free Coding Club for Teens\nJoin us\n\nCome learn.\n\n::: fields\n- When: Wednesdays\n:::';
+  const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, ts[0].about, ts[1].theme, { revise: true }).bytes);
+  assert.ok(pdf.includes('(Free Coding Club for Teens) Tj'), 'the title whole on one line');
+  assert.equal(iconFor('Free Coding Club for Teens', 'modern', false), 'laptop');
+  assert.notEqual(iconFor('Dress Code: smart', 'modern', false), 'laptop');
+});

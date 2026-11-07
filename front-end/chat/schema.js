@@ -887,7 +887,9 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     // (A long title whose lines fit only below the usual size is wrapped at that size, in more lines: forced up to it,
     // the 4B's "You Are Invited to Celebrate the Marriage of Sarah and James" ran off both sides, 2026-11-07.)
     const fits = big && big.size >= titleSize;
-    const tl = fits ? big.lines : c.wrap(doc.title, titleSize, width, head.b), ts = fits ? big.size : titleSize;
+    let tl = fits ? big.lines : c.wrap(doc.title, titleSize, width, head.b), ts = fits ? big.size : titleSize;
+    // (On one line, asked for: the size it fits the width at, "can the title be on one line", 2026-11-07.)
+    if (t.layout?.titleLine === 1 && doc.title) { tl = [doc.title]; ts = Math.min(ts, (width * 0.97) / Math.max(1, c.width(doc.title, 1, head.b))); }
     let yy = y;
     // (Capitals asked for, or none: "make the title all caps".)
     const upper = t.layout?.caps === 'title' || (t.upper && !piece && t.layout?.caps !== 'none');
@@ -901,7 +903,9 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   if (doc.title && !doc.inBlock) {
     if (banner) {
       const room = ART_ROOM[t.art] ?? 0, inner = W - 2 * M;
-      const tl = c.wrap(doc.title, titleSize, inner, head.b).length;
+      // (One line asked for: the banner as tall as one line at the size it fits at.)
+      const one = t.layout?.titleLine === 1 && doc.title ? Math.min(titleSize, (inner * 0.97) / Math.max(1, c.width(doc.title, 1, head.b))) : 0;
+      const tl = one ? one / titleSize : c.wrap(doc.title, titleSize, inner, head.b).length;
       // The line under the title as many lines as it wraps to (a second ran off the banner, white on white).
       const sl = doc.subtitle ? c.wrap(doc.subtitle, subSize, inner, body.i).length : 0;
       const bh = Math.min(H * 0.6, M * 0.7 + tl * titleSize * 1.12 + (sl ? Math.max(S(4), titleSize * 0.22) + sl * subSize * 1.3 + subSize * 0.3 : 0) + (meta.date || meta.author ? 14 : 0) + S(14) + room);

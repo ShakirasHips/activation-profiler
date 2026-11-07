@@ -114,6 +114,8 @@ export function layoutAsks(text) {
   if (/\b(?:text|writing|words|font|everything|it(?:'s| is)?)\s+(?:is\s+|are\s+)?(?:too|way too|a bit)\s+(?:small|tiny)\b|\b(?:hard|difficult)\s+to\s+read\b|\beasier\s+to\s+read\b|\bcan['’]?t\s+read\b/i.test(q)) out.textSize = 'big';
   // The title on one line, or too long or big ("can the title be on one line"): smaller.
   if (/\btitle\b[^.]{0,20}\b(?:on|in|onto|fit (?:on|in))\s+(?:one|a single)\s+line\b|\btitle\b[^.]{0,12}\btoo\s+(?:long|big|large)\b/i.test(q)) out.titleSize = 'small';
+  // (On one line, said so: sized to fit the width on one, schema.js.)
+  if (/\btitle\b[^.]{0,20}\b(?:on|in|onto|fit (?:on|in))\s+(?:one|a single)\s+line\b/i.test(q)) out.titleLine = 1;
   // The whole piece smaller or bigger ("make it smaller" on a card: a size down, A5 to A6).
   const whole = /^\s*(?:can you\s+|please\s+)?make\s+(?:it|this|the (?:card|invitation|invite|poster|flyer|sign|ticket|page|design|certificate))\s+(?:a bit |a little |much |a size )?(smaller|bigger|larger)\s*(?:please)?[.!]?\s*$/i.exec(q);
   if (whole) out.pageStep = /smaller/i.test(whole[1]) ? -1 : 1;
