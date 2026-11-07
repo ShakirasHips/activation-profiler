@@ -61,7 +61,7 @@ export const BLOCKS = {
   columns: ['columns', 'cols', 'grid'],
   sidebar: ['sidebar', 'side'],
   picture: ['picture', 'image', 'photo', 'figure', 'illustration', 'map', 'infographic', 'icon', 'logo', 'diagram'],
-  fields: ['fields', 'details', 'facts', 'info-list'],
+  fields: ['fields', 'details', 'facts', 'info-list', 'contact', 'contacts'],
   signature: ['signature', 'signatures', 'sign'],
   contents: ['contents', 'toc'],
   action: ['action', 'button', 'cta'],
@@ -181,8 +181,16 @@ const DRAWN_RULE = /^\s*(?:[\u2500-\u257f—–~_•·*=]\s*){3,}$/;
 function tidyLines(lines) {
   lines = lines.map((l) => (DRAWN_RULE.test(l) && !/^\s*\*{3}\s*$/.test(l) && !/^\s*={3,}\s*$/.test(l) ? '---' : l));
   const out = [];
-  for (const l of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
     const tail = /^(.*\S)\s+:{3,}\s*$/.exec(l);
+    // A block's name between marks ("::: Contact Information :::", the 4B's CV, 2026-11-07; its details were printed
+    // as loose text under an empty block): it opens the block, where its lines follow and a close ends them.
+    if (tail && /^\s*:{3,}\s*[A-Za-z][\w-]*(?:\s+[A-Za-z][\w'-]*){0,3}\s+:{3,}\s*$/.test(l)) {
+      let e = i + 1;
+      while (e < lines.length && !/^\s*:{3,}/.test(lines[e]) && !/^\s*#{1,6}\s/.test(lines[e])) e++;
+      if (e > i + 1 && e < lines.length && /^\s*:{3,}\s*$/.test(lines[e]) && lines.slice(i + 1, e).some((x) => /\S/.test(x))) { out.push(tail[1]); continue; }
+    }
     if (tail) { out.push(tail[1], ':::'); continue; }
     const lead = /^\s*:{3,}\s*([^A-Za-z{.\s].*)$/.exec(l);
     // A sentence after the marks ("::: What to bring is on the back", "::: The end"): text, not a block of that name.
@@ -312,10 +320,14 @@ function blocksIn(lines, notes) {
     // Notes on how it should look, written as lines of the document ("Background: Soft snowy white…", "Paper:
     // 5.5x7.5 inches", the 4B's Christmas card): not its words.
     if (/^\s*(background|paper|page size|paper size|fonts?|font size|typeface|colou?r palette|palette|layout|border|margins?|columns?|orientation|alignment)\s*:\s*\S/i.test(line)) continue;
+    // "Type: Standard Cover Letter", "Size: 11pt": what kind and size it is, as notes under a cover letter.
+    if (/^\s*type\s*:\s*.*\b(letter|document|design|layout|template|poster|card|flyer|cv|resume|report)\b/i.test(line) || /^\s*(?:font\s+)?size\s*:\s*\d+(?:\.\d+)?\s*(?:pt|px|points?)\b/i.test(line)) continue;
     // A heading over notes on the design ("Design Notes"), as the 4B wrote under its name tags.
     if (/^\s*(?:#+\s*)?\**(design|layout|style|formatting) notes?\**\s*:?\s*$/i.test(line)) continue;
     const styled = /^\s*(text|accent|primary|secondary|headings?|title|colou?rs?|theme|style|look|page)(?: colou?r)?\s*:\s*(.+)$/i.exec(line);
     if (styled && colourAsks(`in ${styled[2]}`).main.length) continue;
+    // ("Colors: Black text on White background": the colours it is in, black and white too.)
+    if (/^\s*colou?rs?\s*:\s*.*\b(black|white|grey|gray|text|background|on)\b/i.test(line) && line.length < 90) continue;
     // A footnote's mark as the page shows it ("[1]").
     md.push(line.replace(/\[\^(\w+)\](?!:)/g, '[$1]'));
   }
@@ -455,8 +467,10 @@ function block(type, name, args, inner, notes) {
       return { type, shape: hints.find((w) => /^(wide|tall|square|full|banner|small)$/.test(w)) ?? 'wide', size: hints.find((w) => /^(icon|quarter|third|half|whole)$/.test(w)) ?? null, side: hints.find((w) => /^(left|right|centre|center)$/.test(w))?.replace('center', 'centre') ?? null, about: args[0] ?? inl(inner.join(' ')), caption: args[1] ?? '' };
     }
     case 'fields': {
-      // "- Key: Gluten-free / - Value: Clearly marked" (the note's words as keys): one field.
-      const list = items(inner), fields = [];
+      // "- Key: Gluten-free / - Value: Clearly marked" (the note's words as keys): one field. Lines without a bullet
+      // ("Email: [placeholder]", the 4B's CV) where none has one.
+      const bare = !items(inner).length ? inner.filter((l) => /^\s*[^:\s][^:]{0,39}:\s*\S/.test(l)).map((l) => inl(l.trim())) : [];
+      const list = bare.length ? bare : items(inner), fields = [];
       for (let k = 0; k < list.length; k++) {
         const key = /^key\s*:\s*(.+)$/i.exec(list[k]), value = /^value\s*:\s*(.+)$/i.exec(list[k + 1] ?? '');
         if (key && value) { fields.push([key[1].trim(), value[1].trim()]); k++; continue; }
@@ -583,6 +597,17 @@ export function parseDoc(text) {
       b.rows = b.rows.filter(filled);
       while (b.rows.length < 15) b.rows.push(b.head.map(() => [{ t: '' }]));
     }
+  }
+  // Details: a name that is the title again ("Name: Tom Reid" under "# Tom Reid") isn't one, and a placeholder says
+  // what goes there ("Email: [placeholder]": "[email]").
+  for (const b of blocks) if (b.type === 'fields') {
+    b.fields = b.fields.filter(([k, v]) => !(/^(full )?name$/i.test(k) && title && v.trim().toLowerCase() === String(title).trim().toLowerCase()));
+    for (const f of b.fields) if (f[0] && f[0].length <= 20 && /^\[\s*(placeholder|\.\.\.|…)\s*\]$/i.test(f[1].trim())) f[1] = `[${f[0].toLowerCase()}]`;
+  }
+  // A CV's or a letter's contact details written at its end: under the name, where they go.
+  if (/\b(cv|resume|résumé|letter)\b/i.test(meta.type ?? '')) {
+    const k = blocks.findIndex((b) => b.type === 'fields' && b.fields.length && b.fields.every(([key]) => /^(e-?mail|phone|mobile|tel(ephone)?|address|location|city|website|web|portfolio|linkedin|github)$/i.test(key)));
+    if (k > 0 && blocks.slice(k + 1).every((b) => b.type === 'fields' || b.type === 'signature')) blocks.unshift(...blocks.splice(k, 1));
   }
   return { meta, title, subtitle, blocks, notes, inBlock };
 }

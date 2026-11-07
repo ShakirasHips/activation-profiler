@@ -110,8 +110,11 @@ const TOPICS = [
 ];
 /** The look a text's words are about (camping: outdoors; beach: ocean), or null. */
 export const topicLook = (text) => topicOf(text);
+// A describing word that is part of a name ("Bright Studio", "Fun Factory", "Modern Dental"): not the subject.
+const NAMED_WORD = /\b(?:Bright|Fun|Playful|Colou?rful|Modern|Classic|Vintage|Retro|Fancy|Sleek|Cosy|Cozy|Rustic|Elegant|Formal|Professional|Luxury|Sophisticated)(?=\s+[A-Z][a-z])|(?<=\b[A-Z][a-z]+\s+)(?:Bright|Fun|Playful|Colou?rful|Modern|Classic|Vintage|Retro|Fancy|Sleek|Cosy|Cozy|Rustic|Elegant|Formal|Professional|Luxury|Sophisticated)\b/g;
 const topicOf = (text) => {
   let best = null, most = 0;
+  text = String(text ?? '').replace(NAMED_WORD, ' ');
   for (const [name, re] of TOPICS) {
     const n = (String(text ?? '').match(re) ?? []).length;
     if (n > most) [best, most] = [name, n];

@@ -556,7 +556,7 @@ test("the 4B's sleep deck, 2026-11-07: short slots left half-filled taken out, a
   assert.deepEqual(d.blocks.find((b) => b.type === 'stats').tiles, [{ value: '20%', label: '' }]);
   assert.ok(parseDoc('# T\nA line\n\nThe figure shows the title of the report.').blocks.length === 1, 'the words "figure" and "title" are kept');
   assert.ok(schemaNoteAlone(null, 'pptx').includes('about one for each minute of a talk'));
-  assert.deepEqual(parseDoc('---\ntype: card\n---\n# Hi\n\n::: fields\n- Address: [placeholder]\n:::').blocks[0].fields, [['Address', '[placeholder]']], 'a placeholder as a value stays');
+  assert.deepEqual(parseDoc('---\ntype: card\n---\n# Hi\n\n::: fields\n- Address: [placeholder]\n:::').blocks[0].fields, [['Address', '[address]']], 'a placeholder as a value stays, named by its key (2026-11-07)');
 });
 
 test("the 2B's slots, 2026-11-07: a value filled in its brackets is the value (the type and look were lost), a slot left unfilled is dropped, a tag is kept", () => {
@@ -849,4 +849,33 @@ test('"make the text bigger" on a deck sets its words larger; a slide\'s icon co
   assert.ok(!/<ul style="font-size/.test(before) && /<ul style="font-size:1\.2\d?em"/.test(after));
   assert.ok(/<section class="slide pictured"><h2>Stories that change lives/.test(after), 'stories: a book');
   assert.ok(/<section class="slide"><h2>Odds and ends/.test(after), 'no icon from the words under a title that names none');
+});
+
+test("a cover letter and a CV as the 4B wrote them (2026-11-07): made-up contact details and date, notes on its type and size, a block named between marks, the letter's own look", async () => {
+  const { documentTurn } = await import('../../chat/documents.js');
+  const q = 'Write a cover letter for a junior graphic designer job at Bright Studio, from Maya Chen';
+  const turn = documentTurn(q);
+  assert.ok(!turn.theme || turn.theme.name !== 'party', '"Bright Studio" is a name, not a bright look');
+  const md = '---\n# Cover Letter Application\n\nMaya Chen\n123 Creative Avenue\nSan Francisco, CA 94102\nmayachen@email.com\n(555) 123-4567\n\nOctober 26, 2023\n\nDear Hiring Manager,\n\nI am writing to apply for the Junior Graphic Designer position at Bright Studio.\n\nSincerely,\n\nMaya Chen\n\n:::\nType: Standard Cover Letter\nFont: Helvetica Neue\nSize: 11pt\nColors: Black text on White background\nPage Size: Letter\n:::';
+  const words = (heard) => {
+    const files = unzip(makeDocument('docx', md, q, turn.theme, { heard }).bytes);
+    return new TextDecoder().decode(files.find((f) => f.name === 'word/document.xml').data).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  };
+  const t = words(q);
+  for (const made of ['Creative Avenue', 'San Francisco', 'mayachen@email.com', '555', 'October 26, 2023', 'Cover Letter Application', 'Standard Cover', '11pt', 'Black text']) assert.ok(!t.includes(made), made);
+  assert.ok(t.includes('[address]') && t.includes('[email]') && t.includes('[phone]'));
+  assert.match(t, /(January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}/);
+  // Given later in the conversation: those, where the made-up ones were.
+  const t2 = words(`${q}\nadd my phone number 0412 555 666 and email maya.chen@mail.com at the top`);
+  assert.ok(t2.includes('0412 555 666') && t2.includes('maya.chen@mail.com') && !t2.includes('[phone]'));
+  // Without the conversation (a file made again from its words alone): the words as written.
+  assert.ok(words(null).includes('mayachen@email.com'));
+  // A CV's "::: Contact Information :::" block: details, under the name, the name not again, each placeholder named.
+  const cv = parseDoc('---\ntype: cv\n---\n# Tom Reid\nCafe Manager\n\nBarista of four years.\n\n## Skills\n- Latte art\n\n::: Contact Information :::\nName: Tom Reid\nEmail: [placeholder]\nPhone: [placeholder]\n:::');
+  assert.equal(cv.blocks[0].type, 'fields');
+  assert.deepEqual(cv.blocks[0].fields, [['Email', '[email]'], ['Phone', '[phone]']]);
+  assert.ok(!cv.blocks.some((b) => b.type === 'para' && /Email/.test(JSON.stringify(b))));
+  // A picture said on one line still is one, and the words after it stay words.
+  const pic = parseDoc('# A\n\n::: picture wide | a cat :::\n\nWords here.');
+  assert.deepEqual(pic.blocks.map((b) => b.type), ['picture', 'para']);
 });

@@ -906,7 +906,7 @@ function openChat(id) {
     if (routes[i / 2]) put(Object.assign(document.createElement('div'), { className: 'route', textContent: routes[i / 2] }));
     const reply = bubble('bot', '');
     showReply(reply, chat[i + 1]);
-    if (docs[i / 2] && chat[i + 1]) documentCard(reply, docs[i / 2], chat[i + 1], chat[i], chat[i - 1]);
+    if (docs[i / 2] && chat[i + 1]) documentCard(reply, docs[i / 2], chat[i + 1], chat[i], chat[i - 1], chat.slice(0, i + 1).filter((_, j) => j % 2 === 0).join('\n'));
   }
   againButtons();
   showChats();
@@ -974,12 +974,12 @@ const docTurns = () => documentTurns(chat.filter((_, i) => i % 2 === 0), formats
 // in the panel (the document as a page; a PDF itself), save, or read as the text it was written as (folded under
 // it; the user: "it should just show up as a file and they can also view it in browser"). `turn`: docTurns' entry,
 // its kind and look.
-function documentCard(reply, turn, text, question, before = null) {
+function documentCard(reply, turn, text, question, before = null, asked = '') {
   const kind = turn.kind;
   let d;
   try {
     // A document written again is named as the one it rewrites.
-    d = makeDocument(kind, text, turn.revise ? turn.about : question, turn.theme, { revise: !!turn.revise });
+    d = makeDocument(kind, text, turn.revise ? turn.about : question, turn.theme, { revise: !!turn.revise, heard: asked });
   } catch (e) {
     // No file of it (a picture the model didn't draw): the reply as text, under a line that says so.
     console.warn(`no ${kind} of this reply: ${e.message ?? e}`);
@@ -1668,7 +1668,7 @@ function onWorker({ data: m }) {
       if (!busy) head.done();
       reply.append(meta);
       codeButtons(reply.querySelector('.md'));
-      if (doc && written) documentCard(reply, doc, written, question, chat.at(-3));
+      if (doc && written) documentCard(reply, doc, written, question, chat.at(-3), chat.filter((_, j) => j % 2 === 0).join('\n'));
       else liveDone(id, written);
       if (!heard) say(`tiny-ai: ${reply.querySelector('.md')?.textContent ?? ''}`);
       againButtons();

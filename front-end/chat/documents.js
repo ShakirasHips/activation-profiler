@@ -132,7 +132,9 @@ function withForm(turn, q = '') {
   const prefer = FORMS[turn.form].prefer ?? 'pdf';
   if (!turn.revise && turn.kind !== prefer && !/\b(pdf|word|docx|doc)\b/i.test(q)) turn = { ...turn, kind: prefer };
   if (turn.theme) return turn;
-  const look = topicLook(turn.about) ?? formLook(turn.form);
+  // A letter, a CV, an invoice or an agenda in its own sober look, whatever it is about (a cover letter for "Bright
+  // Studio" was a party, 2026-11-07; a barista's CV would be a kitchen's).
+  const look = /^(letter|cv|invoice|agenda)$/.test(turn.form) ? formLook(turn.form) : topicLook(turn.about) ?? formLook(turn.form);
   return look ? { ...turn, theme: { name: look, main: null, accent: null, pictures: true } } : turn;
 }
 
@@ -1556,7 +1558,7 @@ export function formMarkdown(form, f, body) {
  * The document of `kind` from a reply's Markdown: { name, mime, bytes, html (the view in the browser; null where
  * the file itself is viewed, as a PDF is) }; `theme`: its look (documentTurn's `theme`; null: plain).
  */
-export function makeDocument(kind, markdown, question, theme = null, { revise = false } = {}) {
+export function makeDocument(kind, markdown, question, theme = null, { revise = false, heard = null } = {}) {
   if ((kind === 'pdf' || kind === 'docx') && isChecklist(question)) markdown = boxItems(markdown);
   // A reply in the layout schema (schema.js: a header of its kind and look, ::: blocks), not a form: laid out from what
   // each part is as a PDF, its words as plain Markdown for the rest. Its header's look unless the page's was asked for
@@ -1570,18 +1572,55 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     // The phone number or email the request gives, exactly: the 4B wrote "Call 0400 242 334" under a lost-dog poster
     // whose request said 0400 222 333 (2026-11-07). Where the request gives one, any other in the document is it.
     const PHONE = /(?<![\w$£€.])(?:\+?\d[\d ()-]{6,}\d)(?![\w.%])/g, EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
-    const given = (re) => [...new Set((String(question ?? '').match(re) ?? []).map((x) => x.trim()))];
+    // (Everything the person said in the conversation, where the page gives it: a number added in a follow-up counts.)
+    const said = `${question ?? ''} ${heard ?? ''}`;
+    const given = (re) => [...new Set((said.match(re) ?? []).map((x) => x.trim()))];
     const phones = given(PHONE).filter((x) => x.replace(/\D/g, '').length >= 8), emails = given(EMAIL);
-    if (phones.length === 1) markdown = markdown.replace(PHONE, (x) => (x.replace(/\D/g, '').length >= 8 && x.replace(/\D/g, '') !== phones[0].replace(/\D/g, '') && !/^(19|20)\d\d\b/.test(x.trim()) ? phones[0] : x));
+    const isPhone = (x) => x.replace(/\D/g, '').length >= 8 && !/^(19|20)\d\d\b/.test(x.trim()) && !/^\d{4}-\d{2}-\d{2}$/.test(x.trim());
+    if (phones.length === 1) markdown = markdown.replace(PHONE, (x) => (isPhone(x) && x.replace(/\D/g, '') !== phones[0].replace(/\D/g, '') ? phones[0] : x));
     if (emails.length === 1) markdown = markdown.replace(EMAIL, (x) => (x.toLowerCase() === emails[0].toLowerCase() ? x : emails[0]));
+    // None given anywhere: the model's own are made up (a cover letter's "(555) 123-4567", "mayachen@email.com", "123
+    // Creative Avenue", 2026-11-07): placeholders. Only where the whole conversation is known (`heard`).
+    if (heard !== null) {
+      if (!phones.length) markdown = markdown.replace(PHONE, (x) => (isPhone(x) ? '[phone]' : x));
+      if (!emails.length) markdown = markdown.replace(EMAIL, '[email]');
+      const STREET = /\b\d{1,5}\s+(?:[A-Z][a-z]+\s+){1,3}(?:Street|St|Avenue|Ave|Road|Rd|Lane|Ln|Drive|Dr|Boulevard|Blvd|Way|Court|Ct|Place|Pl|Crescent|Cres|Parade|Terrace)\b\.?/g;
+      markdown = markdown.replace(STREET, (x) => (said.includes(x.replace(/\.$/, '')) ? x : '[address]'));
+      // Its town, state and postcode on the line after ("San Francisco, CA 94102"): part of the made-up address.
+      markdown = markdown.replace(/^(\s*\[address\][ \t]*\n)[ \t]*[A-Z][A-Za-z .'-]{1,30},\s*[A-Z]{2,3}\s+\d{4,5}(?:-\d{4})?[ \t]*\n/m, (m, a, _o, all) => (said.includes(m.slice(a.length).trim()) ? m : a));
+    }
     const doc = parseDoc(markdown);
     // No kind of its own (a header lost in a rewrite: the 4B's menu came back as "---" and its title, laid out as a
     // report on an empty page): the kind asked for.
     if (!doc.meta.type && theme?.piece) doc.meta.type = theme.piece;
     // A generic kind where the request asked for a particular one ("type: poster" for a ticket: laid out on A4).
     if (/^(poster|flyer|document|design)$/i.test(doc.meta.type ?? '') && /^(ticket|card|invitation|certificate|menu)$/.test(theme?.piece ?? '')) doc.meta.type = theme.piece;
+    // A letter or a CV asked for, its header lost ("---" alone, the 4B's cover letter, 2026-11-07: laid out as a report
+    // under a banner): that kind.
+    if (!doc.meta.type && kind !== 'pptx') {
+      const asked = String(question ?? '').replace(/\bnews ?letters?\b/gi, '');
+      if (/\b(cv|r[eé]sum[eé]|curriculum vitae)\b/i.test(asked)) doc.meta.type = 'cv';
+      else if (/\bletters?\b/i.test(asked)) doc.meta.type = 'letter';
+    }
+    // A letter's title that only says it is one ("Cover Letter Application", "Letter of Application"): none, as a
+    // letter has.
+    const letter = /\bletter\b/i.test(doc.meta.type ?? '');
+    // A letter's date the person didn't give ("October 26, 2023", the 4B's, 2026-11-07): the day it is written, as
+    // its own was written. Only in the page, where the whole conversation is known (`heard`).
+    if (letter && heard !== null) {
+      const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+      const now = new Date(), M = MONTHS[now.getMonth()], D = now.getDate(), Y = now.getFullYear();
+      const DATE_LINE = /^(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\s+)?(?:(\d{1,2})(?:st|nd|rd|th)?\s+([A-Z][a-z]+),?\s+(\d{4})|([A-Z][a-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4}))$/i;
+      const redate = (runs) => {
+        const text = runs.map((r) => r.t).join('').trim(), m = DATE_LINE.exec(text);
+        if (!m || !MONTHS.some((x) => x.toLowerCase() === (m[2] ?? m[4]).toLowerCase()) || said.includes(text)) return runs;
+        return [{ t: m[1] ? `${D} ${M} ${Y}` : `${M} ${D}, ${Y}` }];
+      };
+      for (const b of doc.blocks) if (b.type === 'para') b.lines = b.lines.map(redate);
+    }
+    if (letter && /^(?:(?:a|my|the)\s+)?(?:(?:cover|application|formal|job|covering)\s+)?letter(?:\s+(?:of\s+)?application)?$|^(?:job\s+)?application(?:\s+letter)?$/i.test(String(doc.title ?? '').trim())) doc.title = '';
     // No title of its own (the 4B's Brewbox deck began at "## Slide 1: …", its cover said "Slides"): what was asked for.
-    if (!doc.title) {
+    if (!doc.title && !letter) {
       const about = String(question ?? '').replace(/^\s*(please\s+)?((can|could|would|will) you\s+)?(please\s+)?(write|draft|make|create|generate|prepare|produce|put together|compose|design|give me|i need|i want)\s+(me\s+|us\s+)?((a|an|the|my|some)\s+)?/i, '').replace(/^\d+[- ](slides?|pages?)\s+/i, '').replace(/[.?!]+$/, '').trim();
       if (about) doc.title = about[0].toUpperCase() + about.slice(1);
     }
