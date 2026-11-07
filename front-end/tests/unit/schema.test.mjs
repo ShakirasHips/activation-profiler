@@ -2114,3 +2114,12 @@ test('"add a gold seal" on a certificate is an emblem in gold, and "make the bor
   const width = (t) => Math.max(...[...pdf(t).matchAll(/([\d.]+) w\b/g)].map((m) => Number(m[1])));
   assert.ok(width(documentTurns([q, 'make the border thicker'])[1]) > width(documentTurns([q])[0]), 'a heavier line');
 });
+
+test('"make it fancier", "posher", "classier", "more glamorous" are the elegant look, the page\'s ("can you make it fancier" went to the model, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const q = "Make a poster for our school's science week";
+  for (const a of ['can you make it fancier', 'make it posher', 'make it more glamorous', 'make it classier']) {
+    const t = documentTurns([q, a])[1];
+    assert.ok(t.restyle && t.theme.name === 'elegant' && t.theme.named, a);
+  }
+});
