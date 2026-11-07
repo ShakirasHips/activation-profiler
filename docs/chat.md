@@ -1378,6 +1378,22 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       whole list's width), the programme was dated "June 15th, 2024" (an event's year gone by that the person didn't
       give is left off), and the gold section headings turned every dish name gold (dish names keep the look's
       heading colour). A picture's icon is chosen the same way in the PDF, Word and slides now (`pictureIcon`).
+    - *A research poster, a study planner, a tutorial deck* (`d32`). "An academic research poster for my honours
+      thesis… with introduction, methods, results and conclusion" came back as an argumentative essay ("This thesis
+      argues…", "Critics might argue…") with none of those sections: "thesis" made it an essay. A research poster is
+      its own kind now (`whatOf` → research, before the essay's words): a skeleton of introduction, methods (a list),
+      results (figures only where given, else `[figure]`), conclusion and references, three columns on A3 landscape,
+      flowing rather than set as an event's poster, its words as large as fill its one page. Read first: "make the
+      results section stand out" went to the model (the section is set in a tinted panel now, also "highlight the
+      methods section", "put the conclusion in a box", "make the key findings section pop", which no longer makes
+      the whole look loud), and "make the titles bigger" on a deck went to the model and slides ignored a heading or
+      title size anyway (both now, in the file and its view). In the real page: the planner was fine but "use pastel
+      colours" gave a slate banner (pastel is light tints of the look's own hues now, dark words on them), and a
+      deck's cover title of two lines with a subtitle of two ran off the top of its slide in the panel's view (the
+      band grows with its words; a browser test, `e2e/doc-views.spec.mjs`). Then (`d33`, read first): "add a
+      signature line for the instructor" with no name went to the model (the role under a line now), "make it A1
+      portrait" lost its A1 (A0 to A2 are pages), and "make it more colourful" turned a science fair poster into the
+      party look (more colour on its own look).
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
