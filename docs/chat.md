@@ -1300,6 +1300,15 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       nothing, silently: a section asked for by name that isn't there is said under the file. "Remove slides 5 and
       6" and "change slide 2 title to …" are the page's. The beach clean-up poster (a turtle now) and the vegan menu
       (two columns, "(GF)" by the names, the prices standing out) held every change.
+    - *Part rewrites live, and casual asks* (`d22`, `d23`). In the real page with the 4B, "make the introduction
+      state the argument more clearly" came back as 142 tokens in 37 s (the whole essay had taken 94 to 185 s), a
+      clearer thesis ("This essay argues that…") with the rest untouched. "Make the conclusion stronger" then lost the
+      essay's references (a plain "References" line counted as part of the conclusion; it ends a part now), and "add a
+      counterargument section before the conclusion" was taken for a conclusion rewrite, so the counterargument
+      replaced the conclusion (an addition is the whole document's change now). A reading of casual asks found "too
+      plain" choosing the plain look and "I don't like the green" making it green (both the other way now), and "make
+      it pop", "jazz it up", "tone it down", "bigger pic", "everything is too small", "easier to read", "put the phone
+      number in bold" and "can the title be on one line" sent to the model or answered in the chat (the page's now).
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
