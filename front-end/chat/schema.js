@@ -303,7 +303,7 @@ function blocksIn(lines, notes) {
     if (BREAK.test(line)) { flush(); out.push({ type: 'pagebreak' }); continue; }
     // Notes on how it should look, written as lines of the document ("Background: Soft snowy white…", "Paper:
     // 5.5x7.5 inches", the 4B's Christmas card): not its words.
-    if (/^\s*(background|paper|page size|fonts?|typeface|colou?r palette|palette|layout|border|margins?)\s*:\s*\S/i.test(line)) continue;
+    if (/^\s*(background|paper|page size|paper size|fonts?|font size|typeface|colou?r palette|palette|layout|border|margins?|columns?|orientation|alignment)\s*:\s*\S/i.test(line)) continue;
     const styled = /^\s*(text|accent|primary|secondary|headings?|title|colou?rs?|theme|style|look|page)(?: colou?r)?\s*:\s*(.+)$/i.exec(line);
     if (styled && colourAsks(`in ${styled[2]}`).main.length) continue;
     // A footnote's mark as the page shows it ("[1]").

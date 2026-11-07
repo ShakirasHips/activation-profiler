@@ -600,3 +600,8 @@ test("a colour said of a thing in the request isn't the design's (\"a brown labr
   const d = parseDoc('---\ntype: poster\n---\n# Lost Dog\n\n::: fields\n- When: Monday\n- <another detail the request gives, such as the price>: <its value>\n:::');
   assert.deepEqual(d.blocks[0].fields, [['When', 'Monday']]);
 });
+
+test('style notes such as "Page Size: A4" and "Columns: 2" in a card are not its words (2026-11-07)', () => {
+  const d = parseDoc('---\ntype: card\n---\n# Happy Birthday Dad\n\nFrom Sophie\n\n:::\nPage Size: A4\nColumns: 2\n:::');
+  assert.ok(!/Page Size|Columns/.test(JSON.stringify(d.blocks) + d.subtitle));
+});
