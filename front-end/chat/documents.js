@@ -1876,7 +1876,9 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     };
     if (moves.icon === 'top' || moves.icon === 'bottom') doc.blocks = moved(doc.blocks, (b) => b.type === 'picture', moves.icon);
     if (moves.details === 'top' || moves.details === 'bottom') doc.blocks = moved(doc.blocks, (b) => b.type === 'fields', moves.details);
-    if (moves.iconSize) for (const b of doc.blocks) if (b.type === 'picture') b.size = moves.iconSize === 'big' ? 'whole' : 'third';
+    // (On a printed piece its emblem, larger or smaller: given a size, it became a pale box with a small icon in it,
+    // "bigger pic" on a pool party invitation, 2026-11-07.)
+    if (moves.iconSize) for (const b of doc.blocks) if (b.type === 'picture') { if (theme?.card) b.emblemSize = moves.iconSize; else b.size = moves.iconSize === 'big' ? 'whole' : 'third'; }
     // A signature line for the person asked: in place of a placeholder's ("[Name], [Role]"), else added.
     for (const who of moves.sign ?? []) {
       let sig = doc.blocks.find((b) => b.type === 'signature');

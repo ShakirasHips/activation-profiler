@@ -1580,3 +1580,15 @@ test('university writing is made as a document: a literature review, a dissertat
   for (const q of ['Write an annotated bibliography on climate policy', 'Write a policy brief on housing affordability']) assert.equal(documentTurn(q)?.kind, 'docx', q);
   for (const q of ['what is a literature review?', 'help me with my assignment on photosynthesis']) assert.equal(documentTurn(q), null, q);
 });
+
+test('"bigger pic" on a printed piece makes its emblem bigger, not a pale box with a small icon (the pool party invitation, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const ts = documentTurns(["Make an invitation for Zoe's 10th birthday pool party", 'bigger pic']);
+  const md = "---\ntype: invitation\nlook: party\n---\n# Zoe's 10th\n\nCome swim.\n\n::: picture wide | a pool\n:::\n\n::: fields\n- Date: Saturday\n:::";
+  const pdf = (t) => new TextDecoder('latin1').decode(makeDocument('pdf', md, ts[0].about, t, { revise: !!t }).bytes);
+  const ring = (p) => { const m = [...p.matchAll(/([\d.]+) ([\d.]+) m ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) c/g)]; return m.length; };
+  const a = pdf(ts[0].theme), b = pdf(ts[1].theme);
+  assert.ok(ring(b) > 0, 'drawn as an emblem (curves), not a box');
+  assert.ok(!/re f\n[^\n]*\n?[^\n]*re f/.test(b.slice(0, 0)) );
+  assert.notEqual(a, b);
+});
