@@ -697,7 +697,7 @@ function pageSize(meta, doc = null) {
   // where it is one: a few lines, no tables, tiles or columns (a membership "certificate" of those was set small).
   const words = (bs) => bs.reduce((n, b) => n + JSON.stringify(b).split(/\s+/).length, 0);
   const award = !doc || (!doc.blocks.some((b) => /^(table|stats|columns|chart|split)$/.test(b.type)) && words(doc.blocks) < 140);
-  const p = String(meta.page ?? meta.size ?? (/\b(?<!(?:service|support|repair|job|help ?desk|work|it|maintenance|trouble|bug|parking|speeding) )(ticket|voucher|coupon|label)s?\b|\b(?:gift|luggage|bag|price|swing) tags?\b/i.test(meta.type ?? '') ? 'postcard landscape' : /\bdoor ?hangers?\b/i.test(meta.type ?? '') ? 'dl' : /\b(seating|table plan|brochure|tri-?fold)/i.test(meta.type ?? '') ? 'A4 landscape' : /\b(certificate|award|diploma)\b/i.test(meta.type ?? '') && award ? 'A4 landscape' : /business\s*card/i.test(meta.type ?? '') ? 'business card' : /\b(card|invitation|invite|postcard|save the date)\b/i.test(meta.type ?? '') ? 'A5' : 'A4')).toLowerCase();
+  const p = String(meta.page ?? meta.size ?? (/\b(?<!(?:service|support|repair|job|help ?desk|work|it|maintenance|trouble|bug|parking|speeding) )(ticket|voucher|coupon|label)s?\b|\b(?:gift|luggage|bag|price|swing) tags?\b/i.test(meta.type ?? '') ? 'postcard landscape' : /\bdoor ?hangers?\b/i.test(meta.type ?? '') ? 'dl' : /\b(seating|table plan|brochure|tri-?fold)/i.test(meta.type ?? '') ? 'A4 landscape' : /\b(research|academic|scientific|conference|science|thesis|honours) posters?\b/i.test(meta.type ?? '') ? 'A3 landscape' : /\b(certificate|award|diploma)\b/i.test(meta.type ?? '') && award ? 'A4 landscape' : /business\s*card/i.test(meta.type ?? '') ? 'business card' : /\b(card|invitation|invite|postcard|save the date)\b/i.test(meta.type ?? '') ? 'A5' : 'A4')).toLowerCase();
   const px = /(\d{3,5})\s*[x×]\s*(\d{3,5})/.exec(p);
   let [w, h] = px ? (() => { const a = Number(px[1]), b = Number(px[2]), k = 841.89 / Math.max(a, b); return [a * k, b * k]; })()
     : PAGES[Object.keys(PAGES).find((k) => p.includes(k)) ?? 'a4'];
@@ -708,7 +708,7 @@ function pageSize(meta, doc = null) {
 // Kinds of document that are one page, laid out as a piece: centred, large, fitted to the page.
 // (A chore chart or a rota too: on the fridge, filling its page; it sat small at the top of one, 2026-11-07.)
 // (A programme too: a graduation's sat small at the top of an empty A4, 2026-11-07.)
-const PIECE = /\b(infographic|seating|table plan|programm?es?|order of service|running order|poster|flyer|flayer|invitation|invite|card|postcard|certificate|(?<!(?:service|support|repair|job|help ?desk|work|it|maintenance|trouble|bug|parking|speeding) )ticket|coupon|label|cover|sign|announcement|save the date|menu|chore chart|chart|rota|roster|tracker|planner)\b/i;
+const PIECE = /\b(infographic|seating|table plan|programm?es?|order of service|running order|(?<!(?:research|academic|scientific|conference|science|thesis|honours) )poster|flyer|flayer|invitation|invite|card|postcard|certificate|(?<!(?:service|support|repair|job|help ?desk|work|it|maintenance|trouble|bug|parking|speeding) )ticket|coupon|label|cover|sign|announcement|save the date|menu|chore chart|chart|rota|roster|tracker|planner)\b/i;
 const yes = (v) => /^(yes|true|on|1)$/i.test(String(v ?? ''));
 const no = (v) => /^(no|false|off|0|none)$/i.test(String(v ?? ''));
 
@@ -804,6 +804,16 @@ export function docPdf(doc, theme = null) {
       if (layout(doc, t, W, H, { piece, scale: s, pics: p }).pages === 1) { pics = p; lo = p; } else hi = p;
     }
     return layout(doc, t, W, H, { piece, scale: s, pics, centre: true });
+  }
+  // A research poster fills its one page: its columns at the largest scale that keeps it to one (at A3 its words
+  // filled the top third, 2026-11-07); one too long for a page at half size flows on as a document.
+  if (/\b(research|academic|scientific|conference|science|thesis|honours) posters?\b/i.test(doc.meta.type ?? '') && !(parseInt(doc.meta.fit, 10) > 0)) {
+    let lo = 0.5, hi = 2.4, best = null;
+    for (let k = 0; k < 9; k++) {
+      const s = (lo + hi) / 2;
+      if (layout(doc, t, W, H, { piece: false, scale: s }).pages === 1) { best = s; lo = s; } else hi = s;
+    }
+    if (best) return layout(doc, t, W, H, { piece: false, scale: best * 0.97 });
   }
   // Kept to `fit` pages (a print constraint: "make it fit on one page"): its pictures give way first (to a fifth of their
   // size), then the type, down to half; then the pictures grow into the room left.
@@ -2067,6 +2077,30 @@ Dear <the person>,
 ::: fields
 - <a detail the request gives: Made by, Date, Weight, Ingredients, Best before>
 :::`,
+  // A research poster: the sections research has, in columns (2026-11-07: "an academic research poster for my honours
+  // thesis… with introduction, methods, results and conclusion" was written as an argumentative essay, none of them).
+  research: `# <the research title>
+<the researcher's name as given, else [your name]; the university or department as given, else [university]>
+
+## Introduction
+<the question, why it matters and what is known, in two or three sentences>
+
+## Methods
+- <how the data were gathered: where, when, how much>
+- <how they were analysed>
+
+## Results
+::: stats
+- <a figure the request gives, else [figure]> | <what it measures>
+- <another, else [figure]> | <what it measures>
+:::
+<what was found, in two or three sentences, with no figures the request doesn't give>
+
+## Conclusion
+<what it means, its limits, and what should come next>
+
+## References
+- <a source: author, year, title; only ones you know exactly, else [source]>`,
   // An essay is prose (2026-11-07: the 4B's university essay had tiles and a chart of made-up figures, and no
   // references).
   essay: `# <the title: the question it answers>
@@ -2103,7 +2137,7 @@ A section with numbers can have one of these:
 |---|---|
 | <value> | <value> |`,
 };
-const SKELETON_OF = { brochure: 'brochure', infographic: 'infographic', seating: 'seating', cover: 'cover', label: 'label', essay: 'essay', tags: 'tags', chart: 'chart', signup: 'signup', ticket: 'poster', menu: 'menu', flyer: 'poster', poster: 'poster', invitation: 'invitation', card: 'card', certificate: 'certificate', cv: 'cv', businesscard: 'businesscard', programme: 'programme', agenda: 'programme', itinerary: 'programme', planner: 'chart', recipe: 'recipe', letter: 'letter', invoice: 'invoice' };
+const SKELETON_OF = { research: 'research', brochure: 'brochure', infographic: 'infographic', seating: 'seating', cover: 'cover', label: 'label', essay: 'essay', tags: 'tags', chart: 'chart', signup: 'signup', ticket: 'poster', menu: 'menu', flyer: 'poster', poster: 'poster', invitation: 'invitation', card: 'card', certificate: 'certificate', cv: 'cv', businesscard: 'businesscard', programme: 'programme', agenda: 'programme', itinerary: 'programme', planner: 'chart', recipe: 'recipe', letter: 'letter', invoice: 'invoice' };
 /** The note for a model answering alone, for the kind asked for (`what`: forms.js's kind or the printed piece; `kind`:
  *  the file). */
 export function schemaNoteAlone(what, kind, { revise = false } = {}) {
@@ -2116,7 +2150,7 @@ Colours, fonts, sizes and where things go are set by the page: never write them 
   return `(Write the document itself and nothing else, in this format. The <…> are slots to fill from the request; copy nothing else from this note.
 
 ---
-type: <what it is: ${shape === 'report' ? 'report, handout, newsletter, letter, ...' : shape === 'essay' ? 'essay' : shape === 'label' ? 'label' : shape === 'cover' ? 'cover' : shape === 'seating' ? 'seating plan' : shape === 'infographic' ? 'infographic' : shape === 'brochure' ? 'brochure' : ({ businesscard: 'business card', tags: 'name tags', signup: 'sign-up sheet', ticket: 'ticket', flyer: 'flyer', planner: 'chart' })[what] ?? ({ businesscard: 'business card', tags: 'name tags', signup: 'sign-up sheet' })[shape] ?? shape}>
+type: <what it is: ${shape === 'report' ? 'report, handout, newsletter, letter, ...' : shape === 'essay' ? 'essay' : shape === 'label' ? 'label' : shape === 'cover' ? 'cover' : shape === 'seating' ? 'seating plan' : shape === 'infographic' ? 'infographic' : shape === 'brochure' ? 'brochure' : shape === 'research' ? 'research poster' : ({ businesscard: 'business card', tags: 'name tags', signup: 'sign-up sheet', ticket: 'ticket', flyer: 'flyer', planner: 'chart' })[what] ?? ({ businesscard: 'business card', tags: 'name tags', signup: 'sign-up sheet' })[shape] ?? shape}>
 look: <the one that suits it: party (birthdays, children), elegant (weddings, formal), artdeco (1920s, galas, jazz), festive (Christmas), winter (snow), autumn (harvest, Halloween), garden (spring, flowers), ocean (the beach, the sea), outdoors (camping, hiking), kitchen (food), modern (business), plain>
 ---
 ${SKELETONS[shape]}

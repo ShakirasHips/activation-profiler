@@ -178,6 +178,8 @@ export function judgedTurn(question, kind, form = undefined) {
 
 // The kind of document a request names where it has no form or piece (schema.js's skeletons): a programme.
 const KIND_WORDS = [
+  // (Before the essay's words: a poster for a thesis is a poster.)
+  ['research', /\b(?:research|academic|scientific|conference|science(?: fair)?|thesis|honours|scholarly) posters?\b|\bposters? (?:presentation|for (?:my|our|a|the) (?:[\w-]+ ){0,2}(?:thesis|research|study|project|dissertation|experiment)|(?:about|on) (?:my|our) (?:[\w-]+ ){0,2}(?:thesis|research|study|experiment|dissertation))\b/i],
   ['brochure', /\b(brochures?|tri-?folds?|pamphlets?)\b/i],
   ['infographic', /\b(infographics?|fact ?sheets? (?:about|on))\b/i],
   ['seating', /\b(seating (?:charts?|plans?)|table plans?|seating arrangements?)\b/i],
@@ -1751,7 +1753,14 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     const doc = parseDoc(markdown);
     // An essay asked for is one: its heading plain, and no tiles or charts (the 4B's university essay had both, of
     // figures it made up; its argument is in the words).
-    if (/\b(essays?|dissertations?|thesis|assignments?|coursework|term papers?|research papers?|literature reviews?)\b/i.test(String(question ?? '')) && kind !== 'pptx' && (!doc.meta.type || /^(report|document|paper|article|essay|assignment)$/i.test(doc.meta.type))) {
+    // A research poster asked for is one: three columns of its sections on a landscape page (its own type, so it
+    // flows rather than being set as an event's poster).
+    const research = whatOf(question) === 'research' && kind !== 'pptx';
+    if (research) {
+      if (!/\b(research|academic|scientific|conference|science|thesis|honours) posters?\b/i.test(doc.meta.type ?? '')) doc.meta.type = 'research poster';
+      if (!doc.meta.columns) doc.meta.columns = '3';
+    }
+    if (!research && /\b(essays?|dissertations?|thesis|assignments?|coursework|term papers?|research papers?|literature reviews?)\b/i.test(String(question ?? '')) && kind !== 'pptx' && (!doc.meta.type || /^(report|document|paper|article|essay|assignment)$/i.test(doc.meta.type))) {
       doc.meta.type = 'essay';
       doc.blocks = doc.blocks.filter((b) => b.type !== 'stats' && b.type !== 'chart');
       // (In the plain look unless one was asked for: the 4B chose the party look for a history essay.)

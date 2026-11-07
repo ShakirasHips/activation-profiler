@@ -1834,9 +1834,10 @@ test('"make the results section stand out" puts that section in a tinted panel, 
   const theme = documentTurns([q, 'make the results section stand out'])[1].theme;
   const doc = makeDocument('pdf', md, q, theme);
   const pdf = new TextDecoder('latin1').decode(doc.bytes);
-  // A pale rectangle drawn before the Results heading, none before the Introduction.
-  const before = (w) => pdf.slice(Math.max(0, pdf.indexOf(`(${w})`) - 400), pdf.indexOf(`(${w})`));
-  assert.match(before('Results'), / re f\b|re\s+f\b/, 'a panel under the results');
+  // One rectangle more than the same poster without it: the panel under the results.
+  const plainPdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, q, documentTurns([q])[0].theme).bytes);
+  const rects = (x) => (x.match(/ re\s+f\b/g) ?? []).length;
+  assert.equal(rects(pdf), rects(plainPdf) + 1, 'a panel under the results');
   assert.match(doc.words, /## Results\n\nWe found 4\.2 particles per litre\./, "its words as they were");
   assert.deepEqual(makeDocument('pdf', md, q, documentTurns([q, 'highlight the discussion section'])[1].theme).unmatched, ['discussion'], 'a section it hasn\'t: said');
   // Slides: the titles bigger in the file and its view.
@@ -1848,4 +1849,25 @@ test('"make the results section stand out" puts that section in a tinted panel, 
   assert.match(await slideXml(big.theme), /sz="4400" b="1"[^]{0,300}Solar Power/);
   assert.match(await slideXml(documentTurns([dq])[0].theme), /sz="3600" b="1"[^]{0,300}Solar Power/);
   assert.match(makeDocument('pptx', deck, dq, big.theme).html, /<h2 style="font-size:2\.07em">Solar Power/);
+});
+
+test('a research poster is one, not an essay ("…poster for my honours thesis…" was written as an argumentative essay with none of the sections asked for): its own skeleton, three columns on A3 landscape, its words as large as fill the page (2026-11-07)', async () => {
+  const { whatOf } = await import('../../chat/documents.js');
+  const { schemaNoteAlone } = await import('../../chat/schema.js');
+  const q = 'Make an academic research poster for my honours thesis on microplastics in Sydney Harbour, with introduction, methods, results and conclusion';
+  assert.equal(whatOf(q), 'research');
+  assert.equal(whatOf('Make a poster for my science fair project on plant growth'), 'research');
+  assert.equal(whatOf('Write an essay on my thesis topic'), 'essay');
+  assert.equal(whatOf('Make a poster for the careers fair'), 'poster');
+  const note = schemaNoteAlone('research', 'pdf');
+  for (const h of ['## Introduction', '## Methods', '## Results', '## Conclusion', '## References']) assert.ok(note.includes(h), h);
+  const md = '---\ntype: report\nlook: ocean\n---\n# Microplastics in Sydney Harbour\n[Your Name], [University]\n\n## Introduction\nMicroplastics are everywhere.\n\n## Methods\n- Cores from 12 sites\n\n## Results\nOutlets held more.\n\n## Conclusion\nStormwater is the route.';
+  const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, q, null, { heard: q }).bytes);
+  assert.match(pdf, /MediaBox \[0 0 1190\.55 841\.89\]/, 'A3 landscape');
+  const at = (w) => /(-?[\d.]+) (-?[\d.]+) Td \(([^)]*)\)/g;
+  const texts = [...pdf.matchAll(at())].map((m) => ({ x: Number(m[1]), y: Number(m[2]), s: m[3] }));
+  const xs = new Set(['Introduction', 'Methods', 'Results', 'Conclusion'].map((h) => Math.round(texts.find((t) => t.s === h)?.x / 100)));
+  assert.ok(xs.size >= 3, `in three columns: ${[...xs]}`);
+  const size = Number(/\/F\d+ ([\d.]+) Tf[^]{0,60}\(Microplastics are everywhere\.\)/.exec(pdf)?.[1]);
+  assert.ok(size > 14, `its words grown to fill the page: ${size}`);
 });
