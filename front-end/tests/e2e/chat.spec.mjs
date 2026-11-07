@@ -277,6 +277,28 @@ test('a reply in the layout schema (schema.js) becomes its laid-out PDF and its 
   await expect(page.locator('.msg.bot .file .kind').nth(1)).toHaveText('PPTX');
 });
 
+test('?schema=1 asks for documents in the layout schema (forms too), the page lays the reply out; ?schema=0 goes back to the forms', async ({ page }) => {
+  const pdfOf = (card) => card.locator('a.save').evaluate(async (a) => new TextDecoder('latin1').decode(new Uint8Array(await (await fetch(a.href)).arrayBuffer())));
+  await openChat(page, '/?schema=1');
+  await page.locator('#input').fill('Create me some wedding invitations for Jayden & Conchita');
+  await page.locator('#input').press('Enter');
+  if (await page.locator('#load').isVisible().catch(() => false)) await page.locator('#load').click().catch(() => {});
+  const card = page.locator('.msg.bot .file').first();
+  await expect(card).toBeVisible({ timeout: 30000 });
+  // Written in the schema (the stand-in only does so when asked to), not as the invitation's form.
+  await expect(card.locator('.fname')).toHaveText('halcyon-q3-review.pdf');
+  const pdf = await pdfOf(card);
+  expect(pdf).toContain('(A$4.56M) Tj');
+  expect(pdf).toContain('/MediaBox [0 0 595.28 841.89]');
+  // Kept for this browser until turned off.
+  await page.goto('/?schema=0');
+  await page.getByRole('button', { name: 'New chat' }).click().catch(() => {});
+  await page.locator('#input').fill('Create me some wedding invitations for Jayden & Conchita');
+  await page.locator('#input').press('Enter');
+  const form = page.locator('.msg.bot .file').last();
+  await expect(form.locator('.fname')).toHaveText('jayden-conchita-wedding-invitation.pdf', { timeout: 30000 });
+});
+
 test('a document with a form (forms.js): the page asks for the form, and the reply\'s header is laid out as one, named from its fields', async ({ page }) => {
   await openChat(page, '/');
   await page.locator('#input').fill('Create me some wedding invitations for Jayden & Conchita');

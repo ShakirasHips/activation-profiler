@@ -1311,6 +1311,18 @@ function ask(text, { again = false, id: given = null, enough = false } = {}) {
   if (given === null) send(askMessage(id, [...chat], spoken, again));
 }
 
+// The layout schema for documents, while it is being tried (2026-11-07): `?schema=1` on the page's address turns it on
+// for this browser, `?schema=0` off. Documents are then written in it (schema.js), forms included.
+const SCHEMA_ON = (() => {
+  try {
+    const q = new URLSearchParams(location.search).get('schema');
+    if (q !== null) localStorage.setItem('chat-schema', q === '0' ? '0' : '1');
+    return localStorage.getItem('chat-schema') === '1';
+  } catch {
+    return false;
+  }
+})();
+
 // `again`: Retry (the worker writes code a little less steadily then, so it can come out different).
 const askMessage = (id, chat, spoken, again = false) => ({ type: 'ask', id, chat, memo, temperature: Number($('temp').value), again, maxTokens: spoken ? 300 : 2000,
   packages: $('packages').checked && !alone, followUps: $('followups').checked && !spoken, spoken, onDevice: $('private').checked,
@@ -1330,7 +1342,7 @@ const askMessage = (id, chat, spoken, again = false) => ({ type: 'ask', id, chat
   thinkTokens: Number($('think-tokens').value) || undefined,
   // A question for a document (documents.js): the worker tells the model its reply becomes the file (or, about the
   // one before, that it writes it again with the change).
-  document: current?.doc ? { kind: current.doc.kind, revise: current.doc.revise, card: !!current.doc.theme?.card, piece: pieceOf(current.doc.about), form: current.doc.form ?? null, list: isChecklist(current.doc.about) } : null,
+  document: current?.doc ? { kind: current.doc.kind, revise: current.doc.revise, card: !!current.doc.theme?.card, piece: pieceOf(current.doc.about), form: SCHEMA_ON ? null : current.doc.form ?? null, list: isChecklist(current.doc.about), schema: SCHEMA_ON } : null,
   // None named: the model is asked what the message wants back, where it asks for something (documents.js's
   // mightWantFile; "make me a handout", "is it possible to make me a CV?"). `card`: laid out as a card if a file.
   // A model answering alone (the 2B, the 4B) is asked of every message, and chooses the form too (docs/chat.md,

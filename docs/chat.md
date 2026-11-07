@@ -1084,7 +1084,12 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     (`runs/build/docschema/bench-pack/sheet.png`: tiles and charts in the reports, the Art Deco gala in gold and black,
     a 70s poster), but the package ignores specific asks: two columns, landscape, a 90×55 mm card, three themes; and
     the schema has no drop cap or vertical text. Mistakes of fact remain the 0.8B's (a pottery worksheet fires clay in
-    an oven at "550–600°C"). Not wired into the chat or released.
+    an oven at "550–600°C"). Not released. On this computer the chat asks in the schema with `?schema=1` (2026-11-07,
+    the user: "is it on local, can you give me an example"; `SCHEMA_ON` in `chat-app.js`, kept in the browser's
+    `chat-schema` until `?schema=0`): the ask carries `document.schema` and no form, and the worker gives `SCHEMA_NOTE`
+    (the looks named where the model answers alone, since the 2B and 4B made them up); without the 0.8B's package
+    published, the 0.8B writes in it badly (17 of 235 fit to use), so it is for the 2B and 4B. A page test
+    (`?schema=1 asks for documents in the layout schema`) checks the switch with the stand-in model.
     **The 2B and 4B without a package** (step 4 of the plan the user agreed: their packages only if they fall short;
     `runs/logs/docschema-sizes.sh`): the 2B (with its loop edit) and the 4B answered the same 235 requests with the
     note. By `judgeDoc` as written, 25 and 10 were fit to use, but nearly all of their misses were looks that don't

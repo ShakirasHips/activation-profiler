@@ -35,6 +35,7 @@ import { cacheReadable, dropOtherModels, modelFile } from './model-file.js';
 import { canGunzip, gunzipped } from './unzip.js';
 import { pictureNote } from './picture-note.js';
 import { formNote, forcer } from './forms.js';
+import { SCHEMA_NOTE } from './schema.js';
 import { CHECKS } from './model-checks.js';
 
 const CACHE = 'tiny-ai-chat-v1';
@@ -94,6 +95,14 @@ const documentNote = (doc) => {
   const kind = typeof doc === 'string' ? doc : doc?.kind;
   // A picture (picture-note.js): drawn as SVG, which the page shows as the picture.
   if (kind === 'svg') return pictureNote(!!doc?.revise);
+  // The layout schema (schema.js; `?schema=1` on the page, 2026-11-07): the document written in it, laid out by the
+  // page. A model answering alone is told the looks there are (the 0.8B's package learnt them; the 2B and 4B made
+  // their own up).
+  if (doc?.schema && kind !== 'xlsx') {
+    let note = doc.revise ? SCHEMA_NOTE.replace('(Write the document itself in this format', '(Write the whole document again with this change, in this format') : SCHEMA_NOTE;
+    if (base?.packages === false) note = note.replace('Say what each part is', 'A look is one of modern, elegant, outdoors, ocean, kitchen, party, festive, winter, garden, autumn, artdeco or plain. Say what each part is');
+    return `\n\n${note}`;
+  }
   // A document with a form (forms.js: a card, an invitation, a CV, an invoice…): the header of fields to fill, then its body.
   if (doc?.form && (kind === 'pdf' || kind === 'docx')) return formNote(doc.form, kind, !!doc.revise);
   if (!SHAPES[kind]) return '';
