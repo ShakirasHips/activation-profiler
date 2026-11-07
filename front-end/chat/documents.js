@@ -8,8 +8,8 @@
 
 import { parse, plain } from './md.js';
 import { zip } from './zip.js';
-import { FACES, RG, circle, clean, n2, pdfFile, pdfText, poly, rg, widthOf, wrap } from './pdf-kit.js';
-import { docFontFaces } from './doc-fonts.js';
+import { EMBEDDED, FACES, RG, circle, clean, n2, pdfFile, pdfText, poly, rg, widthOf, wrap } from './pdf-kit.js';
+import { DOC_FONTS, docFontFaces, obfuscated } from './doc-fonts.js';
 import { CSS_FONTS, OFFICE_FONTS, PAGE_ASK, PICTURE_OF, asksForLook, layoutAsks, colourAsks, designTheme, lookFor, lookSuits, mix, stressed, palette, themeFor, topicLook, FONT_ASK } from './themes.js';
 const hasColourAsk = (q) => { const c = colourAsks(q); return c.main.length > 0 || Object.keys(c.parts).length > 0; };
 import { FORMS, formLook, formOf, frontMatter } from './forms.js';
@@ -645,20 +645,29 @@ function docxFile(blocks, t, { page = [11906, 16838], header = '', footer = '', 
   const frame = themed && t.frame ? `<w:pgBorders w:offsetFrom="page">${['top', 'left', 'bottom', 'right'].map((s) => `<w:${s} w:val="${BORDER[t.frame]}" w:sz="${t.frame === 'double' ? 4 : 8}" w:space="24" w:color="${t.line}"/>`).join('')}</w:pgBorders>` : '';
   const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="${W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ${WORD_PICTURE_NS}>${background}<w:body>${body}<w:sectPr>${WORD_SECTION}${columns ? `<w:cols w:num="${columns.n}" w:space="440"/><w:type w:val="continuous"/>` : ''}${frame}</w:sectPr></w:body></w:document>`;
+  const own = themed ? [...new Set([t.headFont, t.bodyFont])].map((f) => DOC_FONTS[f]).filter((f) => f && EMBEDDED[f.id]) : [];
   return zip([
     { name: '[Content_Types].xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>${hdr ? '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>' : ''}${ftr ? '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>' : ''}</Types>` },
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${own.length ? '<Default Extension="odttf" ContentType="application/vnd.openxmlformats-officedocument.obfuscatedFont"/><Override PartName="/word/fontTable.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml"/>' : ''}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>${hdr ? '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>' : ''}${ftr ? '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>' : ''}</Types>` },
     { name: '_rels/.rels', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>` },
     { name: 'word/_rels/document.xml.rels', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>${hdr ? '<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>' : ''}${ftr ? '<Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>' : ''}${WORD_LINKS.map((l) => `<Relationship Id="${l.id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${esc(l.url)}" TargetMode="External"/>`).join('')}</Relationships>` },
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>${hdr ? '<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>' : ''}${ftr ? '<Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>' : ''}${WORD_LINKS.map((l) => `<Relationship Id="${l.id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${esc(l.url)}" TargetMode="External"/>`).join('')}${own.length ? '<Relationship Id="rIdFonts" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable" Target="fontTable.xml"/>' : ''}</Relationships>` },
     { name: 'word/document.xml', data: document },
     { name: 'word/styles.xml', data: docxStyles(t) },
     { name: 'word/numbering.xml', data: docxNumbering(t) },
     { name: 'word/settings.xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:settings xmlns:w="${W}">${background ? '<w:displayBackgroundShape/>' : ''}${contents ? '<w:updateFields w:val="true"/>' : ''}</w:settings>` },
+<w:settings xmlns:w="${W}">${own.length ? '<w:embedTrueTypeFonts/>' : ''}${background ? '<w:displayBackgroundShape/>' : ''}${contents ? '<w:updateFields w:val="true"/>' : ''}</w:settings>` },
     ...(hdr ? [{ name: 'word/header1.xml', data: hdr }] : []),
     ...(ftr ? [{ name: 'word/footer1.xml', data: ftr }] : []),
+    // The documents' own fonts the file uses, embedded (Word shows a substitute where they aren't installed).
+    ...(own.length ? [
+      { name: 'word/fontTable.xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:fonts xmlns:w="${W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${own.map((f, k) => `<w:font w:name="${f.family}"><w:charset w:val="00"/><w:family w:val="${f.script ? 'script' : 'roman'}"/><w:pitch w:val="variable"/><w:embedRegular r:id="rIdF${k + 1}" w:fontKey="${f.key}"/></w:font>`).join('')}</w:fonts>` },
+      { name: 'word/_rels/fontTable.xml.rels', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${own.map((f, k) => `<Relationship Id="rIdF${k + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font" Target="fonts/font${k + 1}.odttf"/>`).join('')}</Relationships>` },
+      ...own.map((f, k) => ({ name: `word/fonts/font${k + 1}.odttf`, data: obfuscated(EMBEDDED[f.id].bytes, f.key) })),
+    ] : []),
   ]);
 }
 

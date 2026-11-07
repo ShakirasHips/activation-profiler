@@ -5,9 +5,19 @@
 import { EMBEDDED, registerFont } from './pdf-kit.js';
 
 export const DOC_FONTS = {
-  display: { id: 'F11', name: 'DMSerifDisplay-Regular', family: 'DM Serif Display', url: new URL('./fonts/DMSerifDisplay-Regular.ttf', import.meta.url) },
-  script: { id: 'F12', name: 'GreatVibes-Regular', family: 'Great Vibes', url: new URL('./fonts/GreatVibes-Regular.ttf', import.meta.url), script: true },
+  // (`key`: the GUID a Word file obfuscates the font with, fixed so the same document makes the same file.)
+  display: { id: 'F11', name: 'DMSerifDisplay-Regular', family: 'DM Serif Display', key: '{5B0C6D1E-2F3A-4B5C-8D9E-0A1B2C3D4E5F}', url: new URL('./fonts/DMSerifDisplay-Regular.ttf', import.meta.url) },
+  script: { id: 'F12', name: 'GreatVibes-Regular', family: 'Great Vibes', key: '{9E8D7C6B-5A49-4382-A1F0-E1D2C3B4A596}', url: new URL('./fonts/GreatVibes-Regular.ttf', import.meta.url), script: true },
 };
+
+/** A font as Word embeds it (ECMA-376 17.8.1): its first 32 bytes XORed with its key's 16 bytes, read right to left. */
+export function obfuscated(bytes, key) {
+  const hex = key.replace(/[{}-]/g, ''), k = [];
+  for (let i = 0; i < 32; i += 2) k.unshift(parseInt(hex.slice(i, i + 2), 16));
+  const out = new Uint8Array(bytes);
+  for (let i = 0; i < 32; i++) out[i] ^= k[i % 16];
+  return out;
+}
 
 let loading = null;
 /** Loads the fonts once (fetch in the page, the file in Node). Until they are in, documents use Times in their place. */

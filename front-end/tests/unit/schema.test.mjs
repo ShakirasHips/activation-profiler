@@ -2192,3 +2192,20 @@ test('the documents\' own fonts: both parse (widths for the Windows-1252 codes),
   const sans = latin(makeDocument('pdf', '---\ntype: invitation\nlook: elegant\n---\n# Sam & Alex\nrequest the pleasure of your company', q, documentTurns([q, 'use a sans serif font'])[1].theme).bytes);
   assert.ok(!/\/F12 /.test(sans), 'no script where sans was asked for');
 });
+
+test('a Word file in a look with the documents\' own fonts embeds them (obfuscated with their key, as Word does), and one without names none', async () => {
+  const { DOC_FONTS, obfuscated } = await import('../../chat/doc-fonts.js');
+  const { EMBEDDED } = await import('../../chat/pdf-kit.js');
+  const { documentTurns } = await import('../../chat/documents.js');
+  const q = 'Write a Word document invitation to our gala dinner';
+  const files = unzip(makeDocument('docx', '---\ntype: invitation\nlook: elegant\n---\n# The Winter Gala\nAn evening of music\n\n## Details\nDinner at seven.', q, documentTurns([q])[0].theme).bytes);
+  const text = (n) => new TextDecoder().decode(files.find((f) => f.name === n)?.data ?? new Uint8Array());
+  assert.match(text('word/fontTable.xml'), /<w:font w:name="DM Serif Display">[^]*<w:embedRegular r:id="rIdF1" w:fontKey="\{5B0C6D1E/);
+  assert.match(text('word/settings.xml'), /<w:embedTrueTypeFonts\/>/);
+  assert.match(text('[Content_Types].xml'), /Extension="odttf"/);
+  assert.match(text('word/_rels/document.xml.rels'), /relationships\/fontTable" Target="fontTable.xml"/);
+  const font = files.find((f) => f.name === 'word/fonts/font1.odttf').data;
+  assert.ok(obfuscated(font, DOC_FONTS.display.key).every((b, i) => b === EMBEDDED.F11.bytes[i]), 'the font, once un-obfuscated');
+  const report = unzip(makeDocument('docx', '---\ntype: report\nlook: modern\n---\n# Sales\n\nUp.', 'Write a sales report').bytes);
+  assert.ok(!report.some((f) => /fontTable|odttf/.test(f.name)), 'none where none is used');
+});
