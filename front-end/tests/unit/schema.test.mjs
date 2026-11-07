@@ -511,3 +511,12 @@ test("a picture's description isn't the document's words; its caption is (the Wo
   const md = schemaMarkdown('---\ntype: poster\n---\n# Jazz\n\n::: picture wide | A warm, dimly lit room with vintage furniture\n:::\n\n::: picture wide | a crowd | The Blue Room on a Friday\n:::\n\nWords.');
   assert.ok(!md.includes('dimly lit room') && md.includes('The Blue Room on a Friday') && md.includes('Words.'));
 });
+
+test('"make it look vintage" is a look the page sets (it went to the model as an edit, 2026-11-07); "it looks great" is thanks', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const t = (q) => documentTurns(['Create a menu for a coffee shop called Bean There', q])[1];
+  assert.equal(t('make it look vintage').restyle, true);
+  assert.equal(t('make it look vintage').theme.name, 'elegant');
+  assert.equal(t('make it look more modern').theme.name, 'modern');
+  assert.equal(t('it looks great thanks'), null);
+});

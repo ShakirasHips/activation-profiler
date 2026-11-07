@@ -6,7 +6,7 @@
 // and design tips for Word or Canva).
 
 // Asks for a look. Not "looks great" (thanks), "fun" alone or "more" alone (asking for more of the content).
-export const STYLE = /\b(themes?|themed|styles?|styled|styling|restyle|redesign|(?:new|different|the|a nicer|a better) design|design it|colou?rs?|colou?rful|colou?red|fonts?|typefaces?|decorat\w*|aesthetic|vibes?|feel|feeling|mood|atmosphere|pretty|prettier|fancy|fancier|cute|cuter|nicer|beautiful|look (?:like|more|nicer|better|prettier|fun|good|great|professional|modern|elegant|festive)|more (?:fun|festive|elegant|professional|modern|playful|colou?rful|stylish)|less (?:plain|boring|bland|dull))\b/i;
+export const STYLE = /\b(look(?:s|ing)?\s+(?:more\s+|less\s+|a bit\s+|really\s+|very\s+)?(?:vintage|retro|classic|old[- ]fashioned|antique|rustic|modern|elegant|fancy|fun|playful|professional|minimal|festive|wintry|autumnal|tropical|nautical|floral|colou?rful|bright|cute|sleek|formal|cosy|cozy)|themes?|themed|styles?|styled|styling|restyle|redesign|(?:new|different|the|a nicer|a better) design|design it|colou?rs?|colou?rful|colou?red|fonts?|typefaces?|decorat\w*|aesthetic|vibes?|feel|feeling|mood|atmosphere|pretty|prettier|fancy|fancier|cute|cuter|nicer|beautiful|look (?:like|more|nicer|better|prettier|fun|good|great|professional|modern|elegant|festive)|more (?:fun|festive|elegant|professional|modern|playful|colou?rful|stylish)|less (?:plain|boring|bland|dull))\b/i;
 /** Whether a request asks for a look: a style, a colour by name, where something goes, or none ("plain"). */
 export const asksForLook = (text) => STYLE.test(text) || DARK.test(text) || LIGHT.test(text) || MINIMAL.test(text) || FONT.test(text) || PLAIN.test(text) || PICTURES.test(text) || hasColour(colourAsks(text)) || Object.keys(layoutAsks(text)).length > 0;
 
@@ -53,7 +53,7 @@ const NO_PICTURES = /\b(?:no|without|remove|drop|lose|fewer|less)\b(?:\s+\w+){0,
 // Asks for no look.
 const PLAIN = /\b(plain|no theme|without (?:the |a |any )?(?:theme|style|colou?rs?)|remove the (?:theme|style|colou?rs?)|black and white|monochrome|default (?:look|style))\b/i;
 // Words that ask for a look, beside the subject that names one.
-const NAMES_LOOK = /\b(theme[sd]?|look(?:s|ing)?|styles?|styled|feel|vibe|aesthetic|colou?rful|vibrant|bright|playful|fun|modern|elegant|outdoorsy|rustic|festive|wintery|wintry|snowy|autumnal|art ?deco|vintage|sophisticated|classy|playful|tropical|nautical|floral)\b/i;
+const NAMES_LOOK = /\b(theme[sd]?|look(?:s|ing)?|retro|old[- ]fashioned|antique|fancy|styles?|styled|feel|vibe|aesthetic|colou?rful|vibrant|bright|playful|fun|modern|elegant|outdoorsy|rustic|festive|wintery|wintry|snowy|autumnal|art ?deco|vintage|sophisticated|classy|playful|tropical|nautical|floral)\b/i;
 // Asks for less of it ("make it more minimal"): the same look, without its pictures and ornaments (it turned an
 // elegant wedding invitation into the modern look's blue banner, 2026-11-07).
 const MINIMAL = /\b(minimal(?:ist)?|simpler|cleaner|less busy|less cluttered|understated|subtle|pared[- ]back|stripped[- ]back|declutter)\b/i;
@@ -72,7 +72,7 @@ const TOPICS = [
   ['winter', /\b(winter|wint(?:e)?ry|snow(?:y|ing|fall)?|ski(?:ing|s)?|icy|frost(?:y)?|frozen|arctic|alpine)\b/gi],
   ['autumn', /\b(autumn(?:al)?|fall|halloween|spooky|harvest|thanksgiving|pumpkins?|cosy|cozy)\b/gi],
   ['artdeco', /\b(art deco|deco|1920s|twenties|roaring (?:20s|twenties)|gatsby|jazz age|speakeasy|flapper)\b/gi],
-  ['elegant', /\b(weddings?|bridal|invitations?|elegant|formal|gala|anniversary|luxur(?:y|ious)|class(?:y|ic)|vintage|sophisticated|black tie)\b/gi],
+  ['elegant', /\b(weddings?|bridal|invitations?|elegant|formal|gala|anniversary|luxur(?:y|ious)|class(?:y|ic)|vintage|retro|old[- ]fashioned|antique|sophisticated|black tie|fancy)\b/gi],
   ['outdoors', /\b(camp(?:ing|site|sites|fire|er|ers)?|hik(?:e|es|ing|er|ers)|trails?|trek(?:king)?|backpack(?:ing)?|forest|woods|woodland|outdoors?|nature|wilderness|adventures?|mountains?|scouts?|cabin|rustic|fishing|national park|lodge)\b/gi],
   ['ocean', /\b(beach(?:es)?|ocean|sea|seaside|coast(?:al)?|surf(?:ing)?|sail(?:ing)?|boat(?:ing)?|cruise|islands?|tropical|nautical|lake|swim(?:ming)?|diving|snorkell?ing|marine)\b/gi],
   ['kitchen', /\b(recipes?|cook(?:ing|book)?|kitchen|bak(?:e|ing|ery)|caf[eé]|restaurant|menu|food|meals?|dinner|lunch|breakfast|brunch|bbq|barbecue|coffee|grocer(?:y|ies)|picnic)\b/gi],
