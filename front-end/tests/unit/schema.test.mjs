@@ -297,7 +297,7 @@ test("the 4B's second round, 2026-11-07: header lines under the header, colour n
 test('a model answering alone is shown the shape of the kind asked for, in slots (2026-11-07)', async () => {
   const { schemaNoteAlone } = await import('../../chat/schema.js');
   const menu = schemaNoteAlone('menu', 'pdf'), deck = schemaNoteAlone(null, 'pptx'), poster = schemaNoteAlone('flyer', 'pdf'), report = schemaNoteAlone(null, 'docx');
-  assert.ok(menu.includes('- **<dish>** - <what is in it> <price>') && !menu.includes('<a slide'));
+  assert.ok(menu.includes('- **<dish>** - <what is in it> <its price>') && menu.includes('fair ones for the place') && !menu.includes('<a slide'));
   assert.ok(deck.includes("## <a slide's title>") && deck.includes('type: <what it is: slides>'));
   assert.ok(poster.includes('- When: <day, date and time>') && poster.includes('::: picture wide'));
   assert.ok(report.includes('<an opening paragraph'));
@@ -505,4 +505,9 @@ test('a menu whose prices are placeholders ("[Price]", no prices given) still ha
   const { menuItems } = await import('../../chat/schema.js');
   const d = parseDoc('---\ntype: menu\n---\n# Bean There\n\n## Drinks\n- **Espresso** - Double shot of rich espresso [Price]\n- **Cappuccino** - Steamed milk, espresso and foam [Price]');
   assert.deepEqual(menuItems(d.blocks.find((b) => b.type === 'list'), true).map((x) => [x.desc, x.price]), [['Double shot of rich espresso', '[Price]'], ['Steamed milk, espresso and foam', '[Price]']]);
+});
+
+test("a picture's description isn't the document's words; its caption is (the Word view, 2026-11-07)", () => {
+  const md = schemaMarkdown('---\ntype: poster\n---\n# Jazz\n\n::: picture wide | A warm, dimly lit room with vintage furniture\n:::\n\n::: picture wide | a crowd | The Blue Room on a Friday\n:::\n\nWords.');
+  assert.ok(!md.includes('dimly lit room') && md.includes('The Blue Room on a Friday') && md.includes('Words.'));
 });

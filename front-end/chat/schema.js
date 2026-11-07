@@ -1411,7 +1411,9 @@ export function schemaMarkdown(text) {
       const name = ALIAS[open[1].toLowerCase()] ?? 'unknown', args = open[2].replace(/^\|\s*/, '').replace(/\s*\|\s*$/, '').split(/\s+\|\s+/).map((x) => x.trim()).filter(Boolean);
       stack.push(name);
       if ((name === 'callout' || name === 'chart' || name === 'sidebar') && args.length) out.push(`**${args.filter((a) => !/^(note|tip|warning|info|important|caution|bar|line|pie|column|donut)$/i.test(a)).join(' — ') || args[0]}**`, '');
-      else if (name === 'picture') { const words = args.filter((a) => !/^(wide|tall|square|full|small|banner|icon|quarter|third|half|whole|left|right|centre|center|\s)+$/i.test(a)); if (words.length) out.push(`*${words.at(-1)}*`, ''); }
+      // A picture's caption, not what it shows (the Word view printed "A warm, dimly lit room with vintage art deco
+      // furniture…" under a poster's opening, 2026-11-07).
+      else if (name === 'picture') { const words = args.filter((a) => !/^(wide|tall|square|full|small|banner|icon|quarter|third|half|whole|left|right|centre|center|\s)+$/i.test(a)); if (words.length > 1) out.push(`*${words.at(-1)}*`, ''); }
       else if (name === 'action' && args.length) out.push(`**${args.join(' — ')}**`, '');
       else if (name === 'caption' && args.length) out.push(`*${args.join(' — ')}*`, '');
       else if (name === 'timeline') { if (args.length) out.push(`**${args[0]}**`, ''); out.push('| Item | When |', '|---|---|'); stack[stack.length - 1] = 'timeline-rows'; }
@@ -1474,11 +1476,13 @@ const SKELETONS = {
 <a sentence welcoming the diner>
 
 ## <a course>
-- **<dish>** - <what is in it> <price>
-- **<dish>** - <what is in it> <price>
+- **<dish>** - <what is in it> <its price>
+- **<dish>** - <what is in it> <its price>
 
 ## <the next course>
-- **<dish>** - <what is in it> <price>
+- **<dish>** - <what is in it> <its price>
+
+Prices are the request's, or fair ones for the place where it asks for prices and gives none.
 
 ::: bottom
 <opening hours, address or bookings, as the request gives them>
