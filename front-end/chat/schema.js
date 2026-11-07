@@ -640,12 +640,13 @@ const PAGES = { a4: [595.28, 841.89], a5: [419.53, 595.28], a3: [841.89, 1190.55
 function pageSize(meta, doc = null) {
   // A card or an invitation is A5 unless a page is named (as the forms make them).
   // A business card is one (85 by 55 mm; it came out on A4).
-  // A ticket is a long card (A6, landscape), a business card one (85 by 55 mm; it came out on A4).
+  // A ticket is a long card (A6, landscape), a business card one (85 by 55 mm; it came out on A4). (Not a service or
+  // support ticket: a repair shop's job sheet was set on a postcard, 2026-11-07.)
   // A certificate is landscape, as certificates are (the form's always was; the schema's was portrait, 2026-11-07),
   // where it is one: a few lines, no tables, tiles or columns (a membership "certificate" of those was set small).
   const words = (bs) => bs.reduce((n, b) => n + JSON.stringify(b).split(/\s+/).length, 0);
   const award = !doc || (!doc.blocks.some((b) => /^(table|stats|columns|chart|split)$/.test(b.type)) && words(doc.blocks) < 140);
-  const p = String(meta.page ?? meta.size ?? (/\b(ticket|voucher|coupon)s?\b/i.test(meta.type ?? '') ? 'postcard landscape' : /\b(certificate|award|diploma)\b/i.test(meta.type ?? '') && award ? 'A4 landscape' : /business\s*card/i.test(meta.type ?? '') ? 'business card' : /\b(card|invitation|invite|postcard|save the date)\b/i.test(meta.type ?? '') ? 'A5' : 'A4')).toLowerCase();
+  const p = String(meta.page ?? meta.size ?? (/\b(?<!(?:service|support|repair|job|help ?desk|work|it|maintenance|trouble|bug|parking|speeding) )(ticket|voucher|coupon)s?\b/i.test(meta.type ?? '') ? 'postcard landscape' : /\b(certificate|award|diploma)\b/i.test(meta.type ?? '') && award ? 'A4 landscape' : /business\s*card/i.test(meta.type ?? '') ? 'business card' : /\b(card|invitation|invite|postcard|save the date)\b/i.test(meta.type ?? '') ? 'A5' : 'A4')).toLowerCase();
   const px = /(\d{3,5})\s*[x×]\s*(\d{3,5})/.exec(p);
   let [w, h] = px ? (() => { const a = Number(px[1]), b = Number(px[2]), k = 841.89 / Math.max(a, b); return [a * k, b * k]; })()
     : PAGES[Object.keys(PAGES).find((k) => p.includes(k)) ?? 'a4'];
@@ -655,7 +656,7 @@ function pageSize(meta, doc = null) {
 }
 // Kinds of document that are one page, laid out as a piece: centred, large, fitted to the page.
 // (A chore chart or a rota too: on the fridge, filling its page; it sat small at the top of one, 2026-11-07.)
-const PIECE = /\b(poster|flyer|flayer|invitation|invite|card|postcard|certificate|ticket|coupon|label|cover|sign|announcement|save the date|menu|chore chart|chart|rota|roster|tracker|planner)\b/i;
+const PIECE = /\b(poster|flyer|flayer|invitation|invite|card|postcard|certificate|(?<!(?:service|support|repair|job|help ?desk|work|it|maintenance|trouble|bug|parking|speeding) )ticket|coupon|label|cover|sign|announcement|save the date|menu|chore chart|chart|rota|roster|tracker|planner)\b/i;
 const yes = (v) => /^(yes|true|on|1)$/i.test(String(v ?? ''));
 const no = (v) => /^(no|false|off|0|none)$/i.test(String(v ?? ''));
 

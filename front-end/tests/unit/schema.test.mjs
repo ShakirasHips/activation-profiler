@@ -1028,3 +1028,12 @@ test('"make the prices stand out" on a menu sets its prices larger, in the PDF a
   const w = new TextDecoder().decode(unzip(makeDocument('docx', md, ts[0].about, ts[1].theme, { revise: true }).bytes).find((f) => f.name === 'word/document.xml').data);
   assert.match(w, /<w:sz w:val="30"\/><\/w:rPr><w:t xml:space="preserve">\$16</);
 });
+
+test('a service ticket is a document on A4, not an event ticket on a postcard (the 2B\'s bike repair job sheet, 2026-11-07)', async () => {
+  const { documentTurn } = await import('../../chat/documents.js');
+  const box = (md) => /MediaBox \[([^\]]+)\]/.exec(new TextDecoder('latin1').decode(makeDocument('pdf', md, 'x').bytes))[1];
+  assert.equal(box('---\ntype: service ticket\nlook: modern\n---\n# Bike Repair\n\nWords.'), '0 0 595.28 841.89');
+  assert.equal(box('---\ntype: ticket\nlook: party\n---\n# School Disco\n\nWords.'), '0 0 419.53 297.64');
+  assert.equal(documentTurn('I need to create a service ticket for my bike repair shop').kind, 'docx');
+  assert.ok(documentTurn('Design a ticket for our school disco').theme.card);
+});
