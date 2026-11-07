@@ -1636,6 +1636,9 @@ function onWorker({ data: m }) {
     // header of the one it rewrites where it lost its own (schema.js's withHeaderOf).
     else if (current.doc?.revise && !m.restyled && m.text && SCHEMA_ON && partOf(chat.at(-1), chat.at(-2))) m.text = withPart(chat.at(-2), partOf(chat.at(-1), chat.at(-2)), m.text);
     else if (current.doc?.revise && !m.restyled && m.text) m.text = withHeaderOf(m.text, chat.at(-2));
+    // Asked in the schema, written without its header ("# Seating Plan for Dinner Party" and its tables, the 2B's,
+    // 2026-11-07, laid out as plain Markdown, none of a seating plan's handling): the kind asked for as its header.
+    else if (SCHEMA_ON && current.doc && !current.doc.revise && m.text && current.doc.kind !== 'svg' && current.doc.kind !== 'xlsx' && !isSchema(m.text) && /^\s*#\s+\S/.test(m.text)) m.text = `---\ntype: ${whatOf(current.doc.about, current.doc.form) ?? (current.doc.kind === 'pptx' ? 'slides' : 'document')}\n---\n${m.text.trimStart()}`;
     else if (current.spoken) {
       // Stopped after three sentences: the start of a fourth goes.
       if (current.enough) m.text = m.text.slice(0, voice.stopAt ?? m.text.length).trimEnd();

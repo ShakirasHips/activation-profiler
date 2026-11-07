@@ -1560,7 +1560,7 @@ test('a seating plan\'s guests the conversation didn\'t name are lines to write 
   const q = 'Make a seating plan for my wedding with 6 tables of 8';
   const tables = ['## Table 1\n- Sarah\n- Michael Chen\n- Emily Thorne', '## Table 2\n- Patricia Moore\n- [guest]', '## Table 3\n- Linda Garcia'].join('\n\n');
   const d = makeDocument('pdf', `---\ntype: seating plan\nlook: elegant\n---\n# Wedding Seating Plan\na line under it: The Old Mill\n\n${tables}`, q, documentTurn(q).theme, { heard: `${q}\nput Sarah at table 1` });
-  assert.ok(d.words.includes('- Sarah\n') && !/Michael|Emily|Patricia|Linda/.test(d.words));
+  assert.ok(d.words.includes('- Sarah\n') && !/Michael|Emily|Patricia|Linda/.test(d.words) && d.words.includes('——————'));
   assert.ok(d.words.includes('The Old Mill') && !d.words.includes('a line under it'));
 });
 
@@ -1602,4 +1602,12 @@ test('"can the title be on one line" puts it on one line, its banner as tall as 
   assert.ok(pdf.includes('(Free Coding Club for Teens) Tj'), 'the title whole on one line');
   assert.equal(iconFor('Free Coding Club for Teens', 'modern', false), 'laptop');
   assert.notEqual(iconFor('Dress Code: smart', 'modern', false), 'laptop');
+});
+
+test('"Guest 1" seats are lines to write on, and a label for marmalade is a label (the 2B\'s, 2026-11-07)', async () => {
+  const { documentTurn } = await import('../../chat/documents.js');
+  assert.equal(documentTurn('Design a label for my homemade lemon marmalade, made by Kate, 2026')?.theme?.piece, 'label');
+  const q = 'Make a seating plan for a dinner party with 3 tables of 6';
+  const d = makeDocument('pdf', '---\ntype: seating\n---\n# Dinner\n\n## Table 1\n- <Guest 1>\n- Guest 2\n\n## Table 2\n- Guest 3\n\n## Table 3\n- Guest 4', q, documentTurn(q).theme, { heard: q });
+  assert.ok(!/Guest \d/.test(d.words) && d.words.includes('——————'));
 });

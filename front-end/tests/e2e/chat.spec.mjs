@@ -1386,3 +1386,16 @@ test('a change to one part of a long document asks for that part alone and puts 
   expect(words).toContain('Conclusion');
   await expect(page.locator('.msg.bot').nth(1).locator('.nochange')).toHaveCount(0);
 });
+
+test('asked in the schema, a reply written without its header is laid out as the kind asked for (the 2B\'s seating plan was plain Markdown, its "Guest 1" seats printed)', async ({ page }) => {
+  await openChat(page, '/?schema=1', { base: { packages: false } });
+  await page.locator('#input').fill('Make a seating plan for a dinner party with 3 tables of 6');
+  await page.locator('#input').press('Enter');
+  if (await page.locator('#load').isVisible().catch(() => false)) await page.locator('#load').click().catch(() => {});
+  await expect(page.locator('.msg.bot .file')).toHaveCount(1, { timeout: 30000 });
+  await page.locator('.msg.bot').first().locator('button.text').click();
+  const words = await page.locator('.msg.bot').first().locator('.md').innerText();
+  expect(words).toContain('Table 1');
+  expect(words).not.toContain('Guest 1');
+  expect(words).toContain('——————');
+});

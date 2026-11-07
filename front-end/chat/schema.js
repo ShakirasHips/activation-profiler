@@ -1692,7 +1692,8 @@ export function docMarkdown(doc) {
     }
   } };
   walk(doc.blocks);
-  return out.join('\n').replace(/\n{3,}/g, '\n\n');
+  // (A line to write on as a rule of dashes: underscores are Markdown's emphasis, and the Text view showed "__".)
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').replace(/_{3,}/g, (m) => '—'.repeat(Math.max(6, Math.ceil(m.length / 2))));
 }
 
 export function schemaMarkdown(text) {
