@@ -675,3 +675,15 @@ test('"put a picture of mountains in the background": the page puts it behind th
   const a = latin(makeDocument('pdf', md, ts[0].about, ts[0].theme).bytes), b = latin(makeDocument('pdf', md, ts[1].about, ts[1].theme, { revise: true }).bytes);
   assert.ok(/0\.957 0\.957 0\.957 rg/.test(b) && !/0\.957 0\.957 0\.957 rg/.test(a), 'light words on a dark page with the picture behind them');
 });
+
+test('a phone number or email the request gives is the one in the document (the 4B wrote "Call 0400 242 334" for 0400 222 333), dates and prices left alone (2026-11-07)', () => {
+  const q = 'Make a lost dog poster for Max, call 0400 222 333 or email find.max@mail.com';
+  const md = '---\ntype: poster\n---\n# Lost Dog\n\nMissing since 12 May 2026.\n\n::: fields\n- Phone: 0400 222 333\n- Reward: $200\n- Email: findmax@mail.com\n:::\n\n::: bottom\nCall 0400 242 334\n:::';
+  const pdf = latin(makeDocument('pdf', md, q).bytes);
+  assert.ok(pdf.includes('(Call 0400 222 333) Tj') && !pdf.includes('242 334'));
+  assert.ok(pdf.includes('find.max@mail.com') && !pdf.includes('(findmax@mail.com)'));
+  assert.ok(pdf.includes('12 May 2026') && pdf.includes('$200'));
+  // Two numbers given: none replaced.
+  const two = latin(makeDocument('pdf', md, 'call 0400 222 333 or 0411 111 111').bytes);
+  assert.ok(two.includes('242 334'));
+});

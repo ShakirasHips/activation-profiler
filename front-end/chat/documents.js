@@ -1533,6 +1533,13 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
   const schemaKeys = fm0 && Object.keys(fm0.fields).some((k) => /^(look|style|theme|colou?rs?|backdrop|page|columns|banner|font|align|fit|background)$/.test(k));
   const formLike = FORMS[type0] && !/^\s*:{3,}\s*[A-Za-z]/m.test(markdown) && (FORMS[type0].fields.filter(([k]) => fm0.fields[k] !== undefined && String(fm0.fields[k]).trim()).length >= 2 || !schemaKeys);
   if (isSchema(markdown) && !formLike && (kind === 'pdf' || kind === 'docx' || kind === 'pptx' || kind === 'xlsx')) {
+    // The phone number or email the request gives, exactly: the 4B wrote "Call 0400 242 334" under a lost-dog poster
+    // whose request said 0400 222 333 (2026-11-07). Where the request gives one, any other in the document is it.
+    const PHONE = /(?<![\w$£€.])(?:\+?\d[\d ()-]{6,}\d)(?![\w.%])/g, EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+    const given = (re) => [...new Set((String(question ?? '').match(re) ?? []).map((x) => x.trim()))];
+    const phones = given(PHONE).filter((x) => x.replace(/\D/g, '').length >= 8), emails = given(EMAIL);
+    if (phones.length === 1) markdown = markdown.replace(PHONE, (x) => (x.replace(/\D/g, '').length >= 8 && x.replace(/\D/g, '') !== phones[0].replace(/\D/g, '') && !/^(19|20)\d\d\b/.test(x.trim()) ? phones[0] : x));
+    if (emails.length === 1) markdown = markdown.replace(EMAIL, (x) => (x.toLowerCase() === emails[0].toLowerCase() ? x : emails[0]));
     const doc = parseDoc(markdown);
     // No kind of its own (a header lost in a rewrite: the 4B's menu came back as "---" and its title, laid out as a
     // report on an empty page): the kind asked for.
