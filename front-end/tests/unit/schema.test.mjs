@@ -1631,3 +1631,9 @@ test('a made-up address\'s town, postcode and country go with it, UK and Austral
   const au = makeDocument('docx', md.replace('London, SW1A 1AA\nUnited Kingdom', 'Carlton VIC 3053'), q, null, { heard: q }).words;
   assert.ok(!/Carlton/.test(au));
 });
+
+test('"Header: Minimalist, dark grey" and "Footer: Contact details placeholder" are design notes; a footer\'s own words stay (the 4B\'s CV, 2026-11-07)', () => {
+  const d = parseDoc('---\ntype: cv\n---\n# Aisha\n\n## Education\n- BCompSci\n\nHeader: Minimalist, dark grey\nFooter: Contact details placeholder\nFooter: Thanks for reading our newsletter!');
+  const text = JSON.stringify(d.blocks);
+  assert.ok(!text.includes('Minimalist') && !text.includes('Contact details placeholder') && text.includes('Thanks for reading'));
+});
