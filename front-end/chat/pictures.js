@@ -241,7 +241,10 @@ export function iconFor(text, look = 'plain', fallback = true) {
  *  (the look's own then). The same in the PDF, Word and slides. */
 export function pictureIcon(about, title) {
   const titled = iconFor(title, 'plain', false);
-  return (PARTICULAR.has(titled) ? titled : null) ?? iconFor(about, 'plain', false) ?? titled;
+  // (Books too, where the title names them: a book club's picture of a library "with a warm glow from a lamp" drew a
+  // torch, 2026-11-07. Not every word the book icon has: "Learn to Surf" is the surf's.)
+  const particular = PARTICULAR.has(titled) || (titled === 'book' && /\b(books?|book club|library|libraries|reading|novels?|authors?)\b/i.test(String(title ?? '')));
+  return (particular ? titled : null) ?? iconFor(about, 'plain', false) ?? titled;
 }
 
 /** An icon's shapes in its 100 box, in `colour` (its tones mixed from it). */

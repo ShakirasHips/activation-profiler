@@ -2080,3 +2080,9 @@ test('"make the masthead bigger" on a newsletter is its title bigger, the page\'
   const size = (t) => Number(/\/F\d+ ([\d.]+) Tf[^]{0,60}\(Priya Patel\)/.exec(new TextDecoder('latin1').decode(makeDocument('pdf', md, q, t, { heard: q }).bytes))?.[1]);
   assert.ok(size(documentTurns([q, 'make my name bigger'])[1].theme) > size(documentTurns([q])[0].theme) * 1.2);
 });
+
+test('a title that names books gives the picture its book before the description\'s words (a book club\'s library "with a warm glow from a lamp" drew a torch, 2026-11-07); a title only learning something doesn\'t', async () => {
+  const { pictureIcon } = await import('../../chat/pictures.js');
+  assert.equal(pictureIcon('A vintage-style illustration of a cozy library interior with a warm glow from a lamp', 'Book Club December Meeting'), 'book');
+  assert.equal(pictureIcon('a surfer riding a wave', 'Learn to Surf'), 'wave');
+});
