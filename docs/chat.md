@@ -1441,6 +1441,13 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       first: "put a unicorn picture at the top" was taken for a section called "a unicorn picture" (a picture of one
       now, where pictures go; there's no unicorn icon, so it shows the look's own), and "put the title slide in dark
       blue" turned the deck dark ("dark blue" is a colour). The heavy check after: nothing got worse.
+    - *A spelling bee certificate, a unicorn party invitation, a netball newsletter* (`d37`). "Add a gold seal" (an
+      emblem in the gold asked for), "make the border thicker" or "thinner" (its weight), "make it fancier",
+      "posher", "classier", "more glamorous" (the elegant look) are the page's now, read first; in the real page the
+      seal, the heavier border and the certificate dated today held. The invitation showed the weekday fix going too
+      far: the person wrote "Saturday 14 March 2027", a Sunday, and the page corrected their own words; now their
+      words stay and the clash is said under the file ("14 March 2027 is a Sunday, not a Saturday: say which you
+      meant"); the model's own wrong weekdays are still put right.
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
