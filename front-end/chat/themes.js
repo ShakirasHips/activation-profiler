@@ -118,7 +118,7 @@ const PARTS = [
 ];
 /** The colours a request asks for: { main: [hex], parts: { part: hex } }. */
 export function colourAsks(text) {
-  const out = { main: [], parts: {} };
+  const out = { main: [], parts: {}, less: [] };
   let pending = [];
   for (const clause of String(text ?? '').split(/\s*(?:[,;]|\.\s|\b(?:and|but|with|while|plus)\b)\s*/i)) {
     const found = [];
@@ -130,6 +130,9 @@ export function colourAsks(text) {
       let hex = name ? COLOURS[name] : m[3].slice(1).toUpperCase();
       if (hex.length === 3) hex = [...hex].map((c) => c + c).join('');
       if (m[1]) hex = mix(hex, ...SHADE[m[1].toLowerCase()]);
+      // "Less red", "no pink", "without the green": a colour to take out (2026-11-07: "make it less red" made a
+      // Christmas card redder).
+      if (/\b(less|no|not|without|fewer|too much|too)\s+(?:so\s+|the\s+|as\s+)?$/i.test(clause.slice(0, m.index))) { out.less.push(hex); continue; }
       found.push({ hex, thing: name && THINGS.has(name), at: m.index });
     }
     // The part named first in the phrase (and any named in a phrase before with no colour: "the mountains and trees").
@@ -148,7 +151,7 @@ export function colourAsks(text) {
   }
   return out;
 }
-const hasColour = (c) => c.main.length > 0 || Object.keys(c.parts).length > 0;
+const hasColour = (c) => c.main.length > 0 || Object.keys(c.parts).length > 0 || c.less?.length > 0;
 // Ink that reads on `bg`: dark on a light colour, white on a dark one.
 const lum = (hex) => [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).reduce((a, v, i) => a + v * [0.299, 0.587, 0.114][i], 0);
 const readableOn = (bg) => (lum(bg) > 0.6 ? '1F1F1F' : 'FFFFFF');
@@ -226,7 +229,8 @@ export function themeFor(question, prev = null, about = '') {
   // A typeface asked for ("change the font to serif": nothing changed, 2026-11-07).
   const fontAsk = FONT.exec(q);
   const font = fontAsk ? (/sans/i.test(fontAsk[0]) ? 'sans' : /mono|typewriter|courier/i.test(fontAsk[0]) ? 'mono' : 'serif') : prev?.font;
-  return { name, named, ...(nopics ? { nopics } : {}), ...(dark ? { dark } : {}), ...(minimal ? { minimal } : {}), ...(font ? { font } : {}), main: colours[0] ?? (same ? prev.main : null), accent: colours[1] ?? (same && !colours.length ? prev.accent : null), pictures: pictures(name), ...(Object.keys(parts).length ? { parts } : {}), ...(Object.keys(layout).length ? { layout } : {}), ...(prev?.card ? { card: true, piece: prev.piece } : {}) };
+  const less = asked.less.length ? asked.less : same && !colours.length ? prev?.less : undefined;
+  return { name, named, ...(nopics ? { nopics } : {}), ...(dark ? { dark } : {}), ...(minimal ? { minimal } : {}), ...(font ? { font } : {}), ...(less?.length ? { less } : {}), main: colours[0] ?? (same ? prev.main : null), accent: colours[1] ?? (same && !colours.length ? prev.accent : null), pictures: pictures(name), ...(Object.keys(parts).length ? { parts } : {}), ...(Object.keys(layout).length ? { layout } : {}), ...(prev?.card ? { card: true, piece: prev.piece } : {}) };
 }
 
 /** A printed piece's look (an invitation, a card, a poster: documents.js's DESIGN), asked for or not: the one its
@@ -255,12 +259,23 @@ export function palette(spec) {
     // "Green and white": a white page, the other colour for the rest (it was the look's beige, 2026-11-07).
     const m = lum(spec.main) > 0.92 ? spec.accent : spec.main;
     Object.assign(look, { paper: 'FFFFFF', head: mix(m, '000000', 0.15), band: look.band ? m : null, accent: m, line: mix(m, 'FFFFFF', 0.6), zebra: mix(m, 'FFFFFF', 0.92), tableHead: m, tableHeadInk: 'FFFFFF' });
+  } else if (spec?.main && !spec?.accent && lum(spec.main) > 0.6) {
+    // One light colour ("make it bright yellow"): the page in it, dark words (on white it read as nothing: the
+    // contrast guard turned yellow words black, 2026-11-07).
+    const m = spec.main;
+    Object.assign(look, { paper: m, ink: '1A1A1A', head: '1A1A1A', accent: mix(m, '000000', 0.55), line: mix(m, '000000', 0.3), zebra: mix(m, 'FFFFFF', 0.4), band: look.band ? mix(m, '000000', 0.25) : null, bandInk: 'FFFFFF', tableHead: mix(m, '000000', 0.45), tableHeadInk: 'FFFFFF' });
   } else if (spec?.main) {
     const m = spec.main;
     Object.assign(look, { head: mix(m, '000000', 0.15), band: look.band ? m : null, accent: spec.accent ?? m, line: mix(m, 'FFFFFF', 0.6), zebra: mix(m, 'FFFFFF', 0.9), tableHead: m, tableHeadInk: 'FFFFFF' });
   } else if (spec?.accent) look.accent = spec.accent;
   if (look.name !== 'plain' && !spec?.main) Object.assign(look, { tableHead: look.band ?? look.accent, tableHeadInk: look.bandInk ?? 'FFFFFF' });
   if (spec?.font) Object.assign(look, { headFont: spec.font, bodyFont: spec.font });
+  // Less of a colour: what is near it in the look turns to the look's other colour, or a grey if that is near too.
+  for (const away of spec?.less ?? []) {
+    const near = (c) => c && [0, 2, 4].reduce((d, i) => d + Math.abs(parseInt(c.slice(i, i + 2), 16) - parseInt(away.slice(i, i + 2), 16)), 0) < 140;
+    const other = ['accent', 'head', 'band'].map((k) => look[k]).find((c) => c && !near(c)) ?? '4A4F55';
+    for (const k of ['band', 'head', 'accent', 'tableHead', 'sun', 'bulletColour', 'line']) if (near(look[k])) look[k] = k === 'line' ? mix(other, look.paper, 0.6) : other;
+  }
   // Fewer ornaments: no picture in the banner, no frame, plain rules.
   if (spec?.minimal) Object.assign(look, { art: null, frame: null, rule: look.rule === 'double' ? 'solid' : look.rule, pictures: false });
   // The look in the dark: a near-black page, light words, its own colours lightened to read on it.

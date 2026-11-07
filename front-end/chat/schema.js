@@ -176,9 +176,12 @@ function tidyLines(lines) {
 const SLOTS = /^\s*(?:[-*]\s*)?(?:<[^<>]{1,60}>|[|:,\s*_–—-])*<[^<>]{1,60}>(?:<[^<>]{1,60}>|[|:,\s*_–—-])*$/;
 // A slot the model filled but left in its brackets ("<the restaurant's food is simple, fresh…>"): its words.
 const unslot = (l) => l.replace(/<([^<>]{3,})>/g, (m, inner, at) => (/^\s*[a-z/!]|=|"/.test(inner) && inner.length < 25 ? m : !l.slice(0, at).trim() ? inner[0].toUpperCase() + inner.slice(1) : inner));
+// A line of the note itself copied into the document (the 4B's Christmas card carried the note's rules paragraph,
+// 2026-11-07): not the document's.
+const NOTE_ECHO = /opens with a ::: line|slots to fill from the request|copy nothing else from this note|\[placeholder\] instead|this is a printed file|the page lays it out|how to make, style, save or print|set by the page: never write|write the rest in full|never on the ::: line|Say what each part is|can have one of these( in place of points)?:/i;
 function blocksIn(lines, notes) {
   // A line of = under a title (Markdown's other heading, "=================" under "# Mia's 7th Birthday") is no text.
-  lines = tidyLines(lines).filter((l) => !SLOTS.test(l) && !/^\s*={3,}\s*$/.test(l)).map((l) => (/<[^<>]{25,}>/.test(l) ? unslot(l) : l));
+  lines = tidyLines(lines).filter((l) => !SLOTS.test(l) && !/^\s*={3,}\s*$/.test(l) && !NOTE_ECHO.test(l)).map((l) => (/<[^<>]{25,}>/.test(l) ? unslot(l) : l));
   const out = [];
   let md = [];
   const flush = () => {
@@ -259,6 +262,11 @@ function blocksIn(lines, notes) {
     if (pic) { flush(); out.push({ type: 'picture', about: pic[2] || pic[1], caption: pic[1], shape: 'wide' }); continue; }
     if (note) { notes.push({ id: note[1], text: note[2] }); continue; }
     if (BREAK.test(line)) { flush(); out.push({ type: 'pagebreak' }); continue; }
+    // Notes on how it should look, written as lines of the document ("Background: Soft snowy white…", "Paper:
+    // 5.5x7.5 inches", the 4B's Christmas card): not its words.
+    if (/^\s*(background|paper|page size|fonts?|typeface|colou?r palette|palette|layout|border|margins?)\s*:\s*\S/i.test(line)) continue;
+    const styled = /^\s*(text|accent|primary|secondary|headings?|title|colou?rs?|theme|style|look|page)(?: colou?r)?\s*:\s*(.+)$/i.exec(line);
+    if (styled && colourAsks(`in ${styled[2]}`).main.length) continue;
     // A footnote's mark as the page shows it ("[1]").
     md.push(line.replace(/\[\^(\w+)\](?!:)/g, '[$1]'));
   }
@@ -1556,7 +1564,7 @@ ${SKELETONS[shape]}
 
 A part that isn't Markdown opens with a ::: line naming it and closes with a ::: line; what is in it goes on the lines between, never on the ::: line. If the request names colours, a page size or columns, put them in the header as it names them.
 
-Use what the request gives, and write the rest in full. Never make up people's names, quotes, phone numbers, emails or web addresses: a short [placeholder] instead. No buttons: this is a printed file. Say what each part is, never where it goes or how big: the page lays it out. Say nothing about how to make, style, save or print it.)`;
+Colours, fonts, sizes and where things go are set by the page: never write them into the document's words. Use what the request gives, and write the rest in full. Never make up people's names, quotes, phone numbers, emails or web addresses: a short [placeholder] instead. No buttons: this is a printed file. Say what each part is, never where it goes or how big: the page lays it out. Say nothing about how to make, style, save or print it.)`;
 }
 /** The note for a document of no known kind (a report), as tests and the page's checks read it. */
 export const SCHEMA_NOTE_ALONE = schemaNoteAlone(null, 'pdf');

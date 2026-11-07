@@ -480,14 +480,14 @@ test('svgFrom takes the SVG from a reply, made whole and safe', () => {
 import { colourAsks } from '../../chat/themes.js';
 
 test('colours by part: "make the mountains purple" changes the mountains, not the look (the user, 2026-11-06)', () => {
-  assert.deepEqual(colourAsks('make the mountains purple'), { main: [], parts: { mountains: '6A3DA8' } });
+  assert.deepEqual(colourAsks('make the mountains purple'), { main: [], parts: { mountains: '6A3DA8' }, less: [] });
   assert.deepEqual(colourAsks('purple mountains with an orange sun').parts, { mountains: '6A3DA8', sun: 'E07B24' });
   assert.deepEqual(colourAsks('make the mountains and trees dark purple').parts, { mountains: '45286D', trees: '45286D' });
   assert.deepEqual(colourAsks('headings in navy, text in charcoal').parts, { headings: '1F3A5F', text: '36393D' });
   assert.deepEqual(colourAsks('make the banner #2a9d8f').parts, { banner: '2A9D8F' });
   assert.deepEqual(colourAsks('green and orange').main, ['2E8B3E', 'E07B24']);
   // A thing that is also a colour counts only for a part or after "make it", "in", "colour"…
-  assert.deepEqual(colourAsks('Make a PDF menu for my coffee shop'), { main: [], parts: {} });
+  assert.deepEqual(colourAsks('Make a PDF menu for my coffee shop'), { main: [], parts: {}, less: [] });
   assert.deepEqual(colourAsks('make it coffee coloured').main, ['6F4E37']);
   // On the camping document: the look kept, the colour where it was asked for, the rest as before.
   const camp = documentTurns(['Make a PDF with a packing checklist for a week of camping.', 'give it a camping theme', 'make the mountains purple', 'and the sun orange']);

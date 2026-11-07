@@ -107,7 +107,7 @@ const documentNote = (doc, question = '') => {
     // "add a line saying featuring the Sam Okafor Trio", the 4B wrote the poster back unchanged, 2026-11-07).
     if (doc.revise) {
       const asked = String(question ?? '').trim().replace(/\s+/g, ' ').slice(0, 400);
-      note = note.replace(/^\(Write the document itself( and nothing else)?, in this format|^\(Write the document itself in this format/, `(Write the whole document again with this change made: "${asked}". Do exactly that, and keep everything else as it was. Write it$1, in this format`);
+      note = note.replace(/^\(Write the document itself( and nothing else)?, in this format|^\(Write the document itself in this format/, `(Write the whole document again with this change made: "${asked}". Make that change in the document itself (a list as - lines, a line as its own line), never by writing the request into it, and keep everything else as it was. Write it$1, in this format`);
     }
     return `\n\n${note}`;
   }

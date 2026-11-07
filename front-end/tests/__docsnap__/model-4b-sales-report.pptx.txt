@@ -18,8 +18,6 @@ slide 3 (12 shapes)
   £825,000
   December
   Q4 Sales Performance Report
-  Background: Light Grey
-  Text: Dark Slate
   “Q4 exceeded our targets by 15% due to the holiday surge.”
   Region: North West
   Manager: Sarah Jenkins
@@ -29,6 +27,4 @@ slide 3 (12 shapes)
   Generated on 20th January 2024
   ☐ Review regional variance
   ☐ Schedule team meeting
-slide 4 (10 shapes)
-  Q4 Sales Performance Report
   ☐ Update budget forecast

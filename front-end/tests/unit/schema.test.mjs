@@ -375,3 +375,22 @@ test("the 4B's wedding invitation, 2026-11-07: a second # the line under the tit
   assert.ok(!/\/F6 [\d.]+ Tf/.test(pdf) && /\/F2 [\d.]+ Tf/.test(pdf), 'sans, not the elegant serif');
   assert.ok(!/ c [\d.]+ [\d.]+ [\d.]+ [\d.]+ [\d.]+ [\d.]+ c /.test(pdf), 'no emblem');
 });
+
+test("the 4B's flyer and card, 2026-11-07: one light colour is the page, \"less red\" takes red out, style notes and the note's own words aren't the document's", async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const { palette, colourAsks } = await import('../../chat/themes.js');
+  const { schemaNoteAlone } = await import('../../chat/schema.js');
+  const yellow = palette(documentTurns(['Design a garage sale flyer', 'make it bright yellow'])[1].theme);
+  assert.equal(yellow.paper, 'E8C31E');
+  assert.equal(yellow.ink, '1A1A1A');
+  assert.deepEqual(colourAsks('make it less red'), { main: [], parts: {}, less: ['C0392B'] });
+  const card = documentTurns(['Create a Christmas card for my grandma', 'make it less red']);
+  assert.equal(card[1].restyle, true);
+  const g = palette(card[1].theme);
+  assert.equal(g.band, '1E5631', "the festive look's green for its red");
+  // Style notes in the text, and the note copied into it, are left out.
+  const d = parseDoc('---\ntype: card\nlook: festive\n---\n# To Grandma\n\nLove, Ella\n\n:::\nBackground: Soft snowy white with holly accents\nPaper: 5.5x7.5 inches, single column\n:::\n\n' + schemaNoteAlone('card', 'pdf').split('\n').filter((l) => l.length > 60 && !l.includes('<')).join('\n\n'));
+  const words = JSON.stringify(d.blocks) + d.subtitle;
+  assert.ok(words.includes('Love, Ella'));
+  assert.ok(!/Background|Paper|::: line|placeholder|printed file/.test(words), words);
+});
