@@ -487,6 +487,8 @@ function block(type, name, args, inner, notes) {
       // ("Email: [placeholder]", the 4B's CV) where none has one.
       const bare = !items(inner).length ? inner.filter((l) => /^\s*[^:\s][^:]{0,39}:\s*\S/.test(l)).map((l) => inl(l.trim())) : [];
       const list = bare.length ? bare : items(inner), fields = [];
+      // (Words, not details: "::: contact" over a sentence, the 4B's price list, 2026-11-07, was dropped.)
+      if (!list.length && inner.some((l) => /\S/.test(l))) return { type: 'group', blocks: kids() };
       for (let k = 0; k < list.length; k++) {
         const key = /^key\s*:\s*(.+)$/i.exec(list[k]), value = /^value\s*:\s*(.+)$/i.exec(list[k + 1] ?? '');
         if (key && value) { fields.push([key[1].trim(), value[1].trim()]); k++; continue; }

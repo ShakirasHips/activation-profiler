@@ -1506,3 +1506,8 @@ test('a jam label is a label: its own note (a name, who made it, details), on a 
   const md = '---\ntype: card\nlook: kitchen\n---\n# Strawberry Jam\nMade by Nonna Rosa\n\n::: fields\n- Made: 2026\n:::';
   assert.match(new TextDecoder('latin1').decode(makeDocument('pdf', md, q, documentTurn(q).theme).bytes), /MediaBox \[0 0 419\.53 297\.64\]/);
 });
+
+test('"::: contact" over a sentence keeps the sentence (the 4B\'s price list, 2026-11-07: it was dropped as empty details)', () => {
+  const d = parseDoc('# Pampered Paws\n\n- **Bath** - Wash and dry. $45\n- **Trim** - Nails. $15\n\n::: contact\nBookings are accepted by calling us or emailing the salon.\n:::');
+  assert.ok(JSON.stringify(d.blocks).includes('Bookings are accepted by calling us'));
+});
