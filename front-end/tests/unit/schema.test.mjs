@@ -1957,3 +1957,26 @@ test('round d33 in the page: a research poster\'s invented author becomes placeh
   assert.doesNotMatch(makeDocument('pdf', cert, cq, null, { heard: cq }).words, /Thorne|Academy/);
   assert.match(makeDocument('pdf', cert, cq).words, /Dr\. Aris Thorne, Chief Instructor/, 'outside the page, the name and role as one line');
 });
+
+test('"justify the text" on a Word report justifies its Normal style (the PDF did, Word didn\'t, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const q = 'Write a report on social media';
+  const md = '---\ntype: report\n---\n# Social Media\n\n## Introduction\nWords here.';
+  const styles = (t) => new TextDecoder().decode(unzip(makeDocument('docx', md, q, t.theme).bytes).find((f) => f.name === 'word/styles.xml').data);
+  assert.match(styles(documentTurns([q, 'make it a word document', 'justify the text']).at(-1)), /styleId="Normal"[^]{0,200}w:jc w:val="both"/);
+  assert.doesNotMatch(styles(documentTurns([q, 'make it a word document']).at(-1)), /styleId="Normal"[^]{0,200}w:jc w:val="both"/);
+});
+
+test('"number the slides" puts each slide\'s number in the file (the view numbered them, the .pptx didn\'t), the cover left without (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const q = 'Make a 5-slide presentation on the history of the internet for a first-year class';
+  const deck = '---\ntype: slides\n---\n# The Internet\nA history\n\n## ARPANET\n- 1969\n\n## The Web\n- 1991\n';
+  const t = documentTurns([q, 'number the slides'])[1];
+  assert.ok(t.restyle && t.theme.layout.numbers);
+  const slides = unzip(makeDocument('pptx', deck, q, t.theme).bytes).filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f.name)).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })).map((f) => new TextDecoder().decode(f.data));
+  assert.doesNotMatch(slides[0], /Slide Number/, 'not on the cover');
+  assert.match(slides[1], /name="Slide Number"[^]*<a:t>2<\/a:t>/);
+  assert.match(slides[2], /name="Slide Number"[^]*<a:t>3<\/a:t>/);
+  const plainSlides = unzip(makeDocument('pptx', deck, q, documentTurns([q])[0].theme).bytes).filter((f) => /^ppt\/slides\/slide2\.xml$/.test(f.name)).map((f) => new TextDecoder().decode(f.data));
+  assert.doesNotMatch(plainSlides[0], /Slide Number/, 'only where asked');
+});

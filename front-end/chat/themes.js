@@ -39,7 +39,7 @@ export function layoutAsks(text) {
   if (/\bjustif(?:y|ied)\b/i.test(q)) out.justify = !/\b(?:don'?t|do not|un-?|no longer|not|stop)\s*justif/i.test(q);
   if (/\b(?:add|include|put in|insert|give it|with|need)\b[^.]*\b(?:table of contents|contents page|contents)\b/i.test(q)) out.contents = true;
   if (/\b(?:add|include|put in|insert|give it|with|need)\b[^.]*\b(?:cover page|title page|cover sheet|front page)\b/i.test(q)) out.cover = true;
-  if (/\b(?:add|include|put in|insert|need|number)\b[^.]*\bpage numbers?\b|\bnumber the pages\b/i.test(q)) out.numbers = true;
+  if (/\b(?:add|include|put in|insert|need|number)\b[^.]*\b(?:page|slide) numbers?\b|\bnumber (?:the|my|all the|each of the) (?:pages|slides)\b/i.test(q)) out.numbers = true;
   const nb = /\b(?:put|start|move|begin|have)\s+(?:the\s+|my\s+)?([a-z][\w' ]{1,30}?)(?:\s+section)?\s+(?:on|onto|at the top of)\s+(?:a\s+|the\s+)?(?:new|separate|its own|next|fresh)\s+page\b/i.exec(q);
   if (nb && !/^(?:it|this|everything|all|each|every)$/i.test(nb[1])) out.breakBefore = nb[1].toLowerCase();
   const ta = /\b(?:cent(?:er|re)|middle)\b[^.]{0,20}\btitle\b|\btitle\b[^.]{0,20}\b(?:cent(?:er|re)d?|in the middle)\b/i.test(q) ? 'centre' : /\btitle\b[^.]{0,20}\b(?:on the |to the )?left\b|\bleft[- ]align(?:ed)?\s+the\s+title\b/i.test(q) ? 'left' : null;

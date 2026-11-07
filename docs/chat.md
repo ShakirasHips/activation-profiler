@@ -1394,6 +1394,20 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       signature line for the instructor" with no name went to the model (the role under a line now), "make it A1
       portrait" lost its A1 (A0 to A2 are pages), and "make it more colourful" turned a science fair poster into the
       party look (more colour on its own look).
+    - *The research poster again, a science fair poster, a first aid certificate* (`d33`). With its own skeleton the
+      4B wrote the poster's introduction, methods, results, conclusion and references, but signed it "Dr. Sarah
+      Chen; University of Sydney" (an author line naming no one the person did is `[Your Name], [University]` now),
+      on A1 it filled only the top half (the fit goes further on a larger page), and a picture asked for went across
+      the page above the columns, half of A3 (a research poster's opening blocks go into its columns, as a
+      brochure's). "Methods" fell back to the kitchen look's pot (a flask; a recipe's "Method" keeps the pot). The
+      certificate's 4B wrote "Dr. Aris Thorne" and "Chief Instructor, Emergency Response Academy" as two signature
+      lines (a role written apart goes with the name before it; the startup one-pager's "Founder & CEO" too), and
+      in the page a signer the person never named is left off, the role under the line. `turns.mjs` passes the
+      conversation now, as the page does: which showed "make it more colourful" in the conversation turning the
+      model's kitchen look into the party look (style words don't pick a look's topic). Read first: a report's "add
+      a table of contents", "add a cover page", "add page numbers", "put the references on a new page", "justify
+      the text" (not taken as a change at all) and "centre the title" went to the model; all the page's now, with
+      "put the details in a box" (the details in a tinted panel).
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,

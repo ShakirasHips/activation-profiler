@@ -540,7 +540,7 @@ function docxStyles(t) {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="${W}">
 <w:docDefaults><w:rPrDefault><w:rPr>${officeFont(themed ? t.bodyFont : 'sans')}${colour(t.ink)}<w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
-<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/>${t.card ? '<w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:sz w:val="26"/></w:rPr>' : t.spacing ? `<w:pPr><w:spacing w:line="${t.spacing === 'double' ? 480 : 360}" w:lineRule="auto"/></w:pPr>` : ''}</w:style>
+<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/>${t.card ? '<w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:sz w:val="26"/></w:rPr>' : t.spacing || t.justify ? `<w:pPr>${t.spacing ? `<w:spacing w:line="${t.spacing === 'double' ? 480 : 360}" w:lineRule="auto"/>` : ''}${t.justify ? '<w:jc w:val="both"/>' : ''}</w:pPr>` : ''}</w:style>
 ${title}
 <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/>${rule}<w:spacing w:before="360" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr>${headFont}<w:b/>${caps}${colour(t.head)}<w:sz w:val="36"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/>${rule}<w:spacing w:before="280" w:after="100"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr>${headFont}<w:b/>${caps}${colour(t.head)}<w:sz w:val="${hs(28)}"/></w:rPr></w:style>
@@ -582,6 +582,8 @@ export function docx(markdown, theme = null) {
 export function docxSchema(doc, t) {
   // (Line spacing asked for, the Normal style's.)
   if (doc.meta.spacing === 'double' || doc.meta.spacing === 'onehalf') t = { ...t, spacing: doc.meta.spacing };
+  // (Justified where asked: "justify the text" on a Word report, 2026-11-07.)
+  if (/^(yes|true|on)$/i.test(doc.meta.justify ?? '')) t = { ...t, justify: true };
   const blocks = [];
   if (doc.title) blocks.push({ type: 'heading', level: 1, runs: [{ t: doc.title }] });
   if (doc.subtitle) blocks.push({ type: 'para', lines: [[{ t: doc.subtitle }]] });
@@ -1143,6 +1145,8 @@ function slideXml(sl, n, t, cover = false) {
     }
     bodyXml = sl.bullets.length || !sl.visual ? placeholder(3, 'Content', '<p:ph idx="1"/>', box, '', paras) : '';
   }
+  // Its number at the foot where asked ("number the slides", 2026-11-07: the view numbered them, the file didn't).
+  if (t.layout?.numbers && !cover) shapes += `<p:sp><p:nvSpPr><p:cNvPr id="${ids()}" name="Slide Number"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${SW - emu(110)}" y="${SH - emu(40)}"/><a:ext cx="${emu(80)}" cy="${emu(24)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr wrap="none" anchor="ctr"/><a:lstStyle/><a:p><a:pPr algn="r"/><a:r><a:rPr lang="en-US" sz="1200">${look(mix(t.ink, t.paper, 0.4), t.bodyFont)}</a:rPr><a:t>${n}</a:t></a:r></a:p></p:txBody></p:sp>`;
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sld ${P_NS}><p:cSld name="Slide ${n}"><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>${shapes}${titleXml}${bodyXml}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`;
 }
