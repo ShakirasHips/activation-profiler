@@ -1821,3 +1821,31 @@ test('"make the section headings gold" on a menu colours its section headings, n
   assert.equal(colourOf('Curries'), '0.788 0.635 0.153');
   assert.notEqual(colourOf('Green Curry'), '0.788 0.635 0.153', 'the dish names their own colour');
 });
+
+test('"make the results section stand out" puts that section in a tinted panel, the page\'s ("pop" there doesn\'t make the whole look loud); "make the titles bigger" on a deck makes its slide titles bigger, in the file and its view (the 4B\'s research poster and tutorial deck, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const q = 'Make an academic research poster for my honours thesis on microplastics in Sydney Harbour, with introduction, methods, results and conclusion';
+  for (const [a, name] of [['make the results section stand out', 'results'], ['highlight the methods section', 'methods'], ['put the conclusion in a box', 'conclusion'], ['make the key findings section pop', 'key findings']]) {
+    const t = documentTurns([q, a])[1];
+    assert.ok(t.restyle && t.theme.layout.standOut === name && !t.theme.vivid, a);
+  }
+  assert.ok(documentTurns([q, 'make it pop'])[1].theme.vivid, 'the whole made to pop is the look');
+  const md = '---\ntype: poster\nlook: modern\n---\n# Microplastics in Sydney Harbour\n\n## Introduction\nPlastics break down.\n\n## Results\nWe found 4.2 particles per litre.\n\n## Conclusion\nMore study is needed.';
+  const theme = documentTurns([q, 'make the results section stand out'])[1].theme;
+  const doc = makeDocument('pdf', md, q, theme);
+  const pdf = new TextDecoder('latin1').decode(doc.bytes);
+  // A pale rectangle drawn before the Results heading, none before the Introduction.
+  const before = (w) => pdf.slice(Math.max(0, pdf.indexOf(`(${w})`) - 400), pdf.indexOf(`(${w})`));
+  assert.match(before('Results'), / re f\b|re\s+f\b/, 'a panel under the results');
+  assert.match(doc.words, /## Results\n\nWe found 4\.2 particles per litre\./, "its words as they were");
+  assert.deepEqual(makeDocument('pdf', md, q, documentTurns([q, 'highlight the discussion section'])[1].theme).unmatched, ['discussion'], 'a section it hasn\'t: said');
+  // Slides: the titles bigger in the file and its view.
+  const dq = 'Make a 6-slide presentation on renewable energy for my uni tutorial';
+  const deck = '---\ntype: slides\n---\n# Renewable Energy\nA tutorial\n\n## Solar Power\n- Panels turn light into power\n\n## Wind Power\n- Turbines turn wind into power\n';
+  const big = documentTurns([dq, 'make the titles bigger'])[1];
+  assert.ok(big.restyle && big.theme.layout.headingsSize === 'big');
+  const slideXml = async (theme) => new TextDecoder().decode(unzip(makeDocument('pptx', deck, dq, theme).bytes).find((f) => f.name === 'ppt/slides/slide2.xml').data);
+  assert.match(await slideXml(big.theme), /sz="4400" b="1"[^]{0,300}Solar Power/);
+  assert.match(await slideXml(documentTurns([dq])[0].theme), /sz="3600" b="1"[^]{0,300}Solar Power/);
+  assert.match(makeDocument('pptx', deck, dq, big.theme).html, /<h2 style="font-size:2\.07em">Solar Power/);
+});

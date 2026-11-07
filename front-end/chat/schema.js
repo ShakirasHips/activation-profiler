@@ -1277,16 +1277,18 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
       }
       case 'panel': {
         // A panel of a colour (the look's accent where none is named), its words in what reads on it.
-        const named = /#?([0-9a-f]{6})\b/i.exec(b.colour)?.[1]?.toUpperCase() ?? colourAsks(b.colour).main[0] ?? t.accent;
+        // (A section asked to stand out: a pale tint of the accent, its heading in its own colour.)
+        const named = b.soft ? mix(t.accent, t.paper, 0.86) : /#?([0-9a-f]{6})\b/i.exec(b.colour)?.[1]?.toUpperCase() ?? colourAsks(b.colour).main[0] ?? t.accent;
         const on = readable(named), keep = { ink: t.ink, head: t.head, accent: t.accent };
-        Object.assign(t, { ink: on, head: on, accent: on });
+        const inks = b.soft ? keep : { ink: on, head: on, accent: on };
+        Object.assign(t, inks);
         const inner = b.blocks.flatMap((x) => atomsOf(x, w - S(28), al));
         Object.assign(t, keep);
         const h = inner.reduce((s2, a) => s2 + a.h, 0) + S(24);
         if (tooTall(h)) return b.blocks.flatMap((x) => atomsOf(x, w, al));
         return [{ h: h + S(8), draw: (x, yy, ww) => {
           c.rect(x, yy, ww, h, named);
-          Object.assign(t, { ink: on, head: on, accent: on });
+          Object.assign(t, inks);
           let by = yy + S(12);
           for (const a of inner) { a.draw(x + S(14), by, ww - S(28)); by += a.h; }
           Object.assign(t, keep);

@@ -129,6 +129,7 @@ export function documentTurn(question, prev = null) {
     // ("Move the date to the top": where the details go, the page's, where the message gives no new value.)
     if ((moved.details === 'top' || moved.details === 'bottom') && !/\d/.test(q)) said = said.replace(/\b(move|put|place|bring|date|time|venue|address|details|info(?:rmation)?|location|number|phone|contact)\b/gi, '');
     // ("Put the prices on the right": where a menu's prices go, the page's.)
+    if (moved.standOut) said = said.replace(/\b(sections?|parts?|box|highlight(?:ed)?|stand out)\b/gi, '').replace(new RegExp(moved.standOut.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '');
     if (moved.prices) said = said.replace(/\b(prices?|costs?|put|move|place|line|align(?:ed)?|names?|dish(?:es)?|items?)\b/gi, '');
     // ("Make the price stand out": the page's.)
     if (moved.stress) said = said.replace(/\b(price|cost|fee|date|time|phone|number|address|venue|place|location|email|website|reward|deadline|discount|offer)s?\b/gi, '');
@@ -432,6 +433,8 @@ const wCell = (inner, w, { fill = null, left = null, pad = 140 } = {}) => `<w:tc
 // A table of cells without lines (and a paragraph after it, so the next table isn't joined to it).
 const wTable = (rows, widths, gap = 0) => `<w:tbl><w:tblPr><w:tblW w:w="${Math.round(widths.reduce((a, b) => a + b, 0))}" w:type="dxa"/>${NO_BORDERS}<w:tblLayout w:type="fixed"/>${gap ? `<w:tblCellSpacing w:w="${gap}" w:type="dxa"/>` : ''}</w:tblPr><w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${Math.round(w)}"/>`).join('')}</w:tblGrid>${rows.map((r) => `<w:tr><w:trPr><w:cantSplit/></w:trPr>${r.join('')}</w:tr>`).join('')}</w:tbl>${wPara('', { after: 120 })}`;
 // A picture's place: a soft box with the icon of what it shows, `w` by `h` points.
+// A size asked for ("make the titles bigger" on a deck, 2026-11-07: slides kept theirs) as a factor.
+const sizeOf = (asked, big) => (asked === 'big' ? big : asked === 'small' ? 0.82 : 1);
 function wPicture(t, about, w, h, ids, chosen = null) {
   const is = Math.min(w, h) * 0.45, ox = (w - is) / 2, oy = (h - is) / 2;
   const shapes = [{ cmds: [['M', 0, 0], ['L', w, 0], ['L', w, h], ['L', 0, h], ['Z']], fill: mix(t.paper, t.accent, 0.13) }, ...iconShapes(chosen ?? iconFor(about, t.name), mix(t.accent, t.paper, 0.25)).map((sh) => ({ ...sh, cmds: sh.cmds.map(([c, ...n]) => [c, ...n.map((v, k) => (k % 2 ? oy + (v * is) / 100 : ox + (v * is) / 100))]) }))];
@@ -1114,7 +1117,7 @@ function slideXml(sl, n, t, cover = false) {
     // The banner, its picture, the title on it and the line or two under that.
     const { shapes: art, map } = coverArt(t, Math.min(840, widthOf(title, 44, 'F2')));
     shapes = rectSp('Banner', 0, 0, SW, emu(SLIDE_PT.band), t.band ?? t.head) + (t.pictures ? dmlShapes(art, map, 'p', ids) : '');
-    titleXml = placeholder(2, 'Title', '<p:ph type="title"/>', [emu(60), emu(60), emu(840), emu(150)], 'b', `<a:p>${run(title, 4400, coverInk(t), t.headFont, true)}</a:p>`);
+    titleXml = placeholder(2, 'Title', '<p:ph type="title"/>', [emu(60), emu(60), emu(840), emu(150)], 'b', `<a:p>${run(title, Math.round((4400 * sizeOf(t.layout?.titleSize, 1.2)) / 100) * 100, coverInk(t), t.headFont, true)}</a:p>`);
     const sub = sl.bullets.map((b) => `<a:p><a:pPr marL="0" indent="0"><a:buNone/></a:pPr>${run(b.text, 2200, coverInk(t), t.bodyFont)}</a:p>`).join('') || '<a:p><a:endParaRPr lang="en-US"/></a:p>';
     bodyXml = placeholder(3, 'Content', '<p:ph idx="1"/>', [emu(60), emu(214), emu(840), emu(70)], 't', sub);
   } else {
@@ -1127,7 +1130,7 @@ function slideXml(sl, n, t, cover = false) {
       shapes += dmlShapes([{ cmds: circlePath(cx, cy, d / 2), fill: mix(t.accent, t.paper, 0.84) }], (p) => p, 'p', ids);
       shapes += dmlShapes(iconShapes(icon, t.icon), ([x, y]) => [cx - is / 2 + (x * is) / 100, cy - is / 2 + (y * is) / 100], 'p', ids);
     }
-    titleXml = placeholder(2, 'Title', '<p:ph type="title"/>', [838200, 365125, 10515600, 1325563], 'b', `<a:p><a:r><a:rPr lang="en-US" sz="3600" b="1">${look(t.head, t.headFont)}</a:rPr><a:t>${esc(title)}</a:t></a:r></a:p>`);
+    titleXml = placeholder(2, 'Title', '<p:ph type="title"/>', [838200, 365125, 10515600, 1325563], 'b', `<a:p><a:r><a:rPr lang="en-US" sz="${Math.round((3600 * sizeOf(t.layout?.headingsSize, 1.22)) / 100) * 100}" b="1">${look(t.head, t.headFont)}</a:rPr><a:t>${esc(title)}</a:t></a:r></a:p>`);
     const paras = sl.bullets.length ? sl.bullets.map((b) => `<a:p><a:pPr lvl="${b.level}"/><a:r><a:rPr lang="en-US" sz="${Math.round((b.level ? 1800 : 2200) * (sl.scale ?? 1) / 100) * 100}">${look(t.ink, t.bodyFont)}</a:rPr><a:t>${esc(b.text)}</a:t></a:r></a:p>`).join('') : '<a:p><a:endParaRPr lang="en-US"/></a:p>';
     let box = [838200, 1825625, icon ? emu(SLIDE_PT.w - 66 - 190 - 24) - 838200 : 10515600, 4351338];
     if (sl.visual) {
@@ -1219,12 +1222,12 @@ function slidesPage(ss, title, t) {
       // The cover: the banner with its picture (as in the file), the title and the line under it on it.
       const { shapes, map } = coverArt(t, Math.min(840, widthOf(sl.title, 44, 'F2')));
       const art = t.pictures ? `<svg class="art" viewBox="0 0 ${SLIDE_PT.w} ${SLIDE_PT.band}" preserveAspectRatio="none" aria-hidden="true">${svgShapes(shapes, map)}</svg>` : '';
-      return `<section class="slide cover"><div class="band">${art}<h2>${heading(sl)}</h2>${sl.bullets.map((b) => `<p>${esc(b.text)}</p>`).join('')}</div>${n}</section>`;
+      return `<section class="slide cover"><div class="band">${art}<h2${sizeOf(t.layout?.titleSize, 1.2) !== 1 ? ` style="font-size:${(2.3 * sizeOf(t.layout?.titleSize, 1.2)).toFixed(2)}em"` : ''}>${heading(sl)}</h2>${sl.bullets.map((b) => `<p>${esc(b.text)}</p>`).join('')}</div>${n}</section>`;
     }
     const icon = themed && t.pictures && !sl.visual ? iconFor(sl.title, t.name, false) : null;
     const list = sl.bullets.length ? `<ul${sl.scale && sl.scale !== 1 ? ` style="font-size:${(1.05 * sl.scale).toFixed(2)}em"` : ''}>${sl.bullets.map((b) => `<li style="margin-left:${b.level * 1.4}em">${esc(b.text)}</li>`).join('')}</ul>` : '';
     const vis = sl.visual ? visualHtml(sl.visual, t) : '';
-    return `<section class="slide${icon ? ' pictured' : ''}${sl.visual ? ` has-${sl.visual.kind}` : ''}"><h2>${heading(sl)}</h2>${sl.visual && (sl.visual.kind === 'picture' || sl.visual.kind === 'chart') && list ? `<div class="pair">${list}${vis}</div>` : `${vis}${list}`}${icon ? `<div class="pic">${iconSvg(icon, t.icon)}</div>` : ''}${n}</section>`;
+    return `<section class="slide${icon ? ' pictured' : ''}${sl.visual ? ` has-${sl.visual.kind}` : ''}"><h2${sizeOf(t.layout?.headingsSize, 1.22) !== 1 ? ` style="font-size:${(1.7 * sizeOf(t.layout?.headingsSize, 1.22)).toFixed(2)}em"` : ''}>${heading(sl)}</h2>${sl.visual && (sl.visual.kind === 'picture' || sl.visual.kind === 'chart') && list ? `<div class="pair">${list}${vis}</div>` : `${vis}${list}`}${icon ? `<div class="pic">${iconSvg(icon, t.icon)}</div>` : ''}${n}</section>`;
   }).join('');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><style>
   :root { color-scheme: light; } body { margin: 0; padding: 24px 16px; background: #e9e7e2; font: 15px/1.5 Calibri, "Segoe UI", system-ui, sans-serif; color: #1a1a1a; }
@@ -1956,6 +1959,15 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     }
     // An item put in the list at the place asked (the first list with that many items; its own numbering follows).
     // (After or before an item named, "after the welcome": that item's list, where the model didn't put it there.)
+    // A section asked to stand out: it, heading and all, in a tinted panel.
+    if (moves.standOut) {
+      const at = doc.blocks.findIndex((b) => b.type === 'heading' && plain(b.runs).toLowerCase().includes(moves.standOut));
+      if (at >= 0 && !doc.blocks.some((b) => b.type === 'panel' && b.standOut)) {
+        let end = at + 1;
+        while (end < doc.blocks.length && !(doc.blocks[end].type === 'heading' && doc.blocks[end].level <= doc.blocks[at].level)) end++;
+        doc.blocks.splice(at, end - at, { type: 'panel', colour: '', soft: true, standOut: true, blocks: doc.blocks.slice(at, end) });
+      } else if (at < 0) (doc.unmatched ??= []).push(moves.standOut);
+    }
     if (moves.insert && typeof moves.insert.at === 'string') {
       const name = moves.insert.at.toLowerCase(), has = (it) => plain(it.lines[0]).toLowerCase().includes(name);
       const list = doc.blocks.find((b) => b.type === 'list' && b.items.some(has));

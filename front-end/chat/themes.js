@@ -15,7 +15,7 @@ export const asksForLook = (text) => STYLE.test(text) || SOFT.test(text) || LOUD
 // or bigger or smaller.
 // The title, a design's details (when and where) and its pictures too (2026-11-07: "make the title bigger" and "move
 // the details to the bottom" on the 4B's flyer changed nothing), and how many columns.
-const PLACES = [['headings', /\b(?:headings?|section titles?|sub-?headings?)\b/i], ['icon', /\b(hearts?|icons?|symbols?|emblem|motif|logo|pictures?|pics?|images?|photos?|cake|star)\b/i], ['title', /\b(title|headline|main heading|(?:the|my|our|their|his|her) (?:\w+'s )?names?|\w+'s names?)\b/i],
+const PLACES = [['headings', /\b(?:headings?|section titles?|slide titles?|titles|sub-?headings?)\b/i], ['icon', /\b(hearts?|icons?|symbols?|emblem|motif|logo|pictures?|pics?|images?|photos?|cake|star)\b/i], ['title', /\b(title|headline|main heading|(?:the|my|our|their|his|her) (?:\w+'s )?names?|\w+'s names?)\b/i],
   ['details', /\b(details|info(?:rmation)?|the date|date and time|time and place|when and where|the time|the venue|location|address|fields|(?:phone )?number|contact|the price|the cost|the fee)\b/i]];
 // Moves asked before and now: the later wins, but signature lines add up.
 const mergeMoves = (before = {}, now = {}) => ({ ...before, ...now, ...(before.small || now.small ? { small: [...new Set([...(before.small ?? []), ...(now.small ?? [])])] } : {}), ...(before.sign || now.sign ? { sign: [...new Set([...(before.sign ?? []), ...(now.sign ?? [])])] } : {}), ...(before.drop || now.drop ? { drop: [...(before.drop ?? []), ...(now.drop ?? [])] } : {}) });
@@ -34,6 +34,11 @@ export function layoutAsks(text) {
   // nothing changed, 2026-11-07).
   if (/\b(text|words|writing|fonts?|type|everything|it all)\b[^.]*\b(bigger|larger|smaller)\b|\b(bigger|larger|smaller)\s+(text|fonts?|type|words|writing|letters)\b|\b(text|words|writing|letters|fonts?)\s+(?:really\s+)?(huge|massive|enormous|giant|big)\b/i.test(q) && !/\b(title|headline|name)\b/i.test(q)) out.textSize = /smaller/i.test(q) ? 'small' : 'big';
   // Where a menu's prices go ("put the prices on the right": the 4B wrote its menu again, 2026-11-07).
+  // A section asked to stand out ("make the results section stand out", "highlight the methods section"): in a
+  // tinted panel (the 4B's research poster, 2026-11-07, went to the model).
+  const so = /\b(?:the\s+)?([a-z][\w' -]{1,30}?)\s+(?:section|part|box)\s+(?:really\s+|more\s+)?(?:stand\s+out|pop|more\s+(?:visible|prominent|noticeable)|highlighted|in a box)\b|\bhighlight\s+(?:the\s+)?([a-z][\w' -]{1,30}?)\s+(?:section|part)\b|\b(?:put|box)\s+(?:the\s+)?([a-z][\w' -]{1,30}?)\s+(?:section\s+)?in a box\b/i.exec(q);
+  const soName = (so?.[1] ?? so?.[2] ?? so?.[3] ?? '').replace(/^(?:make|have|get|let)\s+(?:the\s+)?/i, '').trim();
+  if (soName && !/^(?:the|this|that|it|each|every|whole|main|first|last|one)$/i.test(soName)) out.standOut = soName.toLowerCase();
   const pr = /\b(?:prices?|costs?)\b[^.]*?\b(?:on|to|at|down) the right\b|\bright[- ]align(?:ed)?\s+(?:the\s+)?prices?\b|\bprices?\s+right[- ]align(?:ed)?\b|\b(?:prices?|costs?)\b[^.]*\b(?:next to|beside|after|by) the (?:names?|dish(?:es)?|items?)\b/i.exec(q);
   if (pr) out.prices = /right/i.test(pr[0]) ? 'right' : 'beside';
   if (!pr && /\b(left[- ]align(?:ed)?|align(?:ed)?\s+(?:it\s+|everything\s+|the text\s+)?(?:to the\s+)?left|on the left)\b/i.test(q)) out.align = 'left';
@@ -375,7 +380,9 @@ const CYCLE = ['outdoors', 'ocean', 'kitchen', 'party', 'festive', 'winter', 'el
  * the document is about (the request that made it), for a request that asks for a look and names none.
  */
 export function themeFor(question, prev = null, about = '') {
-  const q = String(question ?? '').replace(COLOUR_CODE, ' ');
+  // (A section made to "pop" or stand out isn't the look made loud: "make the key findings section pop".)
+  const q0 = String(question ?? '').replace(COLOUR_CODE, ' ');
+  const q = layoutAsks(q0).standOut ? q0.replace(/\b(pop|stand out|highlight(?:ed)?|more (?:visible|prominent|noticeable))\b/gi, ' ') : q0;
   // No look ("use black and white", "make it plain"): the plain look, asked for (null left a document in the layout
   // schema in the look its model chose, 2026-11-07).
   if (PLAIN.test(q)) return prev ? { name: 'plain', named: true, main: null, accent: null, pictures: false, ...(prev.layout ? { layout: prev.layout } : {}), ...(prev.card ? { card: prev.card, piece: prev.piece } : {}) } : null;
@@ -388,11 +395,11 @@ export function themeFor(question, prev = null, about = '') {
   if (MINIMAL.test(q) && !hasColour(asked) && !topicOf(q.replace(MINIMAL, '')) && !FONT.test(q)) return prev ? { ...prev, pictures: false, nopics: true, minimal: true } : { name: 'plain', named: true, main: null, accent: null, pictures: false, minimal: true };
   // Calmer, and nothing else of a look: the look as it is, softened.
   if (SOFT.test(q) && !hasColour(asked) && !topicOf(q.replace(new RegExp(SOFT.source, 'gi'), '')) && !DARK.test(q) && !FONT.test(q)) {
-    const moved = layoutAsks(q);
+    const moved = layoutAsks(q0);
     return { ...(prev ?? { name: topicOf(about) ?? 'modern', named: false, main: null, accent: null, pictures: true }), soft: true, ...(Object.keys(moved).length ? { layout: mergeMoves(prev?.layout, moved) } : {}) };
   }
   // Only where something goes: the look as it is, with that.
-  const moves = layoutAsks(q);
+  const moves = layoutAsks(q0);
   // (A document with no look of the page's, a report, keeps them too: they were dropped, 2026-11-07.)
   if (!STYLE.test(q) && !LOUD.test(q) && !hasColour(asked) && !PICTURES.test(q) && !DARK.test(q) && !LIGHT.test(q) && !FONT.test(q)) return Object.keys(moves).length ? { ...(prev ?? { name: topicOf(about) ?? 'modern', named: false, main: null, accent: null, pictures: true }), layout: mergeMoves(prev?.layout, moves) } : prev;
   // A colour for a part keeps the look ("make the sea purple" on a camping document isn't the ocean look).
