@@ -1571,7 +1571,7 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
   if (isSchema(markdown) && !formLike && (kind === 'pdf' || kind === 'docx' || kind === 'pptx' || kind === 'xlsx')) {
     // The phone number or email the request gives, exactly: the 4B wrote "Call 0400 242 334" under a lost-dog poster
     // whose request said 0400 222 333 (2026-11-07). Where the request gives one, any other in the document is it.
-    const PHONE = /(?<![\w$£€.])(?:\+?\d[\d ()-]{6,}\d)(?![\w.%])/g, EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+    const PHONE = /(?<![\w$£€.])(?:\+?\d[\d ()-]{6,}\d)(?![\w%]|\.\d)/g, EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
     // (Everything the person said in the conversation, where the page gives it: a number added in a follow-up counts.)
     const said = `${question ?? ''} ${heard ?? ''}`;
     const given = (re) => [...new Set((said.match(re) ?? []).map((x) => x.trim()))];
@@ -1585,7 +1585,10 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     // report's helplines and sources are real.)
     const personal = /\b(invitation|invite|card|poster|flyer|ticket|menu|letter|cv|r[eé]sum[eé]|sign|certificate|programme|program|tags|sign-?up|save the date|announcement)s?\b/i.test(`${fm0?.fields.type ?? ''} ${question ?? ''}`);
     if (heard !== null && personal) {
-      if (!phones.length) markdown = markdown.replace(PHONE, (x) => (isPhone(x) ? '[phone]' : x));
+      // (And a local number of seven, "555-0199", the 4B's food truck, 2026-11-07.)
+      if (!phones.length) markdown = markdown.replace(PHONE, (x) => (isPhone(x) || /^\d{3}[- ]\d{4}$/.test(x.trim()) ? '[phone]' : x));
+      // A bare "[placeholder]" says what goes there by the words before it ("Call [placeholder]": "[phone]").
+      markdown = markdown.replace(/\b(call|phone|ring|text|tel|contact|email|e-mail|at|located at|address|visit|website|web)(\s*:?\s*(?:us\s+)?(?:on|at)?\s*)\[placeholder\]/gi, (m, w, gap) => `${w}${gap}[${/call|phone|ring|text|tel/i.test(w) ? 'phone' : /e-?mail/i.test(w) ? 'email' : /visit|web/i.test(w) ? 'website' : /contact/i.test(w) ? 'contact' : 'address'}]`);
       if (!emails.length) markdown = markdown.replace(EMAIL, '[email]');
       // A web address the conversation didn't give ("www.sarahandjameswedding.com", the 4B's invitation, 2026-11-07).
       const WEB = /(?<![@\w.-])(?:https?:\/\/)?(?:www\.)?[a-z0-9][\w-]*(?:\.[\w-]+)*\.(?:com|net|org|co|io|info|biz|au|uk|nz|ca|us|events?|wedding|site|online|shop|store)(?:\.[a-z]{2})?(?:\/(?:[^\s)\]]*[^\s)\].,;:!?])?)?(?![\w@-])/gi;

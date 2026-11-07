@@ -944,3 +944,9 @@ test("an invitation's made-up web address is a placeholder unless the conversati
     assert.ok(big >= 3, 'the title drawn large');
   }
 });
+
+test('a menu\'s made-up local number ("555-0199.") and its bare placeholders say what goes there (the 4B\'s food truck, 2026-11-07)', () => {
+  const md = '---\ntype: menu\nlook: kitchen\n---\n# Taco Loco\n\n- **Tacos** - beef; $6.50\n- **Bowl** - beans; $9.50\n\n::: bottom\nLocated at [placeholder] Food District. Call [placeholder] to reserve. Or 555-0199. Email: [placeholder]. Since 2019-2024. Pi is 3.1415926.\n:::';
+  const t = new TextDecoder().decode(unzip(makeDocument('docx', md, 'a menu for Taco Loco', null, { heard: 'a menu for Taco Loco' }).bytes).find((f) => f.name === 'word/document.xml').data).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.ok(t.includes('Located at [address] Food District. Call [phone] to reserve. Or [phone]. Email: [email]. Since 2019-2024. Pi is 3.1415926.'), t);
+});
