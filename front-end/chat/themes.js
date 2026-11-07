@@ -17,6 +17,8 @@ export const asksForLook = (text) => STYLE.test(text) || DARK.test(text) || LIGH
 // the details to the bottom" on the 4B's flyer changed nothing), and how many columns.
 const PLACES = [['icon', /\b(hearts?|icons?|symbols?|emblem|motif|logo|pictures?|images?|photos?|cake|star)\b/i], ['title', /\b(title|headline|main heading|(?:the|my|their|his|her) name)\b/i],
   ['details', /\b(details|info(?:rmation)?|the date|date and time|time and place|when and where|the time|the venue|location|address|fields|(?:phone )?number|contact)\b/i]];
+// Moves asked before and now: the later wins, but signature lines add up.
+const mergeMoves = (before = {}, now = {}) => ({ ...before, ...now, ...(before.sign || now.sign ? { sign: [...new Set([...(before.sign ?? []), ...(now.sign ?? [])])] } : {}) });
 export const PAGE_ASK = /\b(a[3-6]|us letter|letter|legal|square|landscape|portrait|postcard|tabloid)\b/gi;
 // "Add a picture of a lemon": what the picture shows, which the page sets itself.
 export const PICTURE_OF = /\b(?:picture|image|drawing|illustration|photo|icon|graphic)\s+of\s+(?:a |an |the |some )?([a-z][a-z' -]{1,40}?)(?=\s*(?:$|[.,!?]|\b(?:on|to|at|in|and|please)\b))/i;
@@ -44,6 +46,9 @@ export function layoutAsks(text) {
   const ORD = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10, last: -1 };
   const ins = /\b(?:add|insert|put)\s+(?:an?\s+|the\s+)?([a-z][\w' -]{1,40}?)\s+(after|before)\s+(?:the\s+)?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|\d{1,2})(?:st|nd|rd|th)?\s*(?:one|item|performance|act|song|piece|talk|session|point|step|speaker|course|stop|day)?\b/i.exec(q);
   if (ins) out.insert = { text: ins[1].trim(), where: ins[2].toLowerCase(), at: ORD[ins[3].toLowerCase()] ?? Number(ins[3]) };
+  // A signature line for someone ("add a signature line for the instructor, Dana Wu": the 4B sent it back unchanged).
+  const sig = /\b(?:add|put|include)\s+(?:a\s+|another\s+)?signature(?:\s+line)?s?\s+for\s+(?:the\s+|our\s+|my\s+)?(?:([a-z][\w ]{1,30}?),?\s+)?((?:(?:Dr|Mr|Mrs|Ms|Miss|Prof)\.?\s+)?[A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+)*)/.exec(q);
+  if (sig) out.sign = [`${sig[2].trim()}${sig[1] ? `, ${sig[1].trim()[0].toUpperCase()}${sig[1].trim().slice(1)}` : ''}`];
   const pic = !out.backdrop && PICTURE_OF.exec(q);
   if (pic && !/\b(remove|delete|drop|no|without)\b/i.test(q)) out.picture = pic[1].trim();
   const cols = COLUMNS.exec(q);
@@ -234,7 +239,7 @@ export function themeFor(question, prev = null, about = '') {
   // Only where something goes: the look as it is, with that.
   const moves = layoutAsks(q);
   // (A document with no look of the page's, a report, keeps them too: they were dropped, 2026-11-07.)
-  if (!STYLE.test(q) && !hasColour(asked) && !PICTURES.test(q) && !DARK.test(q) && !LIGHT.test(q) && !FONT.test(q)) return Object.keys(moves).length ? { ...(prev ?? { name: topicOf(about) ?? 'modern', named: false, main: null, accent: null, pictures: true }), layout: { ...prev?.layout, ...moves } } : prev;
+  if (!STYLE.test(q) && !hasColour(asked) && !PICTURES.test(q) && !DARK.test(q) && !LIGHT.test(q) && !FONT.test(q)) return Object.keys(moves).length ? { ...(prev ?? { name: topicOf(about) ?? 'modern', named: false, main: null, accent: null, pictures: true }), layout: mergeMoves(prev?.layout, moves) } : prev;
   // A colour for a part keeps the look ("make the sea purple" on a camping document isn't the ocean look).
   let name = partly && prev ? prev.name : topicOf(q), cycled = false;
   if (!name) {
@@ -254,7 +259,7 @@ export function themeFor(question, prev = null, about = '') {
   const same = name === prev?.name;
   const parts = { ...(same ? prev.parts : {}), ...asked.parts };
   // Where things were moved survives a new look.
-  const layout = { ...prev?.layout, ...moves };
+  const layout = mergeMoves(prev?.layout, moves);
   const nopics = NO_PICTURES.test(q) || (!PICTURES.test(q) && !!prev?.nopics);
   const dark = !asked.parts.page && (DARK.test(q) || (!LIGHT.test(q) && !!prev?.dark));
   const minimal = MINIMAL.test(q) || (!!prev?.minimal && !/\b(decorat\w*|ornate|fancier|busier|more detail)\b/i.test(q));

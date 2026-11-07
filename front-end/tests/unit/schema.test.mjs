@@ -704,3 +704,13 @@ test('in a centred design, a checklist keeps its boxes and steps their numbers (
   assert.ok(pdf.includes('(1.) Tj') && pdf.includes('(2.) Tj'), 'numbers');
   assert.ok(/re B/.test(pdf), 'boxes');
 });
+
+test('"add a signature line for the instructor, Dana Wu": the page puts it in, in place of a placeholder, and later ones add up (the 4B sent it back unchanged, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const ts = documentTurns(['Make a certificate of completion for a first aid course for Jordan Lee', 'add a signature line for the instructor, Dana Wu', 'add a signature line for Principal Ms Ortiz', 'make it landscape']);
+  assert.ok(ts.slice(1).every((t) => t.restyle));
+  assert.deepEqual(ts[3].theme.layout.sign, ['Dana Wu, Instructor', 'Principal Ms Ortiz']);
+  const md = '---\ntype: certificate\n---\n# Certificate of Completion\nPresented to\n\n## Jordan Lee\n\n::: signature\n- [Name], [Role]\n- [Name], [Organization]\n:::';
+  const pdf = latin(makeDocument('pdf', md, ts[0].about, ts[3].theme, { revise: true }).bytes);
+  assert.ok(pdf.includes('(Dana Wu, Instructor) Tj') && pdf.includes('(Principal Ms Ortiz) Tj') && !pdf.includes('[Name]'));
+});

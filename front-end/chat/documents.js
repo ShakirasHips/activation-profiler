@@ -100,8 +100,9 @@ export function documentTurn(question, prev = null) {
     // ("Make the name bigger": a size, not a new name.)
     let said = hasColourAsk(q) ? q.replace(/\b(text|writing|words|fonts?|lettering)\b/gi, '') : q;
     if (/\b(bigger|larger|smaller|enlarge|shrink)\b/i.test(q)) said = said.replace(/\b(the|my|their|his|her) names?\b/gi, '');
-    // (An item put at a place in a list: the page's, not new words.)
+    // (An item put at a place in a list, or a signature line: the page's, not new words.)
     if (layoutAsks(q).insert) said = said.replace(/\b(add(?:ing)?|insert|put)\b/gi, '');
+    if (layoutAsks(q).sign) said = said.replace(/\b(add(?:ing)?|put|include|signed?|names?|lines?)\b/gi, '');
     // (A size, a line-up or a border asked of the text, the title or the name: the page's, not new words.)
     const moved = layoutAsks(q);
     if (moved.textSize || moved.align || moved.frame || moved.titleSize) said = said.replace(/\b(text|words|writing|fonts?|names?|title|border|frame)\b/gi, '');
@@ -1575,6 +1576,14 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     if (moves.icon === 'top' || moves.icon === 'bottom') doc.blocks = moved(doc.blocks, (b) => b.type === 'picture', moves.icon);
     if (moves.details === 'top' || moves.details === 'bottom') doc.blocks = moved(doc.blocks, (b) => b.type === 'fields', moves.details);
     if (moves.iconSize) for (const b of doc.blocks) if (b.type === 'picture') b.size = moves.iconSize === 'big' ? 'whole' : 'third';
+    // A signature line for the person asked: in place of a placeholder's ("[Name], [Role]"), else added.
+    for (const who of moves.sign ?? []) {
+      let sig = doc.blocks.find((b) => b.type === 'signature');
+      if (!sig) doc.blocks.push((sig = { type: 'signature', people: [] }));
+      if (sig.people.some((p) => p.toLowerCase().includes(who.split(',')[0].toLowerCase()))) continue;
+      const k = sig.people.findIndex((p) => /^\s*\[/.test(p));
+      if (k >= 0) sig.people[k] = who; else sig.people.push(who);
+    }
     // An item put in the list at the place asked (the first list with that many items; its own numbering follows).
     if (moves.insert) {
       const list = doc.blocks.find((b) => b.type === 'list' && b.items.length >= Math.abs(moves.insert.at));
