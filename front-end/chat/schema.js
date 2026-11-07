@@ -1085,7 +1085,8 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
             ls.forEach((l, i) => c.text(l, x + kw, yy + F(11) + i * F(14), { font: body.r, size: F(10), colour: t.ink }));
             c.line(x, yy + ls.length * F(14) + F(2), x + ww, yy + ls.length * F(14) + F(2), mix(t.paper, t.line, 0.6), 0.4);
           } }];
-        });
+        // A space under them, as under a paragraph (a CV's details touched the words under them, 2026-11-07).
+        }).concat(b.fields.length ? [{ h: S(8), draw: () => {} }] : []);
       }
       case 'signature': {
         const n = b.people.length, per = Math.min(n, 3), sw = (w - (per - 1) * S(24)) / per;

@@ -1179,6 +1179,21 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       page did in a second. "Undo that", "change it back" and "go back to how it was" now take back the last
       change (they were answered in the chat, or kept the change), and "put a picture of mountains in the
       background" puts one behind a poster.
+    - *Tickets, name tags, charts, letters and a CV* (`d11`–`d13`: a gig ticket, conference name tags, a chore chart,
+      a fun-run sign-up sheet, a reading deck for an assembly, a cover letter, a barista's CV). "Design a ticket" was
+      answered in the chat and a ticket the model called a poster was laid out on A4; name tags were a conference
+      poster with none of the names (a tag each now, in the PDF, Word and slides); a chore chart's and a sign-up
+      sheet's tables without bars at their ends were printed as text, and a sign-up sheet's three placeholder rows
+      became blank rows to write in; a small design with more than its page holds moves up a size rather than onto a
+      second tiny page. In a deck, "add a slide about choosing a good book after the second slide" was taken for a
+      list item (the model's now), "remove the last slide" and "change the title to …" are the page's, and "make the
+      text bigger" sets the slides' words larger. The cover letter was in the party look ("Bright Studio" read as
+      bright: a describing word in a name isn't the subject, and a letter, CV, invoice or agenda keeps its own plain
+      look), under a banner titled "Cover Letter Application" (a letter has no generic title), with notes on its
+      type, size and colours under the signature, a made-up street, phone, email and a 2023 date: made-up contact
+      details become placeholders unless the conversation gives them (then those), and the date is the day it is
+      written. The CV's "::: Contact Information :::" printed its details as loose lines (a block named between
+      marks is opened by them; its details go under the name, each "[placeholder]" named by its key).
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,

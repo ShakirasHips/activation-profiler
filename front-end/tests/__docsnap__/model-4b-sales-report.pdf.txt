@@ -26,10 +26,10 @@ p2 51,461 F2 9.5 Manager
 p2 102,461 F1 10.0 Sarah Jenkins
 p2 51,443 F2 9.5 Period
 p2 102,443 F1 10.0 1st Nov  31st Dec
-p2 51,389 F1 9.0 Alex Morgan, Sales Director
-p2 71,352 F2 13.0 Download Full Report
-p2 65,323 F1 10.5 Review regional variance
-p2 65,306 F1 10.5 Schedule team meeting
-p2 65,288 F1 10.5 Update budget forecast
+p2 51,381 F1 9.0 Alex Morgan, Sales Director
+p2 71,344 F2 13.0 Download Full Report
+p2 65,315 F1 10.5 Review regional variance
+p2 65,298 F1 10.5 Schedule team meeting
+p2 65,280 F1 10.5 Update budget forecast
 p2 51,76 F1 10.5 Generated on 20th January 2024
 p2 529,28 F1 8.0 2 / 2

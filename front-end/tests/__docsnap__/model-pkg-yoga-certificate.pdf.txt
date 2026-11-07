@@ -3,15 +3,15 @@ p1 105,664 F2 65.9 Yoga Studio
 p1 137,593 F2 65.9 Certificate
 p1 56,543 F3 30.8 Congratulations on completing your
 p1 89,503 F3 30.8 Green Leaf Yoga Studio class!
-p1 51,364 F2 20.9 Name
-p1 166,364 F1 22.0 [Your Name]
-p1 51,325 F2 20.9 Class
-p1 166,325 F1 22.0 Green Leaf Yoga
-p1 51,285 F2 20.9 Date
-p1 166,285 F1 22.0 January 1, 2024  December 31, 2024
-p1 51,246 F2 20.9 Location
-p1 166,246 F1 22.0 123 Yoga Lane, Cityville
-p1 51,206 F2 20.9 Discount
-p1 166,206 F1 22.0 15% off all classes at the downtown
-p1 166,175 F1 22.0 location
-p1 84,104 F2 10.7 I certify that I have completed the Green Leaf Yoga class at Green Leaf Yoga Studio.
+p1 51,373 F2 20.9 Name
+p1 166,373 F1 22.0 [Your Name]
+p1 51,333 F2 20.9 Class
+p1 166,333 F1 22.0 Green Leaf Yoga
+p1 51,294 F2 20.9 Date
+p1 166,294 F1 22.0 January 1, 2024  December 31, 2024
+p1 51,254 F2 20.9 Location
+p1 166,254 F1 22.0 123 Yoga Lane, Cityville
+p1 51,215 F2 20.9 Discount
+p1 166,215 F1 22.0 15% off all classes at the downtown
+p1 166,184 F1 22.0 location
+p1 84,95 F2 10.7 I certify that I have completed the Green Leaf Yoga class at Green Leaf Yoga Studio.

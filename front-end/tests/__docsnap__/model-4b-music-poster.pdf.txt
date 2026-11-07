@@ -1,30 +1,29 @@
 p1 161,716 F6 69.4 Sunburst
 p1 65,641 F6 69.4 Sounds Festival
-p1 185,607 F7 17.0 A Community Music Celebration
-p1 89,459 F5 12.8 Join the neighborhood for a weekend of live music, vintage vibes, and great food.
-p1 51,432 F6 11.5 Date
-p1 109,432 F5 12.2 Saturday 14 July
-p1 51,410 F6 11.5 Time
-p1 109,410 F5 12.2 12pm  8pm
-p1 51,388 F6 11.5 Location
-p1 109,388 F5 12.2 Town Green Plaza
-p1 51,366 F6 11.5 Entry
-p1 109,366 F5 12.2 Free for residents, £5 for visitors
-p1 68,345 F6 12.8 Live Bands
-p1 129,345 F5 12.8 : The Velvet Echoes, Funky
-p1 68,326 F5 12.8 Brass Band, The Midnight Groove
-p1 68,305 F6 12.8 Activities
-p1 119,305 F5 12.8 : Face painting, retro games, live
-p1 68,286 F5 12.8 DJ sets
-p1 324,345 F6 12.8 Food Stalls
-p1 385,345 F5 12.8 : BBQ, ice cream, artisan
-p1 324,326 F5 12.8 coffee
-p1 65,234 F6 26.7 3 Days
-p1 65,215 F5 10.3 Festival Duration
-p1 234,234 F6 26.7 20 Bands
-p1 234,215 F5 10.3 Local Artists
-p1 403,234 F6 26.3 500+ Guests
-p1 403,215 F5 10.3 Expected Attendance
-p1 113,146 F7 18.2 Music brings us all together, one beat at a time.
-p1 233,124 F5 11.5  Local Community Leader
-p1 221,74 F6 15.8 Save Your Spot Today
+p1 188,607 F7 16.7 A Community Music Celebration
+p1 93,461 F5 12.5 Join the neighborhood for a weekend of live music, vintage vibes, and great food.
+p1 51,434 F6 11.3 Date
+p1 108,434 F5 11.9 Saturday 14 July
+p1 51,412 F6 11.3 Time
+p1 108,412 F5 11.9 12pm  8pm
+p1 51,391 F6 11.3 Location
+p1 108,391 F5 11.9 Town Green Plaza
+p1 51,369 F6 11.3 Entry
+p1 108,369 F5 11.9 Free for residents, £5 for visitors
+p1 67,339 F6 12.5 Live Bands
+p1 127,339 F5 12.5 : The Velvet Echoes, Funky
+p1 67,321 F5 12.5 Brass Band, The Midnight Groove
+p1 67,300 F6 12.5 Activities
+p1 117,300 F5 12.5 : Face painting, retro games, live
+p1 67,282 F5 12.5 DJ sets
+p1 324,339 F6 12.5 Food Stalls
+p1 383,339 F5 12.5 : BBQ, ice cream, artisan coffee
+p1 65,230 F6 26.2 3 Days
+p1 65,212 F5 10.1 Festival Duration
+p1 234,230 F6 26.2 20 Bands
+p1 234,212 F5 10.1 Local Artists
+p1 402,230 F6 26.2 500+ Guests
+p1 402,212 F5 10.1 Expected Attendance
+p1 116,144 F7 17.9 Music brings us all together, one beat at a time.
+p1 235,123 F5 11.3  Local Community Leader
+p1 223,73 F6 15.5 Save Your Spot Today

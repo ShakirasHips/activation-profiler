@@ -9,59 +9,59 @@ p1 51,499 F2 9.5 Core Topic
 p1 112,499 F1 10.0 Safety, Gear, Maps
 p1 51,481 F2 9.5 Goal
 p1 112,481 F1 10.0 Responsible Exploration
-p1 77,449 F8 15.0 SLIDE 2: THE GOLDEN RULES OF HIKING
-p1 51,427 F2 10.5 Essential Safety Tips
-p1 65,405 F2 10.5 Plan Your Trip
-p1 136,405 F1 10.5 : Tell someone your route and
-p1 65,390 F1 10.5 expected return time.
-p1 65,372 F2 10.5 Check the Weather
-p1 159,372 F1 10.5 : Avoid hiking in extreme
-p1 65,357 F1 10.5 heat, storms, or heavy rain.
-p1 320,405 F2 10.5 Stay on the Trail
-p1 401,405 F1 10.5 : Straying off-trail increases
-p1 320,390 F1 10.5 the risk of getting lost.
-p1 51,333 F1 10.5 Drink water regularly, even if you don't feel thirsty. Dehydration can happen quickly in the sun.
-p1 51,311 F2 9.5 Rule 1
-p1 91,311 F1 10.0 Plan ahead
-p1 51,293 F2 9.5 Rule 2
-p1 91,293 F1 10.0 Check conditions
-p1 51,275 F2 9.5 Rule 3
-p1 91,275 F1 10.0 Know your limits
-p1 77,242 F8 15.0 SLIDE 3: WHAT TO PACK
-p1 51,221 F2 10.5 Essential Gear Checklist
-p1 57,194 F2 9.5 Item Category
-p1 153,194 F2 9.5 Essential Items
-p1 320,194 F2 9.5 Why It Matters
-p1 57,172 F1 9.5 Navigation
-p1 153,172 F1 9.5 Map, Compass, Phone
-p1 320,172 F1 9.5 Never hike without a map and compass.
-p1 57,150 F1 9.5 Hydration
-p1 153,150 F1 9.5 Water Bottle, Electrolytes
-p1 320,150 F1 9.5 Prevents fatigue and heat illness.
-p1 57,128 F1 9.5 Protection
-p1 153,128 F1 9.5 Sunscreen, Hat, Sunglasses
-p1 320,128 F1 9.5 Shields skin and eyes from UV damage.
-p1 57,106 F1 9.5 First Aid
-p1 153,106 F1 9.5 Bandages, Blister Plasters
-p1 320,106 F1 9.5 Treats minor injuries on the go.
+p1 77,441 F8 15.0 SLIDE 2: THE GOLDEN RULES OF HIKING
+p1 51,419 F2 10.5 Essential Safety Tips
+p1 65,397 F2 10.5 Plan Your Trip
+p1 136,397 F1 10.5 : Tell someone your route and
+p1 65,382 F1 10.5 expected return time.
+p1 65,364 F2 10.5 Check the Weather
+p1 159,364 F1 10.5 : Avoid hiking in extreme
+p1 65,349 F1 10.5 heat, storms, or heavy rain.
+p1 320,397 F2 10.5 Stay on the Trail
+p1 401,397 F1 10.5 : Straying off-trail increases
+p1 320,382 F1 10.5 the risk of getting lost.
+p1 51,325 F1 10.5 Drink water regularly, even if you don't feel thirsty. Dehydration can happen quickly in the sun.
+p1 51,303 F2 9.5 Rule 1
+p1 91,303 F1 10.0 Plan ahead
+p1 51,285 F2 9.5 Rule 2
+p1 91,285 F1 10.0 Check conditions
+p1 51,267 F2 9.5 Rule 3
+p1 91,267 F1 10.0 Know your limits
+p1 77,226 F8 15.0 SLIDE 3: WHAT TO PACK
+p1 51,205 F2 10.5 Essential Gear Checklist
+p1 57,178 F2 9.5 Item Category
+p1 153,178 F2 9.5 Essential Items
+p1 320,178 F2 9.5 Why It Matters
+p1 57,156 F1 9.5 Navigation
+p1 153,156 F1 9.5 Map, Compass, Phone
+p1 320,156 F1 9.5 Never hike without a map and compass.
+p1 57,134 F1 9.5 Hydration
+p1 153,134 F1 9.5 Water Bottle, Electrolytes
+p1 320,134 F1 9.5 Prevents fatigue and heat illness.
+p1 57,112 F1 9.5 Protection
+p1 153,112 F1 9.5 Sunscreen, Hat, Sunglasses
+p1 320,112 F1 9.5 Shields skin and eyes from UV damage.
+p1 57,90 F1 9.5 First Aid
+p1 153,90 F1 9.5 Bandages, Blister Plasters
+p1 320,90 F1 9.5 Treats minor injuries on the go.
 p1 529,28 F1 8.0 1 / 4
 p2 51,492 F3 10.5 Caption: Properly packed gear is your safety net.
 p2 51,469 F2 9.5 Must-Have
 p2 121,469 F1 10.0 Water, Map, Sun Protection
 p2 51,451 F2 9.5 Nice-to-Have
 p2 121,451 F1 10.0 Trekking poles, Snacks
-p2 77,419 F8 15.0 SLIDE 4: READING TOPOGRAPHIC MAPS
-p2 51,398 F2 10.5 Understanding Contour Lines
-p2 51,154 F3 10.5 Caption: Contour lines connect points of equal elevation.
-p2 65,132 F2 10.5 Contour Lines
-p2 136,132 F1 10.5 : Lines that connect points of the
-p2 65,117 F1 10.5 same elevation.
-p2 65,99 F2 10.5 Close Lines
-p2 124,99 F1 10.5 : Steep slope (climb harder).
-p2 320,132 F2 10.5 Wide Lines
-p2 375,132 F1 10.5 : Gentle slope (easier climb).
-p2 320,114 F2 10.5 Blue Lines
-p2 373,114 F1 10.5 : Rivers and streams.
+p2 77,411 F8 15.0 SLIDE 4: READING TOPOGRAPHIC MAPS
+p2 51,390 F2 10.5 Understanding Contour Lines
+p2 51,146 F3 10.5 Caption: Contour lines connect points of equal elevation.
+p2 65,124 F2 10.5 Contour Lines
+p2 136,124 F1 10.5 : Lines that connect points of the
+p2 65,109 F1 10.5 same elevation.
+p2 65,91 F2 10.5 Close Lines
+p2 124,91 F1 10.5 : Steep slope (climb harder).
+p2 320,124 F2 10.5 Wide Lines
+p2 375,124 F1 10.5 : Gentle slope (easier climb).
+p2 320,106 F2 10.5 Blue Lines
+p2 373,106 F1 10.5 : Rivers and streams.
 p2 529,28 F1 8.0 2 / 4
 p3 51,781 F1 10.5 When a V shape points uphill, it indicates a valley. When it points downhill, it indicates a ridge.
 p3 51,758 F2 9.5 Key Concept
@@ -70,37 +70,37 @@ p3 51,740 F2 9.5 Key Concept
 p3 121,740 F1 10.0 Slope Steepness
 p3 51,722 F2 9.5 Key Concept
 p3 121,722 F1 10.0 Water Flow
-p3 77,690 F8 15.0 SLIDE 5: LOCAL TRAIL HIGHLIGHTS
-p3 51,668 F2 10.5 Fun Facts About Our Area
-p3 51,357 F3 10.5 Caption: Discovering the hidden gems of our local trails.
-p3 65,335 F2 10.5 The Old Mill Trail
-p3 149,335 F1 10.5 : Famous for its historic stone
-p3 65,320 F1 10.5 bridges and 19th-century architecture.
-p3 65,302 F2 10.5 River Bend Path
-p3 146,302 F1 10.5 : Known for spotting herons
-p3 65,287 F1 10.5 and kingfishers along the water's edge.
-p3 320,335 F2 10.5 Sunrise Peak
-p3 386,335 F1 10.5 : Offers the best panoramic views
-p3 320,320 F1 10.5 of the valley below at dawn.
-p3 64,243 F4 15.0 Nature is not a thing to be conquered, but a friend
-p3 230,223 F4 15.0 to be enjoyed.
-p3 51,195 F1 10.5 Did you know? Some local trails are designated as "Wilderness" areas with no human structures.
-p3 77,158 F8 15.0 SLIDE 6: QUICK QUIZ
-p3 51,136 F2 10.5 Test Your Knowledge
-p3 51,113 F2 9.5 Question 1
-p3 112,113 F1 10.0 What should you always tell someone about before hiking?
-p3 51,95 F2 9.5 Answer
-p3 112,95 F1 10.0 Your route and expected return time
-p3 51,77 F2 9.5 Question 2
-p3 112,77 F1 10.0 What do close contour lines indicate?
+p3 77,682 F8 15.0 SLIDE 5: LOCAL TRAIL HIGHLIGHTS
+p3 51,660 F2 10.5 Fun Facts About Our Area
+p3 51,349 F3 10.5 Caption: Discovering the hidden gems of our local trails.
+p3 65,327 F2 10.5 The Old Mill Trail
+p3 149,327 F1 10.5 : Famous for its historic stone
+p3 65,312 F1 10.5 bridges and 19th-century architecture.
+p3 65,294 F2 10.5 River Bend Path
+p3 146,294 F1 10.5 : Known for spotting herons
+p3 65,279 F1 10.5 and kingfishers along the water's edge.
+p3 320,327 F2 10.5 Sunrise Peak
+p3 386,327 F1 10.5 : Offers the best panoramic views
+p3 320,312 F1 10.5 of the valley below at dawn.
+p3 64,235 F4 15.0 Nature is not a thing to be conquered, but a friend
+p3 230,215 F4 15.0 to be enjoyed.
+p3 51,187 F1 10.5 Did you know? Some local trails are designated as "Wilderness" areas with no human structures.
+p3 77,150 F8 15.0 SLIDE 6: QUICK QUIZ
+p3 51,128 F2 10.5 Test Your Knowledge
+p3 51,105 F2 9.5 Question 1
+p3 112,105 F1 10.0 What should you always tell someone about before hiking?
+p3 51,87 F2 9.5 Answer
+p3 112,87 F1 10.0 Your route and expected return time
 p3 529,28 F1 8.0 3 / 4
-p4 51,780 F2 9.5 Answer
-p4 112,780 F1 10.0 A steep slope
-p4 51,762 F2 9.5 Question 3
-p4 112,762 F1 10.0 What is the best way to prevent blisters?
-p4 51,744 F2 9.5 Answer
-p4 112,744 F1 10.0 Wear proper footwear and use blister plasters
-p4 71,712 F2 13.0 Check your answers against the guide
-p4 51,683 F1 10.5 Keep practicing these skills for your next adventure!
+p4 51,780 F2 9.5 Question 2
+p4 112,780 F1 10.0 What do close contour lines indicate?
+p4 51,762 F2 9.5 Answer
+p4 112,762 F1 10.0 A steep slope
+p4 51,744 F2 9.5 Question 3
+p4 112,744 F1 10.0 What is the best way to prevent blisters?
+p4 51,726 F2 9.5 Answer
+p4 112,726 F1 10.0 Wear proper footwear and use blister plasters
+p4 71,686 F2 13.0 Check your answers against the guide
+p4 51,657 F1 10.5 Keep practicing these skills for your next adventure!
 p4 51,76 F1 10.5 Remember: Always check the weather forecast before heading out.
 p4 529,28 F1 8.0 4 / 4

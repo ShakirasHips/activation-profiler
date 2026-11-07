@@ -1,33 +1,33 @@
-p1 66,777 F2 26.9 Greenfield High School Science Fair
-p1 186,757 F3 12.6 Annual Showcase of Student Innovation
-p1 171,586 F1 9.4 Join us for an inspiring celebration of curiosity and discovery.
-p1 51,566 F2 8.5 Date
-p1 125,566 F1 9.0 April 5th, 2025
-p1 51,550 F2 8.5 Location
-p1 125,550 F1 9.0 School Gymnasium
-p1 51,534 F2 8.5 Student Tickets
-p1 125,534 F1 9.0 $10
-p1 51,517 F2 8.5 Adult Tickets
-p1 125,517 F1 9.0 $15
-p1 255,488 F2 13.5 Event Details
-p1 51,473 F1 9.4 The annual Science Fair brings together the brightest minds at Greenfield High. Attendees will explore groundbreaking
-p1 128,459 F1 9.4 experiments, hear from expert judges, and witness the future of science firsthand.
-p1 61,422 F2 19.8 100% Student-Led
-p1 61,408 F1 7.6 Value
-p1 313,422 F2 19.4 Community Engagement
-p1 313,408 F1 7.6 Label
-p1 119,371 F2 8.5 Student Entry
-p1 239,371 F2 8.5 Adult Entry
-p1 161,351 F1 8.5 $10
-p1 271,351 F1 8.5 $15
-p1 265,307 F2 13.5 Attendees
-p1 249,292 F1 9.4 Students (Under 18)
-p1 249,276 F1 9.4 Adults (18+)
-p1 249,260 F1 9.4 Teachers/Guests
-p1 246,226 F2 13.5 Important Notes
-p1 216,210 F1 9.4 Tickets must be purchased at the door.
-p1 188,194 F1 9.4 No outside food or drinks allowed in the gymnasium.
-p1 198,179 F1 9.4 Please bring a camera to capture the moments.
-p1 212,145 F2 11.7 Buy tickets at the school office
-p1 222,86 F1 8.1 Sarah Jenkins, Science Department Head
-p1 218,61 F1 9.4 Greenfield High School Administration
+p1 68,778 F2 26.6 Greenfield High School Science Fair
+p1 187,758 F3 12.4 Annual Showcase of Student Innovation
+p1 172,587 F1 9.3 Join us for an inspiring celebration of curiosity and discovery.
+p1 51,567 F2 8.4 Date
+p1 124,567 F1 8.9 April 5th, 2025
+p1 51,551 F2 8.4 Location
+p1 124,551 F1 8.9 School Gymnasium
+p1 51,535 F2 8.4 Student Tickets
+p1 124,535 F1 8.9 $10
+p1 51,519 F2 8.4 Adult Tickets
+p1 124,519 F1 8.9 $15
+p1 256,484 F2 13.3 Event Details
+p1 54,468 F1 9.3 The annual Science Fair brings together the brightest minds at Greenfield High. Attendees will explore groundbreaking
+p1 130,454 F1 9.3 experiments, hear from expert judges, and witness the future of science firsthand.
+p1 61,417 F2 19.5 100% Student-Led
+p1 61,404 F1 7.5 Value
+p1 313,418 F2 19.4 Community Engagement
+p1 313,404 F1 7.5 Label
+p1 120,367 F2 8.4 Student Entry
+p1 240,367 F2 8.4 Adult Entry
+p1 161,348 F1 8.4 $10
+p1 271,348 F1 8.4 $15
+p1 265,305 F2 13.3 Attendees
+p1 250,289 F1 9.3 Students (Under 18)
+p1 250,273 F1 9.3 Adults (18+)
+p1 250,258 F1 9.3 Teachers/Guests
+p1 247,224 F2 13.3 Important Notes
+p1 217,209 F1 9.3 Tickets must be purchased at the door.
+p1 190,193 F1 9.3 No outside food or drinks allowed in the gymnasium.
+p1 199,177 F1 9.3 Please bring a camera to capture the moments.
+p1 213,144 F2 11.5 Buy tickets at the school office
+p1 223,86 F1 8.0 Sarah Jenkins, Science Department Head
+p1 219,61 F1 9.3 Greenfield High School Administration

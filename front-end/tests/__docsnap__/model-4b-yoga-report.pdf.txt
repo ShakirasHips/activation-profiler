@@ -16,9 +16,9 @@ p1 51,212 F2 9.5 Membership Growth
 p1 154,212 F1 10.0 145 active members
 p1 51,194 F2 9.5 Class Attendance
 p1 154,194 F1 10.0 87% average
-p1 64,157 F3 15.0 We are thrilled to see such a strong commitment from our community
-p1 224,137 F3 15.0 as we grow together.
-p1 232,119 F1 9.5  Sarah Jenkins, Studio Owner
+p1 64,149 F3 15.0 We are thrilled to see such a strong commitment from our community
+p1 224,129 F3 15.0 as we grow together.
+p1 232,111 F1 9.5  Sarah Jenkins, Studio Owner
 p1 529,28 F1 8.0 1 / 3
 p2 77,766 F2 15.0 Membership Growth Analysis
 p2 51,744 F1 10.5 Membership numbers have increased steadily across all three months, with the most significant jump
