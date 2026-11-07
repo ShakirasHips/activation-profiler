@@ -917,6 +917,12 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
           } };
         });
         const out = [];
+        // Centred, a list of steps or things to tick is set as a left-aligned block in the middle, so its numbers
+        // and boxes stay (a recipe card's checklist and method lost them, 2026-11-07); other lists stay centred.
+        const marked = al === 'centre' && (b.ordered || b.items.some((it) => /^\s*\[[ xX✓✔]?\]/.test(plain(it.lines[0]))));
+        const la = marked ? 'left' : al;
+        const wide = marked ? Math.min(w, Math.max(...b.items.map((it) => c.width(it.lines.map((x) => plain(x)).join(' '), S(10.5), body.r))) + S(30)) : w;
+        const shift = marked ? (w - wide) / 2 : 0;
         const walk = (l, level) => {
           let n = l.start;
           for (const it of l.items) {
@@ -929,7 +935,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
             if (box) { let cut = box[0].length; rs = rs.map((r) => { if (cut <= 0) return r; const take = Math.min(cut, r.t.length); cut -= take; return { ...r, t: r.t.slice(take) }; }).filter((r) => r.t); }
             const done = box && box[1].trim();
             if (done) rs = rs.map((r) => ({ ...r, s: true }));
-            const lineAtoms = richAtoms(rs, w, { indent: al === 'centre' ? 0 : ind, al, after: S(2.5), colour: done ? muted(t) : t.ink, first: al === 'centre' ? null : (x, yy) => {
+            const lineAtoms = richAtoms(rs, wide, { indent: la === 'centre' ? 0 : ind, al: la, after: S(2.5), colour: done ? muted(t) : t.ink, first: la === 'centre' ? null : (x, yy) => {
               const mx = x + ind - S(13);
               if (box) { c.rect(mx, yy + size * 0.45, size * 0.78, size * 0.78, 'FFFFFF', t.box, 0.8); if (box[1].trim()) c.line(mx + 1.5, yy + size * 0.85, mx + size * 0.7, yy + size * 0.6, t.accent, 1.2); }
               else if (mark) c.text(mark, mx, yy + size * 1.2, { font: body.b, size, colour: t.accent });
@@ -937,6 +943,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
             } });
             // Its lines go together (in two columns an item's second line began the next column).
             for (const a of lineAtoms.slice(1)) a.cont = true;
+            if (shift) for (const a of lineAtoms) { const d = a.draw; a.draw = (x, yy, ww) => d(x + shift, yy, wide); }
             out.push(...lineAtoms);
             if (it.sub) walk(it.sub, level + 1);
           }

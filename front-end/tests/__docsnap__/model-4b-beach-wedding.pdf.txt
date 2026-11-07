@@ -27,9 +27,9 @@ p1 148,224 F5 7.0 Please confirm your attendance by
 p1 246,224 F6 7.0 May 1st
 p1 270,224 F5 7.0 .
 p1 151,212 F5 7.0 Parking is available at the resort entrance.
-p1 184,197 F5 7.0 RSVP by May 1st
-p1 178,185 F5 7.0 Include $250 guest fee
-p1 168,173 F5 7.0 Confirm dietary requirements
+p1 164,197 F5 7.0 RSVP by May 1st
+p1 164,185 F5 7.0 Include $250 guest fee
+p1 164,173 F5 7.0 Confirm dietary requirements
 p1 66,145 F7 10.0 Marriage is not a problem to be solved, but a reality to be embraced.
 p1 200,133 F5 6.3  Sarah
 p1 176,91 F5 6.0 Sarah & James, The Couple

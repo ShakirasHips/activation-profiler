@@ -21,9 +21,9 @@ p1 239,371 F2 8.5 Adult Entry
 p1 161,351 F1 8.5 $10
 p1 271,351 F1 8.5 $15
 p1 265,307 F2 13.5 Attendees
-p1 255,292 F1 9.4 Students (Under 18)
-p1 272,276 F1 9.4 Adults (18+)
-p1 262,260 F1 9.4 Teachers/Guests
+p1 249,292 F1 9.4 Students (Under 18)
+p1 249,276 F1 9.4 Adults (18+)
+p1 249,260 F1 9.4 Teachers/Guests
 p1 246,226 F2 13.5 Important Notes
 p1 216,210 F1 9.4 Tickets must be purchased at the door.
 p1 188,194 F1 9.4 No outside food or drinks allowed in the gymnasium.

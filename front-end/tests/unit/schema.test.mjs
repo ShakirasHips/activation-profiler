@@ -698,3 +698,9 @@ test('"add an interval after the third performance": the page puts it there (the
   assert.deepEqual(items(ts[1].theme), ['Choir', 'Band', 'Strings', 'Interval', 'Drama', 'Dance', 'Finale']);
   assert.equal(documentTurns(['Create a programme for our school concert', 'add a welcome before the first item'])[1].theme.layout.insert.where, 'before');
 });
+
+test('in a centred design, a checklist keeps its boxes and steps their numbers (a recipe card lost both, 2026-11-07)', () => {
+  const pdf = latin(docPdf(parseDoc('---\ntype: recipe\npage: A5\n---\n# Banana Bread\nA loaf\n\n## Ingredients\n- [ ] 3 ripe bananas\n- [ ] 2 cups flour\n\n## Method\n1. Mash the bananas.\n2. Mix in the flour.')).bytes);
+  assert.ok(pdf.includes('(1.) Tj') && pdf.includes('(2.) Tj'), 'numbers');
+  assert.ok(/re B/.test(pdf), 'boxes');
+});
