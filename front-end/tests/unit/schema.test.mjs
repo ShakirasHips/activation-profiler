@@ -2123,3 +2123,12 @@ test('"make it fancier", "posher", "classier", "more glamorous" are the elegant 
     assert.ok(t.restyle && t.theme.name === 'elegant' && t.theme.named, a);
   }
 });
+
+test('a weekday the person gave that its date isn\'t ("Saturday 14 March 2027", a Sunday) is kept as they wrote it and the clash said (the page corrected their own words, 2026-11-07); the model\'s own wrong weekday is still put right', async () => {
+  const q = "Make a birthday invitation for Mia's 7th, Saturday 14 March 2027 at 2pm";
+  const md = '---\ntype: invitation\n---\n# Mia\n\n::: fields\n- Date: Saturday 14 March 2027\n:::\n\nReply by Sunday 8 March 2027.';
+  const d = makeDocument('pdf', md, q, null, { heard: q });
+  assert.match(d.words, /Date:\*\* Saturday 14 March 2027/);
+  assert.equal(d.dateClash, '14 March 2027 is a Sunday, not a Saturday: say which you meant.');
+  assert.match(d.words, /Reply by Monday 8 March 2027/, "the model's own put right");
+});

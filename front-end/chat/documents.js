@@ -1896,10 +1896,18 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     {
       const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'], DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
       const WD = /\b(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day(,?\s+)(?:(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([A-Z][a-z]+)|([A-Z][a-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?)(,?\s+)((?:19|20)\d{2})\b/g;
+      // (The person's own words are kept and the clash said instead: "Saturday 14 March 2027" asked for is a Sunday,
+      // and which they meant is theirs to say.)
+      const theirs = `${question ?? ''} ${heard ?? ''}`.toLowerCase().replace(/\s+/g, ' ');
       const fix = (text) => String(text ?? '').replace(WD, (m, wd, sep, d1, m1, m2, d2, sep2, y) => {
         const mi = MON.indexOf(String(m1 ?? m2).slice(0, 3).toLowerCase()), d = Number(d1 ?? d2);
         if (mi < 0 || !(d >= 1 && d <= 31)) return m;
         const real = DAYS[new Date(Date.UTC(Number(y), mi, d)).getUTCDay()];
+        if (real.toLowerCase().startsWith(wd.toLowerCase())) return m;
+        if (theirs.includes(`${wd}day`.toLowerCase()) && theirs.includes(String(d)) && theirs.includes(String(m1 ?? m2).toLowerCase())) {
+          doc.dateClash = `${d} ${String(m1 ?? m2)} ${y} is a ${real}, not a ${wd}day: say which you meant.`;
+          return m;
+        }
         return `${real}${m.slice(`${wd}day`.length)}`;
       });
       const runs = (rs) => rs.map((r) => ({ ...r, t: fix(r.t) }));
@@ -2155,10 +2163,10 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       if (/^(yes|true|on)$/i.test(doc.meta.justify ?? '')) html = html.replace('</style>', '.page p, .page li { text-align: justify; hyphens: auto; }</style>');
       // (And its line spacing.)
       if (doc.meta.spacing === 'double' || doc.meta.spacing === 'onehalf') html = html.replace('</style>', `.page p, .page li { line-height: ${doc.meta.spacing === 'double' ? 2 : 1.5}; }</style>`);
-      return { name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: docxSchema(doc, t), html, schema: true, words: docMarkdown(doc), short: shortOf(doc, question), unmatched: doc.unmatched ?? [], outline: outlineOnly(markdown, doc), sources: citedOf(doc) };
+      return { name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: docxSchema(doc, t), html, schema: true, words: docMarkdown(doc), short: shortOf(doc, question), unmatched: doc.unmatched ?? [], outline: outlineOnly(markdown, doc), sources: citedOf(doc), dateClash: doc.dateClash ?? null };
     }
-    if (kind === 'pptx') return { name, mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', bytes: pptxSchema(doc, t), html: slidesHtmlSchema(doc, t), schema: true, words: docMarkdown(doc), unmatched: doc.unmatched ?? [], outline: outlineOnly(markdown, doc), sources: citedOf(doc) };
-    return { name, mime: 'application/pdf', bytes: docPdf(doc, spec).bytes, html: null, schema: true, words: docMarkdown(doc), short: shortOf(doc, question), unmatched: doc.unmatched ?? [], outline: outlineOnly(markdown, doc), sources: citedOf(doc) };
+    if (kind === 'pptx') return { name, mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', bytes: pptxSchema(doc, t), html: slidesHtmlSchema(doc, t), schema: true, words: docMarkdown(doc), unmatched: doc.unmatched ?? [], outline: outlineOnly(markdown, doc), sources: citedOf(doc), dateClash: doc.dateClash ?? null };
+    return { name, mime: 'application/pdf', bytes: docPdf(doc, spec).bytes, html: null, schema: true, words: docMarkdown(doc), short: shortOf(doc, question), unmatched: doc.unmatched ?? [], outline: outlineOnly(markdown, doc), sources: citedOf(doc), dateClash: doc.dateClash ?? null };
   }
   // A reply with a form's header (forms.js): its own layout as a PDF, or its fields set out as Markdown for the rest.
   const fm = frontMatter(markdown);
