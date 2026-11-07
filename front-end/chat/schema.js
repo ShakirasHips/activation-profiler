@@ -463,6 +463,14 @@ function block(type, name, args, inner, notes) {
         const m = /^([^:]{1,40}):\s*(.*)$/.exec(list[k]);
         fields.push(m ? [m[1].trim(), m[2].trim()] : ['', list[k]]);
       }
+      // A field whose value is the items under it ("- What we're selling:" over "  - Cupcakes", the 4B's bake sale):
+      // them, in a line.
+      for (let k = 0; k < fields.length; k++) {
+        if (!fields[k][0] || fields[k][1]) continue;
+        let e = k + 1;
+        while (e < fields.length && !fields[e][0]) e++;
+        if (e > k + 1) { fields[k][1] = fields.slice(k + 1, e).map(([, v]) => v).join(', '); fields.splice(k + 1, e - k - 1); }
+      }
       // A field with nothing in it ("Web: (none)", the 2B's business card) isn't one.
       return { type, fields: fields.filter(([k, v]) => !(k && /^\(?\s*(none|n\/?a|not given|not provided|-+|—)\s*\)?\.?$/i.test(v.trim()))) };
     }

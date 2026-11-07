@@ -719,3 +719,8 @@ test('a cupcake, a bake sale or cookies draw the cake (a cupcake had no picture,
   const { iconFor } = await import('../../chat/pictures.js');
   for (const s of ['cupcake', 'a bake sale', 'cookies and brownies']) assert.equal(iconFor(s), 'cake', s);
 });
+
+test("a field whose value is the items under it takes them in a line (the bake sale's list floated across the page, 2026-11-07)", () => {
+  const d = parseDoc("---\ntype: poster\n---\n# Bake Sale\n\n::: fields\n- When: Friday 3pm\n- What we're selling:\n  - Cupcakes\n  - Brownies\n  - Cookies\n- Where: The hall\n:::");
+  assert.deepEqual(d.blocks[0].fields, [['When', 'Friday 3pm'], ["What we're selling", 'Cupcakes, Brownies, Cookies'], ['Where', 'The hall']]);
+});
