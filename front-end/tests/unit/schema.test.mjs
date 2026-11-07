@@ -1563,3 +1563,13 @@ test('a seating plan\'s guests the conversation didn\'t name are lines to write 
   assert.ok(d.words.includes('- Sarah\n') && !/Michael|Emily|Patricia|Linda/.test(d.words));
   assert.ok(d.words.includes('The Old Mill') && !d.words.includes('a line under it'));
 });
+
+test('an infographic fills its page as a printed piece, not in the plain look unless asked (the 4B\'s sat in small type at the top of a plain page, 2026-11-07)', async () => {
+  const { documentTurn } = await import('../../chat/documents.js');
+  const q = 'Design an infographic about recycling at home';
+  const md = '---\ntype: infographic\nlook: plain\n---\n# Recycling at Home\nA guide\n\n## Sort your trash\nSeparate paper and glass.\n\n## Reduce waste\nBuy less packaging.\n\n## Reuse items\nKeep jars.';
+  const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, q, documentTurn(q).theme).bytes);
+  const size = (w) => Number(new RegExp(`/F\\d+ ([\\d.]+) Tf [^\\n]*?Td \\(${w}`).exec(pdf)?.[1]);
+  assert.ok(size('Sort your trash') > 16, `large (${size('Sort your trash')})`);
+  assert.notEqual(pdf, new TextDecoder('latin1').decode(makeDocument('pdf', md, q, { name: 'plain', named: true, main: null, accent: null, pictures: false }).bytes));
+});

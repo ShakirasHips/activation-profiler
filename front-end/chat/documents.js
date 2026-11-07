@@ -1733,6 +1733,8 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
         doc.blocks[k] = { type: 'chart', kind: 'bar', title: '', head: ['', pct ? '%' : ''], rows: rows.map((r) => [r[1].replace(/\*+/g, '').trim(), r[2].replace(',', '.')]) };
       }
     }
+    // (An infographic is pictures: not in the plain look, which has none, unless that was asked for.)
+    if (/infographic/i.test(doc.meta.type ?? '') && /^plain$/i.test(doc.meta.look ?? '') && !theme?.named) doc.meta.look = theme?.name && theme.name !== 'plain' ? theme.name : 'modern';
     // A look of an occasion or era the conversation doesn't call for (Christmas for a science-fair certificate, art
     // deco for a primary school assembly, the 4B's, 2026-11-07): the page's pick for the request instead.
     if (doc.meta.look) doc.meta.look = lookFor(doc.meta.look, `${question ?? ''} ${heard ?? ''}`, theme?.name && lookSuits(theme.name, `${question ?? ''}`) ? theme.name : 'modern');

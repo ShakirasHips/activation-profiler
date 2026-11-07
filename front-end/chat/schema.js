@@ -681,7 +681,7 @@ function pageSize(meta, doc = null) {
 // Kinds of document that are one page, laid out as a piece: centred, large, fitted to the page.
 // (A chore chart or a rota too: on the fridge, filling its page; it sat small at the top of one, 2026-11-07.)
 // (A programme too: a graduation's sat small at the top of an empty A4, 2026-11-07.)
-const PIECE = /\b(seating|table plan|programm?es?|order of service|running order|poster|flyer|flayer|invitation|invite|card|postcard|certificate|(?<!(?:service|support|repair|job|help ?desk|work|it|maintenance|trouble|bug|parking|speeding) )ticket|coupon|label|cover|sign|announcement|save the date|menu|chore chart|chart|rota|roster|tracker|planner)\b/i;
+const PIECE = /\b(infographic|seating|table plan|programm?es?|order of service|running order|poster|flyer|flayer|invitation|invite|card|postcard|certificate|(?<!(?:service|support|repair|job|help ?desk|work|it|maintenance|trouble|bug|parking|speeding) )ticket|coupon|label|cover|sign|announcement|save the date|menu|chore chart|chart|rota|roster|tracker|planner)\b/i;
 const yes = (v) => /^(yes|true|on|1)$/i.test(String(v ?? ''));
 const no = (v) => /^(no|false|off|0|none)$/i.test(String(v ?? ''));
 
@@ -1004,7 +1004,8 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
         const before = doc.blocks[doc.blocks.indexOf(b) - 1], to = /\b(presented|awarded|given) to\b|\bthis (?:is to )?certif(?:y|ies) that\b|\bin recognition of\b/i;
         const named = piece && /certificate|award|diploma/i.test(meta.type ?? '') && b === doc.blocks.find((x) => x.type === 'heading') && (to.test(doc.subtitle ?? '') || (before?.type === 'para' && to.test(plain(before.lines.flat()))));
         const lvl = Math.min(3, b.level), size = S(named ? 30 * (t.layout?.byName ? sized(t.layout?.titleSize) : 1) : [20, 15, 12.5][lvl - 1] * (piece ? 1.2 : 1) * sized(t.layout?.headingsSize)), text = inl(plain(b.runs));
-        const icon = t.pictures && lvl <= 2 && !piece ? iconFor(text, t.name) : null, is = size * 1.35;
+        // (An infographic's points have their icons, as a page's sections do: it is pictures and few words.)
+        const icon = t.pictures && lvl <= 2 && (!piece || /infographic/i.test(meta.type ?? '')) ? iconFor(text, t.name) : null, is = size * 1.35;
         const tx = icon && al !== 'centre' ? is + 6 : 0;
         const ls = c.wrap(((t.upper && t.layout?.caps !== 'none') || t.layout?.caps === 'headings') && lvl <= 2 ? text.toUpperCase() : text, size, w - tx, head.b);
         const rule = lvl <= 2 && t.rule && !piece;
