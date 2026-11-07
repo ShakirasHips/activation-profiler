@@ -1348,6 +1348,12 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       notes, left out now). The deck's slides of six two-line bullets were split with half the slide empty, two of
       them onto a slide holding one bullet (room for 12 lines where no icon stands by the words, and never a slide
       for one bullet; the hiking fixture showed a slide with an icon needs the narrower width counted).
+    - *More phrasings* (`d29`). Read first: a café's specials board with pumpkin soup took the autumn look (food's
+      now), "make it look like a chalkboard", "make it beachy" and "make the text huge" went to the model, "add a
+      photo of us" asked for a picture of "us", and "colour code the subjects" changed nothing silently. In the real
+      page afterwards every follow-up of the three conversations was the page's and held: a chalkboard board with
+      its prices standing out, a beachy save-the-date with people in its emblem and the names bigger, an office door
+      sign in huge red type.
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
