@@ -1718,7 +1718,14 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       // (Given as "12 Rose St", written "12 Rose Street": the same street.)
       markdown = markdown.replace(STREET, (x) => { const [n, w] = x.split(/\s+/); return new RegExp(`\\b${n}\\s+${w}\\b`, 'i').test(said) ? x : '[address]'; });
       // Its town, state and postcode on the line after ("San Francisco, CA 94102"): part of the made-up address.
-      markdown = markdown.replace(/^(\s*\[address\][ \t]*\n)[ \t]*[A-Z][A-Za-z .'-]{1,30},\s*[A-Z]{2,3}\s+\d{4,5}(?:-\d{4})?[ \t]*\n/m, (m, a, _o, all) => (said.includes(m.slice(a.length).trim()) ? m : a));
+      // (A UK or an Australian one too, "London, SW1A 1AA", "Carlton VIC 3053", and a country on its own after it.)
+      const TOWN = /^[ \t]*(?:[A-Z][A-Za-z .'-]{1,30},?\s*(?:[A-Z]{2,3}\s+\d{4,5}(?:-\d{4})?|[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}|\d{4})|United Kingdom|UK|Australia|United States|USA|New Zealand|Canada|Ireland)[ \t]*$/;
+      markdown = markdown.replace(/^(\s*\[address\][ \t]*\n)((?:[^\n]*\n){1,2})/m, (m, a, rest) => {
+        const lines = rest.split('\n').slice(0, -1), keep = [];
+        let gone = true;
+        for (const l of lines) { if (gone && TOWN.test(l) && !said.includes(l.trim())) continue; gone = false; keep.push(l); }
+        return a + keep.map((l) => `${l}\n`).join('');
+      });
     }
     const doc = parseDoc(markdown);
     // An essay asked for is one: its heading plain, and no tiles or charts (the 4B's university essay had both, of

@@ -1622,3 +1622,12 @@ test('the note\'s outline written back unfilled is reported; a header of type an
   assert.equal(makeDocument('pdf', md, q, documentTurn(q).theme).outline, true);
   assert.equal(makeDocument('pdf', '---\ntype: cover\nlook: ocean\n---\n# The Last Dragon\nby A. Rivers\n\n::: picture full | a dragon over a castle\n:::\n\nThe last flight begins.', q, documentTurn(q).theme).outline, false);
 });
+
+test('a made-up address\'s town, postcode and country go with it, UK and Australian ones too (the 4B\'s graduate cover letter, 2026-11-07)', () => {
+  const q = 'Write a cover letter for a graduate accountant role at Hartley & Co, from Daniel Wong';
+  const md = '---\ntype: letter\nlook: modern\n---\n# Graduate Accountant Application\n\nDaniel Wong\n123 Oakwood Avenue\nLondon, SW1A 1AA\nUnited Kingdom\nPhone: 0400 123 456\n\nDear Recruitment Team,\n\nI am writing to apply.\n\nYours sincerely,\n\nDaniel Wong';
+  const words = makeDocument('docx', md, q, null, { heard: `${q}\nadd my phone 0400 123 456` }).words;
+  assert.ok(words.includes('[address]') && !/London|SW1A|United Kingdom|Oakwood/.test(words) && words.includes('0400 123 456'));
+  const au = makeDocument('docx', md.replace('London, SW1A 1AA\nUnited Kingdom', 'Carlton VIC 3053'), q, null, { heard: q }).words;
+  assert.ok(!/Carlton/.test(au));
+});
