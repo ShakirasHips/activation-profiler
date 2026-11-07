@@ -16,7 +16,7 @@ export const asksForLook = (text) => STYLE.test(text) || DARK.test(text) || LIGH
 // The title, a design's details (when and where) and its pictures too (2026-11-07: "make the title bigger" and "move
 // the details to the bottom" on the 4B's flyer changed nothing), and how many columns.
 const PLACES = [['icon', /\b(hearts?|icons?|symbols?|emblem|motif|logo|pictures?|images?|photos?|cake|star)\b/i], ['title', /\b(title|headline|main heading|(?:the|my|their|his|her) name)\b/i],
-  ['details', /\b(details|info(?:rmation)?|the date|date and time|time and place|when and where|the time|the venue|location|address|fields)\b/i]];
+  ['details', /\b(details|info(?:rmation)?|the date|date and time|time and place|when and where|the time|the venue|location|address|fields|(?:phone )?number|contact)\b/i]];
 export const PAGE_ASK = /\b(a[3-6]|us letter|letter|legal|square|landscape|portrait|postcard|tabloid)\b/gi;
 // "Add a picture of a lemon": what the picture shows, which the page sets itself.
 export const PICTURE_OF = /\b(?:picture|image|drawing|illustration|photo|icon|graphic)\s+of\s+(?:a |an |the |some )?([a-z][a-z' -]{1,40}?)(?=\s*(?:$|[.,!?]|\b(?:on|to|at|in|and|please)\b))/i;

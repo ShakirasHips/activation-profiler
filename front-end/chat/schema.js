@@ -996,14 +996,16 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
       }
       case 'picture': return [pictureAtom(b, w)];
       case 'fields': {
-        const kw = Math.min(w * 0.34, Math.max(...b.fields.map(([k]) => c.width(k, S(9.5), body.b))) + S(12));
+        // The details bigger or smaller where asked ("make the details bigger", "the phone number bigger").
+        const fk = t.layout?.detailsSize === 'big' ? 1.3 : t.layout?.detailsSize === 'small' ? 0.85 : 1, F = (v) => S(v) * fk;
+        const kw = Math.min(w * 0.34, Math.max(...b.fields.map(([k]) => c.width(k, F(9.5), body.b))) + F(12));
         return b.fields.flatMap(([k, v]) => {
-          const ls = c.wrap(v || ' ', S(10), w - kw, body.r);
-          return [{ h: ls.length * S(14) + S(4), draw: (x, yy, ww) => {
-            if (al === 'centre' && !k) { c.para(v, x, yy, ww, { font: body.r, size: S(10), colour: t.ink, align: 'centre' }); return; }
-            c.text(k, x, yy + S(11), { font: body.b, size: S(9.5), colour: muted(t) });
-            ls.forEach((l, i) => c.text(l, x + kw, yy + S(11) + i * S(14), { font: body.r, size: S(10), colour: t.ink }));
-            c.line(x, yy + ls.length * S(14) + S(2), x + ww, yy + ls.length * S(14) + S(2), mix(t.paper, t.line, 0.6), 0.4);
+          const ls = c.wrap(v || ' ', F(10), w - kw, body.r);
+          return [{ h: ls.length * F(14) + F(4), draw: (x, yy, ww) => {
+            if (al === 'centre' && !k) { c.para(v, x, yy, ww, { font: body.r, size: F(10), colour: t.ink, align: 'centre' }); return; }
+            c.text(k, x, yy + F(11), { font: body.b, size: F(9.5), colour: muted(t) });
+            ls.forEach((l, i) => c.text(l, x + kw, yy + F(11) + i * F(14), { font: body.r, size: F(10), colour: t.ink }));
+            c.line(x, yy + ls.length * F(14) + F(2), x + ww, yy + ls.length * F(14) + F(2), mix(t.paper, t.line, 0.6), 0.4);
           } }];
         });
       }

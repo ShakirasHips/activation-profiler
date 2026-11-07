@@ -575,3 +575,14 @@ test("the 2B's header and fields, 2026-11-07: a slot's words with the value (\"<
   assert.deepEqual(d.meta, { type: 'poster', look: 'garden' });
   assert.deepEqual(d.blocks[0].fields, [['Phone', '0412 000 111']]);
 });
+
+test('"make the phone number bigger": the details set larger by the page (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const ts = documentTurns(['Make a lost dog poster for Max', 'make the phone number bigger', 'change the number to 0400 111 222']);
+  assert.equal(ts[1].restyle, true);
+  assert.equal(ts[1].theme.layout.detailsSize, 'big');
+  assert.ok(ts[2].revise && !ts[2].restyle);
+  const doc = '---\ntype: report\n---\n# Lost Dog\nMax\n\nHave you seen him?\n\n::: fields\n- Call: 0400 222 333\n:::';
+  const size = (theme) => Number(/\/F1 ([\d.]+) Tf[^(]*\(0400 222 333\) Tj/.exec(latin(makeDocument('pdf', doc, 'a report about a lost dog', theme, { revise: !!theme }).bytes))[1]);
+  assert.ok(size(ts[1].theme) > size(null) * 1.2);
+});
