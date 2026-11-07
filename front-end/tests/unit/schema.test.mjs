@@ -1480,3 +1480,19 @@ test('a part rewrite keeps a references list after the conclusion (headed or not
   // A heading the model wrote that isn't the part's own stays.
   assert.ok(withPart(essay, end, '## A New Heading\nNew words for the end.').includes('## A New Heading'));
 });
+
+test('design follow-ups that name a part: the date bigger, the price or address moved, the picture changed to something, everything centred; vegetables draw a carrot (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const { iconFor } = await import('../../chat/pictures.js');
+  const first = 'Design a flyer for a Saturday farmers market at Hillside Park, 7am to noon, free entry';
+  const turn = (a) => documentTurns([first, a])[1];
+  assert.equal(turn('make the date bigger').theme.layout.detailsSize, 'big');
+  assert.equal(turn('move the price to the top').theme.layout.details, 'top');
+  const addr = turn('put the address at the bottom');
+  assert.ok(addr.restyle && addr.theme.layout.details === 'bottom' && !addr.theme.layout.drop, 'the details, not a section called "address at"');
+  assert.equal(turn('change the picture to a carrot').theme.layout.picture, 'carrot');
+  assert.equal(turn('swap the picture for a basket of vegetables').theme.layout.picture, 'basket of vegetables');
+  assert.equal(turn('make everything centred').theme.layout.align, 'centre');
+  for (const a of ['make the date bigger', 'move the price to the top', 'change the picture to a carrot', 'make everything centred']) assert.ok(turn(a).restyle, a);
+  assert.equal(iconFor('a basket of vegetables', 'garden', false), 'carrot');
+});

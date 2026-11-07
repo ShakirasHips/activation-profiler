@@ -16,13 +16,14 @@ export const asksForLook = (text) => STYLE.test(text) || SOFT.test(text) || LOUD
 // The title, a design's details (when and where) and its pictures too (2026-11-07: "make the title bigger" and "move
 // the details to the bottom" on the 4B's flyer changed nothing), and how many columns.
 const PLACES = [['headings', /\b(?:headings?|section titles?|sub-?headings?)\b/i], ['icon', /\b(hearts?|icons?|symbols?|emblem|motif|logo|pictures?|pics?|images?|photos?|cake|star)\b/i], ['title', /\b(title|headline|main heading|(?:the|my|our|their|his|her) (?:\w+'s )?names?|\w+'s names?)\b/i],
-  ['details', /\b(details|info(?:rmation)?|the date|date and time|time and place|when and where|the time|the venue|location|address|fields|(?:phone )?number|contact)\b/i]];
+  ['details', /\b(details|info(?:rmation)?|the date|date and time|time and place|when and where|the time|the venue|location|address|fields|(?:phone )?number|contact|the price|the cost|the fee)\b/i]];
 // Moves asked before and now: the later wins, but signature lines add up.
 const mergeMoves = (before = {}, now = {}) => ({ ...before, ...now, ...(before.small || now.small ? { small: [...new Set([...(before.small ?? []), ...(now.small ?? [])])] } : {}), ...(before.sign || now.sign ? { sign: [...new Set([...(before.sign ?? []), ...(now.sign ?? [])])] } : {}), ...(before.drop || now.drop ? { drop: [...(before.drop ?? []), ...(now.drop ?? [])] } : {}) });
 // ("Letter" only as a paper: "a cover letter" was set on US Letter, 2026-11-07.)
 export const PAGE_ASK = /\b(a[3-6]|us letter|letter[- ]size(?:d)?|letter paper|legal(?:[- ]size)?|square|landscape|portrait|postcard|tabloid)\b/gi;
 // "Add a picture of a lemon": what the picture shows, which the page sets itself.
-export const PICTURE_OF = /\b(?:picture|image|drawing|illustration|photo|icon|graphic)\s+of\s+(?:a |an |the |some )?([a-z][a-z' -]{1,40}?)(?=\s*(?:$|[.,!?]|\b(?:on|to|at|in|and|please)\b))/i;
+// (Also "change the picture to a carrot", "swap the picture for a basket of vegetables": 2026-11-07, the model's.)
+export const PICTURE_OF = /\b(?:(?:picture|image|drawing|illustration|photo|icon|graphic)\s+of|(?:change|swap|replace|switch)\s+(?:the\s+)?(?:picture|image|photo|icon|drawing|graphic)\s+(?:to|for|with))\s+(?:a |an |the |some )?([a-z][a-z' -]{1,40}?)(?=\s*(?:$|[.,!?]|\b(?:on|to|at|in|and|please)\b))/i;
 const COLUMNS = /\b(one|single|1|two|2|three|3)[- ]columns?\b/i;
 export function layoutAsks(text) {
   const q = String(text ?? ''), out = {};
@@ -33,7 +34,7 @@ export function layoutAsks(text) {
   // nothing changed, 2026-11-07).
   if (/\b(text|words|writing|fonts?|type|everything|it all)\b[^.]*\b(bigger|larger|smaller)\b|\b(bigger|larger|smaller)\s+(text|fonts?|type|words|writing|letters)\b/i.test(q) && !/\b(title|headline|name)\b/i.test(q)) out.textSize = /smaller/i.test(q) ? 'small' : 'big';
   if (/\b(left[- ]align(?:ed)?|align(?:ed)?\s+(?:it\s+|everything\s+|the text\s+)?(?:to the\s+)?left|on the left)\b/i.test(q)) out.align = 'left';
-  else if (/\b(cent(?:er|re)(?:d)?\s+(?:it|everything|the text|all)|(?:align|put)\s+(?:it\s+|everything\s+)?(?:in the\s+)?(?:cent(?:er|re)|middle))\b/i.test(q)) out.align = 'centre';
+  else if (/\b(cent(?:er|re)(?:d)?\s+(?:it|everything|the text|all)|(?:everything|it all|the text|all of it)\s+(?:is\s+)?cent(?:er|re)d?|(?:align|put)\s+(?:it\s+|everything\s+)?(?:in the\s+)?(?:cent(?:er|re)|middle))\b/i.test(q)) out.align = 'centre';
   if (/\b(remove|no|without|drop|lose|get rid of)\b[^.]*\b(border|frame)\b/i.test(q)) out.frame = 'none';
   else if (/\b(add|put|give it|with|draw)\b[^.]*\b(border|frame)\b/i.test(q) && !hasColour(colourAsks(q))) out.frame = 'add';
   // A section, or all of it, as a checklist ("make the ingredients a checklist": the 4B sent it back unchanged).
@@ -80,7 +81,7 @@ export function layoutAsks(text) {
   // A section named, moved or taken out ("put education first", "move the skills section to the top", "remove the
   // references section": the model's, 2026-11-07).
   const PLACE_WORDS = /^(?:details?|date|time|venue|address|info(?:rmation)?|title|heading|name|picture|photo|image|icon|logo|heart|it|this|everything|text|price|phone(?: number)?|contact)$/i;
-  const named = !mv && /\b(?:put|move)\s+(?:the\s+|my\s+)?([a-z][\w &-]{2,30}?)(?:\s+section)?\s+(first|last|(?:to\s+)?(?:the\s+)?(?:top|start|beginning|front|end|bottom))\b/i.exec(q);
+  const named = !mv && /\b(?:put|move)\s+(?:the\s+|my\s+)?([a-z][\w &-]{2,30}?)(?:\s+section)?\s+(first|last|(?:(?:to|at)\s+)(?:the\s+)?(?:top|start|beginning|front|end|bottom))\b/i.exec(q);
   if (named && !PLACE_WORDS.test(named[1].trim())) out.drop = [...(out.drop ?? []), { op: 'move', what: 'section', at: named[1].trim(), to: /last|end|bottom/i.test(named[2]) ? 'end' : 'start' }];
   const gone = !cut && /\b(?:remove|delete|drop|take out|get rid of|lose)\s+(?:the\s+|my\s+)?([a-z][\w &-]{2,30}?)\s+section\b/i.exec(q);
   if (gone) out.drop = [...(out.drop ?? []), { what: 'section', at: gone[1].trim() }];
