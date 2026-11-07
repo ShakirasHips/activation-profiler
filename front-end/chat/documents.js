@@ -14,7 +14,7 @@ import { CSS_FONTS, OFFICE_FONTS, PAGE_ASK, PICTURE_OF, asksForLook, layoutAsks,
 const hasColourAsk = (q) => { const c = colourAsks(q); return c.main.length > 0 || Object.keys(c.parts).length > 0; };
 import { FORMS, formLook, formOf, frontMatter } from './forms.js';
 import { formPdf, invoiceSums } from './layouts.js';
-import { CHANGE_HEAD, STATUS_HEAD, TONE, TOTAL_ROW, changeOf, docMarkdown, docPdf, docSpec, docTheme, isSchema, menuItems, parseDoc, schemaMarkdown, statusTone, unknownLabel } from './schema.js';
+import { CHANGE_HEAD, STATUS_HEAD, TONE, TOTAL_ROW, arrangementAfter, changeOf, docMarkdown, docPdf, docSpec, docTheme, isSchema, menuItems, parseDoc, schemaMarkdown, statusTone, unknownLabel } from './schema.js';
 import { ART_ROOM, WORD_PICTURE_NS, artShapes, circle as circlePath, dmlShapes, iconFor, iconShapes, iconSvg, pdfShapes, pictureIcon, svgShapes, wordPicture } from './pictures.js';
 
 const WRITE = /\b(write|draft|make|create|generate|prepare|produce|put together|compose|type up|give me|need|want|design|lay out|layout|typeset|style|render|redesign|do (?:me |us )?(?:a|an|some)|(?:can|could|may) (?:i|we) (?:have|get)|i'?d (?:like|love)|i would (?:like|love)|how about)\b/i;
@@ -235,7 +235,7 @@ export function documentTurns(questions, judged = []) {
   return out;
 }
 // Asks for the change before to be taken back.
-const UNDO = /^\s*(?:(?:please|ok|hmm|actually|no),?\s+)*(?:undo(?: that| it| the last (?:change|one))?|change it back|put it back|revert(?: it| that)?|go back(?: to (?:how it was|what it was|the (?:old|previous|last|original|first)(?: one| version)?|before)|\s*[.!]?\s*$)|take that back|i (?:liked|preferred) (?:it )?(?:better )?before|the (?:old|previous|original|first) (?:one|version) was better)\b/i;
+const UNDO = /^\s*(?:(?:please|ok|hmm|actually|no),?\s+)*(?:undo(?: that| it| the last (?:change|one))?|change it back|put it back|revert(?: it| that)?|go back(?: to (?:how it was|what it was|the (?:old|previous|last|original|first)(?: one| version)?(?!\s+(?:layout|arrangement|design|colou?rs?|fonts?|look|title|heading))|before)|\s*[.!]?\s*$)|take that back|i (?:liked|preferred) (?:it )?(?:better )?before|the (?:old|previous|original|first) (?:one|version) was better)\b/i;
 
 // A message that may want a file though the lists above name none ("make me a handout", "is it possible to make me a
 // CV?", "something I can print"): the model is asked (chat-model.js's formatOf). Others, most of the chat, aren't.
@@ -2067,6 +2067,10 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     }
     // An item put in the list at the place asked (the first list with that many items; its own numbering follows).
     // (After or before an item named, "after the welcome": that item's list, where the model didn't put it there.)
+    // An arrangement asked for (schema.js's arrangementOf): one named, or so many on from the document's own.
+    // ("Back to the original layout": its own, by its title.)
+    if (moves.arrange === 'own') delete doc.meta.arrange;
+    else if (moves.arrange) { const n = moves.arrange === 'next' ? 1 : /^next(\d+)$/.exec(moves.arrange)?.[1]; doc.meta.arrange = n ? arrangementAfter(doc, Number(n)) : moves.arrange; }
     // A report's parts asked for: justified, a table of contents after the title, a cover page, page numbers, a
     // section on a new page, the title's line-up.
     if (moves.justify !== undefined) doc.meta.justify = moves.justify ? 'yes' : 'no';

@@ -18,7 +18,9 @@ export const asksForLook = (text) => STYLE.test(text) || SOFT.test(text) || LOUD
 const PLACES = [['headings', /\b(?:headings?|section titles?|slide titles?|titles|sub-?headings?)\b/i], ['icon', /\b(hearts?|icons?|symbols?|emblem|motif|logo|pictures?|pics?|images?|photos?|cake|star)\b/i], ['title', /\b(title|headline|main heading|masthead|nameplate|(?:the|my|our|their|his|her) (?:\w+'s )?names?|\w+'s names?)\b/i],
   ['details', /\b(details|info(?:rmation)?|the date|date and time|time and place|when and where|the time|the venue|location|address|fields|(?:phone )?number|contact|the price|the cost|the fee)\b/i]];
 // Moves asked before and now: the later wins, but signature lines add up.
-const mergeMoves = (before = {}, now = {}) => ({ ...before, ...now, ...(before.small || now.small ? { small: [...new Set([...(before.small ?? []), ...(now.small ?? [])])] } : {}), ...(before.sign || now.sign ? { sign: [...new Set([...(before.sign ?? []), ...(now.sign ?? [])])] } : {}), ...(before.drop || now.drop ? { drop: [...(before.drop ?? []), ...(now.drop ?? [])] } : {}) });
+// (An arrangement asked anew counts on: "try a different layout" twice is two on from the first, and a later colour
+// change keeps it, not a third.)
+const mergeMoves = (before = {}, now = {}) => ({ ...before, ...now, ...(now.arrange === 'next' ? { arrange: `next${(Number(/^next(\d+)$/.exec(before.arrange ?? '')?.[1]) || 0) + 1}` } : {}), ...(before.small || now.small ? { small: [...new Set([...(before.small ?? []), ...(now.small ?? [])])] } : {}), ...(before.sign || now.sign ? { sign: [...new Set([...(before.sign ?? []), ...(now.sign ?? [])])] } : {}), ...(before.drop || now.drop ? { drop: [...(before.drop ?? []), ...(now.drop ?? [])] } : {}) });
 // ("Letter" only as a paper: "a cover letter" was set on US Letter, 2026-11-07.)
 export const PAGE_ASK = /\b(a[0-6]|us letter|letter[- ]size(?:d)?|letter paper|legal(?:[- ]size)?|square|landscape|portrait|postcard|tabloid)\b/gi;
 // "Add a picture of a lemon": what the picture shows, which the page sets itself.
@@ -44,6 +46,13 @@ export function layoutAsks(text) {
   if (nb && !/^(?:it|this|everything|all|each|every)$/i.test(nb[1])) out.breakBefore = nb[1].toLowerCase();
   const ta = /\b(?:cent(?:er|re)|middle)\b[^.]{0,20}\btitle\b|\btitle\b[^.]{0,20}\b(?:cent(?:er|re)d?|in the middle)\b/i.test(q) ? 'centre' : /\btitle\b[^.]{0,20}\b(?:on the |to the )?left\b|\bleft[- ]align(?:ed)?\s+the\s+title\b/i.test(q) ? 'left' : null;
   if (ta) out.titleAlign = ta;
+  // How a piece is arranged (schema.js's arrangementOf): another ("try a different layout", "change the layout",
+  // "shake up the design"), the title on a side panel, a large title to the left (bold, "like a magazine"), or centred.
+  if (/\b(?:different|another|new|other|alternative)\s+(?:layout|arrangement|design layout)\b|\b(?:change|switch(?: up)?|mix up|shake up|rearrange|re-arrange)\s+(?:the\s+|its\s+)?(?:layout|arrangement|design)\b|\brearrange\b/i.test(q)) out.arrange = 'next';
+  else if (/\b(?:title|heading|name)s?\b[^.]{0,30}\b(?:on|down|at|in)\s+(?:a\s+|the\s+)?(?:left\s+)?(?:side|panel|sidebar)\b|\bside\s+panel\b|\b(?:colou?red\s+)?(?:panel|column|strip)\s+(?:down|on)\s+the\s+(?:left|side)\b/i.test(q)) out.arrange = 'side';
+  else if (/\b(?:bold(?:er)?|editorial|magazine(?:-style)?|modern)\s+layout\b|\blike\s+a\s+magazine(?:\s+cover)?\b|\bmagazine\s+(?:cover|style)\b|\b(?:big|bigger|large|huge)\s+title\s+(?:on|at|to)\s+the\s+(?:top\s+)?left\b/i.test(q)) out.arrange = 'bold';
+  else if (/\bback\s+to\s+(?:the\s+)?(?:original|first|old|previous)\s+(?:layout|design|arrangement|one)\b|\b(?:original|first)\s+layout\s+(?:back|again)\b/i.test(q)) out.arrange = 'own';
+  else if (/\b(?:centred|centered|symmetrical|classic|traditional)\s+layout\b|\bback\s+to\s+(?:a\s+|the\s+)?(?:centred|centered)\b/i.test(q)) out.arrange = 'centred';
   // A section asked to stand out ("make the results section stand out", "highlight the methods section"): in a
   // tinted panel (the 4B's research poster, 2026-11-07, went to the model).
   const so = /\b(?:the\s+)?([a-z][\w' -]{1,30}?)\s+(?:section|part|box)\s+(?:really\s+|more\s+)?(?:stand\s+out|pop|more\s+(?:visible|prominent|noticeable)|highlighted|in a box)\b|\bhighlight\s+(?:the\s+)?([a-z][\w' -]{1,30}?)\s+(?:section|part)\b|\b(?:put|box)\s+(?:the\s+)?([a-z][\w' -]{1,30}?)\s+(?:section\s+)?in a box\b/i.exec(q);

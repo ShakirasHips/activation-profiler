@@ -2032,7 +2032,7 @@ test('a trivia night or a quiz is a lightbulb, not the moon of its "Night" (the 
 
 test('every follow-up the page lays out itself changes the document, asked first, on a document whose model chose its look ("make it dark", "make it elegant", "use a serif font", "remove the pictures"… left it as it was while the page said it had changed, 2026-11-07)', async () => {
   const { documentTurns } = await import('../../chat/documents.js');
-  const ASKS = ['make it dark', 'make it elegant', 'make it calmer', 'use pastel colours', 'make it more colourful', 'use a serif font', 'make it minimal', 'remove the pictures', 'make it less blue', 'make it blue', 'make the title bigger', 'make the text smaller', 'make it landscape', 'add a border', 'make the headings red', 'make it brighter'];
+  const ASKS = ['make it dark', 'make it elegant', 'make it calmer', 'use pastel colours', 'make it more colourful', 'use a serif font', 'make it minimal', 'remove the pictures', 'make it less blue', 'make it blue', 'make the title bigger', 'make the text smaller', 'make it landscape', 'add a border', 'make the headings red', 'make it brighter', 'try a different layout'];
   const cases = [
     ['pdf', 'Make a poster for our book club', '---\ntype: poster\nlook: modern\n---\n# Book Club\nMonthly meeting\n\n## What we read\nA novel a month.'],
     ['pdf', 'Write a PDF report on our book club', '---\ntype: report\nlook: modern\n---\n# Book Club\nA report\n\n## Members\nTwenty people.\n\n## Books\nTwelve a year.'],
@@ -2048,7 +2048,8 @@ test('every follow-up the page lays out itself changes the document, asked first
     for (const a of ASKS) {
       const t = documentTurns([q, a])[1];
       // (Slides are landscape already.)
-      if (t?.restyle && out(t.theme) === base && !(kind === 'pptx' && /landscape/.test(a))) bad.push(`${kind} "${a}"`);
+      // (Slides are landscape already; only a printed piece has arrangements.)
+      if (t?.restyle && out(t.theme) === base && !(kind === 'pptx' && /landscape/.test(a)) && !(/layout/.test(a) && !/poster/.test(md))) bad.push(`${kind} "${a}"`);
     }
   }
   assert.deepEqual(bad, [], `laid out again, unchanged: ${bad.join(', ')}`);
@@ -2208,4 +2209,34 @@ test('a Word file in a look with the documents\' own fonts embeds them (obfuscat
   assert.ok(obfuscated(font, DOC_FONTS.display.key).every((b, i) => b === EMBEDDED.F11.bytes[i]), 'the font, once un-obfuscated');
   const report = unzip(makeDocument('docx', '---\ntype: report\nlook: modern\n---\n# Sales\n\nUp.', 'Write a sales report').bytes);
   assert.ok(!report.some((f) => /fontTable|odttf/.test(f.name)), 'none where none is used');
+});
+
+test('a printed piece has one of three arrangements, by its title (the user: "two or three layouts a kind", every poster was a band, an emblem and a table): centred, side (its title on a panel down the left, the rest beside it) or bold (a large title to the left, a bar down the edge, its subject in a ring); a follow-up picks another, and it holds (2026-11-07)', async () => {
+  const { arrangementOf, arrangementAfter, parseDoc, ARRANGEMENTS } = await import('../../chat/schema.js');
+  const { documentTurns } = await import('../../chat/documents.js');
+  const doc = (title, type = 'flyer', extra = '') => parseDoc(`---\ntype: ${type}\nlook: modern\n${extra}---\n# ${title}\nA line\n\nWords.`);
+  const seen = new Set(['Trivia Night', 'Plant Swap', 'Jazz at the Blue Room', 'Bake Sale', 'Open Day', 'Car Boot Sale', 'Quiz Night', 'Summer Fete'].map((x) => arrangementOf(doc(x))));
+  assert.deepEqual([...seen].sort(), [...ARRANGEMENTS].sort(), 'all three in use');
+  assert.equal(arrangementOf(doc('Trivia Night')), arrangementOf(doc('Trivia Night')), 'the same title the same');
+  assert.equal(arrangementOf(doc('Sales Report', 'report')), 'centred', 'a report is not a piece');
+  assert.equal(arrangementOf(doc('Liam', 'business card')), 'centred');
+  assert.equal(arrangementOf(doc('Trivia Night', 'flyer', 'arrange: side\n')), 'side', 'asked');
+  assert.notEqual(arrangementOf(doc('Trivia Night', 'flyer', 'arrange: side\n'), 419, 595), 'side', 'no side panel on a page as small as A5');
+  assert.notEqual(arrangementAfter(doc('Trivia Night'), 1), arrangementOf(doc('Trivia Night')));
+  // Drawn: side's panel down the left with the title on it and the words beside it; bold's title at the left, the ring.
+  const md = (a) => `---\ntype: flyer\nlook: modern\narrange: ${a}\n---\n# Psychology Society Trivia Night\nTest your brain\n\nChallenge your friends.\n\n::: picture | students at a quiz\n:::\n\n::: fields\n- When: Thursday 7pm\n- Where: The Bar\n:::`;
+  const pdf = (a) => latin(makeDocument('pdf', md(a), 'Make a flyer for a trivia night').bytes);
+  const x = (p, w) => Number(new RegExp(`(-?[\\d.]+) -?[\\d.]+ Td \\(${w}`).exec(p)?.[1]);
+  const side = pdf('side');
+  assert.match(side, /0 0 238\.11 841\.89 re f|0\.00 0\.00 238\.11 841\.89 re/, 'a panel 40% of A4 down the left');
+  assert.ok(x(side, 'Psychology') < 238 && x(side, 'Challenge') > 238, `title on the panel, words beside it: ${x(side, 'Psychology')}, ${x(side, 'Challenge')}`);
+  const bold = pdf('bold');
+  assert.ok(x(bold, 'Psychology') < 80 && x(bold, 'Challenge') < 80, 'to the left');
+  // Follow-ups: another, and another, held through a colour; the original back.
+  const q = "Make a flyer for the Psychology Society's trivia night";
+  const ts = documentTurns([q, 'try a different layout', 'make it red', 'try another layout', 'go back to the original layout']);
+  assert.deepEqual(ts.slice(1).map((t) => t.theme.layout.arrange), ['next1', 'next1', 'next2', 'own']);
+  assert.equal(documentTurns([q, 'put the title on the side'])[1].theme.layout.arrange, 'side');
+  assert.equal(documentTurns([q, 'make it look like a magazine cover'])[1].theme.layout.arrange, 'bold');
+  assert.equal(documentTurns([q, 'use a centred layout'])[1].theme.layout.arrange, 'centred');
 });

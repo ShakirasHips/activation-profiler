@@ -791,8 +791,11 @@ export function docPdf(doc, theme = null) {
   // A piece is fitted to its one page: laid out at the largest scale that fits.
   // Its pictures give way first: the type is fitted with them small, then they grow into the room left.
   if (piece) {
+    // (Beside a panel or under a large title the words stay the title's lesser: at the scale that filled the page they
+    // were nearly the title's size, 2026-11-07.)
+    const most = { centred: 2.2, side: 1.7, bold: 2 }[arrangementOf(doc, W, H, t.name)];
     const fitted = (pics) => {
-      let lo = 0.45, hi = 2.2, best = null;
+      let lo = 0.45, hi = most, best = null;
       for (let k = 0; k < 9; k++) {
         const s = (lo + hi) / 2;
         if (layout(doc, t, W, H, { piece, scale: s, pics }).pages === 1) { best = s; lo = s; } else hi = s;
@@ -851,6 +854,33 @@ export function docPdf(doc, theme = null) {
   return first.headings && doc.blocks.some((b) => b.type === 'contents') ? layout(doc, t, W, H, { piece: false, scale: 1, toc: first.headings }) : first;
 }
 
+// How a piece is arranged (2026-11-07, the user: two or three layouts a kind, every poster had been one band, one
+// emblem, one table): centred under a band; side, its title on a panel of the look's colour down the left and the rest
+// beside it; bold, a large title set to the left with a bar of colour down the page's edge. Asked for (`arrange`, a
+// follow-up's) or chosen by the title, so documents differ and one keeps its arrangement through its changes.
+export const ARRANGEMENTS = ['centred', 'side', 'bold'];
+/** The arrangement `n` on from the one a document has by its title (n: "try a different layout" asked n times). */
+export function arrangementAfter(doc, n = 1) {
+  const [W, H] = pageSize(doc.meta, doc);
+  const own = arrangementOf({ ...doc, meta: { ...doc.meta, arrange: null } }, W, H);
+  if (own === 'centred' && arrangementOf({ ...doc, meta: { ...doc.meta, arrange: 'bold' } }, W, H) === 'centred') return 'centred';
+  const ok = ARRANGEMENTS.filter((a) => a !== 'side' || W >= 500);
+  return ok[(ok.indexOf(own) + n) % ok.length];
+}
+export function arrangementOf(doc, W = 595, H = 842, look = doc.meta?.look) {
+  const asked = String(doc.meta?.arrange ?? '').toLowerCase().replace('centered', 'centred');
+  const type = String(doc.meta?.type ?? '');
+  if (!/\b(poster|flyer|flayer|announcement|invitation|invite|card|save the date)\b/i.test(type) || /\b(business|place|name|recipe|report)\s*cards?\b|research|science|academic/i.test(type)) return 'centred';
+  const fits = (a) => a !== 'side' || W >= 500;
+  if (ARRANGEMENTS.includes(asked) && fits(asked)) return asked;
+  // (Art deco is symmetry: centred, unless another is asked for.)
+  if (/^art\s*deco/i.test(String(look ?? ''))) return 'centred';
+  let h = 7;
+  for (const ch of String(doc.title ?? '')) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  const ok = ARRANGEMENTS.filter(fits);
+  return ok[h % ok.length];
+}
+
 function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics = 1 }) {
   const c = canvas([W, H]), meta = doc.meta;
   // A picture behind the page: the page dark with it, the words light on it.
@@ -874,8 +904,22 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   // The words bigger or smaller where asked (a piece is fitted to its page: there its pictures give way, docPdf).
   const tk = !piece && t.layout?.textSize === 'big' ? 1.15 : !piece && t.layout?.textSize === 'small' ? 0.9 : 1;
   const S = (v) => v * scale * tk;
+  // Its arrangement (arrangementOf): the side panel's width, the bar's, and where the flow begins (LX) and how wide it
+  // is (IW). Its first picture is drawn as the arrangement's own (on the panel, in a ring at the top), not in the flow.
+  const arrange = piece && !doc.blocks.some((b) => b.type === 'cover' || b.type === 'columns') ? arrangementOf(doc, W, H, t.name) : 'centred';
+  // (A title asked bigger: a wider panel, or the whole width in bold, the ring left out.)
+  const titleBig = t.layout?.titleSize === 'big' && !t.layout?.byName;
+  const panelW = arrange === 'side' ? W * (titleBig ? 0.5 : W > H ? 0.34 : 0.4) : 0, barW = arrange === 'bold' ? Math.max(8, M * 0.3) : 0;
+  const LX = M + panelW + barW, IW = W - M - LX;
+  // (No ring where pictures were taken out or the look is minimal: "remove the pictures" left it, 2026-11-07.)
+  const ring = t.pictures !== false && !t.nopics && !t.minimal && !(arrange === 'bold' && titleBig);
+  const hero = arrange !== 'centred' ? doc.blocks.find((b) => b.type === 'picture') ?? null : null;
+  // (Its caption stays, in the flow, where the picture was.)
+  if (hero) doc = { ...doc, blocks: doc.blocks.flatMap((b) => (b !== hero ? [b] : hero.caption ? [{ type: 'para', lines: [[{ t: hero.caption, i: true }]] }] : [])) };
+  // (A colour asked for the title holds: on a pale panel, where it can be read.)
+  const panelColour = t.titleInk ? mix(t.accent, t.paper, 0.86) : t.band ?? mix(t.accent, t.paper, 0.82), panelInk = t.titleInk ?? (t.band ? t.bandInk ?? 'FFFFFF' : t.head);
   const lineUp = t.layout?.align ?? meta.align ?? '';
-  const align = /left/i.test(lineUp) ? 'left' : centre || piece || /cent/i.test(lineUp) ? 'centre' : 'left';
+  const align = arrange !== 'centred' ? 'left' : /left/i.test(lineUp) ? 'left' : centre || piece || /cent/i.test(lineUp) ? 'centre' : 'left';
   const justify = yes(meta.justify);
   const numbers = !piece && !no(meta.numbers);
   const unknown = [], headings = [];
@@ -892,6 +936,8 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     // The canvas starts with a page.
     if (pages.length) c.page();
     if (t.paper !== 'FFFFFF') c.fill(t.paper);
+    if (panelW) c.rect(0, 0, panelW, H, panelColour);
+    if (barW) c.rect(0, 0, barW, H, t.band ?? t.accent);
     if (backdrop) { const k = Math.min(W, H) * 0.7; c.icon(iconFor(backdrop, t0.name), W / 2 - k / 2, H / 2 - k / 2, k, mix(t.paper, 'FFFFFF', 0.08)); }
     if (t.frame && (t.name !== 'plain' || /^(add|thick|thin)$/.test(t.layout?.frame ?? '')) && (piece || W < 700)) c.frame(t, Math.min(18, M * 0.4));
     const p = { i: pages.length, top: M + (header ? 16 : 0), bottom: H - M - (numbers || footer ? 14 : 0), notes: [] };
@@ -904,7 +950,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
 
   // The title: in a band of the main colour with the look's picture, or set large on the page.
   const plainHead = /\b(letter|memo|cv|resume|résumé|invoice|minutes|contract|essay)\b/i.test(meta.type ?? '');
-  const banner = !no(meta.banner) && t.band && t.name !== 'plain' && (yes(meta.banner) || ((!piece || W >= 400) && !plainHead)) && !doc.blocks.some((b) => b.type === 'cover');
+  const banner = arrange === 'centred' && !no(meta.banner) && t.band && t.name !== 'plain' && (yes(meta.banner) || ((!piece || W >= 400) && !plainHead)) && !doc.blocks.some((b) => b.type === 'cover');
   if (t.band && contrast(t.bandInk ?? 'FFFFFF', t.band) < 3) t.bandInk = lum(t.band) > 0.45 ? '1A1A1A' : 'FFFFFF';
   // A title asked to be bigger or smaller (themes.js's layoutAsks: "make the title bigger").
   // ("Make the name bigger" on a certificate is its recipient's name, set after "Presented to", not its title.)
@@ -916,10 +962,10 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   const titleSize = S(piece ? 30 : 26) * tsz, subSize = S(piece ? 14 : 12);
   // A piece's title is display type: in one to three balanced lines, as large as fills the width (Crello's posters set
   // "40% OFF" across the page; at a fixed size it was lost in the round trip).
-  const display = (width) => {
+  const display = (width, most = tsz > 1 ? 4 : 3) => {
     const ws = doc.title.split(/\s+/).filter(Boolean);
     let best = null;
-    for (let n = 1; n <= Math.min(tsz > 1 ? 4 : 3, ws.length); n++) {
+    for (let n = 1; n <= Math.min(most, ws.length); n++) {
       const per = Math.ceil(doc.title.length / n), lines = [];
       let cur = '';
       for (const w of ws) { if (cur && (cur + ' ' + w).length > per && lines.length < n - 1) { lines.push(cur); cur = w; } else cur = cur ? `${cur} ${w}` : w; }
@@ -934,10 +980,13 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   };
   const titleAlign = /^(centre|center|left)$/i.test(meta.title_align ?? '') ? meta.title_align.toLowerCase().replace('center', 'centre') : align;
   const titleBlock = (x, width, ink, sub) => {
-    const big = piece && doc.title && !banner ? display(width) : null;
+    // (Beside a panel or a ring the title has a narrow width: up to five lines, at the size its longest word fits,
+    // "Psychology" ran off the side panel at the usual size, 2026-11-07.)
+    const narrow = arrange === 'side' || arrange === 'bold';
+    const big = piece && doc.title && !banner ? display(width, narrow ? 5 : undefined) : null;
     // (A long title whose lines fit only below the usual size is wrapped at that size, in more lines: forced up to it,
     // the 4B's "You Are Invited to Celebrate the Marriage of Sarah and James" ran off both sides, 2026-11-07.)
-    const fits = big && big.size >= titleSize;
+    const fits = big && (big.size >= titleSize || narrow);
     let tl = fits ? big.lines : c.wrap(doc.title, titleSize, width, titleFace.b), ts = fits ? big.size : titleSize;
     // (On one line, asked for: the size it fits the width at, "can the title be on one line", 2026-11-07.)
     if (t.layout?.titleLine === 1 && doc.title) { tl = [doc.title]; ts = Math.min(ts, (width * 0.97) / Math.max(1, c.width(doc.title, 1, titleFace.b))); }
@@ -950,12 +999,37 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     // (A script's own space is narrow: "Sam & Alex" read "Sam &Alex". A little more between its words.)
     for (const l of tl) { yy += ts * 1.08; c.text(upper ? l.toUpperCase() : l, ta === 'centre' ? x + width / 2 : x, yy, { font: titleFace.b, size: ts, colour: ink, align: ta, words: scriptTitle ? ts * 0.14 : 0 }); }
     // The line under it clear of a large title's descenders (it touched "Birthday"'s y).
-    if (doc.subtitle) yy = c.para(doc.subtitle, x, yy + Math.max(S(4), ts * 0.22), width, { font: body.i, size: subSize, colour: sub, align: ta, leading: 1.3 });
+    // (Under a narrow title, smaller than it: on the side panel the line under the title was the larger.)
+    if (doc.subtitle) yy = c.para(doc.subtitle, x, yy + Math.max(S(4), ts * 0.22), width, { font: body.i, size: narrow ? Math.min(subSize, ts * 0.55) : subSize, colour: sub, align: ta, leading: 1.3 });
     const by = [meta.author, meta.organisation ?? meta.organization, meta.date].filter(Boolean).map(inl).join('  ·  ');
     if (by) yy = c.para(by, x, yy + S(2), width, { font: body.r, size: S(9.5), colour: sub, align: ta, leading: 1.3 });
     return yy;
   };
-  if (doc.title && !doc.inBlock) {
+  // The arrangement's subject: the first picture's, else the title's, else the look's own.
+  const heroIcon = () => (hero ? pictureIcon(hero.about, doc.title) : null) ?? iconFor(doc.title, t.name, false) ?? iconFor(doc.title, t.name);
+  if (doc.title && !doc.inBlock && arrange === 'side') {
+    // The title on the panel, near its top; the subject in a ring at its foot (with the look's picture, where it has one).
+    const px = Math.max(M * 0.7, panelW * 0.1);
+    y = M * 1.3;
+    titleBlock(px, panelW - 2 * px, panelInk, mix(panelInk, panelColour, t.titleInk ? 0.45 : 0.22));
+    const r = Math.min(panelW * 0.26, H * 0.11), cx = panelW / 2, cy = H - M - r * 1.2;
+    if (ring) {
+      c.circle(cx, cy, r, mix(panelColour, panelInk, 0.14), mix(panelColour, panelInk, 0.4), 1);
+      c.icon(heroIcon(), cx - r * 0.55, cy - r * 0.55, r * 1.1, mix(panelInk, panelColour, 0.1));
+    }
+    y = page.top;
+  } else if (doc.title && !doc.inBlock && arrange === 'bold') {
+    // A ring with the subject at the top right; the title large beside it, set to the left, a short rule under it.
+    const r = ring ? Math.min(IW * 0.13, H * 0.08) : 0, cx = W - M - r, cy = M + r;
+    if (ring) {
+      c.circle(cx, cy, r, soft(t, 0.14), null, 0);
+      c.icon(heroIcon(), cx - r * 0.58, cy - r * 0.58, r * 1.16, t.accent);
+    }
+    y = M * 1.05;
+    y = titleBlock(LX, IW - (ring ? 2 * r + S(14) : 0), t.titleInk ?? t.head, muted(t)) + S(10);
+    c.rect(LX, y, S(64), S(5), t.accent);
+    y = Math.max(y + S(22), ring ? cy + r + S(10) : 0);
+  } else if (doc.title && !doc.inBlock) {
     if (banner) {
       const room = ART_ROOM[t.art] ?? 0, inner = W - 2 * M;
       // (One line asked for: the banner as tall as one line at the size it fits at.)
@@ -1169,6 +1243,13 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
         if (!b.pull) return lineAtoms(b.text, w, { f: body.i, indent: S(14), colour: muted(t), al, first: (x, yy) => c.rect(x + S(3), yy + 2, 2, S(14), t.line) });
         const size = S(15), ls = c.wrap(`“${b.text}”`, size, w - S(20), head.i ?? body.i);
         const h = S(14) + ls.length * size * 1.35 + (b.by ? S(16) : 0) + S(14);
+        // (Set to the left in an arrangement that is: a rule of the accent down its side, not centred between two.)
+        if (arrange !== 'centred') return [{ h, draw: (x, yy, ww) => {
+          let by = yy + S(10);
+          for (const l of ls) { by += size * 1.35; c.text(l, x + S(14), by - size * 0.25, { font: head.i ?? body.i, size, colour: t.head }); }
+          if (b.by) { by += S(14); c.text(`— ${b.by}`, x + S(14), by, { font: body.r, size: S(9.5), colour: muted(t) }); }
+          c.rect(x, yy + S(10), S(3), by - yy - S(4), t.accent);
+        } }];
         return [{ h, draw: (x, yy, ww) => {
           c.line(x + ww * 0.3, yy + S(6), x + ww * 0.7, yy + S(6), t.accent, 1);
           let by = yy + S(14);
@@ -1541,21 +1622,21 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   }
 
   // --- Placing: the main flow into its frames (columns), page by page ---
-  const mainW = W - 2 * M - (sideW ? sideW + gap : 0);
+  const mainW = IW - (sideW ? sideW + gap : 0);
   const colW = (n, width = mainW) => (width - (n - 1) * gap) / n;
   // Room the footnotes take at a page's foot.
   const noteH = (ids) => ids.reduce((s, id) => s + c.wrap(`[${id}] ${notesById[id]}`, S(8), mainW, body.r).length * S(10.5), 0) + (ids.length ? S(10) : 0);
-  let frame = { col: 0, n: cols, top: y, x: M };
+  let frame = { col: 0, n: cols, top: y, x: LX };
   const fx = () => frame.x + frame.col * (colW(frame.n) + gap);
   const nextFrame = () => {
     if (frame.col + 1 < frame.n) { frame.col++; y = frame.top; return; }
     page = newPage();
-    frame = { col: 0, n: frame.n, top: page.top, x: M };
+    frame = { col: 0, n: frame.n, top: page.top, x: LX };
     y = page.top;
   };
   const room = () => page.bottom - noteH(page.notes) - y;
   const place = (a, w) => {
-    if (a.breakAfter) { page = newPage(); frame = { col: 0, n: cols, top: page.top, x: M }; y = page.top; return; }
+    if (a.breakAfter) { page = newPage(); frame = { col: 0, n: cols, top: page.top, x: LX }; y = page.top; return; }
     const extra = a.refs?.length ? noteH([...page.notes, ...a.refs]) - noteH(page.notes) : 0;
     if (a.h + extra > room() && y > frame.top + 1) nextFrame();
     if (a.refs?.length) page.notes.push(...a.refs.filter((r) => !page.notes.includes(r)));
@@ -1626,7 +1707,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
         const end = cuts ? at + cuts[col] : Infinity;
         while (at < atoms.length && (cuts ? at < end : yy - top + atoms[at].h <= target + 0.5 || yy === top)) {
           if (atoms[at].heading) headings.push({ ...atoms[at].heading, page: pages.length });
-          atoms[at].draw(M + col * (w + gap), yy, w);
+          atoms[at].draw(LX + col * (w + gap), yy, w);
           yy += atoms[at].h;
           at++;
           if (yy - top > room()) break;
@@ -1634,7 +1715,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
         bottom = Math.max(bottom, yy);
       }
       y = bottom + S(6);
-      if (at < atoms.length) { page = newPage(); frame = { col: 0, n: cols, top: page.top, x: M }; y = page.top; }
+      if (at < atoms.length) { page = newPage(); frame = { col: 0, n: cols, top: page.top, x: LX }; y = page.top; }
     }
   };
 
@@ -1669,7 +1750,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   if (lowPage === pages.length) y = Math.max(y, low);
   let end = y;
   // What sits at the page's foot: under the flow on its last page (a page more if there's no room).
-  const foot = doc.blocks.filter((b) => b.type === 'bottom').flatMap((b) => b.blocks.flatMap((x) => atomsOf(x, W - 2 * M)));
+  const foot = doc.blocks.filter((b) => b.type === 'bottom').flatMap((b) => b.blocks.flatMap((x) => atomsOf(x, IW)));
   let footTop = page.bottom;
   if (foot.length) {
     const fh = foot.reduce((s2, a) => s2 + a.h, 0);
@@ -1677,7 +1758,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     footTop = page.bottom - fh;
   }
   // Drawn after a piece is centred (which moves what was drawn before it).
-  const drawFoot = () => { let fy = footTop; for (const a of foot) { a.draw(M, fy, W - 2 * M); fy += a.h; } };
+  const drawFoot = () => { let fy = footTop; for (const a of foot) { a.draw(LX, fy, IW); fy += a.h; } };
 
   // The side column: on the first page of the body, beside the main flow, onto the next pages as it runs on.
   if (sideBlocks.length) {
@@ -1698,7 +1779,9 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   }
 
   // A piece sits in the middle of the room it has.
-  if (piece && centre && pages.length === 1) c.shift(banner ? mark : top0, (footTop - end) / 2);
+  // (Side: the column beside the panel in the middle of its room; bold: its words in the middle of the room under the
+  // title, which stays at the top.)
+  if (piece && centre && pages.length === 1) c.shift(banner || arrange !== 'centred' ? mark : top0, (footTop - end) / 2);
   drawFoot();
 
   // Running header and footer, page numbers, footnotes.
