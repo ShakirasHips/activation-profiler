@@ -1573,6 +1573,8 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     // No kind of its own (a header lost in a rewrite: the 4B's menu came back as "---" and its title, laid out as a
     // report on an empty page): the kind asked for.
     if (!doc.meta.type && theme?.piece) doc.meta.type = theme.piece;
+    // A generic kind where the request asked for a particular one ("type: poster" for a ticket: laid out on A4).
+    if (/^(poster|flyer|document|design)$/i.test(doc.meta.type ?? '') && /^(ticket|card|invitation|certificate|menu)$/.test(theme?.piece ?? '')) doc.meta.type = theme.piece;
     // No title of its own (the 4B's Brewbox deck began at "## Slide 1: …", its cover said "Slides"): what was asked for.
     if (!doc.title) {
       const about = String(question ?? '').replace(/^\s*(please\s+)?((can|could|would|will) you\s+)?(please\s+)?(write|draft|make|create|generate|prepare|produce|put together|compose|design|give me|i need|i want)\s+(me\s+|us\s+)?((a|an|the|my|some)\s+)?/i, '').replace(/^\d+[- ](slides?|pages?)\s+/i, '').replace(/[.?!]+$/, '').trim();

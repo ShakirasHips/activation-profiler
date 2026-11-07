@@ -785,3 +785,12 @@ test("name tags' event without \"Name Tags\", no role that repeats the name, and
   assert.equal((pdf.match(/\(Ana Silva\) Tj/g) ?? []).length, 1, 'the name once');
   assert.ok(pdf.includes('(Speaker) Tj') && !pdf.includes('Design Notes') && !pdf.includes('sans-serif'));
 });
+
+test('a ticket written as "type: poster" is a ticket (laid out on A4 before), and the note names the kind asked for (2026-11-07)', async () => {
+  const { documentTurn } = await import('../../chat/documents.js');
+  const { schemaNoteAlone } = await import('../../chat/schema.js');
+  assert.ok(schemaNoteAlone('ticket', 'pdf').includes('type: <what it is: ticket>'));
+  const t = documentTurn('Design a ticket for our school disco on 28 November at 6pm, entry $5');
+  const pdf = latin(makeDocument('pdf', '---\ntype: poster\nlook: party\n---\n# School Disco\n28 November\n\nDance!', t.about, t.theme).bytes);
+  assert.ok(pdf.includes('/MediaBox [0 0 419.53 297.64]'));
+});
