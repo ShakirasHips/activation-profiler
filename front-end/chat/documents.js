@@ -146,6 +146,7 @@ export function judgedTurn(question, kind, form = undefined) {
 
 // The kind of document a request names where it has no form or piece (schema.js's skeletons): a programme.
 const KIND_WORDS = [
+  ['tags', /\b(name (?:tags?|badges?|labels?)|place cards?|badges? for)\b/i],
   ['signup', /\b(sign[- ]?up (?:sheets?|forms?|lists?)|attendance (?:sheets?|registers?)|registration (?:sheets?|forms?)|roll call)\b/i],
   ['chart', /\b(chore (?:charts?|lists?|rotas?)|rotas?|rosters?|timetables?|(?:weekly|daily|monthly) (?:planners?|charts?|schedules?)|(?:habit|reward|sticker|progress) (?:charts?|trackers?)|trackers?)\b/i],
   ['programme', /\b(programmes?|(?:concert|event|wedding|school|church|theatre|theater|gala|recital|ceremony|show|graduation|awards?) programs?|programs? for (?:our|the|a|my) (?:\w+ )?(?:concert|event|wedding|recital|ceremony|show)|running order|order of (?:service|events)|agenda|itinerary|schedule|timetable|line-?up)\b/i]];
@@ -1602,6 +1603,16 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       if (sig.people.some((p) => p.toLowerCase().includes(who.split(',')[0].toLowerCase()))) continue;
       const k = sig.people.findIndex((p) => /^\s*\[/.test(p));
       if (k >= 0) sig.people[k] = who; else sig.people.push(who);
+    }
+    // Name tags: each person's heading and what is under it a tag of its own, the event's name on each, two to a row
+    // (the 4B wrote a conference poster with none of the three names, 2026-11-07).
+    if (/\b(name ?tags?|badges?|place ?cards?)\b/i.test(`${doc.meta.type ?? ''} ${theme?.what ?? ''}`) || /\bname (?:tags?|badges?)\b/i.test(String(question ?? ''))) {
+      const tags = [];
+      for (const b of doc.blocks) {
+        if (b.type === 'heading' && b.level >= 2) tags.push({ type: 'tag', event: doc.title, name: plain(b.runs), role: '' });
+        else if (tags.length && b.type === 'para' && !tags.at(-1).role) tags.at(-1).role = b.lines.map(plain).join(' ');
+      }
+      if (tags.length) { doc.blocks = [{ type: 'columns', n: 2, blocks: tags }]; doc.meta.type = 'name tags'; doc.meta.flow = 'yes'; }
     }
     // An item put in the list at the place asked (the first list with that many items; its own numbering follows).
     if (moves.insert) {

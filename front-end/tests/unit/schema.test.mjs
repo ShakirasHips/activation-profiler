@@ -754,3 +754,14 @@ test('a ticket, a chore chart and a sign-up sheet: designs with shapes of their 
   const sheet = parseDoc('---\ntype: sign-up sheet\n---\n# Fun Run: sign-up sheet\n\n| Name | Email | Shirt size |\n|---|---|---|\n| | | |');
   assert.equal(sheet.blocks.find((b) => b.type === 'table').rows.length, 15);
 });
+
+test('name tags: a tag for each person, with the event, laid out two to a row (the 4B wrote a conference poster with none of the names, 2026-11-07)', async () => {
+  const { documentTurn, whatOf } = await import('../../chat/documents.js');
+  const { schemaNoteAlone } = await import('../../chat/schema.js');
+  const t = documentTurn('Make name tags for a conference: Ana Silva, Ben Okoro and Chloe Martin');
+  assert.equal(whatOf(t.about, t.form), 'tags');
+  assert.ok(schemaNoteAlone('tags', 'pdf').includes("## <a person's name>"));
+  const pdf = latin(makeDocument('pdf', '---\ntype: name tags\n---\n# DevDays 2027\n\n## Ana Silva\nSpeaker\n\n## Ben Okoro\n\n## Chloe Martin\nOrganiser', t.about, t.theme).bytes);
+  for (const n of ['Ana Silva', 'Ben Okoro', 'Chloe Martin']) assert.ok(pdf.includes(`(${n}) Tj`), n);
+  assert.equal((pdf.match(/\(DevDays 2027\) Tj/g) ?? []).length, 4, 'the event on each tag, and as the title');
+});

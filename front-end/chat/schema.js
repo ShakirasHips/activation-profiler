@@ -1099,6 +1099,18 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
           for (const a of inner) { a.draw(tx, by, half); by += a.h; }
         } }];
       }
+      case 'tag': {
+        // A name tag: the event small at its top, the name large in its middle, the role under it, a border to cut on;
+        // every tag the same height, so they line up two to a row.
+        const th = S(96), ns = Math.min(S(26), (w - S(24)) / Math.max(1, c.width(b.name, 1, head.b)));
+        return [{ h: th + S(10), draw: (x, yy, ww) => {
+          c.rect(x, yy, ww, th, 'FFFFFF', t.line, 0.8);
+          c.rect(x, yy, ww, S(6), t.band ?? t.accent);
+          if (b.event) c.text(b.event, x + ww / 2, yy + S(20), { font: body.b, size: S(8.5), colour: t.accent, align: 'centre' });
+          c.text(b.name, x + ww / 2, yy + th / 2 + ns * 0.4, { font: head.b, size: ns, colour: t.head, align: 'centre' });
+          if (b.role) c.text(b.role, x + ww / 2, yy + th / 2 + ns * 0.4 + S(16), { font: body.r, size: S(9.5), colour: muted(t), align: 'centre' });
+        } }];
+      }
       case 'panel': {
         // A panel of a colour (the look's accent where none is named), its words in what reads on it.
         const named = /#?([0-9a-f]{6})\b/i.exec(b.colour)?.[1]?.toUpperCase() ?? colourAsks(b.colour).main[0] ?? t.accent;
@@ -1713,6 +1725,13 @@ Dear <the person>,
 | Name | <a column for each thing the request asks for> |
 |---|---|
 | | |`,
+  tags: `# <the event's name>
+
+## <a person's name>
+<their role or organisation, if the request gives it>
+
+## <the next person's name>
+<their role or organisation, if the request gives it>`,
   cv: `# <the person's name>
 <the role they want>
 
@@ -1746,7 +1765,7 @@ A section with numbers can have one of these:
 |---|---|
 | <value> | <value> |`,
 };
-const SKELETON_OF = { chart: 'chart', signup: 'signup', ticket: 'poster', menu: 'menu', flyer: 'poster', poster: 'poster', invitation: 'invitation', card: 'card', certificate: 'certificate', cv: 'cv', businesscard: 'businesscard', programme: 'programme', agenda: 'programme', itinerary: 'programme', planner: 'chart', recipe: 'recipe', letter: 'letter', invoice: 'invoice' };
+const SKELETON_OF = { tags: 'tags', chart: 'chart', signup: 'signup', ticket: 'poster', menu: 'menu', flyer: 'poster', poster: 'poster', invitation: 'invitation', card: 'card', certificate: 'certificate', cv: 'cv', businesscard: 'businesscard', programme: 'programme', agenda: 'programme', itinerary: 'programme', planner: 'chart', recipe: 'recipe', letter: 'letter', invoice: 'invoice' };
 /** The note for a model answering alone, for the kind asked for (`what`: forms.js's kind or the printed piece; `kind`:
  *  the file). */
 export function schemaNoteAlone(what, kind, { revise = false } = {}) {
