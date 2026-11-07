@@ -128,6 +128,8 @@ export const ICONS = {
   gift: [[0, rect(16, 42, 68, 48, 4)], [0, rect(10, 30, 80, 15, 3)], [2, join(rect(45, 30, 10, 60), path('M50 30 C40 14 22 14 26 26 C28 30 40 30 50 30 Z'), path('M50 30 C60 14 78 14 74 26 C72 30 60 30 50 30 Z'))]],
   cake: [[0, rect(16, 52, 68, 36, 6)], [2, path('M16 60 C22 52 28 64 34 58 C40 52 46 64 50 58 C56 52 62 64 68 58 C74 52 80 64 84 58 L84 54 C84 52 82 50 78 50 L22 50 C18 50 16 52 16 54 Z')], [1, join(rect(33, 30, 6, 20, 2), rect(47, 30, 6, 20, 2), rect(61, 30, 6, 20, 2))], [-1, join(...[36, 50, 64].map((x) => path(`M${x} 18 C${x + 4} 23 ${x + 3} 28 ${x} 28 C${x - 3} 28 ${x - 4} 23 ${x} 18 Z`)))]],
   music: [[0, join(turn(ellipse(34, 74, 14, 10), -20, 34, 74), rect(42, 14, 7, 60, 2), path('M49 14 C62 20 74 28 72 46 C68 36 60 32 49 32 Z'))]],
+  // A price tag (a garage sale's emblem was a cooking pot, from the "kitchenware" in its picture, 2026-11-07).
+  tag: [[0, turn(join(poly([8, 32], [62, 32], [92, 50], [62, 68], [8, 68])), -25, 50, 50)], [2, turn(circle(70, 50, 6), -25, 50, 50)], [2, turn(join(rect(18, 44, 30, 4, 2), rect(18, 53, 22, 4, 2)), -25, 50, 50)]],
   // A long-necked dinosaur (2026-11-07: a dinosaur party's emblem was a clover).
   dinosaur: [[0, join(ellipse(48, 60, 25, 14), path('M60 52 C70 48 74 30 79 19 L89 20 C83 33 79 52 71 62 Z'), ellipse(86, 19, 8, 5), path('M28 55 C17 57 9 64 1 73 C13 71 22 69 31 67 Z'), rect(31, 66, 7, 20, 3), rect(41, 68, 7, 18, 3), rect(53, 68, 7, 18, 3), rect(63, 65, 7, 21, 3))], [2, circle(88, 18, 1.6)]],
   // A guitar, leaning (2026-11-07: "add a picture of a guitar" drew a music note).
@@ -159,8 +161,13 @@ const EMOJI = [
   ['dinosaur', /\u{1F995}|\u{1F996}/u], ['guitar', /\u{1F3B8}/u], ['music', /\u{1F3B5}|\u{1F3B6}|\u{1F3A4}/u], ['camera', /\u{1F4F7}|\u{1F4F8}/u], ['cart', /\u{1F6D2}|\u{1F6CD}/u], ['trash', /\u{1F5D1}/u], ['globe', /\u{1F30D}|\u{1F30E}|\u{1F30F}|\u{1F310}/u],
   ['snowflake', /❄|⛄/u], ['umbrella', /☔|\u{1F327}|☂|⛈/u], ['wave', /\u{1F30A}|\u{1F3D6}|\u{1F3C4}/u],
 ];
+/** The icons of subjects particular enough that a design's title naming one is its emblem, whatever its picture's
+ *  description lists ("Community Garage Sale" over "…furniture, kitchenware, toys…": a tag, not a pot). */
+export const PARTICULAR = new Set(['tag', 'dinosaur', 'guitar']);
 const WORDS = [
   // (A subject as particular as a dinosaur first: "Dinosaur Adventure" drew a mountain, a dinosaur birthday a cake.)
+  ['guitar', /guitar|ukulele|\bbass\b(?![\s-]*(?:fish|ing))/i],
+  ['tag', /\b(?:garage|yard|boot|car[- ]boot|estate|clearance|closing[- ]down|stock|flash|moving|rummage|jumble|tag|sidewalk)\s+sales?\b|\bon sale\b|\bbargains?\b|\bdiscounts?\b|\d+\s*%\s*off\b|\bclearance\b/i],
   ['dinosaur', /dinosaurs?|\bdinos?\b|t-?rex|jurassic|prehistoric|triceratops|brontosaur|stegosaur/i],
   ['firstaid', /first.aid|medical|injur|hospital|doctor|emergency kit/i], ['pill', /medication|medicine|\bmeds\b|pills?\b|pharmac|prescription|vitamin/i],
   ['soap', /hygiene|toiletr|cleanli|\bclean\b|wash|soap|shower|bath/i], ['bug', /insect|\bbugs?\b|mosquito|repellent|\bpests?\b|\bticks\b/i],
@@ -184,7 +191,7 @@ const WORDS = [
   ['shield', /safety|secur|protect|insurance|emergenc|\bsafe\b/i], ['warning', /warning|caution|hazard|danger|\bavoid|don'?t|mistake|\brisks?\b|\bbears?\b|wildlife/i],
   ['fish', /\bfish|seafood|aquarium/i], ['leaf', /garden|yoga|meditat|mindful|\bplants?\b|\bleaf|leaves|environment|\beco|sustainab|leave no trace|trace/i], ['flower', /flower|bloom|floral|spring|bouquet/i],
   ['paw', /\bpets?\b|\bdogs?\b|\bcats?\b|animal|pupp|kitten|\bvet\b/i], ['dumbbell', /fitness|exercise|workout|\bgym|strength|\bsports?\b/i], ['gift', /\bgifts?\b|present|surprise/i],
-  ['cake', /cake|dessert|celebrat|\bpart(y|ies)\b|birthday|muffin|\bbak(?:e|ed|ing)\b|bake sale|pastr|cookie|brownie|biscuit|treats?\b/i], ['guitar', /guitar|ukulele|\bbass\b(?![\s-]*(?:fish|ing))/i], ['music', /music|\bsongs?\b|playlist|\bdanc|entertainment|\bjazz|\bband\b|concert|\bgig\b|saxophon|guitar|piano|orchestra|choir|singer|\bdj\b|karaoke|festival/i], ['camera', /photo|camera|picture|memories/i],
+  ['cake', /cake|dessert|celebrat|\bpart(y|ies)\b|birthday|muffin|\bbak(?:e|ed|ing)\b|bake sale|pastr|cookie|brownie|biscuit|treats?\b/i], ['music', /music|\bsongs?\b|playlist|\bdanc|entertainment|\bjazz|\bband\b|concert|\bgig\b|saxophon|guitar|piano|orchestra|choir|singer|\bdj\b|karaoke|festival/i], ['camera', /photo|camera|picture|memories/i],
   ['cart', /shopping|grocer|\bbuy|purchase|supplies|\bstores?\b/i], ['trash', /trash|waste|garbage|recycl|rubbish|litter/i], ['globe', /\bworld|global|international|language|culture|countr/i],
   ['star', /highlight|feature|\bkey\b|\bbest\b|overview|summary/i], ['clipboard', /checklist|instruction|\blists?\b|requirement|\btasks?\b|to-?do|\bsteps?\b|agenda|\bplan\b|prepar/i],
   ['flask', /scien(ce|tific|tist)|experiment|\blab\b|laborator|chemi(stry|cal)|physics|\bstem\b|biology/i],

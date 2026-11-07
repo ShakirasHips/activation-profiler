@@ -47,7 +47,7 @@
 import { parse, plain } from './md.js';
 import { canvas } from './layouts.js';
 import { FACES, clean, n2, nearest, pictograph, rg, widthOf } from './pdf-kit.js';
-import { artShapes, iconFor, iconShapes, pdfShapes, ART_ROOM } from './pictures.js';
+import { artShapes, iconFor, iconShapes, pdfShapes, ART_ROOM, PARTICULAR } from './pictures.js';
 import { colourAsks, mix, palette, stressed, themeFor } from './themes.js';
 
 // --- Reading ---
@@ -488,11 +488,13 @@ function block(type, name, args, inner, notes) {
         fields.push(m && !(/\d$/.test(m[1]) && /^\d/.test(m[2])) ? [m[1].trim(), m[2].trim()] : ['', list[k]]);
       }
       // A field whose value is the items under it ("- What we're selling:" over "  - Cupcakes", the 4B's bake sale):
-      // them, in a line.
+      // them, in a line. Only those indented under it ("- All items are sold as-is" after them was taken in too).
+      const nested = bare.length ? [] : inner.filter((l) => /^\s*(?:[-*+•]|\d+[.)])\s+\S/.test(l)).map((l) => /^\s{2,}|^\t/.test(l));
+      const under = (e) => nested.length !== list.length || nested[e];
       for (let k = 0; k < fields.length; k++) {
         if (!fields[k][0] || fields[k][1]) continue;
         let e = k + 1;
-        while (e < fields.length && !fields[e][0]) e++;
+        while (e < fields.length && !fields[e][0] && under(e)) e++;
         if (e > k + 1) { fields[k][1] = fields.slice(k + 1, e).map(([, v]) => v).join(', '); fields.splice(k + 1, e - k - 1); }
       }
       // A field with nothing in it ("Web: (none)", the 2B's business card) isn't one.
@@ -984,6 +986,9 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
         const ds = t.layout?.detailsSize, contact = (l) => ds && (/\S+@\S+\.\w/.test(plain(l)) || plain(l).replace(/[^\d]/g, '').length >= 8 && /\d[\d ()-]{6,}\d/.test(plain(l)));
         // (A price asked to stand out where it is a line's words: "$10 a class".)
         const hot = (l) => t.layout?.stress && plain(l).length < 90 && stressed(t.layout.stress, '', plain(l));
+        // (Words asked "in small text": small and quiet.)
+        const fine = (l) => t.layout?.small?.some((w) => plain(l).toLowerCase().includes(w.toLowerCase().replace(/[.!]+$/, '')));
+        if (ls.some(fine)) return ls.flatMap((l, k) => richAtoms(l, w, { al, after: k === ls.length - 1 ? S(7) : 0, ...(fine(l) ? { size: S(10.5) * 0.78, colour: muted(t) } : {}) }));
         return ls.flatMap((l, k) => richAtoms(contact(l) || hot(l) ? l.map((r) => ({ ...r, b: ds === 'big' || hot(l) || r.b })) : l, w, { al, after: k === ls.length - 1 ? S(7) : 0, ...(contact(l) ? { size: S(10.5) * (ds === 'big' ? 1.7 : 0.85) } : hot(l) ? { size: S(10.5) * 1.5, colour: t.accent } : {}) }));
       }
       case 'list': {
@@ -1395,8 +1400,10 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
         c.line(cx + r + S(10), cy, x + ww * 0.92, cy, mix(t.accent, t.paper, 0.4), 0.6);
         c.circle(cx, cy, r, soft(t, 0.12), mix(t.accent, t.paper, 0.35), 1.2);
         const is = r * 1.1;
-        // What the picture shows, else what the document is about, else the look's own.
-        c.icon(iconFor(b.about, t.name, false) ?? iconFor(doc.title, t.name, false) ?? iconFor(b.about, t.name), cx - is / 2, cy - is / 2, is, t.accent);
+        // What the picture shows, else what the document is about, else the look's own; a title naming a particular
+        // subject before a picture's long description (pictures.js's PARTICULAR).
+        const titled = iconFor(doc.title, t.name, false);
+        c.icon((PARTICULAR.has(titled) ? titled : null) ?? iconFor(b.about, t.name, false) ?? titled ?? iconFor(b.about, t.name), cx - is / 2, cy - is / 2, is, t.accent);
         cap.forEach((l, k) => c.text(l, cx, yy + d + S(16) + k * S(11.5), { font: body.i, size: S(8.5), colour: muted(t), align: 'centre' }));
       } };
     }

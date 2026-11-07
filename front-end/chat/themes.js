@@ -18,7 +18,7 @@ export const asksForLook = (text) => STYLE.test(text) || SOFT.test(text) || LOUD
 const PLACES = [['icon', /\b(hearts?|icons?|symbols?|emblem|motif|logo|pictures?|images?|photos?|cake|star)\b/i], ['title', /\b(title|headline|main heading|(?:the|my|our|their|his|her) (?:\w+'s )?names?|\w+'s names?)\b/i],
   ['details', /\b(details|info(?:rmation)?|the date|date and time|time and place|when and where|the time|the venue|location|address|fields|(?:phone )?number|contact)\b/i]];
 // Moves asked before and now: the later wins, but signature lines add up.
-const mergeMoves = (before = {}, now = {}) => ({ ...before, ...now, ...(before.sign || now.sign ? { sign: [...new Set([...(before.sign ?? []), ...(now.sign ?? [])])] } : {}), ...(before.drop || now.drop ? { drop: [...(before.drop ?? []), ...(now.drop ?? [])] } : {}) });
+const mergeMoves = (before = {}, now = {}) => ({ ...before, ...now, ...(before.small || now.small ? { small: [...new Set([...(before.small ?? []), ...(now.small ?? [])])] } : {}), ...(before.sign || now.sign ? { sign: [...new Set([...(before.sign ?? []), ...(now.sign ?? [])])] } : {}), ...(before.drop || now.drop ? { drop: [...(before.drop ?? []), ...(now.drop ?? [])] } : {}) });
 // ("Letter" only as a paper: "a cover letter" was set on US Letter, 2026-11-07.)
 export const PAGE_ASK = /\b(a[3-6]|us letter|letter[- ]size(?:d)?|letter paper|legal(?:[- ]size)?|square|landscape|portrait|postcard|tabloid)\b/gi;
 // "Add a picture of a lemon": what the picture shows, which the page sets itself.
@@ -71,6 +71,10 @@ export function layoutAsks(text) {
   if (sig) out.sign = [`${sig[2].trim()}${sig[1] ? `, ${sig[1].trim()[0].toUpperCase()}${sig[1].trim().slice(1)}` : ''}`];
   const pic = !out.backdrop && PICTURE_OF.exec(q);
   if (pic && !/\b(remove|delete|drop|no|without)\b/i.test(q)) out.picture = pic[1].trim();
+  // Words added "in small text" ("add No early birds please at the bottom in small text": the 4B added them at the
+  // usual size, 2026-11-07): those words set small wherever they are.
+  const fine = /\b(?:add|put|include|write)\s+["“']?(.{3,80}?)["”']?\s+(?:(?:at|to|on)\s+the\s+(?:bottom|top|end|foot|back)\s+)?in\s+(?:small|tiny|smaller|fine|little)\s+(?:text|print|letters|font|writing|type)\b/i.exec(q);
+  if (fine) out.small = [fine[1].trim()];
   // A detail made to stand out ("make the price stand out more": the 4B sent it back unchanged, 2026-11-07).
   const STRESSED = 'price|cost|fee|date|time|phone(?:\\s+number)?|number|address|venue|place|location|email|website|reward|deadline|discount|offer';
   const stress = new RegExp(`\\b(?:make|have|let|get)\\s+(?:the\\s+|our\\s+|my\\s+)?(${STRESSED})s?\\s+(?:really\\s+|much\\s+)?(?:stand\\s+out|pop|more\\s+(?:visible|prominent|noticeable|obvious|eye-?catching)|easier\\s+to\\s+see|bolder|clearer|eye-?catching)`, 'i').exec(q)

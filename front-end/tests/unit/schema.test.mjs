@@ -1107,3 +1107,20 @@ test('a dinosaur party: a dinosaur for its emblem, and the party look over the m
   const md = (look) => `---\ntype: invitation\nlook: ${look}\n---\n# Leo's 5th Birthday\nDinosaur Adventure\n\nJoin us.\n\n::: fields\n- Date: Saturday 3 May\n:::`;
   assert.equal(makeDocument('pdf', md('garden (spring, flowers)'), q, turn.theme).html, makeDocument('pdf', md('party'), q, turn.theme).html);
 });
+
+test('a garage sale: only the items indented under "What\'s for sale:" join it, its emblem is a tag whatever its picture lists, and words added "in small text" are small (the 4B\'s poster, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const { iconFor } = await import('../../chat/pictures.js');
+  const d = parseDoc("# A\n\n::: fields\n- When: Saturday\n- What's for sale:\n  - toys\n  - books\n- All items are sold as-is\n:::");
+  assert.deepEqual(d.blocks[0].fields, [['When', 'Saturday'], ["What's for sale", 'toys, books'], ['', 'All items are sold as-is']]);
+  assert.equal(iconFor('Community Garage Sale'), 'tag');
+  assert.equal(iconFor('bake sale'), 'cake');
+  assert.equal(iconFor("Sam's Guitar School"), 'guitar');
+  const qs = ['Design a poster for a community garage sale, Saturday 8am to 1pm, 22 Hill Street', 'add No early birds please at the bottom in small text'];
+  const ts = documentTurns(qs);
+  assert.ok(ts[1].revise && !ts[1].restyle && ts[1].theme.layout.small[0] === 'No early birds please');
+  const md = '---\ntype: flyer\nlook: plain\n---\n# Community Garage Sale\nBargains\n\nFresh items.\n\n::: picture wide | A collage of household items like furniture, kitchenware and toys\n:::\n\n::: bottom\nCome along!\nNo early birds please\n:::';
+  const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, qs[0], ts[1].theme, { revise: true }).bytes);
+  const size = (w) => Number(new RegExp(`/F\\d+ ([\\d.]+) Tf [^\\n]*?Td \\(${w}\\)`).exec(pdf)?.[1]);
+  assert.ok(size('No early birds please') < size('Come along!') * 0.85);
+});
