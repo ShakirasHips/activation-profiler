@@ -58,7 +58,7 @@ export function documentKind(question) {
 // Asked to restyle a PDF, the chat took it for an ordinary question, the model wasn't told its reply becomes the
 // file, and it wrote "I cannot directly generate a downloadable .pdf file" (2026-11-06).
 // (A recipe's quantities scaled, "double the quantities", 2026-11-07: answered in the chat, the card's look lost.)
-const REVISE = /\b(doubl(?:e|ing)|halv(?:e|ing)|tripl(?:e|ing)|scal(?:e|ing) (?:it|this|the recipe|(?:it |the recipe )?(?:up|down))|(?:to )?serves? \d+|for \d+ (?:people|servings|guests|kids|adults)|move|put|place|centre|center|align|swap|hide|show|enlarge|shrink|resize|bigger|smaller|adjust(?:ing)?|chang(?:e|ing)|edit(?:ing)?|updat(?:e|ing)|revis(?:e|ing)|rewrit(?:e|ing)|redo|re-do|add(?:ing)?|remov(?:e|ing)|delet(?:e|ing)|drop(?:ping)?|includ(?:e|ing)|shorten(?:ing)?|lengthen(?:ing)?|expand(?:ing)?|extend(?:ing)?|cut(?:ting)?|trim(?:ming)?|fix(?:ing)?|turn(?:ing)?|convert(?:ing)?|put(?:ting)?|reformat|format|shorter|longer|simpler|replac(?:e|ing)|swap(?:ping)?|renam(?:e|ing)|translat(?:e|ing)|simplify|tweak|improv(?:e|ing)|modify|reword|rephrase|polish|tailor|reorder|sort|split|merg(?:e|ing)|combin(?:e|ing)|instead|mak(?:e|ing) (?:it|this|that|them|the|these|those|each|every|all|my|a bit|some))\b|\btoo (?:long|short|much|many|plain|boring|busy|wordy|formal|casual|bland|dull)\b/i;
+const REVISE = /\b(bold(?:er)?|underlin(?:e|ed|ing)|italic(?:s|i[sz]e)?|spacing|spaced?|caps|capitals|upper ?case|doubl(?:e|ing)|halv(?:e|ing)|tripl(?:e|ing)|scal(?:e|ing) (?:it|this|the recipe|(?:it |the recipe )?(?:up|down))|(?:to )?serves? \d+|for \d+ (?:people|servings|guests|kids|adults)|move|put|place|centre|center|align|swap|hide|show|enlarge|shrink|resize|bigger|smaller|adjust(?:ing)?|chang(?:e|ing)|edit(?:ing)?|updat(?:e|ing)|revis(?:e|ing)|rewrit(?:e|ing)|redo|re-do|add(?:ing)?|remov(?:e|ing)|delet(?:e|ing)|drop(?:ping)?|includ(?:e|ing)|shorten(?:ing)?|lengthen(?:ing)?|expand(?:ing)?|extend(?:ing)?|cut(?:ting)?|trim(?:ming)?|fix(?:ing)?|turn(?:ing)?|convert(?:ing)?|put(?:ting)?|reformat|format|shorter|longer|simpler|replac(?:e|ing)|swap(?:ping)?|renam(?:e|ing)|translat(?:e|ing)|simplify|tweak|improv(?:e|ing)|modify|reword|rephrase|polish|tailor|reorder|sort|split|merg(?:e|ing)|combin(?:e|ing)|instead|mak(?:e|ing) (?:it|this|that|them|the|these|those|each|every|all|my|a bit|some))\b|\btoo (?:long|short|much|many|plain|boring|busy|wordy|formal|casual|bland|dull)\b/i;
 // A question about it ("is there anything I've missed?") is answered as one; "what about adding a map?" isn't one.
 const ASKING_BACK = /^\s*(what|how|why|when|where|which|who|is|are|does|do|should)\b(?!\s+about\b)/i;
 // Thanks, which may name the look ("love the colours") without asking for another.
@@ -102,7 +102,7 @@ export function documentTurn(question, prev = null) {
     let said = hasColourAsk(q) ? q.replace(/\b(text|writing|words|fonts?|lettering)\b/gi, '') : q;
     if (/\b(bigger|larger|smaller|enlarge|shrink)\b/i.test(q)) said = said.replace(/\b(?:(?:the|my|our|their|his|her) (?:\w+'s )?|\w+'s )names?\b/gi, '');
     // (A slide taken out or a new title: the page's.)
-    if (layoutAsks(q).drop || layoutAsks(q).title) said = '';
+    if (layoutAsks(q).drop || layoutAsks(q).title || layoutAsks(q).subtitle) said = '';
     // ("Make it fit on one page": the page's.)
     if (layoutAsks(q).fit) said = said.replace(/\b(fit|pages?)\b/gi, '');
     // (An item put at a place in a list, or a signature line: the page's, not new words.)
@@ -110,7 +110,7 @@ export function documentTurn(question, prev = null) {
     if (layoutAsks(q).sign) said = said.replace(/\b(add(?:ing)?|put|include|signed?|names?|lines?)\b/gi, '');
     // (A size, a line-up or a border asked of the text, the title or the name: the page's, not new words.)
     const moved = layoutAsks(q);
-    if (moved.textSize || moved.align || moved.frame || moved.titleSize) said = said.replace(/\b(text|words|writing|fonts?|names?|title|border|frame)\b/gi, '');
+    if (moved.textSize || moved.align || moved.frame || moved.titleSize || moved.headingsSize || moved.caps) said = said.replace(/\b(text|words|writing|fonts?|names?|title|headings?|border|frame)\b/gi, '');
     if (moved.frame === 'add') said = said.replace(/\b(add(?:ing)?|put|draw)\b/gi, '');
     // ("Move the date to the top": where the details go, the page's, where the message gives no new value.)
     if ((moved.details === 'top' || moved.details === 'bottom') && !/\d/.test(q)) said = said.replace(/\b(move|put|place|bring|date|time|venue|address|details|info(?:rmation)?|location|number|phone|contact)\b/gi, '');
@@ -492,14 +492,17 @@ function docxStyles(t) {
   const themed = t.name !== 'plain';
   const colour = (c) => (themed ? `<w:color w:val="${c}"/>` : '');
   const headFont = themed ? officeFont(t.headFont) : '';
-  const caps = t.upper ? '<w:caps/>' : '';
+  // (Capitals asked for the title or the headings, or none; the headings' size asked.)
+  const caps = (t.upper && t.layout?.caps !== 'none') || t.layout?.caps === 'headings' ? '<w:caps/>' : '';
+  const titleCaps = (t.upper && t.layout?.caps !== 'none') || t.layout?.caps === 'title' ? '<w:caps/>' : '';
+  const hk = t.layout?.headingsSize === 'big' ? 1.3 : t.layout?.headingsSize === 'small' ? 0.8 : 1, hs = (n) => Math.round(n * hk);
   const rule = themed && t.rule ? `<w:pBdr><w:bottom w:val="${BORDER[t.rule]}" w:sz="${t.rule === 'double' ? 6 : 8}" w:space="4" w:color="${t.accent}"/></w:pBdr>` : '';
   const pad = (c) => ['top', 'left', 'bottom', 'right'].map((s) => `<w:${s} w:val="single" w:sz="96" w:space="0" w:color="${c}"/>`).join('');
   const title = !themed ? '' : t.band
-    ? `<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:pBdr>${pad(t.band)}</w:pBdr><w:shd w:val="clear" w:color="auto" w:fill="${t.band}"/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>${t.card ? '<w:jc w:val="center"/>' : ''}</w:pPr><w:rPr>${headFont}<w:b/>${caps}<w:color w:val="${t.bandInk}"/><w:sz w:val="52"/></w:rPr></w:style>
+    ? `<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:pBdr>${pad(t.band)}</w:pBdr><w:shd w:val="clear" w:color="auto" w:fill="${t.band}"/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>${t.card ? '<w:jc w:val="center"/>' : ''}</w:pPr><w:rPr>${headFont}<w:b/>${titleCaps}<w:color w:val="${t.bandInk}"/><w:sz w:val="52"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/><w:basedOn w:val="Normal"/><w:pPr><w:pBdr>${pad(t.band)}</w:pBdr><w:shd w:val="clear" w:color="auto" w:fill="${t.band}"/><w:spacing w:before="0" w:after="0"/>${t.card ? '<w:jc w:val="center"/>' : ''}</w:pPr><w:rPr><w:i/><w:color w:val="${t.bandInk}"/><w:sz w:val="26"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Banner"><w:name w:val="Banner"/><w:basedOn w:val="Normal"/><w:pPr><w:pBdr>${pad(t.band)}</w:pBdr><w:shd w:val="clear" w:color="auto" w:fill="${t.band}"/><w:spacing w:before="120" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:style>`
-    : `<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:pBdr><w:bottom w:val="double" w:sz="6" w:space="6" w:color="${t.accent}"/></w:pBdr><w:spacing w:before="0" w:after="120"/><w:jc w:val="center"/></w:pPr><w:rPr>${headFont}${caps}<w:color w:val="${t.titleInk ?? t.head}"/><w:sz w:val="56"/></w:rPr></w:style>
+    : `<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:pBdr><w:bottom w:val="double" w:sz="6" w:space="6" w:color="${t.accent}"/></w:pBdr><w:spacing w:before="0" w:after="120"/><w:jc w:val="center"/></w:pPr><w:rPr>${headFont}${titleCaps}<w:color w:val="${t.titleInk ?? t.head}"/><w:sz w:val="56"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="0" w:after="240"/><w:jc w:val="center"/></w:pPr><w:rPr><w:i/><w:color w:val="${t.accent}"/><w:sz w:val="26"/></w:rPr></w:style>`;
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="${W}">
@@ -507,7 +510,7 @@ function docxStyles(t) {
 <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/>${t.card ? '<w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:sz w:val="26"/></w:rPr>' : ''}</w:style>
 ${title}
 <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/>${rule}<w:spacing w:before="360" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr>${headFont}<w:b/>${caps}${colour(t.head)}<w:sz w:val="36"/></w:rPr></w:style>
-<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/>${rule}<w:spacing w:before="280" w:after="100"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr>${headFont}<w:b/>${caps}${colour(t.head)}<w:sz w:val="28"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/>${rule}<w:spacing w:before="280" w:after="100"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr>${headFont}<w:b/>${caps}${colour(t.head)}<w:sz w:val="${hs(28)}"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="200" w:after="80"/><w:outlineLvl w:val="2"/></w:pPr><w:rPr>${headFont}<w:b/>${colour(t.head)}<w:sz w:val="24"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:pPr><w:pBdr><w:left w:val="single" w:sz="12" w:space="8" w:color="${themed ? t.line : 'BBBBBB'}"/></w:pBdr><w:ind w:left="400"/></w:pPr><w:rPr><w:i/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="60"/><w:ind w:left="720"/>${t.card ? '<w:jc w:val="left"/>' : ''}</w:pPr></w:style>
@@ -1674,6 +1677,7 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     if (moves.fit) doc.meta.fit = String(moves.fit);
     if (moves.textSize) doc.meta.textsize = moves.textSize;
     if (moves.title) doc.title = moves.title;
+    if (moves.subtitle === 'none') doc.subtitle = '';
     // A slide or section taken out: its heading and what follows it, to the next heading of its level.
     // (A deck's slides are counted with its cover as the first, as its view numbers them: "delete slide 2" took out
     // the third, 2026-11-07.) Two swapped: "swap slides 2 and 3".

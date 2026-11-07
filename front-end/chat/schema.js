@@ -866,7 +866,9 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     const fits = big && big.size >= titleSize;
     const tl = fits ? big.lines : c.wrap(doc.title, titleSize, width, head.b), ts = fits ? big.size : titleSize;
     let yy = y;
-    for (const l of tl) { yy += ts * 1.08; c.text(t.upper && !piece ? l.toUpperCase() : l, align === 'centre' ? x + width / 2 : x, yy, { font: head.b, size: ts, colour: ink, align }); }
+    // (Capitals asked for, or none: "make the title all caps".)
+    const upper = t.layout?.caps === 'title' || (t.upper && !piece && t.layout?.caps !== 'none');
+    for (const l of tl) { yy += ts * 1.08; c.text(upper ? l.toUpperCase() : l, align === 'centre' ? x + width / 2 : x, yy, { font: head.b, size: ts, colour: ink, align }); }
     // The line under it clear of a large title's descenders (it touched "Birthday"'s y).
     if (doc.subtitle) yy = c.para(doc.subtitle, x, yy + Math.max(S(4), ts * 0.22), width, { font: body.i, size: subSize, colour: sub, align, leading: 1.3 });
     const by = [meta.author, meta.organisation ?? meta.organization, meta.date].filter(Boolean).map(inl).join('  ·  ');
@@ -976,10 +978,10 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
         // (Only after "Presented to" or the like: the yoga certificate's first heading was "Annual Membership Certificate".)
         const before = doc.blocks[doc.blocks.indexOf(b) - 1], to = /\b(presented|awarded|given) to\b|\bthis (?:is to )?certif(?:y|ies) that\b|\bin recognition of\b/i;
         const named = piece && /certificate|award|diploma/i.test(meta.type ?? '') && b === doc.blocks.find((x) => x.type === 'heading') && (to.test(doc.subtitle ?? '') || (before?.type === 'para' && to.test(plain(before.lines.flat()))));
-        const lvl = Math.min(3, b.level), size = S(named ? 30 * (t.layout?.byName ? sized(t.layout?.titleSize) : 1) : [20, 15, 12.5][lvl - 1] * (piece ? 1.2 : 1)), text = inl(plain(b.runs));
+        const lvl = Math.min(3, b.level), size = S(named ? 30 * (t.layout?.byName ? sized(t.layout?.titleSize) : 1) : [20, 15, 12.5][lvl - 1] * (piece ? 1.2 : 1) * sized(t.layout?.headingsSize)), text = inl(plain(b.runs));
         const icon = t.pictures && lvl <= 2 && !piece ? iconFor(text, t.name) : null, is = size * 1.35;
         const tx = icon && al !== 'centre' ? is + 6 : 0;
-        const ls = c.wrap(t.upper && lvl <= 2 ? text.toUpperCase() : text, size, w - tx, head.b);
+        const ls = c.wrap(((t.upper && t.layout?.caps !== 'none') || t.layout?.caps === 'headings') && lvl <= 2 ? text.toUpperCase() : text, size, w - tx, head.b);
         const rule = lvl <= 2 && t.rule && !piece;
         const h = S(lvl === 1 ? 14 : 10) + ls.length * size * 1.22 + (rule ? S(8) : S(4));
         return [{ h, keep: true, heading: { text, lvl }, draw: (x, yy, ww) => {

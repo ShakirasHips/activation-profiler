@@ -1179,3 +1179,34 @@ test('a certificate: "make the name bigger" is its recipient\'s name, not its ti
   assert.match(new TextDecoder('latin1').decode(makeDocument('pdf', cmd, card[0].about, card[1].theme, { revise: true }).bytes), /MediaBox \[0 0 297\.64 419\.53\]/);
   assert.match(new TextDecoder().decode(unzip(makeDocument('docx', cmd, card[0].about, card[1].theme, { revise: true }).bytes).find((f) => f.name === 'word/document.xml').data), /<w:pgSz w:w="5953" w:h="8391"/);
 });
+
+test('common design follow-ups the page does: a darker blue, a fancier font, all caps, printer friendly, the details or the entry fee standing out, brighter, smaller headings, no subtitle; bold, underline and spacing are changes, not chat (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const { palette } = await import('../../chat/themes.js');
+  const first = 'Design a poster for a charity fun run on Sunday 10 May at 8am in Centennial Park, entry $20';
+  const turn = (a) => documentTurns([first, a])[1];
+  const lum = (h) => [0, 2, 4].reduce((n, i) => n + parseInt(h.slice(i, i + 2), 16), 0) / 765;
+  assert.ok(lum(turn('use a darker blue').theme.main) < lum('1F5FAD'));
+  assert.equal(turn('change the font to something fancier').theme.font, 'serif');
+  assert.equal(turn('make the title all caps').theme.layout.caps, 'title');
+  assert.equal(turn('make it printer friendly').theme.name, 'plain');
+  assert.equal(turn('make the details stand out').theme.layout.detailsSize, 'big');
+  assert.equal(turn('make the entry fee stand out').theme.layout.stress, 'fee');
+  assert.ok(turn('make it brighter').theme.vivid);
+  assert.equal(turn('make the headings smaller').theme.layout.headingsSize, 'small');
+  assert.equal(turn('remove the subtitle').theme.layout.subtitle, 'none');
+  for (const a of ['make the title all caps', 'make it brighter', 'make the headings smaller', 'remove the subtitle', 'make the entry fee stand out']) assert.ok(turn(a).restyle, a);
+  for (const a of ['make everything bold', 'underline the title', 'reduce the spacing']) assert.ok(turn(a)?.revise, `${a}: a change`);
+  // Brighter: further from grey.
+  const sat = (c) => { const v = [0, 2, 4].map((i) => parseInt(c.slice(i, i + 2), 16)); return Math.max(...v) - Math.min(...v); };
+  assert.ok(sat(palette({ name: 'garden', vivid: true }).band) > sat(palette({ name: 'garden' }).band));
+  // Drawn: the title in capitals, no subtitle, smaller headings, the fee large.
+  const md = '---\ntype: poster\nlook: party\n---\n# Fun Run\nFor charity\n\nJoin us.\n\n## Course\nFive kilometres.\n\n::: fields\n- Entry: $20\n- When: Sunday 10 May\n:::';
+  const pdf = (a) => new TextDecoder('latin1').decode(makeDocument('pdf', md, first, turn(a).theme, { revise: true }).bytes);
+  assert.ok(pdf('make the title all caps').includes('(FUN RUN)'));
+  assert.ok(!pdf('remove the subtitle').includes('(For charity)'));
+  const size = (p, w) => Number(new RegExp(`/F\\d+ ([\\d.]+) Tf [^\\n]*?Td \\(${w}`).exec(p)?.[1]);
+  assert.ok(size(pdf('make the headings smaller'), 'Course') < size(pdf('make it brighter'), 'Course'));
+  const fee = pdf('make the entry fee stand out');
+  assert.ok(size(fee, '\\$20') > size(fee, 'Sunday 10 May') * 1.4);
+});

@@ -15,7 +15,7 @@ export const asksForLook = (text) => STYLE.test(text) || SOFT.test(text) || LOUD
 // or bigger or smaller.
 // The title, a design's details (when and where) and its pictures too (2026-11-07: "make the title bigger" and "move
 // the details to the bottom" on the 4B's flyer changed nothing), and how many columns.
-const PLACES = [['icon', /\b(hearts?|icons?|symbols?|emblem|motif|logo|pictures?|images?|photos?|cake|star)\b/i], ['title', /\b(title|headline|main heading|(?:the|my|our|their|his|her) (?:\w+'s )?names?|\w+'s names?)\b/i],
+const PLACES = [['headings', /\b(?:headings?|section titles?|sub-?headings?)\b/i], ['icon', /\b(hearts?|icons?|symbols?|emblem|motif|logo|pictures?|images?|photos?|cake|star)\b/i], ['title', /\b(title|headline|main heading|(?:the|my|our|their|his|her) (?:\w+'s )?names?|\w+'s names?)\b/i],
   ['details', /\b(details|info(?:rmation)?|the date|date and time|time and place|when and where|the time|the venue|location|address|fields|(?:phone )?number|contact)\b/i]];
 // Moves asked before and now: the later wins, but signature lines add up.
 const mergeMoves = (before = {}, now = {}) => ({ ...before, ...now, ...(before.small || now.small ? { small: [...new Set([...(before.small ?? []), ...(now.small ?? [])])] } : {}), ...(before.sign || now.sign ? { sign: [...new Set([...(before.sign ?? []), ...(now.sign ?? [])])] } : {}), ...(before.drop || now.drop ? { drop: [...(before.drop ?? []), ...(now.drop ?? [])] } : {}) });
@@ -83,9 +83,16 @@ export function layoutAsks(text) {
   if (fine) out.small = [fine[1].trim()];
   // A detail made to stand out ("make the price stand out more": the 4B sent it back unchanged, 2026-11-07).
   const STRESSED = 'price|cost|fee|date|time|phone(?:\\s+number)?|number|address|venue|place|location|email|website|reward|deadline|discount|offer';
-  const stress = new RegExp(`\\b(?:make|have|let|get)\\s+(?:the\\s+|our\\s+|my\\s+)?(${STRESSED})s?\\s+(?:really\\s+|much\\s+)?(?:stand\\s+out|pop|more\\s+(?:visible|prominent|noticeable|obvious|eye-?catching)|easier\\s+to\\s+see|bolder|clearer|eye-?catching)`, 'i').exec(q)
+  const stress = new RegExp(`\\b(?:make|have|let|get)\\s+(?:the\\s+|our\\s+|my\\s+)?(?:[a-z]+\\s+)?(${STRESSED})s?\\s+(?:really\\s+|much\\s+)?(?:stand\\s+out|pop|more\\s+(?:visible|prominent|noticeable|obvious|eye-?catching)|easier\\s+to\\s+see|bolder|clearer|eye-?catching)`, 'i').exec(q)
     ?? new RegExp(`\\b(?:highlight|emphasi[sz]e)\\s+(?:the\\s+)?(${STRESSED})\\b`, 'i').exec(q);
   if (stress) out.stress = stress[1].toLowerCase().replace(/\s+number$/, '');
+  // ("Make the details stand out": the details bigger.)
+  if (!stress && /\b(?:details|info(?:rmation)?|when and where|date and time)\s+(?:really\s+)?(?:stand\s+out|pop|more\s+(?:visible|prominent|noticeable))/i.test(q)) out.detailsSize = 'big';
+  // Capitals for the title or the headings ("make the title all caps": the model's, 2026-11-07).
+  if (/\b(?:all[- ]caps|in caps|capitals|upper ?case|capitali[sz]ed?)\b/i.test(q)) out.caps = /\bheadings?\b/i.test(q) ? 'headings' : /\b(?:title|name|headline)\b/i.test(q) ? 'title' : 'title';
+  else if (/\b(?:lower ?case|no caps|not (?:in )?(?:all )?caps|normal case|sentence case)\b/i.test(q)) out.caps = 'none';
+  // A subtitle taken out ("remove the subtitle").
+  if (/\b(?:remove|delete|drop|get rid of|take out|lose|hide)\s+(?:the\s+)?(?:subtitle|tagline|sub-?title|line under the title)\b/i.test(q)) out.subtitle = 'none';
   const cols = COLUMNS.exec(q);
   if (cols) out.columns = { one: 1, single: 1, two: 2, three: 3 }[cols[1].toLowerCase()] ?? Number(cols[1]);
   for (const [part, re] of PLACES) {
@@ -115,7 +122,7 @@ export function stressed(stress, key, value = '') {
 const PICTURES = /\b(pictures?|images?|icons?|illustrations?|illustrated|drawings?|graphics|clip ?art|visuals?)\b/i;
 const NO_PICTURES = /\b(?:no|without|remove|drop|lose|fewer|less)\b(?:\s+\w+){0,2}\s+(?:pictures?|images?|icons?|illustrations?|drawings?|graphics|clip ?art|visuals?)\b/i;
 // Asks for no look.
-const PLAIN = /\b(plain|no theme|without (?:the |a |any )?(?:theme|style|colou?rs?)|remove the (?:theme|style|colou?rs?)|black and white|monochrome|default (?:look|style))\b/i;
+const PLAIN = /\b(plain|no theme|printer[- ]friendly|print[- ]friendly|(?:to )?save (?:on )?ink|ink[- ]saving|without (?:the |a |any )?(?:theme|style|colou?rs?)|remove the (?:theme|style|colou?rs?)|black and white|monochrome|default (?:look|style))\b/i;
 // Words that ask for a look, beside the subject that names one.
 const NAMES_LOOK = /\b(theme[sd]?|look(?:s|ing)?|retro|old[- ]fashioned|antique|fancy|styles?|styled|feel|vibe|aesthetic|colou?rful|vibrant|bright|playful|fun|modern|elegant|outdoorsy|rustic|festive|wintery|wintry|snowy|autumnal|art ?deco|vintage|sophisticated|classy|playful|tropical|nautical|floral)\b/i;
 // Asks for less of it ("make it more minimal"): the same look, without its pictures and ornaments (it turned an
@@ -128,7 +135,8 @@ const MINIMAL = /\b(minimal(?:ist)?|simpler|cleaner|less busy|less cluttered|und
 // Asks for a dark version of the look, or a light one again ("use a dark theme": nothing changed, 2026-11-07).
 const DARK = /\b(dark|night|black)[- ](theme|mode|look|style|background|version|design|colou?rs?)\b|\bin dark\b|\bmake it dark(er)?\b/i;
 const LIGHT = /\b(light|white|bright)[- ](theme|mode|look|style|background|version|design)\b/i;
-const FONT = /\b(sans[- ]?serif|sans|serif|serifs|monospace|mono|typewriter|courier|times|georgia|helvetica|arial)\b/i;
+// ("Change the font to something fancier", 2026-11-07: the model's; a fancier or more elegant face is the serif.)
+const FONT = /\b(sans[- ]?serif|sans|serif|serifs|monospace|mono|typewriter|courier|times|georgia|helvetica|arial|(?:fancier|fancy|elegant|classy|classic|decorative|formal|script|cursive|handwritten)\s+(?:font|typeface|lettering|writing)|(?:font|typeface|lettering)\s+(?:to\s+)?(?:something\s+)?(?:fancier|more elegant|more formal|more classic|classier))\b/i;
 // Asks for another look than the one it has, naming none.
 const OTHER = /\b(different|another|new|other)\b/i;
 
@@ -213,7 +221,7 @@ const COLOURS = {
   blush: 'EBB3BE', silver: 'B8BEC4', slate: '5B6770',
 };
 const THINGS = new Set(['coffee', 'chocolate', 'caramel', 'rust', 'cream', 'ivory', 'tan', 'khaki', 'olive', 'mint', 'sage', 'jade', 'coral', 'salmon', 'peach', 'apricot', 'lemon', 'cherry', 'wine', 'plum', 'rose', 'blush', 'silver', 'slate']);
-const SHADE = { light: ['FFFFFF', 0.4], pale: ['FFFFFF', 0.6], pastel: ['FFFFFF', 0.55], soft: ['FFFFFF', 0.3], dark: ['000000', 0.35], deep: ['000000', 0.25] };
+const SHADE = { light: ['FFFFFF', 0.4], lighter: ['FFFFFF', 0.4], pale: ['FFFFFF', 0.6], pastel: ['FFFFFF', 0.55], soft: ['FFFFFF', 0.3], dark: ['000000', 0.35], darker: ['000000', 0.35], deep: ['000000', 0.25] };
 const COLOUR = new RegExp(`(?:\\b(${Object.keys(SHADE).join('|')})\\s+)?(?:\\b(${Object.keys(COLOURS).sort((a, b) => b.length - a.length).join('|')})\\b|(#[0-9a-f]{6}\\b|#[0-9a-f]{3}\\b))`, 'gi');
 // A thing-word is a colour after these.
 const AS_COLOUR = /\b(make (?:it|them|this|that|everything|the whole thing)|turn (?:it|them)|in|colou?r(?:ed)?|paint(?:ed)?|to|go|shade of)\s+(?:a\s+)?(?:\w+\s+)?$/i;
@@ -361,7 +369,9 @@ export function themeFor(question, prev = null, about = '') {
   const font = fontAsk ? (/sans/i.test(fontAsk[0]) ? 'sans' : /mono|typewriter|courier/i.test(fontAsk[0]) ? 'mono' : 'serif') : prev?.font;
   const less = asked.less.length ? asked.less : same && !colours.length ? prev?.less : undefined;
   const soft = SOFT.test(q) || (!!prev?.soft && !LOUD.test(q) && !colours.length);
-  return { name, named, ...(soft ? { soft } : {}), ...(nopics ? { nopics } : {}), ...(dark ? { dark } : {}), ...(minimal ? { minimal } : {}), ...(font ? { font } : {}), ...(less?.length ? { less } : {}), main: colours[0] ?? (same ? prev.main : null), accent: colours[1] ?? (same && !colours.length ? prev.accent : null), pictures: pictures(name), ...(Object.keys(parts).length ? { parts } : {}), ...(Object.keys(layout).length ? { layout } : {}), ...(prev?.card ? { card: true, piece: prev.piece } : {}) };
+  // ("Make it brighter", 2026-11-07: the model's, which can't; the look's colours more saturated, `vivid`.)
+  const vivid = !soft && ((LOUD.test(q) && !colours.length && !prev?.soft) || (!!prev?.vivid && !SOFT.test(q) && !colours.length));
+  return { name, named, ...(soft ? { soft } : {}), ...(vivid ? { vivid } : {}), ...(nopics ? { nopics } : {}), ...(dark ? { dark } : {}), ...(minimal ? { minimal } : {}), ...(font ? { font } : {}), ...(less?.length ? { less } : {}), main: colours[0] ?? (same ? prev.main : null), accent: colours[1] ?? (same && !colours.length ? prev.accent : null), pictures: pictures(name), ...(Object.keys(parts).length ? { parts } : {}), ...(Object.keys(layout).length ? { layout } : {}), ...(prev?.card ? { card: true, piece: prev.piece } : {}) };
 }
 
 /** A printed piece's look (an invitation, a card, a poster: documents.js's DESIGN), asked for or not: the one its
@@ -408,6 +418,12 @@ export function palette(spec) {
     const near = (c) => c && [0, 2, 4].reduce((d, i) => d + Math.abs(parseInt(c.slice(i, i + 2), 16) - parseInt(away.slice(i, i + 2), 16)), 0) < 140;
     const other = ['accent', 'head', 'band'].map((k) => look[k]).find((c) => c && !near(c)) ?? '4A4F55';
     for (const k of ['band', 'head', 'accent', 'tableHead', 'sun', 'bulletColour', 'line']) if (near(look[k])) look[k] = k === 'line' ? mix(other, look.paper, 0.6) : other;
+  }
+  // Brighter: the look's colours further from grey.
+  if (spec?.vivid) {
+    const punch = (c) => { const v = [0, 2, 4].map((i) => parseInt(c.slice(i, i + 2), 16)), g = (v[0] + v[1] + v[2]) / 3; return v.map((x) => Math.max(0, Math.min(255, Math.round(x + (x - g) * 0.45))).toString(16).padStart(2, '0')).join('').toUpperCase(); };
+    for (const k of ['band', 'head', 'accent', 'tableHead', 'sun']) if (look[k]) look[k] = punch(look[k]);
+    if (look.band) look.bandInk = readableOn(look.band);
   }
   // Calmer: the look's colours muted toward grey and lightened.
   if (spec?.soft) {
