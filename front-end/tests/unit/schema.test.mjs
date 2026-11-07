@@ -338,7 +338,8 @@ test("the 4B's menu and invitation, 2026-11-07: bracketed prices, a filled slot 
   assert.equal(m.subtitle, "The restaurant's food is simple, fresh, and filled with warmth");
   assert.deepEqual(menuItems(m.blocks.find((b) => b.type === 'list'), true).map((d) => d.price), ['£6.50', '£7.00']);
   const inv = parseDoc("---\ntype: invitation\nlook: party\n---\n# Mia's 7th Birthday\n=================\n\nWe warmly invite you.\n\n::: colour palette | Pink, Gold, and White\n:::");
-  assert.deepEqual(inv.blocks.map((b) => b.type), ['para']);
+  assert.equal(inv.subtitle, 'We warmly invite you.');
+  assert.deepEqual(inv.blocks, [], 'nothing of the palette block');
   assert.ok(!JSON.stringify(inv.blocks).includes('==='));
   assert.ok(schemaNoteAlone('invitation', 'pdf').includes('party (birthdays, children)') && schemaNoteAlone('invitation', 'pdf').includes('festive (Christmas)'));
 });
