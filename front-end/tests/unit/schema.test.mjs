@@ -309,7 +309,7 @@ test('a model answering alone is shown the shape of the kind asked for, in slots
   }
   // A skeleton line left unfilled is dropped; one with words of its own is kept.
   const left = parseDoc(`---\ntype: menu\n---\n# Nonna's\n\n## Starters\n- **<dish>** - <what is in it> <price>\n- **Bruschetta** - tomato $9\n- **Ribollita** - <what is in it> $12`);
-  assert.deepEqual(left.blocks.find((b) => b.type === 'list').items.map((it) => plain(it.lines[0])), ['Bruschetta - tomato $9', 'Ribollita - <what is in it> $12']);
+  assert.deepEqual(left.blocks.find((b) => b.type === 'list').items.map((it) => plain(it.lines[0])), ['Bruschetta - tomato $9', 'Ribollita - $12']);
 });
 
 test("the 4B's third round, 2026-11-07: a header without its opening ---, \"artdeco\" as a look, one document of several, colours of the text a restyle, the banner as tall as its lines, a subject's icon over a room's", async () => {

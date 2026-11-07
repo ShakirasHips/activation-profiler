@@ -180,7 +180,17 @@ const SLOTS = /^\s*(?:[-*]\s*)?(?:<[^<>]{1,60}>|[|:,\s*_–—-])*<[^<>]{1,60}>(
 // The skeletons' slot words, copied into the text as words ("A warm message of a few sentences, for the person it is
 // to: I hope…"): taken out.
 const SLOT_WORDS = () => (SLOT_WORDS.list ??= [...new Set(Object.values(SKELETONS).flatMap((k) => [...k.matchAll(/<([^<>]{12,})>/g)].map((m) => m[1])))].sort((a, b) => b.length - a.length));
-const unslotWords = (l) => { for (const w of SLOT_WORDS()) if (l.toLowerCase().includes(w.toLowerCase())) { const at = l.toLowerCase().indexOf(w.toLowerCase()); l = (l.slice(0, at) + l.slice(at + w.length)).replace(/^\s*[:,–—-]\s*/, '').replace(/\s+[:,]\s+/, ' '); } return l; };
+const unslotWords = (l) => {
+  for (const w of SLOT_WORDS()) {
+    const at = l.toLowerCase().indexOf(w.toLowerCase());
+    if (at < 0) continue;
+    const open = l[at - 1] === '<' && l[at + w.length] === '>';
+    const before = l.slice(0, at - (open ? 1 : 0)), after = l.slice(at + w.length + (open ? 1 : 0));
+    // Where the slot began the line, the ": " that followed it goes too.
+    l = (/^\s*(?:[-*]\s+)?$/.test(before) ? before + after.replace(/^\s*[:,–—-]\s*/, '') : before + after).replace(/ {2,}/g, ' ');
+  }
+  return l;
+};
 // A slot the model filled but left in its brackets ("<the restaurant's food is simple, fresh…>"): its words.
 const unslot = (l) => l.replace(/<([^<>]{3,})>/g, (m, inner, at) => (/^\s*[a-z/!]|=|"/.test(inner) && inner.length < 25 ? m : !l.slice(0, at).trim() ? inner[0].toUpperCase() + inner.slice(1) : inner));
 // A line of the note itself copied into the document (the 4B's Christmas card carried the note's rules paragraph,
