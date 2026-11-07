@@ -99,7 +99,7 @@ export function documentTurn(question, prev = null) {
     // background dark navy with gold text", wrote its poster four times with that in the titles, 2026-11-07.)
     // ("Make the name bigger": a size, not a new name.)
     let said = hasColourAsk(q) ? q.replace(/\b(text|writing|words|fonts?|lettering)\b/gi, '') : q;
-    if (/\b(bigger|larger|smaller|enlarge|shrink)\b/i.test(q)) said = said.replace(/\b(the|my|their|his|her) names?\b/gi, '');
+    if (/\b(bigger|larger|smaller|enlarge|shrink)\b/i.test(q)) said = said.replace(/\b(?:(?:the|my|our|their|his|her) (?:\w+'s )?|\w+'s )names?\b/gi, '');
     // (A slide taken out or a new title: the page's.)
     if (layoutAsks(q).drop || layoutAsks(q).title) said = '';
     // ("Make it fit on one page": the page's.)
@@ -493,7 +493,7 @@ function docxStyles(t) {
     ? `<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:pBdr>${pad(t.band)}</w:pBdr><w:shd w:val="clear" w:color="auto" w:fill="${t.band}"/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>${t.card ? '<w:jc w:val="center"/>' : ''}</w:pPr><w:rPr>${headFont}<w:b/>${caps}<w:color w:val="${t.bandInk}"/><w:sz w:val="52"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/><w:basedOn w:val="Normal"/><w:pPr><w:pBdr>${pad(t.band)}</w:pBdr><w:shd w:val="clear" w:color="auto" w:fill="${t.band}"/><w:spacing w:before="0" w:after="0"/>${t.card ? '<w:jc w:val="center"/>' : ''}</w:pPr><w:rPr><w:i/><w:color w:val="${t.bandInk}"/><w:sz w:val="26"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Banner"><w:name w:val="Banner"/><w:basedOn w:val="Normal"/><w:pPr><w:pBdr>${pad(t.band)}</w:pBdr><w:shd w:val="clear" w:color="auto" w:fill="${t.band}"/><w:spacing w:before="120" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:style>`
-    : `<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:pBdr><w:bottom w:val="double" w:sz="6" w:space="6" w:color="${t.accent}"/></w:pBdr><w:spacing w:before="0" w:after="120"/><w:jc w:val="center"/></w:pPr><w:rPr>${headFont}${caps}<w:color w:val="${t.head}"/><w:sz w:val="56"/></w:rPr></w:style>
+    : `<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:pBdr><w:bottom w:val="double" w:sz="6" w:space="6" w:color="${t.accent}"/></w:pBdr><w:spacing w:before="0" w:after="120"/><w:jc w:val="center"/></w:pPr><w:rPr>${headFont}${caps}<w:color w:val="${t.titleInk ?? t.head}"/><w:sz w:val="56"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="0" w:after="240"/><w:jc w:val="center"/></w:pPr><w:rPr><w:i/><w:color w:val="${t.accent}"/><w:sz w:val="26"/></w:rPr></w:style>`;
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="${W}">
@@ -656,7 +656,7 @@ function themeCss(t) {
   .page { position: relative; background: #${t.paper}; color: #${t.ink}; font-family: ${CSS_FONTS[t.bodyFont]}; } ${frame}
   h1, h2, h3 { color: #${t.head}; font-family: ${CSS_FONTS[t.headFont]}; ${t.upper ? 'text-transform: uppercase; letter-spacing: 0.02em;' : ''} }
   h1, h2 { ${rule} }
-  header.band { position: relative; z-index: 1; margin: -64px -72px 28px; padding: 44px 72px 30px; ${t.band ? `background: #${t.band}; color: #${t.bandInk};` : `text-align: center; color: #${t.head};`} }
+  header.band { position: relative; z-index: 1; margin: -64px -72px 28px; padding: 44px 72px 30px; ${t.band ? `background: #${t.band}; color: #${t.bandInk};` : `text-align: center; color: #${t.titleInk ?? t.head};`} }
   header.band h1 { color: inherit; font-size: 2.1em; margin: 0; border: 0; padding: 0; }
   header.band p { margin: 8px 0 0; font-style: italic; ${t.band ? 'opacity: 0.9;' : `color: #${t.accent};`} }
   ${t.band ? '' : `header.band::after { content: ''; display: block; margin: 16px auto 0; width: 60%; border-top: 3px double #${t.accent}; }`}
@@ -1584,6 +1584,9 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     if (heard !== null) {
       if (!phones.length) markdown = markdown.replace(PHONE, (x) => (isPhone(x) ? '[phone]' : x));
       if (!emails.length) markdown = markdown.replace(EMAIL, '[email]');
+      // A web address the conversation didn't give ("www.sarahandjameswedding.com", the 4B's invitation, 2026-11-07).
+      const WEB = /(?<![@\w.-])(?:https?:\/\/)?(?:www\.)?[a-z0-9][\w-]*(?:\.[\w-]+)*\.(?:com|net|org|co|io|info|biz|au|uk|nz|ca|us|events?|wedding|site|online|shop|store)(?:\.[a-z]{2})?(?:\/(?:[^\s)\]]*[^\s)\].,;:!?])?)?(?![\w@-])/gi;
+      markdown = markdown.replace(WEB, (x) => (said.toLowerCase().includes(x.replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/[/.]+$/, '').toLowerCase()) || !/^(?:https?:\/\/|www\.)|\.(?:com|net|org|io)\b/i.test(x) ? x : '[website]'));
       const STREET = /\b\d{1,5}\s+(?:[A-Z][a-z]+\s+){1,3}(?:Street|St|Avenue|Ave|Road|Rd|Lane|Ln|Drive|Dr|Boulevard|Blvd|Way|Court|Ct|Place|Pl|Crescent|Cres|Parade|Terrace)\b\.?/g;
       markdown = markdown.replace(STREET, (x) => (said.includes(x.replace(/\.$/, '')) ? x : '[address]'));
       // Its town, state and postcode on the line after ("San Francisco, CA 94102"): part of the made-up address.

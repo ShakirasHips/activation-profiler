@@ -15,7 +15,7 @@ export const asksForLook = (text) => STYLE.test(text) || DARK.test(text) || LIGH
 // or bigger or smaller.
 // The title, a design's details (when and where) and its pictures too (2026-11-07: "make the title bigger" and "move
 // the details to the bottom" on the 4B's flyer changed nothing), and how many columns.
-const PLACES = [['icon', /\b(hearts?|icons?|symbols?|emblem|motif|logo|pictures?|images?|photos?|cake|star)\b/i], ['title', /\b(title|headline|main heading|(?:the|my|their|his|her) name)\b/i],
+const PLACES = [['icon', /\b(hearts?|icons?|symbols?|emblem|motif|logo|pictures?|images?|photos?|cake|star)\b/i], ['title', /\b(title|headline|main heading|(?:the|my|our|their|his|her) (?:\w+'s )?names?|\w+'s names?)\b/i],
   ['details', /\b(details|info(?:rmation)?|the date|date and time|time and place|when and where|the time|the venue|location|address|fields|(?:phone )?number|contact)\b/i]];
 // Moves asked before and now: the later wins, but signature lines add up.
 const mergeMoves = (before = {}, now = {}) => ({ ...before, ...now, ...(before.sign || now.sign ? { sign: [...new Set([...(before.sign ?? []), ...(now.sign ?? [])])] } : {}), ...(before.drop || now.drop ? { drop: [...(before.drop ?? []), ...(now.drop ?? [])] } : {}) });
@@ -343,6 +343,8 @@ export function palette(spec) {
   const FIRST = { banner: 'band', title: 'bandInk', headings: 'head', text: 'ink', page: 'paper', table: 'tableHead', lines: 'accent', frame: 'line' };
   for (const [part, field] of Object.entries(FIRST)) if (P[part] && (field !== 'band' || look.band)) look[field] = P[part];
   if (P.banner && look.band && !P.title) look.bandInk = readableOn(look.band);
+  // The title's colour where it has no banner to be on ("make the title red" on a plain poster did nothing, 2026-11-07).
+  look.titleInk = P.title ?? null;
   if (P.table || P.banner) look.tableHeadInk = readableOn(look.tableHead);
   if (P.page) look.zebra = mix(look.paper, look.ink, 0.05);
   // A border asked for in a colour on a look without one: drawn ("make the border green" coloured one rule, 2026-11-07).

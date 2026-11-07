@@ -614,6 +614,15 @@ export function parseDoc(text) {
 
 /** Whether a reply is written in the schema (front matter with its keys, or a ::: block). */
 export const isSchema = (text) => /^\s*:{3,}\s*\w/m.test(String(text ?? '')) || Object.keys(front(text).meta).some((k) => KEYS.has(k));
+/** A rewrite that lost its header ("---" alone over its title: the 4B's deck after "add a slide about choosing a good
+ *  book", 2026-11-07, was laid out as plain Markdown, and "remove the last slide" and "make the text bigger" then did
+ *  nothing): the header of the document it rewrites (`was`), over its words. */
+export function withHeaderOf(text, was) {
+  const t = String(text ?? '');
+  const own = front(t).meta, old = front(was).meta;
+  if (Object.keys(own).some((k) => KEYS.has(k)) || !Object.keys(old).some((k) => KEYS.has(k)) || !/^\s*(?:---[ \t]*\n\s*)?#\s/.test(t)) return t;
+  return `---\n${Object.entries(old).map(([k, v]) => `${k}: ${v}`).join('\n')}\n---\n${t.replace(/^\s*---[ \t]*\n/, '')}`;
+}
 
 // --- Laying out ---
 
@@ -821,7 +830,10 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   };
   const titleBlock = (x, width, ink, sub) => {
     const big = piece && doc.title && !banner ? display(width) : null;
-    const tl = big ? big.lines : c.wrap(doc.title, titleSize, width, head.b), ts = big ? Math.max(titleSize, big.size) : titleSize;
+    // (A long title whose lines fit only below the usual size is wrapped at that size, in more lines: forced up to it,
+    // the 4B's "You Are Invited to Celebrate the Marriage of Sarah and James" ran off both sides, 2026-11-07.)
+    const fits = big && big.size >= titleSize;
+    const tl = fits ? big.lines : c.wrap(doc.title, titleSize, width, head.b), ts = fits ? big.size : titleSize;
     let yy = y;
     for (const l of tl) { yy += ts * 1.08; c.text(t.upper && !piece ? l.toUpperCase() : l, align === 'centre' ? x + width / 2 : x, yy, { font: head.b, size: ts, colour: ink, align }); }
     // The line under it clear of a large title's descenders (it touched "Birthday"'s y).
@@ -845,7 +857,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
       titleBlock(M, inner, t.bandInk ?? 'FFFFFF', mix(t.bandInk ?? 'FFFFFF', t.band, 0.2));
       y = bh + S(18);
     } else {
-      y = titleBlock(M, W - 2 * M - (sideW ? sideW + gap : 0), t.head, muted(t)) + S(8);
+      y = titleBlock(M, W - 2 * M - (sideW ? sideW + gap : 0), t.titleInk ?? t.head, muted(t)) + S(8);
       if (!piece && t.rule) { c.line(M, y, W - M - (sideW ? sideW + gap : 0), y, t.accent, 0.8, t.rule === 'dashed' ? '4 3' : null); y += S(12); }
       else y += S(6);
     }
@@ -949,7 +961,10 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
       case 'para': {
         // Each line of the paragraph in its own styles (a line ends where the writer ended it).
         const ls = b.lines.filter((l) => plain(l).trim());
-        return ls.flatMap((l, k) => richAtoms(l, w, { al, after: k === ls.length - 1 ? S(7) : 0 }));
+        // A phone number or email asked bigger or smaller where it is a line of its own words ("put the phone number at
+        // the bottom in big text": the 4B wrote "Call 0400 111 222" at the foot, 2026-11-07; only the details grew).
+        const ds = t.layout?.detailsSize, contact = (l) => ds && (/\S+@\S+\.\w/.test(plain(l)) || plain(l).replace(/[^\d]/g, '').length >= 8 && /\d[\d ()-]{6,}\d/.test(plain(l)));
+        return ls.flatMap((l, k) => richAtoms(contact(l) ? l.map((r) => ({ ...r, b: ds === 'big' || r.b })) : l, w, { al, after: k === ls.length - 1 ? S(7) : 0, ...(contact(l) ? { size: S(10.5) * (ds === 'big' ? 1.7 : 0.85) } : {}) }));
       }
       case 'list': {
         // Dishes with their prices ("**Bruschetta** - Toasted sourdough… £6.50", the 4B's menu, 2026-11-07: one

@@ -879,3 +879,60 @@ test("a cover letter and a CV as the 4B wrote them (2026-11-07): made-up contact
   const pic = parseDoc('# A\n\n::: picture wide | a cat :::\n\nWords here.');
   assert.deepEqual(pic.blocks.map((b) => b.type), ['picture', 'para']);
 });
+
+test("a rewrite that lost its header keeps the header of the document it rewrites, so the page's changes after it still apply (the 4B's deck, 2026-11-07)", async () => {
+  const { withHeaderOf } = await import('../../chat/schema.js');
+  const { documentTurns } = await import('../../chat/documents.js');
+  const was = '---\ntype: slides\nlook: party\n---\n# The Magic of Books\nA journey\n\n## One\n- a\n\n## Two\n- b';
+  const now = '---\n# The Magic of Books\nA journey\n\n## One\n- a\n\n## Two\n- b\n\n## Choosing a book\n- c\n\n## Last\n- d';
+  const kept = withHeaderOf(now, was);
+  assert.ok(kept.startsWith('---\ntype: slides\nlook: party\n---\n# The Magic of Books'));
+  assert.ok(isSchema(kept) && !isSchema(now));
+  // Its own header, or none to give, or not a document: as it is.
+  assert.equal(withHeaderOf(was, now), was);
+  assert.equal(withHeaderOf(now, '# Plain\n\nwords'), now);
+  assert.equal(withHeaderOf('Sure! Here it is.', was), 'Sure! Here it is.');
+  // Then "remove the last slide" takes it out.
+  const ts = documentTurns(['Make a 5-slide presentation on the benefits of reading', 'add a slide about choosing a good book after the second slide', 'remove the last slide']);
+  const d = makeDocument('pptx', kept, ts[0].about, ts[2].theme, { revise: true });
+  const slides = unzip(d.bytes).filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f.name)).length;
+  assert.equal(slides, 4, 'the cover and three slides');
+});
+
+test('a poster without a banner: "make the title red" colours its title, and "the phone number at the bottom in big text" sets that line large (the 4B\'s lost cat, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const qs = ['Design a poster for a lost cat named Biscuit, ginger with a white chest, last seen near Elm Park on Tuesday', 'add a reward of $200', 'make the title red', 'put the phone number 0400 111 222 at the bottom in big text'];
+  const ts = documentTurns(qs);
+  const md = '---\ntype: flyer\nlook: plain\n---\n# Biscuit Missing\nA lost ginger cat with a white chest\n\nPlease help find Biscuit.\n\n::: fields\n- When: Tuesday\n- Reward: $200\n:::\n\n::: bottom\nCall 0400 111 222\n:::';
+  const text = (theme) => new TextDecoder('latin1').decode(makeDocument('pdf', md, ts[0].about, theme, { revise: true }).bytes);
+  const before = text(ts[1].theme), red = text(ts[2].theme), big = text(ts[3].theme);
+  const RED = /0\.75\d* 0\.2[2-3]\d* 0\.1[6-7]\d* rg/;
+  assert.ok(!RED.test(before) && RED.test(red) && RED.test(big), 'the title red, and still red after the next change');
+  const sizeOf = (pdf) => Number(/\/F\d+ ([\d.]+) Tf[^\n]*\n?[^\n]*\(Call 0400 111 222\)/.exec(pdf)?.[1] ?? /\/F\d+ ([\d.]+) Tf\s*(?:[\d.-]+ ){0,6}[^(]*\(Call/.exec(pdf)?.[1] ?? NaN);
+  const callBefore = sizeOf(red), callAfter = sizeOf(big);
+  assert.ok(callAfter > callBefore * 1.4, `the number set large (${callBefore} -> ${callAfter})`);
+});
+
+test("an invitation's made-up web address is a placeholder unless the conversation gave it; a long title is wrapped at its size, not forced past the page; \"make the names bigger\" is the title's size, the page's (the 4B's wedding, 2026-11-07)", async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const md = '---\ntype: invitation\nlook: elegant\n---\n# You Are Invited to Celebrate the Marriage of Sarah and James\n\nA warm invitation.\n\n::: fields\n- Date: 12 June 2027\n:::\n\nRSVP at www.sarahandjameswedding.com or https://rsvp.example.org/x. Version 2.0, e.g. this.';
+  const words = (heard) => new TextDecoder().decode(unzip(makeDocument('docx', md, 'a wedding invitation', null, { heard }).bytes).find((f) => f.name === 'word/document.xml').data).replace(/<[^>]+>/g, '');
+  assert.ok(words('a wedding invitation').includes('RSVP at [website] or [website]. Version 2.0, e.g. this.'));
+  assert.ok(words('a wedding invitation\nput www.sarahandjameswedding.com on it').includes('www.sarahandjameswedding.com'));
+  // Every line of the title inside the page, at every size asked.
+  const qs = ['Make a wedding invitation for Sarah and James, 12 June 2027 at 3pm, The Old Mill, Hobart', 'make it navy and gold', 'make the names bigger'];
+  const ts = documentTurns(qs);
+  assert.ok(ts[2].restyle && ts[2].theme.layout.titleSize === 'big');
+  assert.ok(documentTurns(['Make a wedding invitation for Sarah and James', "make the couple's names bigger"])[1].restyle);
+  for (const theme of [ts[0].theme, ts[1].theme, ts[2].theme]) {
+    const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, qs[0], theme, { revise: true }).bytes);
+    let big = 0;
+    // (A centred line wider than the page starts left of it.)
+    for (const m of pdf.matchAll(/\/F\d+ ([\d.]+) Tf [^\n]*?(-?[\d.]+) (-?[\d.]+) Td \(((?:[^()\\]|\\.)*)\) Tj/g)) {
+      if (Number(m[1]) < 20) continue;
+      big++;
+      assert.ok(Number(m[2]) >= 20, `"${m[4]}" starts inside the page's margin (x ${m[2]})`);
+    }
+    assert.ok(big >= 3, 'the title drawn large');
+  }
+});

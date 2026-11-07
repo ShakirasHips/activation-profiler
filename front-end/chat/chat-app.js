@@ -5,7 +5,7 @@ import { blocksOf, groupsOf, handOver, idOf } from '../code/web-code.js';
 import { headDuck } from '../guesser/head-duck.js';
 import { pickScene } from './duck.js';
 import { intro } from './intro.js';
-import { isSchema, schemaMarkdown } from './schema.js';
+import { isSchema, schemaMarkdown, withHeaderOf } from './schema.js';
 import { whatOf } from './documents.js';
 import { documentTurns, isChecklist, isPrintPiece, judgedTurn, makeDocument, mightWantFile, pieceOf, svgSize, writingText } from './documents.js';
 import { render } from './md.js';
@@ -1623,6 +1623,8 @@ function onWorker({ data: m }) {
     // Talked over: the conversation keeps what was said of the reply, and the page shows where it stopped.
     const cut = current.cut;
     if (cut !== null) m.text = cut;
+    // A document written again keeps the header of the one it rewrites where it lost its own (schema.js's withHeaderOf).
+    else if (current.doc?.revise && !m.restyled && m.text) m.text = withHeaderOf(m.text, chat.at(-2));
     else if (current.spoken) {
       // Stopped after three sentences: the start of a fourth goes.
       if (current.enough) m.text = m.text.slice(0, voice.stopAt ?? m.text.length).trimEnd();
