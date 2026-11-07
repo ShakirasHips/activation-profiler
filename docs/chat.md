@@ -1319,6 +1319,13 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       with a line a seat; an infographic: a few points and a tip), a label its own small page, a seating plan its
       tables three to a row on a landscape page with lines to write names on, and a lighthouse its icon. The price
       list was good; its "::: contact" sentence was being dropped since "contact" became a details block (kept).
+    - *The new notes in use* (`d25`). With their own notes the 4B wrote a real jam label (name, maker, date, weight
+      and ingredients as placeholders), a real book cover (title, author, a picture of a lighthouse in fog, "The
+      light never lies."), a real seating plan (six tables of eight) and an infographic of three points and a tip.
+      What the page still had to mend: a slot filled after its own words ("<a short line: Made by Nonna Rosa>", "a
+      line under it: The Grand Ballroom"), "[weight placeholder]", 48 invented guests (names the conversation
+      didn't give are lines to write on), and the infographic laid out as a short report at the top of a plain page
+      (a printed piece now, in a look with pictures).
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
