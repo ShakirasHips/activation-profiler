@@ -355,3 +355,23 @@ test("the 4B's certificate, flyer and deck, 2026-11-07: a border asked for is dr
   assert.deepEqual(tileOf('24-hour delivery window for all domestic locations'), { value: '24-hour', label: 'delivery window for all domestic locations' });
   assert.deepEqual(tileOf('85% | reduction in waste'), { value: '85%', label: 'reduction in waste' });
 });
+
+test("the 4B's wedding invitation, 2026-11-07: a second # the line under the title, \"more minimal\" the same look with less, a typeface asked for", async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const { palette } = await import('../../chat/themes.js');
+  const d = parseDoc('---\ntype: invitation\nlook: elegant\n---\n# Priya & Tom\n# Save the Date for their Wedding\n\nWe cordially invite you.');
+  assert.equal(d.title, 'Priya & Tom');
+  assert.equal(d.subtitle, 'Save the Date for their Wedding');
+  const ts = documentTurns(['Make a wedding invitation for Priya and Tom', 'make it more minimal', 'add a line asking guests to RSVP by 1 May', 'change the font to sans serif']);
+  assert.equal(ts[1].restyle, true);
+  assert.equal(ts[1].theme.name, 'elegant', 'not the modern look');
+  assert.equal(ts[1].theme.minimal, true);
+  assert.equal(ts[3].theme.minimal, true, 'kept through later turns');
+  assert.equal(ts[3].theme.font, 'sans');
+  const look = palette(ts[3].theme);
+  assert.equal(look.frame, null);
+  assert.equal(look.headFont, 'sans');
+  const pdf = latin(makeDocument('pdf', '---\ntype: invitation\nlook: elegant\n---\n# Priya & Tom\n\n::: picture wide | a garden\n:::\n\nWords.', ts[3].about, ts[3].theme, { revise: true }).bytes);
+  assert.ok(!/\/F6 [\d.]+ Tf/.test(pdf) && /\/F2 [\d.]+ Tf/.test(pdf), 'sans, not the elegant serif');
+  assert.ok(!/ c [\d.]+ [\d.]+ [\d.]+ [\d.]+ [\d.]+ [\d.]+ c /.test(pdf), 'no emblem');
+});

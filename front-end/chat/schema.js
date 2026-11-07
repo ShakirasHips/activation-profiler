@@ -485,6 +485,10 @@ export function parseDoc(text) {
     if (!subtitle && next?.type === 'para' && next.lines.length <= 2 && plain(next.lines.flat()).length < 140) {
       subtitle = inl(next.lines.map(plain).join(' '));
       blocks.splice(first, 1);
+    } else if (!subtitle && next?.type === 'heading' && next.level === 1 && plain(next.runs).length < 90) {
+      // A second # straight after it ("# Priya & Tom", "# Save the Date for their Wedding", the 4B): the line under it.
+      subtitle = inl(plain(next.runs));
+      blocks.splice(first, 1);
     }
   }
   // A title set on a panel or beside a picture (a poster's "DEC 13" on its red panel), or under a line above it (an
