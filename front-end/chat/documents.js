@@ -1775,6 +1775,8 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     // A slide or section taken out: its heading and what follows it, to the next heading of its level.
     // (A deck's slides are counted with its cover as the first, as its view numbers them: "delete slide 2" took out
     // the third, 2026-11-07.) Two swapped: "swap slides 2 and 3".
+    // (Sections asked for by name that it hasn't: said under the file, chat-app.js.)
+    const unmatched = [];
     for (const drop of moves.drop ?? []) {
       const heads = doc.blocks.map((b, k) => (b.type === 'heading' && b.level <= 2 ? k : -1)).filter((k) => k >= 0);
       const off = kind === 'pptx' && /^(slide|page)/.test(drop.what ?? '') && doc.title ? 2 : 1;
@@ -1789,7 +1791,7 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       }
       if (drop.op === 'move') {
         const i = index(drop.at);
-        if (i < 0 || heads[i] === undefined) continue;
+        if (i < 0 || heads[i] === undefined) { if (typeof drop.at === 'string') unmatched.push(drop.at); continue; }
         const [a0, a1] = span(i), part = doc.blocks.slice(a0, a1), rest = [...doc.blocks.slice(0, a0), ...doc.blocks.slice(a1)];
         const left = rest.map((b, k) => (b.type === 'heading' && b.level <= 2 ? k : -1)).filter((k) => k >= 0);
         const footAt = rest.findIndex((b, k) => k > (left.at(-1) ?? 0) && (b.type === 'bottom' || b.type === 'footer'));
@@ -1806,7 +1808,9 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       }
       const at = index(drop.at);
       if (at >= 0 && heads[at] !== undefined) doc.blocks.splice(...(([s0, s1]) => [s0, s1 - s0])(span(at)));
+      else if (typeof drop.at === 'string') unmatched.push(drop.at);
     }
+    doc.unmatched = unmatched;
     // Numbered headings, after any moved ("number the headings"): "1. Background", their own numbers taken off first.
     if (moves.numbered !== undefined) {
       let n = 0;
@@ -1916,10 +1920,10 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       if (n > 1 && /<h2\b/.test(html)) html = html.replace(/<h2\b/, `<div style="column-count:${n};column-gap:28px">$&`).replace(/<\/div><\/body>/, '</div></div></body>');
       // (And its line spacing.)
       if (doc.meta.spacing === 'double' || doc.meta.spacing === 'onehalf') html = html.replace('</style>', `.page p, .page li { line-height: ${doc.meta.spacing === 'double' ? 2 : 1.5}; }</style>`);
-      return { name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: docxSchema(doc, t), html, schema: true, words: docMarkdown(doc), short: shortOf(doc, question) };
+      return { name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: docxSchema(doc, t), html, schema: true, words: docMarkdown(doc), short: shortOf(doc, question), unmatched: doc.unmatched ?? [] };
     }
-    if (kind === 'pptx') return { name, mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', bytes: pptxSchema(doc, t), html: slidesHtmlSchema(doc, t), schema: true, words: docMarkdown(doc) };
-    return { name, mime: 'application/pdf', bytes: docPdf(doc, spec).bytes, html: null, schema: true, words: docMarkdown(doc), short: shortOf(doc, question) };
+    if (kind === 'pptx') return { name, mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', bytes: pptxSchema(doc, t), html: slidesHtmlSchema(doc, t), schema: true, words: docMarkdown(doc), unmatched: doc.unmatched ?? [] };
+    return { name, mime: 'application/pdf', bytes: docPdf(doc, spec).bytes, html: null, schema: true, words: docMarkdown(doc), short: shortOf(doc, question), unmatched: doc.unmatched ?? [] };
   }
   // A reply with a form's header (forms.js): its own layout as a PDF, or its fields set out as Markdown for the rest.
   const fm = frontMatter(markdown);

@@ -1441,3 +1441,11 @@ test('an essay written as paragraphs with no headings: its introduction is the f
   assert.ok(end.text.startsWith('In conclusion,'));
   assert.match(withPart(essay, end, 'In conclusion, the centre belongs to people.'), /In conclusion, the centre belongs to people\.\s*\n\nReferences/);
 });
+
+test('a section asked for by name that the document hasn\'t is reported, not passed over in silence (the 4B\'s school gardens report had no recommendations or conclusion, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const ts = documentTurns(['Write a report on the benefits of school gardens', 'put the recommendations first', 'remove the conclusion section']);
+  const md = '---\ntype: report\nlook: modern\n---\n# School Gardens\n\nWhy they matter.\n\n## Learning\nWords.\n\n## Food\nWords.';
+  assert.deepEqual(makeDocument('docx', md, ts[0].about, ts[2].theme, { revise: true }).unmatched, ['recommendations', 'conclusion']);
+  assert.deepEqual(makeDocument('docx', md.replace('## Food', '## Conclusion'), ts[0].about, ts[2].theme, { revise: true }).unmatched, ['recommendations']);
+});
