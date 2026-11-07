@@ -717,7 +717,8 @@ test('"add a signature line for the instructor, Dana Wu": the page puts it in, i
 
 test('a cupcake, a bake sale or cookies draw the cake (a cupcake had no picture, 2026-11-07)', async () => {
   const { iconFor } = await import('../../chat/pictures.js');
-  for (const s of ['cupcake', 'a bake sale', 'cookies and brownies']) assert.equal(iconFor(s), 'cake', s);
+  for (const s of ['cupcake', 'a bake sale']) assert.equal(iconFor(s), 'cake', s);
+  assert.equal(iconFor('cookies and brownies'), 'cookie', 'a cookie of its own since 2026-11-07');
 });
 
 test("a field whose value is the items under it takes them in a line (the bake sale's list floated across the page, 2026-11-07)", () => {
@@ -1123,4 +1124,18 @@ test('a garage sale: only the items indented under "What\'s for sale:" join it, 
   const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, qs[0], ts[1].theme, { revise: true }).bytes);
   const size = (w) => Number(new RegExp(`/F\\d+ ([\\d.]+) Tf [^\\n]*?Td \\(${w}\\)`).exec(pdf)?.[1]);
   assert.ok(size('No early birds please') < size('Come along!') * 0.85);
+});
+
+test('"add a picture of cookies" on a recipe card: a cookie, drawn as a small emblem, and the card still one page; "Biscuit" the cat is no cookie (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const { iconFor } = await import('../../chat/pictures.js');
+  assert.equal(iconFor('Classic Chocolate Chip Cookies'), 'cookie');
+  assert.notEqual(iconFor('a ginger cat named Biscuit'), 'cookie');
+  assert.notEqual(iconFor('Cookie the dog is lost'), 'cookie');
+  const qs = ['Make a recipe card for chocolate chip cookies', 'make the ingredients a checklist', 'add a picture of cookies'];
+  const ts = documentTurns(qs);
+  const step = (n) => `${n}. Mix the butter, sugar and eggs together until the mixture is light and fluffy, then fold in more.`;
+  const md = `---\ntype: recipe\nlook: kitchen\n---\n# Chocolate Chip Cookies\nWarm and buttery\n\nThe ultimate comfort food for a family baking session.\n\n::: fields\n- Serves: 24\n- Prep: 15 minutes\n:::\n\n## Ingredients\n${Array.from({ length: 9 }, (_, i) => `- ${i + 1} cups of something`).join('\n')}\n\n## Method\n${Array.from({ length: 8 }, (_, i) => step(i + 1)).join('\n')}`;
+  const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, qs[0], ts[2].theme, { revise: true }).bytes);
+  assert.equal((pdf.match(/\/Type \/Page\b/g) ?? []).length, 1, 'one page');
 });

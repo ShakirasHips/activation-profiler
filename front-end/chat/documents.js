@@ -1747,8 +1747,11 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     if (moves.picture && !theme?.nopics) {
       const pic = doc.blocks.find((b) => b.type === 'picture');
       if (pic) pic.about = moves.picture;
-      else doc.blocks.splice(doc.blocks.findIndex((b) => b.type !== 'para') === -1 ? doc.blocks.length : Math.max(0, doc.blocks.findIndex((b) => b.type !== 'para')), 0, { type: 'picture', about: moves.picture, caption: '', shape: 'wide', size: null, side: null });
+      else doc.blocks.splice(doc.blocks.findIndex((b) => b.type !== 'para') === -1 ? doc.blocks.length : Math.max(0, doc.blocks.findIndex((b) => b.type !== 'para')), 0, { type: 'picture', about: moves.picture, caption: '', shape: 'wide', size: null, side: null, emblem: !theme?.card });
     }
+    // (A document's added picture an emblem, not a photo's frame: a wide frame pushed a recipe card's method onto a
+    // second page, and a strip held a speck of an icon.) A card is one page.
+    if (/\b(recipe|index|note|flash|cue|score|place|menu) cards?\b/i.test(question ?? '') && !doc.meta.fit) doc.meta.fit = '1';
     // A page count in the request ("a one-page Q3 report": the 4B's ran to three) keeps the PDF to it, unless the
     // header says otherwise.
     const pagesAsked = /\b(one|1|single|two|2|three|3)[- ]page(?:s|r)?\b/i.exec(question ?? '');

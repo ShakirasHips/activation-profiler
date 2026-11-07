@@ -1391,8 +1391,8 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   function pictureAtom(b, w) {
     // On a design (a poster, an invitation, a card, a menu): no photo, so no empty photo frame; its subject drawn as an
     // emblem in a ring, between two rules (a pale box with a small icon looked unfinished on every one, 2026-11-07).
-    if (piece && !b.size) {
-      const d = Math.min(w * 0.42, (page.bottom - page.top) * 0.24) * Math.max(0.55, Math.min(1.4, pics));
+    if ((piece && !b.size) || b.emblem) {
+      const d = Math.min(w * (b.emblem && !piece ? 0.22 : 0.42), (page.bottom - page.top) * (b.emblem && !piece ? 0.13 : 0.24)) * Math.max(0.55, Math.min(1.4, pics));
       const cap = b.caption ? c.wrap(b.caption, S(8.5), w * 0.8, body.i) : [];
       return { h: d + S(14) + cap.length * S(11.5), draw: (x, yy, ww) => {
         const cx = x + ww / 2, cy = yy + d / 2 + S(4), r = d / 2;

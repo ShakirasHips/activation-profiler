@@ -130,6 +130,8 @@ export const ICONS = {
   music: [[0, join(turn(ellipse(34, 74, 14, 10), -20, 34, 74), rect(42, 14, 7, 60, 2), path('M49 14 C62 20 74 28 72 46 C68 36 60 32 49 32 Z'))]],
   // A price tag (a garage sale's emblem was a cooking pot, from the "kitchenware" in its picture, 2026-11-07).
   tag: [[0, turn(join(poly([8, 32], [62, 32], [92, 50], [62, 68], [8, 68])), -25, 50, 50)], [2, turn(circle(70, 50, 6), -25, 50, 50)], [2, turn(join(rect(18, 44, 30, 4, 2), rect(18, 53, 22, 4, 2)), -25, 50, 50)]],
+  // A cookie with its chips ("add a picture of cookies" drew a birthday cake, 2026-11-07).
+  cookie: [[0, path('M50 10 C72 10 90 28 90 50 C90 72 72 90 50 90 C28 90 10 72 10 50 C10 28 28 10 50 10 Z')], [2, join(circle(36, 34, 5), circle(60, 30, 4.5), circle(66, 54, 5.5), circle(40, 60, 5), circle(54, 74, 4.5), circle(26, 52, 3.5), circle(72, 72, 3.5))]],
   // A long-necked dinosaur (2026-11-07: a dinosaur party's emblem was a clover).
   dinosaur: [[0, join(ellipse(48, 60, 25, 14), path('M60 52 C70 48 74 30 79 19 L89 20 C83 33 79 52 71 62 Z'), ellipse(86, 19, 8, 5), path('M28 55 C17 57 9 64 1 73 C13 71 22 69 31 67 Z'), rect(31, 66, 7, 20, 3), rect(41, 68, 7, 18, 3), rect(53, 68, 7, 18, 3), rect(63, 65, 7, 21, 3))], [2, circle(88, 18, 1.6)]],
   // A guitar, leaning (2026-11-07: "add a picture of a guitar" drew a music note).
@@ -163,10 +165,12 @@ const EMOJI = [
 ];
 /** The icons of subjects particular enough that a design's title naming one is its emblem, whatever its picture's
  *  description lists ("Community Garage Sale" over "…furniture, kitchenware, toys…": a tag, not a pot). */
-export const PARTICULAR = new Set(['tag', 'dinosaur', 'guitar']);
+export const PARTICULAR = new Set(['tag', 'dinosaur', 'guitar', 'cookie']);
 const WORDS = [
   // (A subject as particular as a dinosaur first: "Dinosaur Adventure" drew a mountain, a dinosaur birthday a cake.)
   ['guitar', /guitar|ukulele|\bbass\b(?![\s-]*(?:fish|ing))/i],
+  // (Lowercase in the singular: "Biscuit" and "Cookie" are pets' names, the lost cat's poster.)
+  ['cookie', /\b[Cc]ookies\b|\bcookie\b|\b[Bb]iscuits\b|\bbiscuit\b|\b[Cc]hoc(?:olate)?[- ][Cc]hip|\b[Ss]hortbread\b|\b[Mm]acarons?\b|\bCOOKIES?\b/],
   ['tag', /\b(?:garage|yard|boot|car[- ]boot|estate|clearance|closing[- ]down|stock|flash|moving|rummage|jumble|tag|sidewalk)\s+sales?\b|\bon sale\b|\bbargains?\b|\bdiscounts?\b|\d+\s*%\s*off\b|\bclearance\b/i],
   ['dinosaur', /dinosaurs?|\bdinos?\b|t-?rex|jurassic|prehistoric|triceratops|brontosaur|stegosaur/i],
   ['firstaid', /first.aid|medical|injur|hospital|doctor|emergency kit/i], ['pill', /medication|medicine|\bmeds\b|pills?\b|pharmac|prescription|vitamin/i],
