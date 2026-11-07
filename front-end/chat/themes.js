@@ -205,6 +205,7 @@ const DARK = /\b(dark|night|black)[- ](theme|mode|look|style|background|version|
 const LIGHT = /\b(light|white|bright)[- ](theme|mode|look|style|background|version|design)\b/i;
 // ("Change the font to something fancier", 2026-11-07: the model's; a fancier or more elegant face is the serif.)
 const FONT = /\b(sans[- ]?serif|sans|serif|serifs|monospace|mono|typewriter|courier|times|georgia|helvetica|arial|(?:fancier|fancy|elegant|classy|classic|decorative|formal|script|cursive|handwritten)\s+(?:font|typeface|lettering|writing)|(?:font|typeface|lettering|writing|text)\s+(?:to\s+|be\s+|look\s+)?(?:something\s+)?(?:fancier|more elegant|more formal|more classic|classier|cursive|script|handwritten|fancy))\b/i;
+export const FONT_ASK = FONT;
 // Asks for another look than the one it has, naming none.
 const OTHER = /\b(different|another|new|other)\b/i;
 
@@ -282,7 +283,12 @@ const COLOURS = {
   'baby blue': 'A8D1F0', 'royal blue': '2347B3', cobalt: '1F4FB8', azure: '2F80ED', navy: '1F3A5F', 'navy blue': '1F3A5F',
   'midnight blue': '1B2647', indigo: '3F3D99', periwinkle: '8C93E0', purple: '6A3DA8', violet: '7D4CC2', lavender: 'B9A6E0',
   lilac: 'C8A2D8', mauve: 'B07AA1', magenta: 'C2338F', fuchsia: 'D63AAF', pink: 'E0609A', 'hot pink': 'EB3F8B',
-  'baby pink': 'F4C2D2', 'electric teal': '00C9C3', 'electric blue': '2F6BFF', 'neon green': '39E07A', 'forest green': '2F5D3A', 'sea green': '2E8B57', 'burnt orange': 'C5561B', black: '1A1A1A',
+  'baby pink': 'F4C2D2', 'electric teal': '00C9C3', 'electric blue': '2F6BFF', 'neon green': '39E07A', 'forest green': '2F5D3A', 'sea green': '2E8B57', 'burnt orange': 'C5561B',
+  // (Two-word names read as one: "sage green and cream" was sage, then green, the cream lost, 2026-11-07.)
+  'sage green': '9CAF88', 'mint green': '9ED9B5', 'olive green': '6B7A3A', 'emerald green': '1E9E6A', 'lime green': '8CC63F',
+  'bottle green': '1F5132', 'dusty pink': 'D8A1A8', 'dusty rose': 'C98B95', 'blush pink': 'EBB3BE', 'powder blue': 'B6D0E2',
+  'duck egg blue': 'C5DFDA', 'teal blue': '1E6F86', 'rose gold': 'B76E79', 'off white': 'F7F3EA', 'off-white': 'F7F3EA',
+  terracotta: 'C8643B', champagne: 'F1E2C3', 'mustard yellow': 'C99A16', 'cobalt blue': '1F4FB8', 'royal purple': '5B2A86', black: '1A1A1A',
   charcoal: '36393D', grey: '7A8288', gray: '7A8288', white: 'FFFFFF',
   // Also things: colours only for a named part or after "make it", "in", "colour"… ("a menu for my coffee shop" isn't brown).
   coffee: '6F4E37', chocolate: '5A3622', caramel: 'B5793B', rust: 'B5652B', cream: 'F5EBD0', ivory: 'FBF6E9', tan: 'C9A77C',
@@ -303,7 +309,7 @@ const PARTS = [
   ['snow', /\b(snow(?:\s*caps?)?|snowcaps?|snowflakes?|flakes?)\b/i], ['waves', /\b(waves?|sea|water|ocean)\b/i], ['gulls', /\b(gulls?|seagulls?|birds?)\b/i],
   ['flowers', /\b(flowers?|petals?)\b/i], ['leaves', /\b(leaves|leaf)\b/i], ['confetti', /\b(confetti|sprinkles)\b/i],
   ['gingham', /\b(gingham|checks|checkered|chequered|tablecloth)\b/i], ['stripe', /\b(stripe|strip)\b/i],
-  ['headings', /\b(headings?|headers|section titles|subheadings?|titles)\b/i], ['title', /\b(title)\b/i],
+  ['headings', /\b(headings?|headers|section titles|subheadings?|titles)\b/i], ['title', /\b(title|headline|(?:the|their|our|my|couple'?s) names)\b/i],
   ['prices', /\b(prices?|costs?)\b/i], ['banner', /\b(banner|header|sky|band|top bar|top)\b/i], ['text', /\b(text|writing|words|font|body)\b/i],
   ['page', /\b(pages?|paper|background)\b/i], ['table', /\b(tables?)\b/i], ['lines', /\b(lines?|rules?|dividers?|underlines?)\b/i],
   ['frame', /\b(frame|border|edges?)\b/i], ['icons', /\b(icons?|symbols?|hearts?|logo|emblem|motif|seal)\b/i], ['bullets', /\b(bullets?|bullet points?|dots)\b/i],
@@ -314,7 +320,7 @@ const DESIGN_NOUN = /^(and|or|with|theme[sd]?|colou?rs?|colou?red|design|look|st
 /** The colours a request asks for: { main: [hex], parts: { part: hex } }. */
 export function colourAsks(text) {
   const out = { main: [], parts: {}, less: [] };
-  let pending = [];
+  let pending = [], afterColour = false;
   for (const clause of String(text ?? '').split(/\s*(?:[,;]|\.\s|\b(?:and|but|with|while|plus)\b)\s*/i)) {
     const found = [];
     for (const m of clause.matchAll(COLOUR)) {
@@ -340,17 +346,27 @@ export function colourAsks(text) {
     // The part named first in the phrase (and any named in a phrase before with no colour: "the mountains and trees").
     const named = PARTS.map(([part, re]) => [part, re.exec(clause)?.index ?? -1]).filter(([, at]) => at >= 0).sort((a, b) => a[1] - b[1]);
     const parts = [...new Set([...pending, ...(named.length ? [named[0][0]] : [])])];
-    const ok = found.filter((c) => !c.thing || parts.length || AS_COLOUR.test(clause.slice(0, c.at)));
+    // (A thing's colour alone after a colour named, "sage green and cream", is a colour of the list: it was dropped.)
+    const listed = afterColour && /^\s*(?:a\s+|some\s+)?[a-z-]+(?:\s+[a-z-]+)?(?:\s+(?:please|colou?rs?|tones?|accents?|theme|scheme))?\s*[.!]?\s*$/i.test(clause);
+    const ok = found.filter((c) => !c.thing || parts.length || listed || AS_COLOUR.test(clause.slice(0, c.at)));
     if (!ok.length) {
       // Only a short phrase naming a part waits for the next one's colour ("the mountains and trees purple"); a part
       // in a longer one ("a contents page for a fintech") isn't asked to be coloured.
       pending = named.length && clause.trim().split(/\s+/).length <= 4 ? [named[0][0]] : [];
+      afterColour = false;
       continue;
     }
     // (A light or pale page is paler than a light heading: "make the background light blue" was a mid blue, #799FCE.)
     if (parts.length) for (const p of parts) out.parts[p] = p === 'page' && /^(light|pale|pastel|soft)$/.test(ok[0].shade ?? '') ? mix(ok[0].base, 'FFFFFF', 0.78) : ok[0].hex;
     else out.main.push(...ok.map((c) => c.hex));
     pending = [];
+    afterColour = !parts.length;
+  }
+  // A light colour named after another ("sage green and cream", "navy and ivory"): the page's, not an accent that
+  // wouldn't show on it.
+  if (out.main.length >= 2 && !out.parts.page) {
+    const light = out.main.slice(1).find((c) => lum(c) > 0.85);
+    if (light && lum(out.main[0]) <= 0.85) { out.parts.page = light; out.main = out.main.filter((c) => c !== light); }
   }
   return out;
 }

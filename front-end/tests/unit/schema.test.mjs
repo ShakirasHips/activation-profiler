@@ -593,7 +593,8 @@ test("a colour said of a thing in the request isn't the design's (\"a brown labr
   assert.deepEqual(colourAsks('Make a lost dog poster for Max, a brown labrador').main, []);
   assert.deepEqual(colourAsks('a poster for my red bike sale').main, []);
   assert.deepEqual(colourAsks('a red and green Christmas card').main, ['C0392B', '2E8B3E']);
-  assert.deepEqual(colourAsks('make it blue and white').main, ['1F5FAD', 'FFFFFF']);
+  // (White after a colour is the page's since 2026-11-07: as an accent it didn't show.)
+  assert.deepEqual(colourAsks('make it blue and white'), { main: ['1F5FAD'], parts: { page: 'FFFFFF' }, less: [] });
   const poster = schemaNoteAlone('flyer', 'pdf');
   assert.ok(!poster.includes('Price: <the price, or Free>') && poster.includes('<another detail the request gives'));
   // A field whose name is still a slot, filled: the key is the slot's words taken out.
@@ -1979,4 +1980,19 @@ test('"number the slides" puts each slide\'s number in the file (the view number
   assert.match(slides[2], /name="Slide Number"[^]*<a:t>3<\/a:t>/);
   const plainSlides = unzip(makeDocument('pptx', deck, q, documentTurns([q])[0].theme).bytes).filter((f) => /^ppt\/slides\/slide2\.xml$/.test(f.name)).map((f) => new TextDecoder().decode(f.data));
   assert.doesNotMatch(plainSlides[0], /Slide Number/, 'only where asked');
+});
+
+test('"make it sage green and cream" is sage green with a cream page (it was sage, then green, the cream lost); "navy and ivory" likewise; "make the names gold" colours the names, not the look; "use a script font for the names" is a font, not new names (a wedding invitation\'s follow-ups, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const { colourAsks } = await import('../../chat/themes.js');
+  assert.deepEqual(colourAsks('make it sage green and cream'), { main: ['9CAF88'], parts: { page: 'F5EBD0' }, less: [] });
+  assert.deepEqual(colourAsks('navy and ivory please'), { main: ['1F3A5F'], parts: { page: 'FBF6E9' }, less: [] });
+  assert.deepEqual(colourAsks('add cream to the menu').main, [], 'cream the food');
+  const q = 'Make a wedding invitation for Sam and Alex on 12 April 2027 at Brook Farm';
+  const sage = documentTurns([q, 'make it sage green and cream'])[1];
+  assert.ok(sage.restyle && sage.theme.main === '9CAF88' && sage.theme.parts.page === 'F5EBD0', JSON.stringify(sage.theme));
+  const gold = documentTurns([q, 'make the names gold'])[1];
+  assert.ok(gold.restyle && gold.theme.parts.title === 'C9A227' && !gold.theme.main, JSON.stringify(gold.theme));
+  const script = documentTurns([q, 'use a script font for the names'])[1];
+  assert.ok(script.restyle && script.theme.font === 'serif', JSON.stringify(script));
 });

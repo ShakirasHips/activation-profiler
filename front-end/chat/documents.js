@@ -9,7 +9,7 @@
 import { parse, plain } from './md.js';
 import { zip } from './zip.js';
 import { FACES, RG, circle, clean, n2, pdfFile, pdfText, poly, rg, widthOf, wrap } from './pdf-kit.js';
-import { CSS_FONTS, OFFICE_FONTS, PAGE_ASK, PICTURE_OF, asksForLook, layoutAsks, colourAsks, designTheme, lookFor, lookSuits, mix, stressed, palette, themeFor, topicLook } from './themes.js';
+import { CSS_FONTS, OFFICE_FONTS, PAGE_ASK, PICTURE_OF, asksForLook, layoutAsks, colourAsks, designTheme, lookFor, lookSuits, mix, stressed, palette, themeFor, topicLook, FONT_ASK } from './themes.js';
 const hasColourAsk = (q) => { const c = colourAsks(q); return c.main.length > 0 || Object.keys(c.parts).length > 0; };
 import { FORMS, formLook, formOf, frontMatter } from './forms.js';
 import { formPdf, invoiceSums } from './layouts.js';
@@ -106,6 +106,8 @@ export function documentTurn(question, prev = null) {
     // background dark navy with gold text", wrote its poster four times with that in the titles, 2026-11-07.)
     // ("Make the name bigger": a size, not a new name.)
     let said = hasColourAsk(q) ? q.replace(/\b(text|writing|words|fonts?|lettering)\b/gi, '') : q;
+    // ("Use a script font for the names": a font, not new names.)
+    if (/\b(fonts?|typefaces?|lettering)\b/i.test(q) && FONT_ASK.test(q)) said = said.replace(/\b(names?|title|headings?|text|words|writing|fonts?|typefaces?|lettering)\b/gi, '');
     // ("Make the section headings gold", "the prices in gold": a part's colour, not a new section or price.)
     if (hasColourAsk(q) && !/\d/.test(q)) said = said.replace(/\b(sections?|prices?|costs?|names?|dates?|times?)\b/gi, '');
     if (/\b(bigger|larger|smaller|enlarge|shrink)\b/i.test(q)) said = said.replace(/\b(?:(?:the|my|our|their|his|her) (?:\w+'s )?|\w+'s )names?\b/gi, '');
