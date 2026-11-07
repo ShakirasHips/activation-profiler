@@ -2240,3 +2240,9 @@ test('a printed piece has one of three arrangements, by its title (the user: "tw
   assert.equal(documentTurns([q, 'make it look like a magazine cover'])[1].theme.layout.arrange, 'bold');
   assert.equal(documentTurns([q, 'use a centred layout'])[1].theme.layout.arrange, 'centred');
 });
+
+test('a title naming a wedding gives its picture the heart before the description\'s words ("a sunlit garden path" drew a leaf on the 4B\'s invitation, 2026-11-07); a title only caring doesn\'t', async () => {
+  const { pictureIcon } = await import('../../chat/pictures.js');
+  assert.equal(pictureIcon('A soft-focus image of a sunlit garden path winding toward a white gazebo', 'Priya and Tom Invite You to Their Wedding'), 'heart');
+  assert.equal(pictureIcon('a garden in bloom', 'Thank You for Your Care'), 'leaf');
+});

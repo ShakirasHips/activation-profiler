@@ -243,7 +243,8 @@ export function pictureIcon(about, title) {
   const titled = iconFor(title, 'plain', false);
   // (Books too, where the title names them: a book club's picture of a library "with a warm glow from a lamp" drew a
   // torch, 2026-11-07. Not every word the book icon has: "Learn to Surf" is the surf's.)
-  const particular = PARTICULAR.has(titled) || (titled === 'book' && /\b(books?|book club|library|libraries|reading|novels?|authors?)\b/i.test(String(title ?? '')));
+  // (And a wedding's heart: "a sunlit garden path" on Priya and Tom's invitation drew a leaf, 2026-11-07.)
+  const particular = PARTICULAR.has(titled) || (titled === 'book' && /\b(books?|book club|library|libraries|reading|novels?|authors?)\b/i.test(String(title ?? ''))) || (titled === 'heart' && /\b(weddings?|marriage|engage(?:d|ment)|anniversar|brides?|grooms?|vow renewal)\b/i.test(String(title ?? '')));
   return (particular ? titled : null) ?? iconFor(about, 'plain', false) ?? titled;
 }
 

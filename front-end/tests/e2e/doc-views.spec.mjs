@@ -13,3 +13,22 @@ test('a deck cover\'s long title and subtitle stay on the slide in a narrow view
   expect(title.y).toBeGreaterThanOrEqual(slide.y);
   expect(title.y + title.height).toBeLessThanOrEqual(slide.y + slide.height);
 });
+
+// The documents' own fonts in a Word file's view (doc-fonts.js's @font-face): an elegant document's headings in the
+// display serif, loaded from the site (2026-11-07).
+test('a Word document\'s view loads the display serif for an elegant look\'s headings', async ({ page }) => {
+  // (The built site names its fonts by their contents: this reads them where the sources are.)
+  test.skip(!!process.env.SITE, 'the sources\' fonts');
+  const { loadDocFonts } = await import('../../chat/doc-fonts.js');
+  await loadDocFonts();
+  await page.goto('/chat/chat.html?selftest=0').catch(() => {});
+  const { html } = makeDocument('docx', '---\ntype: invitation\nlook: elegant\n---\n# The Winter Gala\nAn evening of music\n\n## Details\nDinner at seven.', 'Write a Word document invitation to our gala');
+  // The view as the page shows it: from the site, so its fonts' addresses resolve (here, the site's own path).
+  const site = html.replace(/url\("file:\/\/[^"]*\/front-end\/chat\/fonts\//g, 'url("/chat/fonts/');
+  await page.setContent(site);
+  await page.evaluate(() => document.fonts.ready);
+  const ok = await page.evaluate(() => document.fonts.check('20px "DM Serif Display"'));
+  const family = await page.locator('h2').first().evaluate((e) => getComputedStyle(e).fontFamily);
+  expect(family).toContain('DM Serif Display');
+  expect(ok).toBe(true);
+});
