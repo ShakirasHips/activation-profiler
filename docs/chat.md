@@ -1243,6 +1243,19 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       cream deck (an asked colour is darkened only as far as it reads), and "put it in two columns" did nothing to
       the Word newsletter (Word gets the columns from the first heading on, and its view). A dinosaur party now has
       a dinosaur, and the 4B's garden for it gives way to the party look even where "dinosaur theme" named a look.
+    - *Forty common follow-ups read through the page, and the 2B* (`d18`). Reading forty design follow-ups through
+      `documentTurns` before any model ran found "make everything bold", "underline the title" and "reduce the
+      spacing" answered in the chat (changes now), and "a darker blue", "a fancier font", "make the title all caps",
+      "printer friendly", "make the entry fee stand out", "make it brighter", "make the headings smaller" and "remove
+      the subtitle" sent to a model that can't do them in the schema (the page's now). The same reading of each round's
+      scenarios found "make it A6" set on A4, "add the coach's signature line, Coach Dana Wu" sent to the model, and
+      "make the name bigger" on a certificate enlarging its title rather than the recipient. The 2B (5–17 s a turn)
+      then: a Christmas look for a library book swap, a sign-off written in its slot ("<Jo>", dropped as unfilled), an
+      A6 card whose picture ran off the page (a piece's first item in a frame was placed whole past the foot and the
+      fit never saw it), a meal plan's first column squeezed to a third and set tiny, "make the headings blue" with no
+      headings but a table's, the note echoed in backticks, "a page size of A4 is recommended", and Mia signing her
+      own certificate: each the page's to fix, and fixed. It didn't make the meal plan vegetarian (the model's: the
+      documents package is for it).
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
