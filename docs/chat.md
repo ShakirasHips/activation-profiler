@@ -1256,6 +1256,21 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       headings but a table's, the note echoed in backticks, "a page size of A4 is recommended", and Mia signing her
       own certificate: each the page's to fix, and fixed. It didn't make the meal plan vegetarian (the model's: the
       documents package is for it).
+    - *More follow-ups read through the page, and an essay* (`d19`). Two more readings (thirty follow-ups on a deck and
+      a report, twenty-eight on an invitation and a menu) found "number the headings" and "mark the spicy dishes"
+      answered in the chat, "use bigger fonts" doing nothing (the plural), "make it double spaced" impossible (line
+      spacing is the page's now, in the PDF and Word), "move slide 4 to the end", "remove the pictures" on a deck,
+      "change the background to dark", "make it rustic", "make the font cursive", "make it smaller" (a page size
+      down), "make the text darker" and "watercolour" sent to the model, "remove the date" hiding every detail, "use
+      Times New Roman" changing the look (its "New" read as "a new look") and "give it a new look" doing nothing (now
+      the next look that suits). With the 4B: a university essay of a thousand words with a clear argument, but with
+      tiles and a bar chart of figures it made up and no references (an essay is prose now, with its own note: a
+      conclusion and references, only known sources or [source]); when asked, it invented its references (one dated
+      "(22022)"). The Word view showed none of the page's own changes (numbered headings, a section moved, a subtitle
+      removed) and printed a title's "=====" underline: it, and the Text view, are written from the document as the
+      page has it now (`docMarkdown`). A deck's "make the title all caps" didn't reach its slides, and its last slide
+      listed the 4B's design notes as bullets ("Color Palette: Gold, deep red, and cream"). The ticket and the bakery
+      flyer held every change.
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
