@@ -238,7 +238,9 @@ const unslot = (l) => l.replace(/<([^<>]{2,})>/g, (m, inner, at) => (/^\/?[a-z][
 const NOTE_ECHO = /opens with a ::: line|slots to fill from the request|copy nothing else from this note|\[placeholder\] instead|this is a printed file|the page lays it out|how to make, style, save or print|set by the page: never write|write the rest in full|never on the ::: line|Say what each part is|can have one of these( in place of points)?:/i;
 function blocksIn(lines, notes) {
   // A line of = under a title (Markdown's other heading, "=================" under "# Mia's 7th Birthday") is no text.
-  lines = tidyLines(lines).filter((l) => !SLOTS.test(l) && !/^\s*={3,}\s*$/.test(l) && !NOTE_ECHO.test(l) && !/^\s*[-*]\s+\[(?:placeholder|tbd|todo|\.\.\.)\]\s*$/i.test(l)).map((l) => (/<[^<>]{2,}>/.test(l) ? unslot(l) : l)).map(unslotWords).filter((l, i, all) => /\S/.test(l) || /\S/.test(all[i - 1] ?? ''));
+  // (A line of slots only where they are the note's: "<Jo>", the 2B's card signed in its slot, 2026-11-07, was dropped.)
+  const unfilled = (l) => [...l.matchAll(/<([^<>]{1,60})>/g)].every((m) => isSlot(m[1]) || SLOT_WORDS().includes(m[1].trim()) || /^[a-z]/.test(m[1].trim()) && /\s/.test(m[1].trim()));
+  lines = tidyLines(lines).filter((l) => !(SLOTS.test(l) && unfilled(l)) && !/^\s*={3,}\s*$/.test(l) && !NOTE_ECHO.test(l) && !/^\s*[-*]\s+\[(?:placeholder|tbd|todo|\.\.\.)\]\s*$/i.test(l)).map((l) => (/<[^<>]{2,}>/.test(l) ? unslot(l) : l)).map(unslotWords).filter((l, i, all) => /\S/.test(l) || /\S/.test(all[i - 1] ?? ''));
   const out = [];
   let md = [];
   const flush = () => {
@@ -1456,11 +1458,14 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     if (a.heading) headings.push({ ...a.heading, page: pages.length });
     a.draw(fx(), y, w);
     y += a.h;
+    // (Placed whole though it didn't fit, as the first in its frame is: past the page's foot. A piece's fit counts it as
+    // a page more: an A6 card's picture under a large title ran off the page, 2026-11-07.)
+    if (y > page.bottom + 1) overflowed = true;
     if (pages.length !== lowPage) { lowPage = pages.length; low = 0; }
     low = Math.max(low, y);
   };
   // How far down the page any column has reached (the foot goes under the deepest, not the last, column).
-  let low = 0, lowPage = 0;
+  let low = 0, lowPage = 0, overflowed = false;
   const flow = (atoms) => {
     for (let k = 0; k < atoms.length; k++) {
       const a = atoms[k];
@@ -1596,7 +1601,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
       for (const id of p.notes) ny = c.para(`[${id}] ${notesById[id]}`, M, ny + 1, mainW, { font: body.r, size: S(8), colour: muted(t), leading: 1.3 });
     }
   }));
-  return { bytes: c.bytes(), pages: pages.length, unknown, headings };
+  return { bytes: c.bytes(), pages: pages.length + (overflowed && piece ? 1 : 0), unknown, headings };
 }
 
 function lum(hex) {

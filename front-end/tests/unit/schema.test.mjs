@@ -1210,3 +1210,15 @@ test('common design follow-ups the page does: a darker blue, a fancier font, all
   const fee = pdf('make the entry fee stand out');
   assert.ok(size(fee, '\\$20') > size(fee, 'Sunday 10 May') * 1.4);
 });
+
+test('an A6 card whose picture sits under a large title stays on its page; "<Jo>", a filled slot, is kept (the 2B\'s thank-you card, 2026-11-07)', () => {
+  const d = parseDoc("---\ntype: card\nlook: party\npage: A6\n---\n# Hello Pat,\nI'm so grateful for your recent visit to help my plants thrive.\n\n<Jo>");
+  assert.deepEqual(d.blocks.map((b) => b.type), ['para']);
+  assert.equal(plain(d.blocks[0].lines[0]), 'Jo');
+  d.blocks = [{ type: 'picture', about: 'watering can', caption: '', shape: 'wide', size: null, side: null }];
+  const r = docPdf(d, { name: 'party', card: true, piece: 'card', pictures: true });
+  const pdf = new TextDecoder('latin1').decode(r.bytes ?? r);
+  const sizes = [...pdf.matchAll(/\/F\d+ ([\d.]+) Tf [^\n]*?Td \(I'm so/g)].map((m) => Number(m[1]));
+  assert.ok(sizes[0] < 30, `the line under the title fitted, not at the largest scale (${sizes[0]})`);
+  assert.equal((pdf.match(/\/Type \/Page\b/g) ?? []).length, 1);
+});
