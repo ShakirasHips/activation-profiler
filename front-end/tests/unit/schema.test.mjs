@@ -540,3 +540,10 @@ test('a checklist or a menu put in a spreadsheet is a table: section, item, done
   assert.deepEqual(sheets('# Notes\n\nSome words.\n\n- one\n- two')[0].rows, [['Notes'], ['Some words.'], ['one'], ['two']], 'other replies: their lines');
   assert.equal(documentTurns(['make a packing checklist for a weekend camping trip as a PDF', 'put it in a spreadsheet'])[1].kind, 'xlsx');
 });
+
+test("a deck's cover is readable on a look with no banner of its own (art deco: gold on gold in the file, white on gold in the view, 2026-11-07)", () => {
+  const d = makeDocument('pptx', '---\ntype: poster\nlook: artdeco\n---\n# Jazz Night\nAn evening of jazz\n\nJoin us.\n\n::: fields\n- When: Friday\n:::', 'Design a poster for a jazz night');
+  const files = unzip(d.bytes), cover = new TextDecoder().decode(files.find((f) => f.name === 'ppt/slides/slide1.xml').data);
+  assert.ok(/srgbClr val="1A1A1A"[^]*?<a:t>JAZZ NIGHT/i.test(cover) || /srgbClr val="1A1A1A"[^]*?<a:t>Jazz Night/.test(cover), 'dark words on the gold banner');
+  assert.ok(/\.slide\.cover \.band \{[^}]*color: #1A1A1A/.test(d.html));
+});

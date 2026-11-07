@@ -191,6 +191,11 @@ export function documentName(kind, markdown, question) {
   return `${base}.${kind}`;
 }
 
+// Words that read on a colour: dark on a light one, white on a dark one.
+const inkOn = (bg) => ([0, 2, 4].reduce((a, i, k) => a + (parseInt(String(bg).slice(i, i + 2), 16) / 255) * [0.2126, 0.7152, 0.0722][k], 0) > 0.55 ? '1A1A1A' : 'FFFFFF');
+// A deck's cover: the banner's own ink, or one that reads on the heading colour it falls back to (the art deco
+// look has no banner: its title was gold on gold in the file, white on gold in the view, 2026-11-07).
+const coverInk = (t) => (t.band ? t.bandInk ?? inkOn(t.band) : inkOn(t.head));
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]);
 
 // --- Checklists ---
@@ -1010,8 +1015,8 @@ function slideXml(sl, n, t, cover = false) {
     // The banner, its picture, the title on it and the line or two under that.
     const { shapes: art, map } = coverArt(t, Math.min(840, widthOf(title, 44, 'F2')));
     shapes = rectSp('Banner', 0, 0, SW, emu(SLIDE_PT.band), t.band ?? t.head) + (t.pictures ? dmlShapes(art, map, 'p', ids) : '');
-    titleXml = placeholder(2, 'Title', '<p:ph type="title"/>', [emu(60), emu(60), emu(840), emu(150)], 'b', `<a:p>${run(title, 4400, t.bandInk ?? t.head, t.headFont, true)}</a:p>`);
-    const sub = sl.bullets.map((b) => `<a:p><a:pPr marL="0" indent="0"><a:buNone/></a:pPr>${run(b.text, 2200, t.bandInk ?? t.ink, t.bodyFont)}</a:p>`).join('') || '<a:p><a:endParaRPr lang="en-US"/></a:p>';
+    titleXml = placeholder(2, 'Title', '<p:ph type="title"/>', [emu(60), emu(60), emu(840), emu(150)], 'b', `<a:p>${run(title, 4400, coverInk(t), t.headFont, true)}</a:p>`);
+    const sub = sl.bullets.map((b) => `<a:p><a:pPr marL="0" indent="0"><a:buNone/></a:pPr>${run(b.text, 2200, coverInk(t), t.bodyFont)}</a:p>`).join('') || '<a:p><a:endParaRPr lang="en-US"/></a:p>';
     bodyXml = placeholder(3, 'Content', '<p:ph idx="1"/>', [emu(60), emu(214), emu(840), emu(70)], 't', sub);
   } else {
     // A themed slide: a band of the look's colour along its top, a thin line of its accent under it, and its icon on
@@ -1142,7 +1147,7 @@ function slidesPage(ss, title, t) {
   .slide .pic { position: absolute; right: 7%; top: 30%; width: 20%; aspect-ratio: 1; border-radius: 50%; background: #${mix(t.accent, t.paper, 0.84)}; display: grid; place-items: center; }
   .slide .pic svg { width: 62%; height: 62%; }
   .slide.cover { padding: 0; border-top: 0; }
-  .slide.cover .band { position: relative; height: ${((100 * SLIDE_PT.band) / SLIDE_PT.h).toFixed(1)}%; background: #${t.band ?? t.head}; color: #${t.bandInk ?? 'FFFFFF'}; padding: 0 6.25%; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-end; padding-bottom: ${((100 * 116) / SLIDE_PT.w).toFixed(1)}%; }
+  .slide.cover .band { position: relative; height: ${((100 * SLIDE_PT.band) / SLIDE_PT.h).toFixed(1)}%; background: #${t.band ?? t.head}; color: #${coverInk(t)}; padding: 0 6.25%; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-end; padding-bottom: ${((100 * 116) / SLIDE_PT.w).toFixed(1)}%; }
   .slide.cover .art { position: absolute; inset: 0; width: 100%; height: 100%; }
   .slide.cover h2 { position: relative; color: inherit; font-size: 2.3em; margin: 0 0 6px; }
   .slide.cover p { position: relative; margin: 0; font-size: 1.15em; opacity: 0.92; }` : ''}
