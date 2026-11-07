@@ -1,37 +1,37 @@
 p1 69,521 F6 31.7 Welcome to Sarah &
 p1 46,487 F6 31.7 James's Beach Wedding
-p1 106,474 F7 9.4 Join us for a sunset celebration at Sunset Beach Resort
-p1 44,443 F6 14.8 June 15th
-p1 44,432 F5 5.7 Date
-p1 221,443 F6 14.8 Sunset Ceremony
-p1 221,432 F5 5.7 Time
-p1 44,394 F6 14.8 Sunset Beach Resort
-p1 44,384 F5 5.7 Location
-p1 114,359 F5 7.1 We invite you to share in our joy as we marry under the golden sky.
-p1 36,344 F6 6.4 Guest Fee
-p1 86,344 F5 6.7 $250 per guest
-p1 36,332 F6 6.4 RSVP Deadline
-p1 86,332 F5 6.7 May 1st
-p1 181,310 F6 10.1 Event Details
-p1 146,298 F6 7.1 Ceremony
-p1 177,298 F5 7.1 : Sunset Beach Resort Main Lawn
-p1 151,286 F6 7.1 Reception
-p1 181,286 F5 7.1 : Sunset Beach Resort Pavilion
-p1 171,274 F6 7.1 Dress Code
-p1 205,274 F5 7.1 : Beach Formal
-p1 174,249 F6 10.1 Important Notes
-p1 101,237 F5 7.1 A contribution of
-p1 152,237 F6 7.1 $250
-p1 168,237 F5 7.1 is requested per guest to cover venue and floral costs.
-p1 147,225 F5 7.1 Please confirm your attendance by
-p1 247,225 F6 7.1 May 1st
-p1 271,225 F5 7.1 .
-p1 151,214 F5 7.1 Parking is available at the resort entrance.
-p1 184,198 F5 7.1 RSVP by May 1st
-p1 178,186 F5 7.1 Include $250 guest fee
-p1 168,174 F5 7.1 Confirm dietary requirements
-p1 65,146 F7 10.1 Marriage is not a problem to be solved, but a reality to be embraced.
-p1 200,134 F5 6.4  Sarah
-p1 176,92 F5 6.0 Sarah & James, The Couple
-p1 189,67 F6 8.7 RSVP Now
-p1 157,44 F5 7.1 Thank you for being part of our story
+p1 107,469 F7 9.3 Join us for a sunset celebration at Sunset Beach Resort
+p1 44,439 F6 14.6 June 15th
+p1 44,428 F5 5.7 Date
+p1 221,439 F6 14.6 Sunset Ceremony
+p1 221,428 F5 5.7 Time
+p1 44,391 F6 14.6 Sunset Beach Resort
+p1 44,381 F5 5.7 Location
+p1 115,356 F5 7.0 We invite you to share in our joy as we marry under the golden sky.
+p1 36,341 F6 6.3 Guest Fee
+p1 86,341 F5 6.7 $250 per guest
+p1 36,329 F6 6.3 RSVP Deadline
+p1 86,329 F5 6.7 May 1st
+p1 181,307 F6 10.0 Event Details
+p1 146,296 F6 7.0 Ceremony
+p1 177,296 F5 7.0 : Sunset Beach Resort Main Lawn
+p1 152,284 F6 7.0 Reception
+p1 181,284 F5 7.0 : Sunset Beach Resort Pavilion
+p1 171,272 F6 7.0 Dress Code
+p1 205,272 F5 7.0 : Beach Formal
+p1 174,247 F6 10.0 Important Notes
+p1 102,236 F5 7.0 A contribution of
+p1 152,236 F6 7.0 $250
+p1 168,236 F5 7.0 is requested per guest to cover venue and floral costs.
+p1 148,224 F5 7.0 Please confirm your attendance by
+p1 246,224 F6 7.0 May 1st
+p1 270,224 F5 7.0 .
+p1 151,212 F5 7.0 Parking is available at the resort entrance.
+p1 184,197 F5 7.0 RSVP by May 1st
+p1 178,185 F5 7.0 Include $250 guest fee
+p1 168,173 F5 7.0 Confirm dietary requirements
+p1 66,145 F7 10.0 Marriage is not a problem to be solved, but a reality to be embraced.
+p1 200,133 F5 6.3  Sarah
+p1 176,91 F5 6.0 Sarah & James, The Couple
+p1 189,67 F6 8.6 RSVP Now
+p1 158,43 F5 7.0 Thank you for being part of our story

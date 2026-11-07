@@ -1,5 +1,5 @@
 p1 51,778 F2 26.0 ASPEN WINTER ESCAPE
-p1 51,761 F3 12.0 December 20th  28th, 2025
+p1 51,759 F3 12.0 December 20th  28th, 2025
 p1 63,630 F2 22.0 8 Days
 p1 63,615 F1 8.5 [ ] Duration
 p1 231,634 F2 17.8 Aspen, Colorado
@@ -74,5 +74,6 @@ p3 65,285 F1 10.5 Pack and fly out
 p3 320,418 F1 10.5 Review expenses against $3,500 cap
 p3 326,380 F2 13.0 Download full itinerary PDF
 p3 306,315 F1 9.0 [ ] Name: Travel Planner
-p3 437,315 F1 9.0 [ ] Role: Winter Trip Coordinator
+p3 437,315 F1 9.0 [ ] Role: Winter Trip
+p3 437,303 F1 9.0 Coordinator
 p3 529,28 F1 8.0 3 / 3

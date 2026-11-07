@@ -1,48 +1,48 @@
-p1 89,722 F6 64.4 Verdant Palate
-p1 228,705 F7 11.6 Seasonal Plant-Based Cuisine
-p1 263,668 F6 14.9 Appetizers
-p1 137,653 F6 8.7 Savory Tofu Tempura
-p1 222,653 F5 8.7 Crispy battered tofu served with miso ponzu and seasonal bok choy.
-p1 277,639 F5 8.7 Gluten-Free
-p1 282,624 F5 8.7 Nut-Free
-p1 74,609 F6 8.7 Roasted Lentil & Herb Crostini
-p1 194,609 F5 8.7 Toasted sourdough topped with creamy roasted lentils, fresh herbs, and a lemon-tahini drizzle.
-p1 286,595 F5 8.7 Vegan
-p1 223,580 F5 8.7 Gluten-Free Option Available (Rice Crust)
-p1 91,566 F6 8.7 Seasonal Grilled Portobello
-p1 194,566 F5 8.7 Smoky mushroom caps stuffed with quinoa, roasted red peppers, and sun-dried tomatoes.
-p1 277,551 F5 8.7 Gluten-Free
-p1 253,517 F6 14.9 Main Courses
-p1 68,502 F6 8.7 Miso Glazed Chickpea Curry
-p1 179,502 F5 8.7 Rich coconut milk curry featuring crispy chickpeas, spinach, and turmeric, served over jasmine rice.
-p1 275,488 F5 8.7 High Protein
-p1 282,473 F5 8.7 Nut-Free
-p1 72,459 F6 8.7 Pan-Seared Tofu with Wild Rice
-p1 195,459 F5 8.7 Golden tofu cubes in a ginger-soy glaze, accompanied by wild rice pilaf and steamed broccoli.
-p1 238,444 F5 8.7 Gluten-Free (Check sauce for soy)
-p1 282,429 F5 8.7 Nut-Free
-p1 54,415 F6 8.7 Stuffed Bell Peppers
-p1 132,415 F5 8.7 Large bell peppers filled with a hearty mixture of black beans, corn, kale, and spices, topped with a vegan mozzarella.
-p1 279,400 F5 8.7 Vegetarian
-p1 277,385 F5 8.7 Gluten-Free
-p1 271,352 F6 14.9 Desserts
-p1 96,337 F6 8.7 Dark Chocolate Avocado Mousse
-p1 221,337 F5 8.7 Silky chocolate mousse made with ripe avocados, topped with fresh raspberries.
-p1 234,322 F5 8.7 Nut-Free (Check for almond extract)
-p1 277,308 F5 8.7 Gluten-Free
-p1 113,293 F6 8.7 Seasonal Fruit Tart
-p1 188,293 F5 8.7 Fresh seasonal berries and melon on a crisp almond crust (nut-free option available).
-p1 267,278 F5 8.7 Fresh Ingredients
-p1 248,264 F5 8.7 Gluten-Free Crust Available
-p1 61,229 F6 18.2 100% Plant-Based
-p1 61,216 F5 7.0 Value
-p1 312,229 F6 18.2 Seasonal & Sustainable
-p1 312,216 F5 7.0 Label
-p1 62,179 F6 8.3 Chef's Note
-p1 62,166 F5 8.7 Our kitchen is committed to using locally sourced, seasonal ingredients to ensure the freshest taste. Please inform us of any allergies or
-p1 62,153 F5 8.7 dietary restrictions when ordering.
-p1 51,121 F6 7.8 Gluten-Free Options
-p1 130,121 F5 8.3 Clearly marked on the menu
-p1 51,106 F6 7.8 Nut-Free Guarantee
-p1 130,106 F5 8.3 Yes, for all items except specific toppings
-p1 261,62 F5 7.4 Elena Vance, Head Chef
+p1 92,723 F6 63.6 Verdant Palate
+p1 228,695 F7 11.4 Seasonal Plant-Based Cuisine
+p1 264,659 F6 14.7 Appetizers
+p1 139,644 F6 8.6 Savory Tofu Tempura
+p1 223,644 F5 8.6 Crispy battered tofu served with miso ponzu and seasonal bok choy.
+p1 277,630 F5 8.6 Gluten-Free
+p1 282,615 F5 8.6 Nut-Free
+p1 77,601 F6 8.6 Roasted Lentil & Herb Crostini
+p1 195,601 F5 8.6 Toasted sourdough topped with creamy roasted lentils, fresh herbs, and a lemon-tahini drizzle.
+p1 286,587 F5 8.6 Vegan
+p1 224,572 F5 8.6 Gluten-Free Option Available (Rice Crust)
+p1 93,558 F6 8.6 Seasonal Grilled Portobello
+p1 196,558 F5 8.6 Smoky mushroom caps stuffed with quinoa, roasted red peppers, and sun-dried tomatoes.
+p1 277,543 F5 8.6 Gluten-Free
+p1 254,510 F6 14.7 Main Courses
+p1 71,495 F6 8.6 Miso Glazed Chickpea Curry
+p1 181,495 F5 8.6 Rich coconut milk curry featuring crispy chickpeas, spinach, and turmeric, served over jasmine rice.
+p1 276,481 F5 8.6 High Protein
+p1 282,466 F5 8.6 Nut-Free
+p1 75,452 F6 8.6 Pan-Seared Tofu with Wild Rice
+p1 196,452 F5 8.6 Golden tofu cubes in a ginger-soy glaze, accompanied by wild rice pilaf and steamed broccoli.
+p1 238,437 F5 8.6 Gluten-Free (Check sauce for soy)
+p1 282,423 F5 8.6 Nut-Free
+p1 57,409 F6 8.6 Stuffed Bell Peppers
+p1 134,409 F5 8.6 Large bell peppers filled with a hearty mixture of black beans, corn, kale, and spices, topped with a vegan mozzarella.
+p1 279,394 F5 8.6 Vegetarian
+p1 277,380 F5 8.6 Gluten-Free
+p1 272,347 F6 14.7 Desserts
+p1 99,332 F6 8.6 Dark Chocolate Avocado Mousse
+p1 222,332 F5 8.6 Silky chocolate mousse made with ripe avocados, topped with fresh raspberries.
+p1 235,317 F5 8.6 Nut-Free (Check for almond extract)
+p1 277,303 F5 8.6 Gluten-Free
+p1 116,288 F6 8.6 Seasonal Fruit Tart
+p1 190,288 F5 8.6 Fresh seasonal berries and melon on a crisp almond crust (nut-free option available).
+p1 268,274 F5 8.6 Fresh Ingredients
+p1 249,259 F5 8.6 Gluten-Free Crust Available
+p1 60,225 F6 17.9 100% Plant-Based
+p1 60,212 F5 6.9 Value
+p1 312,225 F6 17.9 Seasonal & Sustainable
+p1 312,212 F5 6.9 Label
+p1 62,176 F6 8.2 Chef's Note
+p1 62,163 F5 8.6 Our kitchen is committed to using locally sourced, seasonal ingredients to ensure the freshest taste. Please inform us of any allergies or
+p1 62,150 F5 8.6 dietary restrictions when ordering.
+p1 51,119 F6 7.7 Gluten-Free Options
+p1 129,119 F5 8.2 Clearly marked on the menu
+p1 51,104 F6 7.7 Nut-Free Guarantee
+p1 129,104 F5 8.2 Yes, for all items except specific toppings
+p1 261,60 F5 7.3 Elena Vance, Head Chef

@@ -172,7 +172,8 @@ export function documentName(kind, markdown, question) {
   // The reply's title: a heading it opens with (a heading further down is a section's). A picture: what was asked
   // for ("draw a cat wearing a hat": cat-wearing-a-hat.svg).
   const blocks = kind === 'svg' ? [] : parse(markdown);
-  const heading = blocks[0]?.type === 'heading' ? blocks[0] : null;
+  // Not a slide's ("## Slide 1: The Problem & Solution" named the 4B's Brewbox deck, 2026-11-07): the request then.
+  const heading = blocks[0]?.type === 'heading' && (blocks[0].level === 1 || (blocks[0].level === 2 && !/^\s*slide\s*\d+\b/i.test(plain(blocks[0].runs)))) ? blocks[0] : null;
   let base = heading ? plain(heading.runs) : String(question ?? '').replace(/^\s*(please\s+)?(((is|would) it (be )?possible (for you )?to|(can|could|would|will) you|i'?d like (you )?to|i would like (you )?to|i need you to|help me)\s+)?(please\s+)?(write|draft|make|create|generate|prepare|produce|put together|compose|type up|give me|i need|i want|draw|sketch|illustrate|paint|doodle|design)\s+(me\s+|us\s+|for (?:me|us)\s+)?((a|an|the|my|some)\s+)?((simple|quick|little|cute|small)\s+)?((picture|image|drawing|illustration|sketch|cartoon|painting|svg)\s+(of\s+)?((a|an|the|my|some)\s+)?)?/i, '');
   base = base.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').split('-').slice(0, 6).join('-') || 'document';
   return `${base}.${kind}`;
@@ -795,6 +796,9 @@ export function schemaSlides(doc) {
   // out (a placeholder on a slide of its own), the rest on a slide of their own under the same title (the 4B's
   // composting talk, 2026-11-07: six sections made eleven slides, a quote or a button alone on four of them).
   const visual = (v) => {
+    // A button is a line on its slide, never a slide of its own (the Brewbox deck ended on "Invest in Brewbox Today"
+    // alone).
+    if (v.kind === 'action') return bullet(`→ ${v.text}`);
     if (here().visual) {
       if (v.kind === 'picture') return;
       // Said on it while it stays readable (six lines at most), else on a slide of its own.
@@ -843,7 +847,28 @@ export function schemaSlides(doc) {
     }
   };
   walk(doc.blocks);
-  return out.filter((sl, i) => i === 0 || sl.bullets.length || sl.visual);
+  // What a slide holds: its words set smaller first (to 72%, as PowerPoint's autofit does), and only what still
+  // doesn't fit on a slide after it under the same title (bullets ran off the Brewbox deck's slides, 2026-11-07; split
+  // at full size, six slides became fifteen).
+  const fitted = [];
+  for (const [i, sl] of out.entries()) {
+    if (i === 0 || (!sl.bullets.length && !sl.visual)) { if (i === 0 || sl.visual) fitted.push(sl); continue; }
+    const v = sl.visual?.kind, side = v === 'picture' || v === 'chart';
+    const room = !v ? 10 : side ? 9 : v === 'table' ? Math.max(1, 8 - sl.visual.rows.length) : 5, cpl = side ? 40 : v ? 80 : 58;
+    const lines = (bs, k) => bs.reduce((n, b) => n + Math.ceil((b.text.length * k) / (cpl - b.level * 4)), 0);
+    let k = 1;
+    while (k > 0.72 && lines(sl.bullets, k) > room / k) k = Math.round((k - 0.04) * 100) / 100;
+    let page = { ...sl, bullets: [], scale: k };
+    fitted.push(page);
+    let used = 0;
+    for (const b of sl.bullets) {
+      const c = lines([b], k);
+      if (used + c > room / k && page.bullets.length) { page = { title: sl.title, bullets: [], visual: null, scale: k }; fitted.push(page); used = 0; }
+      page.bullets.push(b);
+      used += c;
+    }
+  }
+  return fitted;
 }
 
 const P_NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
@@ -955,7 +980,7 @@ function slideXml(sl, n, t, cover = false) {
       shapes += dmlShapes(iconShapes(icon, t.icon), ([x, y]) => [cx - is / 2 + (x * is) / 100, cy - is / 2 + (y * is) / 100], 'p', ids);
     }
     titleXml = placeholder(2, 'Title', '<p:ph type="title"/>', [838200, 365125, 10515600, 1325563], 'b', `<a:p><a:r><a:rPr lang="en-US" sz="3600" b="1">${look(t.head, t.headFont)}</a:rPr><a:t>${esc(title)}</a:t></a:r></a:p>`);
-    const paras = sl.bullets.length ? sl.bullets.map((b) => `<a:p><a:pPr lvl="${b.level}"/><a:r><a:rPr lang="en-US" sz="${b.level ? 1800 : 2200}">${look(t.ink, t.bodyFont)}</a:rPr><a:t>${esc(b.text)}</a:t></a:r></a:p>`).join('') : '<a:p><a:endParaRPr lang="en-US"/></a:p>';
+    const paras = sl.bullets.length ? sl.bullets.map((b) => `<a:p><a:pPr lvl="${b.level}"/><a:r><a:rPr lang="en-US" sz="${Math.round((b.level ? 1800 : 2200) * (sl.scale ?? 1) / 100) * 100}">${look(t.ink, t.bodyFont)}</a:rPr><a:t>${esc(b.text)}</a:t></a:r></a:p>`).join('') : '<a:p><a:endParaRPr lang="en-US"/></a:p>';
     let box = [838200, 1825625, icon ? emu(SLIDE_PT.w - 66 - 190 - 24) - 838200 : 10515600, 4351338];
     if (sl.visual) {
       const v = slideVisual(sl.visual, t, ids, !!sl.bullets.length);
@@ -1049,7 +1074,7 @@ function slidesPage(ss, title, t) {
       return `<section class="slide cover"><div class="band">${art}<h2>${heading(sl)}</h2>${sl.bullets.map((b) => `<p>${esc(b.text)}</p>`).join('')}</div>${n}</section>`;
     }
     const icon = themed && t.pictures && !sl.visual ? iconFor(sl.title, t.name) : null;
-    const list = sl.bullets.length ? `<ul>${sl.bullets.map((b) => `<li style="margin-left:${b.level * 1.4}em">${esc(b.text)}</li>`).join('')}</ul>` : '';
+    const list = sl.bullets.length ? `<ul${sl.scale && sl.scale < 1 ? ` style="font-size:${(1.05 * sl.scale).toFixed(2)}em"` : ''}>${sl.bullets.map((b) => `<li style="margin-left:${b.level * 1.4}em">${esc(b.text)}</li>`).join('')}</ul>` : '';
     const vis = sl.visual ? visualHtml(sl.visual, t) : '';
     return `<section class="slide${icon ? ' pictured' : ''}${sl.visual ? ` has-${sl.visual.kind}` : ''}"><h2>${heading(sl)}</h2>${sl.visual && (sl.visual.kind === 'picture' || sl.visual.kind === 'chart') && list ? `<div class="pair">${list}${vis}</div>` : `${vis}${list}`}${icon ? `<div class="pic">${iconSvg(icon, t.icon)}</div>` : ''}${n}</section>`;
   }).join('');
@@ -1455,6 +1480,30 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
   const formLike = FORMS[type0] && !/^\s*:{3,}\s*[A-Za-z]/m.test(markdown) && (FORMS[type0].fields.filter(([k]) => fm0.fields[k] !== undefined && String(fm0.fields[k]).trim()).length >= 2 || !schemaKeys);
   if (isSchema(markdown) && !formLike && (kind === 'pdf' || kind === 'docx' || kind === 'pptx' || kind === 'xlsx')) {
     const doc = parseDoc(markdown);
+    // No title of its own (the 4B's Brewbox deck began at "## Slide 1: …", its cover said "Slides"): what was asked for.
+    if (!doc.title) {
+      const about = String(question ?? '').replace(/^\s*(please\s+)?((can|could|would|will) you\s+)?(please\s+)?(write|draft|make|create|generate|prepare|produce|put together|compose|design|give me|i need|i want)\s+(me\s+|us\s+)?((a|an|the|my|some)\s+)?/i, '').replace(/^\d+[- ](slides?|pages?)\s+/i, '').replace(/[.?!]+$/, '').trim();
+      if (about) doc.title = about[0].toUpperCase() + about.slice(1);
+    }
+    // Asked for no pictures ("remove the picture"): none, a split's words kept.
+    if (theme?.nopics) {
+      const strip = (bs) => bs.filter((b) => b.type !== 'picture').map((b) => (b.type === 'split' ? { type: 'group', blocks: strip(b.blocks) } : b.blocks ? { ...b, blocks: strip(b.blocks) } : b));
+      doc.blocks = strip(doc.blocks);
+    }
+    // Where things go, asked of the page (themes.js's layoutAsks): columns, the pictures and the details (when and
+    // where) at the top or the bottom, pictures bigger or smaller (the title's size is the PDF's, schema.js).
+    const moves = theme?.layout ?? {};
+    if (moves.columns) doc.meta.columns = String(moves.columns);
+    const moved = (bs, test, where) => {
+      const take = bs.filter(test), rest = bs.filter((b) => !test(b));
+      if (!take.length) return bs;
+      if (where === 'top') return [...take, ...rest];
+      const foot = rest.findIndex((b) => b.type === 'bottom' || b.type === 'footer');
+      return foot >= 0 ? [...rest.slice(0, foot), ...take, ...rest.slice(foot)] : [...rest, ...take];
+    };
+    if (moves.icon === 'top' || moves.icon === 'bottom') doc.blocks = moved(doc.blocks, (b) => b.type === 'picture', moves.icon);
+    if (moves.details === 'top' || moves.details === 'bottom') doc.blocks = moved(doc.blocks, (b) => b.type === 'fields', moves.details);
+    if (moves.iconSize) for (const b of doc.blocks) if (b.type === 'picture') b.size = moves.iconSize === 'big' ? 'whole' : 'third';
     // A page count in the request ("a one-page Q3 report": the 4B's ran to three) keeps the PDF to it, unless the
     // header says otherwise.
     const pagesAsked = /\b(one|1|single|two|2|three|3)[- ]page(?:s|r)?\b/i.exec(question ?? '');
@@ -1466,6 +1515,7 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     // The page's look over the document's only where the person named one (themes.js's `named`); its colours, parts
     // and moves always.
     const spec = asked ? { ...docSpec(doc), ...Object.fromEntries(Object.entries(theme).filter(([k, v]) => v !== null && v !== undefined && (theme.named || !doc.meta.look || (k !== 'name' && k !== 'pictures')))) } : null;
+    if (spec && theme?.nopics) spec.pictures = false;
     const name = documentName(kind, plainMd, question), t = docTheme(doc, spec), title = name.replace(/\.\w+$/, '').replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase());
     // Word and slides with the blocks as their own (docxSchema, pptxSchema); the PDF laid out (schema.js).
     if (kind === 'docx') return { name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: docxSchema(doc, t), html: documentHtml(plainMd, title, spec ?? docSpec(doc)), schema: true };

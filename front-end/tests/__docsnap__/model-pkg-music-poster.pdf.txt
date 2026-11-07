@@ -1,7 +1,7 @@
 p1 122,756 F2 46.9 Sunburst Music
 p1 210,705 F2 46.9 Festival
-p1 100,674 F3 21.9 Join us for a night of vibrant rhythms and
-p1 216,645 F3 21.9 community spirit!
+p1 100,670 F3 21.9 Join us for a night of vibrant rhythms and
+p1 216,641 F3 21.9 community spirit!
 p1 116,484 F3 13.3 A vibrant scene of people dancing under a sunburst stripe sky
 p1 61,448 F1 16.4 Experience the perfect blend of music, fun, and connection at the
 p1 69,425 F1 16.4 Sunburst Music Festival. From 7:00 PM to 10:00 PM, enjoy live

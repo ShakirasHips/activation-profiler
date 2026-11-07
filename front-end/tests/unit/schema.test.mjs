@@ -197,3 +197,41 @@ test("the 4B's composting deck: content written into the opener kept, a stats bl
   assert.deepEqual(fields[0].fields, [], '"(- Key: value)" is the note, not the document');
   assert.deepEqual(fields[1].fields, [['Time to mature', '3-6 months']]);
 });
+
+test('designs with the real 4B, 2026-11-07: menus, empty boxes, signatures, titles, moves, pictures and colours as asked', async () => {
+  const { menuItems } = await import('../../chat/schema.js');
+  const { documentTurns } = await import('../../chat/documents.js');
+  const { themeFor, palette } = await import('../../chat/themes.js');
+  // A list of dishes with prices is a menu: name, what is in it, price.
+  const menu = parseDoc('---\ntype: menu\nlook: elegant\n---\n# Nonna\'s\n\n## Starters\n*   **Bruschetta al Pomodoro** - Toasted sourdough with tomatoes. £6.50\n*   **Carpaccio** - Thin beef. £12.00\n\n::: callout tip | Chef\'s Note\n:::\n:::');
+  assert.deepEqual(menuItems(menu.blocks.find((b) => b.type === 'list')), [{ name: 'Bruschetta al Pomodoro', desc: 'Toasted sourdough with tomatoes', price: '£6.50' }, { name: 'Carpaccio', desc: 'Thin beef', price: '£12.00' }]);
+  assert.equal(menuItems(parseDoc('# T\n\n- Bring a mat\n- Water $2').blocks.find((b) => b.type === 'list')), null, 'not every item priced: a list');
+  assert.ok(!menu.blocks.some((b) => b.type === 'callout'), 'a box with only a title is not drawn');
+  const mp = latin(docPdf(menu).bytes);
+  assert.ok(mp.includes('(Bruschetta al Pomodoro) Tj') && mp.includes('(\\2436.50) Tj'), 'name and price set apart');
+  // Signatures a block each are one row, each name wrapped to its line.
+  const cert = parseDoc('---\ntype: certificate\n---\n# Certificate of Achievement\n\n::: signature - Dr. Aris Thorne, Head of Science Committee, 2026\n:::\n\n::: signature - Ms. Ortiz, Principal\n:::\n\n::: signature - Mr. Patel, Science Teacher\n:::');
+  assert.deepEqual(cert.blocks.find((b) => b.type === 'signature').people, ['Dr. Aris Thorne, Head of Science Committee, 2026', 'Ms. Ortiz, Principal', 'Mr. Patel, Science Teacher']);
+  const cp = latin(docPdf(cert).bytes);
+  assert.ok(!cp.includes('(of) Tj'), '"of" on no line of its own in the title');
+  // Follow-ups the page does itself: a bigger title, details at the bottom, two columns, no picture, green and white.
+  const ts = documentTurns(['Design a flyer for free yoga in Centennial Park, Sundays 9am, bring a mat', 'make the title bigger', 'move the details to the bottom', 'put it in two columns', 'remove the picture']);
+  assert.ok(ts.slice(1).every((t) => t.restyle), 'laid out again by the page');
+  assert.deepEqual(ts[4].theme.layout, { titleSize: 'big', details: 'bottom', columns: 2 });
+  assert.equal(ts[4].theme.nopics, true);
+  const flyer = '---\ntype: flyer\nlook: outdoors\n---\n# Free Yoga\nSundays\n\n::: picture wide | a park\n:::\n\n::: fields\n- Time: 9am\n- Place: Centennial Park\n:::\n\nBring a mat.\n\n::: bottom\nFree\n:::';
+  const before = makeDocument('pdf', flyer, ts[0].about, ts[0].theme), after = makeDocument('pdf', flyer, ts[0].about, ts[4].theme, { revise: true });
+  const yOf = (pdf, s) => Number(new RegExp(`([\\d.]+) Td \\(${s}\\) Tj`).exec(latin(pdf))?.[1]);
+  assert.ok(yOf(after.bytes, 'Bring a mat.') > yOf(after.bytes, '9am'), 'the details under the words now');
+  assert.ok(yOf(before.bytes, 'Bring a mat.') < yOf(before.bytes, '9am'));
+  const look = palette(themeFor('use green and white', { name: 'outdoors', main: null, accent: null }));
+  assert.equal(look.paper, 'FFFFFF');
+  assert.equal(look.accent, '2E8B3E');
+  // A colour in a name is no colour asked for; a look named only by the person replaces the model's.
+  assert.equal(documentTurns(['Design a poster for a jazz night at The Blue Room'])[0].theme.main, null);
+  const jazz = '---\ntype: poster\nlook: elegant\n---\n# Jazz Night\n\nFriday.';
+  const navy = documentTurns(['Design a poster for a jazz night', 'make the background dark navy with gold text']);
+  const np = latin(makeDocument('pdf', jazz, navy[0].about, navy[1].theme, { revise: true }).bytes);
+  assert.ok(np.includes('/F6 '), "the model's elegant serif kept");
+  assert.ok(/0\.788 0\.635 0\.153 rg[^(]*\(Jazz Night\) Tj/.test(np), 'the title in the gold asked for');
+});

@@ -1,5 +1,5 @@
 p1 51,778 F2 26.0 Happy New Month!
-p1 51,761 F3 12.0 A Friendly Welcome to Our Nursery
+p1 51,759 F3 12.0 A Friendly Welcome to Our Nursery
 p1 51,428 F3 8.5 A sweet moment captured in our nursery
 p1 51,405 F1 10.5 It's time to welcome our new members and share some fun tips, cute photos, and more!
 p1 77,368 F2 15.0 Tips for New Parents

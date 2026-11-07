@@ -9,8 +9,7 @@ slide 2 (7 shapes)
   Core Topic: Safety, Gear, Maps
   Goal: Responsible Exploration
   Remember: Always check the weather forecast before heading out.
-slide 3 (7 shapes)
-  Stay Hydrated
+slide 3 (8 shapes)
   THE GOLDEN RULES OF HIKING
   Essential Safety Tips
   Plan Your Trip: Tell someone your route and expected return time.
@@ -49,12 +48,11 @@ slide 5 (9 shapes)
   Close Lines: Steep slope (climb harder).
   Wide Lines: Gentle slope (easier climb).
   Blue Lines: Rivers and streams.
-slide 6 (7 shapes)
-  The "V" Rule
-  READING TOPOGRAPHIC MAPS
   When a V shape points uphill, it indicates a valley. When it points downhill, it indicates a ridge.
   Key Concept: Elevation
   Key Concept: Slope Steepness
+slide 6 (9 shapes)
+  READING TOPOGRAPHIC MAPS
   Key Concept: Water Flow
 slide 7 (8 shapes)
   LOCAL TRAIL HIGHLIGHTS
@@ -64,9 +62,10 @@ slide 7 (8 shapes)
   River Bend Path: Known for spotting herons and kingfishers along the water's edge.
   Sunrise Peak: Offers the best panoramic views of the valley below at dawn.
   “Nature is not a thing to be conquered, but a friend to be enjoyed.”
+slide 8 (8 shapes)
+  LOCAL TRAIL HIGHLIGHTS
   Did you know? Some local trails are designated as "Wilderness" areas with no human structures.
-slide 8 (6 shapes)
-  Check your answers against the guide
+slide 9 (6 shapes)
   QUICK QUIZ
   Test Your Knowledge
   Question 1: What should you always tell someone about before hiking?
@@ -75,4 +74,5 @@ slide 8 (6 shapes)
   Answer: A steep slope
   Question 3: What is the best way to prevent blisters?
   Answer: Wear proper footwear and use blister plasters
+  → Check your answers against the guide
   Keep practicing these skills for your next adventure!

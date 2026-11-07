@@ -8,14 +8,20 @@
 // Asks for a look. Not "looks great" (thanks), "fun" alone or "more" alone (asking for more of the content).
 export const STYLE = /\b(themes?|themed|styles?|styled|styling|restyle|redesign|(?:new|different|the|a nicer|a better) design|design it|colou?rs?|colou?rful|colou?red|fonts?|typefaces?|decorat\w*|aesthetic|vibes?|feel|feeling|mood|atmosphere|pretty|prettier|fancy|fancier|cute|cuter|nicer|beautiful|look (?:like|more|nicer|better|prettier|fun|good|great|professional|modern|elegant|festive)|more (?:fun|festive|elegant|professional|modern|playful|colou?rful|stylish)|less (?:plain|boring|bland|dull))\b/i;
 /** Whether a request asks for a look: a style, a colour by name, where something goes, or none ("plain"). */
-export const asksForLook = (text) => STYLE.test(text) || PLAIN.test(text) || PICTURES.test(text) || hasColour(colourAsks(text)) || Object.keys(layoutAsks(text)).length > 0;
+export const asksForLook = (text) => STYLE.test(text) || DARK.test(text) || LIGHT.test(text) || PLAIN.test(text) || PICTURES.test(text) || hasColour(colourAsks(text)) || Object.keys(layoutAsks(text)).length > 0;
 
 // Where things go, asked of a layout (2026-11-07; the user: "Can you move the heart to the bottom", which the model
 // can't do by rewriting its text): the icon (an invitation's heart, a card's picture) at the top or bottom, left out,
 // or bigger or smaller.
-const PLACES = [['icon', /\b(hearts?|icons?|symbols?|emblem|motif|logo|picture|cake|star)\b/i]];
+// The title, a design's details (when and where) and its pictures too (2026-11-07: "make the title bigger" and "move
+// the details to the bottom" on the 4B's flyer changed nothing), and how many columns.
+const PLACES = [['icon', /\b(hearts?|icons?|symbols?|emblem|motif|logo|pictures?|images?|photos?|cake|star)\b/i], ['title', /\b(title|headline|main heading)\b/i],
+  ['details', /\b(details|info(?:rmation)?|the date|date and time|time and place|when and where|the time|the venue|location|address|fields)\b/i]];
+const COLUMNS = /\b(one|single|1|two|2|three|3)[- ]columns?\b/i;
 export function layoutAsks(text) {
   const q = String(text ?? ''), out = {};
+  const cols = COLUMNS.exec(q);
+  if (cols) out.columns = { one: 1, single: 1, two: 2, three: 3 }[cols[1].toLowerCase()] ?? Number(cols[1]);
   for (const [part, re] of PLACES) {
     if (!re.test(q)) continue;
     if (/\b(remove|delete|drop|hide|get rid of|take (?:out|away)|without|no)\b/i.test(q)) out[part] = 'none';
@@ -33,6 +39,9 @@ const NO_PICTURES = /\b(?:no|without|remove|drop|lose|fewer|less)\b(?:\s+\w+){0,
 const PLAIN = /\b(plain|no theme|without (?:the |a |any )?(?:theme|style|colou?rs?)|remove the (?:theme|style|colou?rs?)|black and white|monochrome|default (?:look|style))\b/i;
 // Words that ask for a look, beside the subject that names one.
 const NAMES_LOOK = /\b(theme[sd]?|look(?:s|ing)?|styles?|styled|feel|vibe|aesthetic|modern|elegant|outdoorsy|rustic|festive|wintery|wintry|snowy|autumnal|art ?deco|minimal(?:ist)?|vintage|sophisticated|classy|playful|tropical|nautical|floral)\b/i;
+// Asks for a dark version of the look, or a light one again ("use a dark theme": nothing changed, 2026-11-07).
+const DARK = /\b(dark|night|black)[- ](theme|mode|look|style|background|version|design|colou?rs?)\b|\bin dark\b|\bmake it dark(er)?\b/i;
+const LIGHT = /\b(light|white|bright)[- ](theme|mode|look|style|background|version|design)\b/i;
 // Asks for another look than the one it has, naming none.
 const OTHER = /\b(different|another|new|other)\b/i;
 
@@ -177,10 +186,11 @@ export function themeFor(question, prev = null, about = '') {
   const asked = colourAsks(q), colours = asked.main, partly = Object.keys(asked.parts).length > 0;
   // Pictures with every look but the elegant one, unless asked for or against.
   const pictures = (name) => (NO_PICTURES.test(q) ? false : PICTURES.test(q) ? true : prev && name === prev.name ? prev.pictures : name !== 'elegant');
-  if (NO_PICTURES.test(q) && !STYLE.test(q) && !hasColour(asked)) return prev && { ...prev, pictures: false };
+  // ("remove the picture": its pictures go too, not only the look's art, 2026-11-07: the picture stayed.)
+  if (NO_PICTURES.test(q) && !STYLE.test(q) && !hasColour(asked)) return prev && { ...prev, pictures: false, nopics: true };
   // Only where something goes: the look as it is, with that.
   const moves = layoutAsks(q);
-  if (!STYLE.test(q) && !hasColour(asked) && !PICTURES.test(q)) return prev && Object.keys(moves).length ? { ...prev, layout: { ...prev.layout, ...moves } } : prev;
+  if (!STYLE.test(q) && !hasColour(asked) && !PICTURES.test(q) && !DARK.test(q) && !LIGHT.test(q)) return prev && Object.keys(moves).length ? { ...prev, layout: { ...prev.layout, ...moves } } : prev;
   // A colour for a part keeps the look ("make the sea purple" on a camping document isn't the ocean look).
   let name = partly && prev ? prev.name : topicOf(q), cycled = false;
   if (!name) {
@@ -201,7 +211,9 @@ export function themeFor(question, prev = null, about = '') {
   const parts = { ...(same ? prev.parts : {}), ...asked.parts };
   // Where things were moved survives a new look.
   const layout = { ...prev?.layout, ...moves };
-  return { name, named, main: colours[0] ?? (same ? prev.main : null), accent: colours[1] ?? (same && !colours.length ? prev.accent : null), pictures: pictures(name), ...(Object.keys(parts).length ? { parts } : {}), ...(Object.keys(layout).length ? { layout } : {}), ...(prev?.card ? { card: true, piece: prev.piece } : {}) };
+  const nopics = NO_PICTURES.test(q) || (!PICTURES.test(q) && !!prev?.nopics);
+  const dark = !asked.parts.page && (DARK.test(q) || (!LIGHT.test(q) && !!prev?.dark));
+  return { name, named, ...(nopics ? { nopics } : {}), ...(dark ? { dark } : {}), main: colours[0] ?? (same ? prev.main : null), accent: colours[1] ?? (same && !colours.length ? prev.accent : null), pictures: pictures(name), ...(Object.keys(parts).length ? { parts } : {}), ...(Object.keys(layout).length ? { layout } : {}), ...(prev?.card ? { card: true, piece: prev.piece } : {}) };
 }
 
 /** A printed piece's look (an invitation, a card, a poster: documents.js's DESIGN), asked for or not: the one its
@@ -226,11 +238,20 @@ export function palette(spec) {
   if (spec?.main && spec?.accent && Math.min(lum(spec.main), lum(spec.accent)) < 0.16 && Math.max(lum(spec.main), lum(spec.accent)) > 0.35) {
     const [dark, light] = lum(spec.main) < lum(spec.accent) ? [spec.main, spec.accent] : [spec.accent, spec.main];
     Object.assign(look, { paper: dark, ink: mix(light, 'FFFFFF', 0.45), head: light, accent: light, line: mix(light, dark, 0.25), band: look.band ? mix(dark, light, 0.12) : null, bandInk: light, zebra: mix(dark, light, 0.08), tableHead: light, tableHeadInk: dark });
+  } else if (spec?.main && spec?.accent && Math.max(lum(spec.main), lum(spec.accent)) > 0.92) {
+    // "Green and white": a white page, the other colour for the rest (it was the look's beige, 2026-11-07).
+    const m = lum(spec.main) > 0.92 ? spec.accent : spec.main;
+    Object.assign(look, { paper: 'FFFFFF', head: mix(m, '000000', 0.15), band: look.band ? m : null, accent: m, line: mix(m, 'FFFFFF', 0.6), zebra: mix(m, 'FFFFFF', 0.92), tableHead: m, tableHeadInk: 'FFFFFF' });
   } else if (spec?.main) {
     const m = spec.main;
     Object.assign(look, { head: mix(m, '000000', 0.15), band: look.band ? m : null, accent: spec.accent ?? m, line: mix(m, 'FFFFFF', 0.6), zebra: mix(m, 'FFFFFF', 0.9), tableHead: m, tableHeadInk: 'FFFFFF' });
   } else if (spec?.accent) look.accent = spec.accent;
   if (look.name !== 'plain' && !spec?.main) Object.assign(look, { tableHead: look.band ?? look.accent, tableHeadInk: look.bandInk ?? 'FFFFFF' });
+  // The look in the dark: a near-black page, light words, its own colours lightened to read on it.
+  if (spec?.dark) {
+    Object.assign(look, { paper: '15181D', ink: 'E4E4E0', head: mix(look.head, 'FFFFFF', 0.6), accent: mix(look.accent, 'FFFFFF', 0.25), line: '3A3F47', zebra: '1C2026',
+      band: look.band ? mix(look.band, '000000', 0.45) : null, bandInk: look.band ? 'FFFFFF' : look.bandInk, tableHead: look.band ? mix(look.band, '000000', 0.3) : '2A2F37', tableHeadInk: 'FFFFFF' });
+  }
   // Colours asked for by part: first the ones the rest are drawn from, keeping the title and the table's header
   // readable on a colour changed under them.
   const P = spec?.parts ?? {};

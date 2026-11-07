@@ -1,5 +1,5 @@
 p1 51,778 F2 26.0 First Aid Basics Workshop
-p1 51,761 F3 12.0 A comprehensive guide to emergency response and immediate care.
+p1 51,759 F3 12.0 A comprehensive guide to emergency response and immediate care.
 p1 77,691 F2 15.0 Day 1 Schedule
 p1 51,657 F2 12.5 09:00  09:30 | Emergency Contact Procedures
 p1 51,640 F1 10.5 Learn the critical steps for calling for help and ensuring scene safety before anyone else arrives.
@@ -60,11 +60,10 @@ p2 175,545 F1 9.5 activation
 p2 57,523 F1 9.5 Practice
 p2 124,523 F1 9.5 60 min
 p2 175,523 F1 9.5 Skill application
-p2 65,481 F2 10.0 Emergency First Aid is vital for saving lives.
-p2 63,448 F1 10.0 Emergency protocols
-p2 63,430 F1 10.0 CPR guidelines
-p2 63,412 F1 10.0 Wound management
-p2 51,358 F1 9.0 John Doe, First Aid Instructor
-p2 71,322 F2 13.0 Register for the workshop
+p2 63,488 F1 10.0 Emergency protocols
+p2 63,470 F1 10.0 CPR guidelines
+p2 63,452 F1 10.0 Wound management
+p2 51,398 F1 9.0 John Doe, First Aid Instructor
+p2 71,362 F2 13.0 Register for the workshop
 p2 51,76 F1 10.5 Please bring your own water bottle and comfortable clothing for the hands-on session.
 p2 529,28 F1 8.0 2 / 2

@@ -1,43 +1,43 @@
 p1 51,747 F2 26.0 Ledgerly Annual Report 2026
-p1 51,729 F3 12.0 Confident growth, built on trust
-p1 63,684 F2 22.0 £48.2m
-p1 63,668 F1 8.5 Revenue, up 31%
-p1 189,684 F2 22.0 1.2m
-p1 189,668 F1 8.5 Customers
-p1 315,684 F2 22.0 99.98%
-p1 315,668 F1 8.5 Uptime
-p1 441,684 F2 22.0 14
-p1 441,668 F1 8.5 Countries
-p1 51,616 F2 15.0 A year of growth
-p1 51,599 F1 10.5 Ledgerly grew faster than any year before[1], with revenue up by almost a third and customers in fourteen
-p1 51,584 F1 10.5 countries. We kept costs flat while doubling the team that builds the product.
-p1 51,560 F2 10.5 Revenue by quarter (£m)
-p1 72,401 F1 7.5 0
-p1 66,438 F1 7.5 3.5
-p1 72,476 F1 7.5 7
-p1 68,513 F1 7.5 11
-p1 68,551 F1 7.5 14
-p1 134,514 F1 7.5 10
-p1 249,528 F1 7.5 11
-p1 364,541 F1 7.5 13
-p1 479,557 F1 7.5 14
-p1 133,392 F1 8.0 Q1
-p1 248,392 F1 8.0 Q2
-p1 363,392 F1 8.0 Q3
-p1 478,392 F1 8.0 Q4
-p1 65,356 F2 10.0 What changed
-p1 79,339 F1 10.5 Instant payouts in all markets
-p1 79,322 F1 10.5 A new fraud model
-p1 169,263 F3 15.0 We built the bank we wanted to use.
-p1 260,245 F1 9.5  Mara Ellis, CEO
-p1 51,204 F2 15.0 Products
-p1 51,186 F1 10.5 Our payments product now handles more than a
-p1 51,171 F1 10.5 billion pounds a month. Merchants can take card,
-p1 51,156 F1 10.5 bank and wallet payments through one account.
-p1 306,204 F2 15.0 People
-p1 306,186 F1 10.5 We hired 120 people this year, half of them
-p1 306,171 F1 10.5 engineers. Our offices in Lisbon and Leeds opened
-p1 306,156 F1 10.5 in spring.
+p1 51,728 F3 12.0 Confident growth, built on trust
+p1 63,682 F2 22.0 £48.2m
+p1 63,666 F1 8.5 Revenue, up 31%
+p1 189,682 F2 22.0 1.2m
+p1 189,666 F1 8.5 Customers
+p1 315,682 F2 22.0 99.98%
+p1 315,666 F1 8.5 Uptime
+p1 441,682 F2 22.0 14
+p1 441,666 F1 8.5 Countries
+p1 51,615 F2 15.0 A year of growth
+p1 51,597 F1 10.5 Ledgerly grew faster than any year before[1], with revenue up by almost a third and customers in fourteen
+p1 51,582 F1 10.5 countries. We kept costs flat while doubling the team that builds the product.
+p1 51,558 F2 10.5 Revenue by quarter (£m)
+p1 72,399 F1 7.5 0
+p1 66,437 F1 7.5 3.5
+p1 72,474 F1 7.5 7
+p1 68,512 F1 7.5 11
+p1 68,549 F1 7.5 14
+p1 134,513 F1 7.5 10
+p1 249,526 F1 7.5 11
+p1 364,539 F1 7.5 13
+p1 479,555 F1 7.5 14
+p1 133,390 F1 8.0 Q1
+p1 248,390 F1 8.0 Q2
+p1 363,390 F1 8.0 Q3
+p1 478,390 F1 8.0 Q4
+p1 65,354 F2 10.0 What changed
+p1 79,338 F1 10.5 Instant payouts in all markets
+p1 79,320 F1 10.5 A new fraud model
+p1 169,261 F3 15.0 We built the bank we wanted to use.
+p1 260,243 F1 9.5  Mara Ellis, CEO
+p1 51,202 F2 15.0 Products
+p1 51,185 F1 10.5 Our payments product now handles more than a
+p1 51,169 F1 10.5 billion pounds a month. Merchants can take card,
+p1 51,154 F1 10.5 bank and wallet payments through one account.
+p1 306,202 F2 15.0 People
+p1 306,185 F1 10.5 We hired 120 people this year, half of them
+p1 306,169 F1 10.5 engineers. Our offices in Lisbon and Leeds opened
+p1 306,154 F1 10.5 in spring.
 p1 437,808 F1 8.0 Ledgerly · Annual report 2026
 p1 51,28 F1 8.0 Ledgerly Ltd
 p1 529,28 F1 8.0 1 / 2

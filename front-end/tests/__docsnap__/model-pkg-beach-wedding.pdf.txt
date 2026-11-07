@@ -1,7 +1,7 @@
 p1 70,530 F2 37.3 Beach Wedding
 p1 127,490 F2 37.3 Invitation
-p1 57,465 F3 17.4 Join us for a day of love and laughter at
-p1 128,442 F3 17.4 Sunset Beach Resort
+p1 57,462 F3 17.4 Join us for a day of love and laughter at
+p1 128,439 F3 17.4 Sunset Beach Resort
 p1 108,284 F3 10.6 A couple walking along the beach at sunset
 p1 41,255 F1 13.1 We are thrilled to invite you to join us for our special day of
 p1 37,236 F1 13.1 celebration at Sunset Beach Resort. This is a day where we

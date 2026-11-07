@@ -1,5 +1,5 @@
 p1 67,778 F2 26.7 Greenfield High School Science Fair
-p1 187,760 F3 12.5 Annual Showcase of Student Innovation
+p1 187,757 F3 12.5 Annual Showcase of Student Innovation
 p1 172,582 F1 9.4 Join us for an inspiring celebration of curiosity and discovery.
 p1 51,562 F2 8.5 Date
 p1 124,562 F1 8.9 April 5th, 2025

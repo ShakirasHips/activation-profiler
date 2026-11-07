@@ -103,6 +103,26 @@ function front(text) {
 }
 
 // The blocks that hold no blocks of their own.
+// A list whose every item ends in a price, as dishes: [{ name, desc, price }], or null.
+const PRICE_END = /^(.*?)[\s.·…]*[-–—:]?\s*((?:[£$€]|A\$|AU\$|US\$)\s?\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*\.\d{2}(?:\s?(?:€|eur|aud|usd|gbp))?)\s*\)?\s*$/i;
+export function menuItems(b) {
+  if (b.ordered || b.items.length < 2 || b.items.some((it) => it.sub)) return null;
+  const out = [];
+  for (const it of b.items) {
+    const runs = it.lines.flatMap((ln, j) => (j ? [{ t: ' ' }, ...ln] : ln)), text = plain(runs).trim();
+    const m = PRICE_END.exec(text);
+    if (!m || /^\[[ xX]?\]/.test(text)) return null;
+    let head = m[1].trim().replace(/[\s,;:.(–—-]+$/, ''), name = '', desc = '';
+    // The name in bold where it is, else before " - ", ": " or "—".
+    const bold = runs.find((r) => r.b && r.t.trim());
+    if (bold && head.startsWith(bold.t.trim())) { name = bold.t.trim(); desc = head.slice(name.length); }
+    else { const cut = /\s[-–—]\s|:\s/.exec(head); [name, desc] = cut ? [head.slice(0, cut.index), head.slice(cut.index + cut[0].length)] : [head, '']; }
+    desc = desc.replace(/^[\s:–—-]+/, '').trim();
+    if (!name || name.length > 60) return null;
+    out.push({ name: name.replace(/[:.]$/, ''), desc, price: m[2].trim() });
+  }
+  return out;
+}
 // Blocks with content of their own (not a picture, a break or the contents).
 const TAKES = new Set(['stats', 'chart', 'callout', 'quote', 'fields', 'signature', 'action', 'panel', 'sidebar', 'bottom', 'caption', 'timeline', 'group', 'centre', 'columns', 'split']);
 // The note's own shorthand for what goes inside, copied as content.
@@ -218,8 +238,12 @@ function blocksIn(lines, notes) {
   for (const b of out) {
     if (b.type === 'chart' && !b.rows?.length) continue;
     if (b.type === 'stats' && !b.tiles.length) continue;
+    // A box with a title and nothing in it ("::: callout tip | Chef's Note", closed at once) isn't drawn.
+    if (b.type === 'callout' && !b.blocks?.length) continue;
     const last = kept.at(-1);
     if (b.type === 'stats' && last?.type === 'stats' && last.tiles.length + b.tiles.length <= 4) { last.tiles.push(...b.tiles); continue; }
+    // Signatures one after the other side by side (the 4B's certificate wrote a block a person; they stacked).
+    if (b.type === 'signature' && last?.type === 'signature' && last.people.length + b.people.length <= 3) { last.people.push(...b.people); continue; }
     kept.push(b);
   }
   return kept;
@@ -353,7 +377,7 @@ function block(type, name, args, inner, notes) {
         if (m && /^(role|title|position)$/i.test(m[1]) && people.length) people[people.length - 1] += `, ${m[2]}`;
         else people.push(m ? m[2] : l);
       }
-      return { type, people: people.length ? people : args.length ? args : ['Signature'] };
+      return { type, people: (people.length ? people : args.length ? args : ['Signature']).map((x) => String(x).replace(/^\s*[-*–—]\s*/, '')) };
     }
     case 'contents': return { type, title: args[0] ?? 'Contents' };
     case 'action': {
@@ -401,6 +425,9 @@ function block(type, name, args, inner, notes) {
       // The words on the opener in quote marks and who said it inside ("::: quote | \"Jazz is…\"", ":::",
       // "- Louis Armstrong", ":::", the 4B): that way round.
       else if (/^\s*["“]/.test(args[0] ?? '') && /^\s*[-—–]/.test(inner.find((l) => l.trim()) ?? '') && inner.filter((l) => l.trim()).length === 1) { by = text; text = args[0]; }
+      // Who said it after the closing mark, inside the words ("\"Most people buy coffee…\" - Coffee Industry Report").
+      const said = /^\s*["“](.+?)["”]\s*[-—–]+\s*(.+)$/.exec(text);
+      if (said && !by) { text = said[1]; by = said[2]; }
       text = text.replace(/^["“”']+|["“”']+$/g, '').trim();
       return { type: 'quote', pull: true, text, by: by.replace(/^[-—–\s]+/, '') };
     }
@@ -601,19 +628,24 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   const plainHead = /\b(letter|memo|cv|resume|résumé|invoice|minutes|contract|essay)\b/i.test(meta.type ?? '');
   const banner = !no(meta.banner) && t.band && t.name !== 'plain' && (yes(meta.banner) || ((!piece || W >= 400) && !plainHead)) && !doc.blocks.some((b) => b.type === 'cover');
   if (t.band && contrast(t.bandInk ?? 'FFFFFF', t.band) < 3) t.bandInk = lum(t.band) > 0.45 ? '1A1A1A' : 'FFFFFF';
-  const titleSize = S(piece ? 30 : 26), subSize = S(piece ? 14 : 12);
+  // A title asked to be bigger or smaller (themes.js's layoutAsks: "make the title bigger").
+  const tsz = t.layout?.titleSize === 'big' ? 1.35 : t.layout?.titleSize === 'small' ? 0.78 : 1;
+  const titleSize = S(piece ? 30 : 26) * tsz, subSize = S(piece ? 14 : 12);
   // A piece's title is display type: in one to three balanced lines, as large as fills the width (Crello's posters set
   // "40% OFF" across the page; at a fixed size it was lost in the round trip).
   const display = (width) => {
     const ws = doc.title.split(/\s+/).filter(Boolean);
     let best = null;
-    for (let n = 1; n <= Math.min(3, ws.length); n++) {
+    for (let n = 1; n <= Math.min(tsz > 1 ? 4 : 3, ws.length); n++) {
       const per = Math.ceil(doc.title.length / n), lines = [];
       let cur = '';
       for (const w of ws) { if (cur && (cur + ' ' + w).length > per && lines.length < n - 1) { lines.push(cur); cur = w; } else cur = cur ? `${cur} ${w}` : w; }
       lines.push(cur);
-      const size = Math.min((width * 0.94) / Math.max(...lines.map((l) => c.width(l, 1, head.b))), (H * 0.3) / (lines.length * 1.1), titleSize * 2.6);
-      if (!best || size > best.size) best = { size, lines };
+      const size = Math.min((width * (tsz < 1 ? 0.7 : 0.94)) / Math.max(...lines.map((l) => c.width(l, 1, head.b))), (H * 0.3 * tsz) / (lines.length * 1.1), titleSize * 2.6);
+      // No line of a short word alone ("Certificate / of / Achievement"), and another line only for a clearly larger
+      // title.
+      if (n > 1 && lines.some((l) => l.length <= 3)) continue;
+      if (!best || size > best.size * 1.12) best = { size, lines };
     }
     return best;
   };
@@ -622,7 +654,8 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     const tl = big ? big.lines : c.wrap(doc.title, titleSize, width, head.b), ts = big ? Math.max(titleSize, big.size) : titleSize;
     let yy = y;
     for (const l of tl) { yy += ts * 1.08; c.text(t.upper && !piece ? l.toUpperCase() : l, align === 'centre' ? x + width / 2 : x, yy, { font: head.b, size: ts, colour: ink, align }); }
-    if (doc.subtitle) yy = c.para(doc.subtitle, x, yy + S(4), width, { font: body.i, size: subSize, colour: sub, align, leading: 1.3 });
+    // The line under it clear of a large title's descenders (it touched "Birthday"'s y).
+    if (doc.subtitle) yy = c.para(doc.subtitle, x, yy + Math.max(S(4), ts * 0.22), width, { font: body.i, size: subSize, colour: sub, align, leading: 1.3 });
     const by = [meta.author, meta.organisation ?? meta.organization, meta.date].filter(Boolean).map(inl).join('  ·  ');
     if (by) yy = c.para(by, x, yy + S(2), width, { font: body.r, size: S(9.5), colour: sub, align, leading: 1.3 });
     return yy;
@@ -742,6 +775,25 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
         return ls.flatMap((l, k) => richAtoms(l, w, { al, after: k === ls.length - 1 ? S(7) : 0 }));
       }
       case 'list': {
+        // Dishes with their prices ("**Bruschetta** - Toasted sourdough… £6.50", the 4B's menu, 2026-11-07: one
+        // run-on line each, centred): the name, the price beside it, what is in it under them, as a menu sets them.
+        const dishes = menuItems(b);
+        if (dishes) return dishes.map(({ name, desc, price }) => {
+          const ns = S(11.5), ds = S(9.5), centre = al === 'centre';
+          const dl = desc ? c.wrap(desc, ds, centre ? w * 0.86 : w - S(70), body.i) : [];
+          return { h: ns * 1.35 + dl.length * ds * 1.3 + S(7), draw: (x, yy, ww) => {
+            if (centre) {
+              const nw = c.width(name, ns, head.b), pw = c.width(price, ns, body.b), gap = S(10), x0 = x + (ww - nw - gap - pw) / 2;
+              c.text(name, x0, yy + ns, { font: head.b, size: ns, colour: t.head });
+              c.text(price, x0 + nw + gap, yy + ns, { font: body.b, size: ns, colour: t.accent });
+              dl.forEach((l, i) => c.text(l, x + ww / 2, yy + ns * 1.35 + (i + 0.8) * ds * 1.3, { font: body.i, size: ds, colour: muted(t), align: 'centre' }));
+            } else {
+              c.text(name, x, yy + ns, { font: head.b, size: ns, colour: t.head });
+              c.text(price, x + ww, yy + ns, { font: body.b, size: ns, colour: t.accent, align: 'right' });
+              dl.forEach((l, i) => c.text(l, x, yy + ns * 1.35 + (i + 0.8) * ds * 1.3, { font: body.i, size: ds, colour: muted(t) }));
+            }
+          } };
+        });
         const out = [];
         const walk = (l, level) => {
           let n = l.start;
@@ -821,7 +873,8 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
       case 'callout': {
         const inner = b.blocks.flatMap((x) => atomsOf(x, w - S(26), 'left'));
         const label = b.title || (b.tone !== 'box' ? b.tone[0].toUpperCase() + b.tone.slice(1) : '');
-        const tone = { warning: 'C0392B', caution: 'C0392B', important: 'B5652B', tip: '2E7D32' }[b.tone] ?? t.accent;
+        // In a design (a poster, a menu, an invitation) its colours, not a tip's green (green on the black and gold menu).
+        const tone = piece && !/^(warning|caution)$/.test(b.tone) ? t.accent : { warning: 'C0392B', caution: 'C0392B', important: 'B5652B', tip: '2E7D32' }[b.tone] ?? t.accent;
         // Its title wrapped to the box (a long one ran past its edge).
         const titleLines = label ? c.wrap(label, S(10), w - S(26), body.b) : [];
         const lh = titleLines.length ? titleLines.length * S(13) + S(3) : 0, h = S(10) + lh + inner.reduce((s, a) => s + a.h, 0) + S(6);
@@ -849,13 +902,18 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
       }
       case 'signature': {
         const n = b.people.length, per = Math.min(n, 3), sw = (w - (per - 1) * S(24)) / per;
-        return Array.from({ length: Math.ceil(n / per) }, (_, r) => ({ h: S(58), draw: (x, yy) => {
-          b.people.slice(r * per, r * per + per).forEach((p, k) => {
-            const sx = x + k * (sw + S(24));
-            c.line(sx, yy + S(34), sx + sw, yy + S(34), t.ink, 0.6);
-            c.text(p, sx + (al === 'centre' ? sw / 2 : 0), yy + S(47), { font: body.r, size: S(9), colour: muted(t), align: al === 'centre' ? 'centre' : 'left' });
-          });
-        } }));
+        // Each name wrapped to its own line's width (a long one ran into the next, 2026-11-07).
+        return Array.from({ length: Math.ceil(n / per) }, (_, r) => {
+          const row = b.people.slice(r * per, r * per + per).map((p) => c.wrap(p, S(9), sw, body.r));
+          const lines = Math.max(1, ...row.map((l) => l.length));
+          return { h: S(46) + lines * S(12), draw: (x, yy) => {
+            row.forEach((ls, k) => {
+              const sx = x + k * (sw + S(24));
+              c.line(sx, yy + S(34), sx + sw, yy + S(34), t.ink, 0.6);
+              ls.forEach((l, i) => c.text(l, sx + (al === 'centre' ? sw / 2 : 0), yy + S(47) + i * S(12), { font: body.r, size: S(9), colour: muted(t), align: al === 'centre' ? 'centre' : 'left' }));
+            });
+          } };
+        });
       }
       case 'contents': {
         const list = toc ?? [];

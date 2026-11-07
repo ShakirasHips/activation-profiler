@@ -15,7 +15,6 @@ Essential Safety Tips
 [ListParagraph] Plan Your Trip: Tell someone your route and expected return time.
 [ListParagraph] Check the Weather: Avoid hiking in extreme heat, storms, or heavy rain.
 [ListParagraph] Stay on the Trail: Straying off-trail increases the risk of getting lost.
-Stay Hydrated
 Drink water regularly, even if you don't feel thirsty. Dehydration can happen quickly in the sun.
 Rule 1
 Plan ahead
@@ -52,7 +51,6 @@ Caption: Contour lines connect points of equal elevation.
 [ListParagraph] Close Lines: Steep slope (climb harder).
 [ListParagraph] Wide Lines: Gentle slope (easier climb).
 [ListParagraph] Blue Lines: Rivers and streams.
-The "V" Rule
 When a V shape points uphill, it indicates a valley. When it points downhill, it indicates a ridge.
 Key Concept
 Elevation

@@ -25,10 +25,10 @@ slide 3 (12 shapes)
   Manager: Sarah Jenkins
   Period: 1st Nov – 31st Dec
   Signed: Alex Morgan, Sales Director
-slide 4 (6 shapes)
-  Download Full Report
-  Q4 Sales Performance Report
+  → Download Full Report
   Generated on 20th January 2024
   ☐ Review regional variance
   ☐ Schedule team meeting
+slide 4 (10 shapes)
+  Q4 Sales Performance Report
   ☐ Update budget forecast

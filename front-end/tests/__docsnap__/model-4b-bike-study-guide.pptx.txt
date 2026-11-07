@@ -15,9 +15,11 @@ slide 2 (7 shapes)
   Bike pump
   Tire levers
   Chain whip
+slide 3 (7 shapes)
+  Getting Started
   Chain breaker
   Multi-bit screwdriver set
-slide 3 (7 shapes)
+slide 4 (7 shapes)
   Safety Check
   Remember: If a customer is unsure about a repair, recommend they bring it to a professional mechanic.
   Safety First
@@ -25,7 +27,7 @@ slide 3 (7 shapes)
   Wear closed-toe shoes to protect feet from tools and parts.
   Use eye protection when removing spokes or working with chains.
   Keep the work area clear of trip hazards.
-slide 4 (7 shapes)
+slide 5 (7 shapes)
   25 PSI
   Typical Road Bike Pressure
   Common Maintenance Tasks
@@ -35,17 +37,21 @@ slide 4 (7 shapes)
   Inflate to the recommended range on the tire sidewall.
   Look for cuts, punctures, or embedded objects.
   Chain Care
+slide 6 (6 shapes)
+  Common Maintenance Tasks
   A clean chain extends the life of your bike.
   Clean the chain with a degreaser.
   Dry it thoroughly.
   Apply lubricant to the rollers.
   Wipe off excess oil.
   Brake Adjustments
+slide 7 (6 shapes)
+  Common Maintenance Tasks
   Ensure brakes stop the bike effectively.
   Check cable tension.
   Adjust pads for proper clearance.
   Test stopping power before letting the customer ride.
-slide 5 (3 shapes)
+slide 8 (3 shapes)
   Symptom
   Possible Cause
   Quick Fix
@@ -62,17 +68,17 @@ slide 5 (3 shapes)
   Low tire pressure
   Inflate tires to correct PSI
   Troubleshooting Common Issues
-slide 6 (8 shapes)
+slide 9 (8 shapes)
   Customer Service Tips
   Ask the customer what they are experiencing.
   Explain the fix clearly in simple terms.
   Provide a quote before starting work.
   Get a signature on any work orders.
   Signed: [Employee Name], Bike Repair Technician
-slide 7 (6 shapes)
-  Start your first repair today
+slide 10 (7 shapes)
   Next Steps
   Practice on a spare bike.
   Review this guide weekly.
   Ask senior staff for clarification on complex issues.
+  → Start your first repair today
   This guide is a starting point. Always refer to manufacturer manuals for specific bike models.

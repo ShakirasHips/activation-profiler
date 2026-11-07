@@ -10,6 +10,4 @@ slide 2 (9 shapes)
   Venue: Sunset Beach Resort
   Fee: $250 per guest
   RSVP: By May 1st
-slide 3 (5 shapes)
-  RSVP by May 1st
-  Beach Wedding Invitation
+  → RSVP by May 1st

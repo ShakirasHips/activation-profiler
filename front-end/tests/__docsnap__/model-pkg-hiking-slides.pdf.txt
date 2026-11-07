@@ -1,5 +1,5 @@
 p1 51,778 F8 26.0 HIKING CLUB LESSON SLIDES
-p1 51,761 F3 12.0 Safety, Gear, and Exploration
+p1 51,759 F3 12.0 Safety, Gear, and Exploration
 p1 77,635 F8 15.0 SAFETY FIRST
 p1 51,613 F1 10.5 Always prioritize safety on trails.
 p1 65,591 F1 10.5 Always check the weather forecast before heading out.

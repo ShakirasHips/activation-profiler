@@ -1,5 +1,5 @@
 p1 51,778 F2 26.0 InnovateFlow
-p1 51,761 F3 12.0 Transforming chaotic data into actionable insights for modern teams.
+p1 51,759 F3 12.0 Transforming chaotic data into actionable insights for modern teams.
 p1 63,686 F2 22.0 99% efficiency gain
 p1 63,671 F1 8.5 Pilot Program
 p1 53,557 F3 8.5 Live data visualization reducing manual reporting time by 80%

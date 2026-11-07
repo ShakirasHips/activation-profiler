@@ -1,5 +1,5 @@
 p1 189,780 F6 24.3 Plant-Based Delights
-p1 236,764 F3 11.3 Seasonal Vegan Cuisine
+p1 236,762 F3 11.3 Seasonal Vegan Cuisine
 p1 244,590 F3 6.9 A colorful selection of vegan dishes
 p1 264,557 F6 14.6 Appetizers
 p1 192,542 F1 8.5 Start your meal with these fresh and flavorful appetizers.

@@ -1,31 +1,31 @@
-p1 64,766 F2 37.9 Sunburst Sounds Festival
-p1 171,740 F3 17.7 A Community Music Celebration
-p1 59,546 F1 13.3 Join the neighborhood for a weekend of live music, vintage vibes, and great food.
-p1 51,517 F2 12.0 Date
-p1 116,517 F1 12.6 Saturday 14 July
-p1 51,495 F2 12.0 Time
-p1 116,495 F1 12.6 12pm  8pm
-p1 51,472 F2 12.0 Location
-p1 116,472 F1 12.6 Town Green Plaza
-p1 51,449 F2 12.0 Entry
-p1 116,449 F1 12.6 Free for residents, £5 for visitors
-p1 68,427 F2 13.3 Live Bands
-p1 139,427 F1 13.3 : The Velvet Echoes,
-p1 68,408 F1 13.3 Funky Brass Band, The Midnight
-p1 68,389 F1 13.3 Groove
-p1 68,366 F2 13.3 Activities
-p1 127,366 F1 13.3 : Face painting, retro
-p1 68,347 F1 13.3 games, live DJ sets
-p1 325,427 F2 13.3 Food Stalls
-p1 397,427 F1 13.3 : BBQ, ice cream, artisan
-p1 325,408 F1 13.3 coffee
-p1 68,308 F2 12.6 Don't miss the 70s costume contest!
-p1 66,242 F2 27.8 3 Days
-p1 66,222 F1 10.7 Festival Duration
-p1 235,242 F2 27.8 20 Bands
-p1 235,222 F1 10.7 Local Artists
-p1 404,247 F2 23.0 500+ Guests
-p1 404,227 F1 10.7 Expected Attendance
-p1 88,150 F3 19.0 Music brings us all together, one beat at a time.
-p1 226,128 F1 12.0  Local Community Leader
-p1 210,75 F2 16.4 Save Your Spot Today
+p1 51,763 F2 40.0 Sunburst Sounds Festival
+p1 165,733 F3 18.6 A Community Music Celebration
+p1 64,539 F1 14.0 Join the neighborhood for a weekend of live music, vintage vibes, and great
+p1 282,518 F1 14.0 food.
+p1 51,488 F2 12.7 Date
+p1 119,488 F1 13.3 Saturday 14 July
+p1 51,464 F2 12.7 Time
+p1 119,464 F1 13.3 12pm  8pm
+p1 51,440 F2 12.7 Location
+p1 119,440 F1 13.3 Town Green Plaza
+p1 51,416 F2 12.7 Entry
+p1 119,416 F1 13.3 Free for residents, £5 for visitors
+p1 69,393 F2 14.0 Live Bands
+p1 144,393 F1 14.0 : The Velvet Echoes,
+p1 69,373 F1 14.0 Funky Brass Band, The Midnight
+p1 69,352 F1 14.0 Groove
+p1 69,329 F2 14.0 Activities
+p1 131,329 F1 14.0 : Face painting, retro
+p1 69,308 F1 14.0 games, live DJ sets
+p1 327,393 F2 14.0 Food Stalls
+p1 402,393 F1 14.0 : BBQ, ice cream,
+p1 327,373 F1 14.0 artisan coffee
+p1 67,251 F2 29.3 3 Days
+p1 67,230 F1 11.3 Festival Duration
+p1 236,251 F2 29.3 20 Bands
+p1 236,230 F1 11.3 Local Artists
+p1 405,257 F2 22.7 500+ Guests
+p1 405,237 F1 11.3 Expected Attendance
+p1 77,154 F3 20.0 Music brings us all together, one beat at a time.
+p1 222,131 F1 12.7  Local Community Leader
+p1 206,75 F2 17.3 Save Your Spot Today

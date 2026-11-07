@@ -1,8 +1,8 @@
 p1 126,735 F2 65.9 Green Leaf
 p1 105,664 F2 65.9 Yoga Studio
 p1 137,593 F2 65.9 Certificate
-p1 56,549 F3 30.8 Congratulations on completing your
-p1 89,509 F3 30.8 Green Leaf Yoga Studio class!
+p1 56,543 F3 30.8 Congratulations on completing your
+p1 89,503 F3 30.8 Green Leaf Yoga Studio class!
 p1 51,391 F2 20.9 Name
 p1 166,391 F1 22.0 [Your Name]
 p1 51,352 F2 20.9 Class

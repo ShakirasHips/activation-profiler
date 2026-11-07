@@ -1,5 +1,5 @@
 p1 51,778 F2 26.0 Harmony Yoga Studio Quarterly Report
-p1 51,761 F3 12.0 April to June 2024
+p1 51,759 F3 12.0 April to June 2024
 p1 77,691 F2 15.0 Membership Growth Overview
 p1 51,669 F1 10.5 This quarter, we saw a steady increase in our membership base, reflecting the growing popularity of our
 p1 51,654 F1 10.5 offerings.

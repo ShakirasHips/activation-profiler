@@ -1,7 +1,7 @@
 p1 55,519 F6 48.0 Tiny Explorers
 p1 115,467 F6 48.0 Welcome
-p1 36,435 F3 22.4 Join Us for a Day of Fun, Learning,
-p1 152,406 F3 22.4 and Growth
+p1 36,430 F3 22.4 Join Us for a Day of Fun, Learning,
+p1 152,401 F3 22.4 and Growth
 p1 130,244 F3 13.6 A day of fun and discovery
 p1 36,207 F2 15.2 Date
 p1 134,207 F1 16.0 [date]

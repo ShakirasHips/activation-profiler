@@ -29,13 +29,15 @@ slide 4 (6 shapes)
   The new "Roaster's Choice" tier made up 22% of sign-ups.
   Wholesale held steady. Three new café groups signed; one regional account was lost.
   Costs rose. Arabica futures averaged US$3.12/lb, up 14% on Q2.
+slide 5 (6 shapes)
+  Executive summary
   Freight costs from Colombia rose 9%.
   Packaging costs fell 6% after the switch to compostable bags.
   Decisions needed by the board
   Approve a 4% wholesale price rise from January.
   Fund the second roaster (A$380k capex) or defer to Q2 2027.
   Confirm the Brisbane café lease before 30 November.
-slide 5 (4 shapes)
+slide 6 (4 shapes)
   KPI
   Q3 actual
   Q3 target
@@ -83,7 +85,7 @@ slide 5 (4 shapes)
   +4
   KPI scorecard
   Six of eight KPIs hit target; gross margin is the one clearly off track.
-slide 6 (24 shapes)
+slide 7 (24 shapes)
   Online subscriptions drove the climb in monthly revenue
   540
   Apr
@@ -101,7 +103,7 @@ slide 6 (24 shapes)
   Monthly revenue rose 35% from April to September, and online's share grew from 21% to 26%.
   Fictional test data · April–September 2026, A$k by channel
   Wholesale and café sales grew steadily, but the step-up after the August subscription campaign is almost all online. September was the first month above A$1.6M.
-slide 7 (4 shapes)
+slide 8 (4 shapes)
   Region
   Revenue (A$k)
   Share
@@ -144,26 +146,46 @@ slide 7 (4 shapes)
   11
   Regional performance
   Melbourne and Sydney delivered 59% of revenue; Brisbane grew fastest at 27% after its second café opened in August.
+slide 9 (10 shapes)
+  Regional performance
   Regional notes
+slide 10 (10 shapes)
+  Regional performance
   Melbourne
+slide 11 (10 shapes)
+  Regional performance
   Fitzroy café closed for 9 days in July for a fit-out.
+slide 12 (10 shapes)
+  Regional performance
   Two hotel groups trialling the single-origin range.
+slide 13 (10 shapes)
+  Regional performance
   Brisbane
+slide 14 (10 shapes)
+  Regional performance
   New Fortitude Valley site averaging 410 cups a day.
+slide 15 (10 shapes)
+  Regional performance
   Lease decision on a third site due 30 November.
+slide 16 (10 shapes)
+  Regional performance
   Perth
+slide 17 (10 shapes)
+  Regional performance
   Lost the Harbourside account (A$62k a year) to a local roaster.
+slide 18 (10 shapes)
+  Regional performance
   Recovery plan: tasting roadshow in October, two new prospects in negotiation.
-slide 8 (6 shapes)
+slide 19 (6 shapes)
   Note
   "National online" covers subscription and web-shop orders shipped from the Melbourne roastery, so it has no cafés or wholesale accounts.
   Regional performance
-slide 9 (11 shapes)
+slide 20 (11 shapes)
   Bean-to-cup flow · 6 steps, 1 quality gate, 3 channels
   Supply chain
   All coffee passes one quality gate in Melbourne; 7% of Q3 lots scored under 84 and went into the house blend.
   Online subscriptions are the fastest-growing channel and ship straight from the roastery.
-slide 10 (3 shapes)
+slide 21 (3 shapes)
   Origin
   Share of volume
   Avg price (US$/lb)
@@ -190,7 +212,7 @@ slide 10 (3 shapes)
   84.5
   Fairtrade
   Supply chain
-slide 11 (11 shapes)
+slide 22 (11 shapes)
   Roadmap
   Three board decisions fall in the next five weeks; the price rise on 15 January is the one that protects Q1 margin.
   Board: hedging plan — Nov 20
@@ -203,7 +225,7 @@ slide 11 (11 shapes)
   Brisbane site 3 opens — Mar 8
   Planned dates · 8 items, Nov 2026 to Mar 2027
   If the second roaster is deferred, the install row drops out and Brisbane site 3 opens on the existing roasting capacity.
-slide 12 (4 shapes)
+slide 23 (4 shapes)
   #
   Risk
   Likelihood
@@ -238,12 +260,16 @@ slide 12 (4 shapes)
   Green-bean cost is the critical risk: every US$0.10/lb rise in arabica futures cuts annual gross margin by about 0.6 points.
   Action checklist
   ☒ Sign three new café groups in Sydney and Brisbane
+slide 24 (7 shapes)
+  Risks and actions
   ☒ Launch the Roaster's Choice subscription tier
   ☐ Present the hedging proposal to the board — due Nov 20, 2026
   ☐ Confirm the Brisbane lease — due Nov 30, 2026, owner @Jayden
   ☐ Decide on the second roaster — due Dec 12, 2026
+slide 25 (7 shapes)
+  Risks and actions
   ☐ Roll out the wholesale price rise — from Jan 15, 2027
-slide 13 (4 shapes)
+slide 26 (4 shapes)
   Term
   Meaning
   COGS
@@ -261,21 +287,31 @@ slide 13 (4 shapes)
   A. How gross margin is calculated
   Gross margin = (Revenue − COGS) ÷ Revenue × 100
   Q3 example: (4,560 − 1,888) ÷ 4,560 × 100 = 58.6%.
+slide 27 (6 shapes)
+  Appendix
   B. Glossary
   C. Raw monthly data (CSV)
   month,wholesale,cafes,online,total
   2026-04,540,420,250,1210
+slide 28 (6 shapes)
+  Appendix
   2026-05,560,440,280,1280
   2026-06,590,460,300,1350
   2026-07,620,480,320,1420
   2026-08,650,500,360,1510
+slide 29 (6 shapes)
+  Appendix
   2026-09,690,520,420,1630
   D. Churn query used by the Growth team
   SELECT date_trunc('month', cancelled_at) AS month,
   COUNT(*)::float / NULLIF(SUM(active_at_start), 0) AS churn_rate
+slide 30 (6 shapes)
+  Appendix
   FROM subscriptions
   WHERE cancelled_at BETWEEN '2026-07-01' AND '2026-09-30'
   GROUP BY 1
   ORDER BY 1;
+slide 31 (6 shapes)
+  Appendix
   E. Inline formatting test
   This line mixes bold, italic, bold italic, strikethrough, inline code, and a link to an example site. Footnote-style marker[1] for testing.

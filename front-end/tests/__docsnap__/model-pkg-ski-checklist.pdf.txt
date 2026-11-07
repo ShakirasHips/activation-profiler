@@ -1,5 +1,5 @@
 p1 51,778 F2 26.0 ASPEN SKI TRIP CHECKLIST
-p1 51,761 F3 12.0 December 20th to 28th, 2025
+p1 51,759 F3 12.0 December 20th to 28th, 2025
 p1 77,635 F2 15.0 SKI PASSES
 p1 65,613 F1 10.5 Purchase a ski pass for the entire season
 p1 65,596 F1 10.5 Select a pass that covers the entire ski resort area
