@@ -312,6 +312,8 @@ function blocksIn(lines, notes) {
     // Notes on how it should look, written as lines of the document ("Background: Soft snowy white…", "Paper:
     // 5.5x7.5 inches", the 4B's Christmas card): not its words.
     if (/^\s*(background|paper|page size|paper size|fonts?|font size|typeface|colou?r palette|palette|layout|border|margins?|columns?|orientation|alignment)\s*:\s*\S/i.test(line)) continue;
+    // A heading over notes on the design ("Design Notes"), as the 4B wrote under its name tags.
+    if (/^\s*(?:#+\s*)?\**(design|layout|style|formatting) notes?\**\s*:?\s*$/i.test(line)) continue;
     const styled = /^\s*(text|accent|primary|secondary|headings?|title|colou?rs?|theme|style|look|page)(?: colou?r)?\s*:\s*(.+)$/i.exec(line);
     if (styled && colourAsks(`in ${styled[2]}`).main.length) continue;
     // A footnote's mark as the page shows it ("[1]").

@@ -775,3 +775,13 @@ test('name tags in Word (a table of bordered tags) and slides (a line each): non
   assert.ok(/<w:insideV w:val="single"/.test(xml), 'lines to cut on');
   assert.ok(makeDocument('pptx', md, t.about, t.theme).html.includes('Chloe Martin — Organiser'));
 });
+
+test("name tags' event without \"Name Tags\", no role that repeats the name, and \"Design Notes\" left out (the 4B's tags, 2026-11-07)", async () => {
+  const { documentTurn } = await import('../../chat/documents.js');
+  const t = documentTurn('Make name tags for a conference: Ana Silva, Ben Okoro and Chloe Martin');
+  const md = '---\ntype: tags\n---\n# Conference Name Tags: DevDays 2027\n\n## Ana Silva\nAna Silva\n\n## Ben Okoro\nSpeaker\n\n:::\nDesign Notes\n:::\nThese name tags are designed with a clean aesthetic. The layout features the name prominently, in a sans-serif font, centred on a white background.';
+  const pdf = latin(makeDocument('pdf', md, t.about, t.theme).bytes);
+  assert.equal((pdf.match(/\(DevDays 2027\) Tj/g) ?? []).length, 2);
+  assert.equal((pdf.match(/\(Ana Silva\) Tj/g) ?? []).length, 1, 'the name once');
+  assert.ok(pdf.includes('(Speaker) Tj') && !pdf.includes('Design Notes') && !pdf.includes('sans-serif'));
+});

@@ -1614,9 +1614,12 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     // (the 4B wrote a conference poster with none of the three names, 2026-11-07).
     if (/\b(name ?tags?|badges?|place ?cards?)\b/i.test(`${doc.meta.type ?? ''} ${theme?.what ?? ''}`) || /\bname (?:tags?|badges?)\b/i.test(String(question ?? ''))) {
       const tags = [];
+      // The event on each tag, without the words that say what they are ("Conference Name Tags: DevDays 2027").
+      const event = doc.title.replace(/\b(?:conference\s+)?(?:name\s+)?(?:tags?|badges?|place\s+cards?)\b\s*[:—–-]?\s*/gi, '').replace(/^[\s:—–-]+|[\s:—–-]+$/g, '') || doc.title;
       for (const b of doc.blocks) {
-        if (b.type === 'heading' && b.level >= 2) tags.push({ type: 'tag', event: doc.title, name: plain(b.runs), role: '' });
-        else if (tags.length && b.type === 'para' && !tags.at(-1).role) tags.at(-1).role = b.lines.map(plain).join(' ');
+        if (b.type === 'heading' && b.level >= 2) tags.push({ type: 'tag', event, name: plain(b.runs), role: '' });
+        // (A role that is the name again, as the 4B wrote it, isn't one.)
+        else if (tags.length && b.type === 'para' && !tags.at(-1).role) { const r = b.lines.map(plain).join(' ').trim(); if (r.toLowerCase() !== tags.at(-1).name.toLowerCase() && r.length < 60) tags.at(-1).role = r; }
       }
       if (tags.length) { doc.blocks = [{ type: 'columns', n: 2, blocks: tags }]; doc.meta.type = 'name tags'; doc.meta.flow = 'yes'; }
     }
