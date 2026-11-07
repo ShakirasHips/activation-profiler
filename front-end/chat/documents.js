@@ -1147,6 +1147,8 @@ function slideXml(sl, n, t, cover = false) {
     }
     bodyXml = sl.bullets.length || !sl.visual ? placeholder(3, 'Content', '<p:ph idx="1"/>', box, '', paras) : '';
   }
+  // A border asked for ("add a border", 2026-11-07: slides drew none): a rule round the slide, in the look's line.
+  if (t.layout?.frame === 'add') shapes += `<p:sp><p:nvSpPr><p:cNvPr id="${ids()}" name="Border"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${emu(12)}" y="${emu(12)}"/><a:ext cx="${SW - emu(24)}" cy="${SH - emu(24)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln w="${emu(1.5)}"><a:solidFill><a:srgbClr val="${t.parts?.frame ?? t.accent}"/></a:solidFill></a:ln></p:spPr></p:sp>`;
   // Its number at the foot where asked ("number the slides", 2026-11-07: the view numbered them, the file didn't).
   if (t.layout?.numbers && !cover) shapes += `<p:sp><p:nvSpPr><p:cNvPr id="${ids()}" name="Slide Number"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${SW - emu(110)}" y="${SH - emu(40)}"/><a:ext cx="${emu(80)}" cy="${emu(24)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr wrap="none" anchor="ctr"/><a:lstStyle/><a:p><a:pPr algn="r"/><a:r><a:rPr lang="en-US" sz="1200">${look(mix(t.ink, t.paper, 0.4), t.bodyFont)}</a:rPr><a:t>${n}</a:t></a:r></a:p></p:txBody></p:sp>`;
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -1236,7 +1238,7 @@ function slidesPage(ss, title, t) {
     const icon = themed && t.pictures && !sl.visual ? iconFor(sl.title, t.name, false) : null;
     const list = sl.bullets.length ? `<ul${sl.scale && sl.scale !== 1 ? ` style="font-size:${(1.05 * sl.scale).toFixed(2)}em"` : ''}>${sl.bullets.map((b) => `<li style="margin-left:${b.level * 1.4}em">${esc(b.text)}</li>`).join('')}</ul>` : '';
     const vis = sl.visual ? visualHtml(sl.visual, t) : '';
-    return `<section class="slide${icon ? ' pictured' : ''}${sl.visual ? ` has-${sl.visual.kind}` : ''}"><h2${sizeOf(t.layout?.headingsSize, 1.22) !== 1 ? ` style="font-size:${(1.7 * sizeOf(t.layout?.headingsSize, 1.22)).toFixed(2)}em"` : ''}>${heading(sl)}</h2>${sl.visual && (sl.visual.kind === 'picture' || sl.visual.kind === 'chart') && list ? `<div class="pair">${list}${vis}</div>` : `${vis}${list}`}${icon ? `<div class="pic">${iconSvg(icon, t.icon)}</div>` : ''}${n}</section>`;
+    return `<section class="slide${icon ? ' pictured' : ''}${sl.visual ? ` has-${sl.visual.kind}` : ''}"${t.layout?.frame === 'add' ? ` style="outline:2px solid #${t.parts?.frame ?? t.accent};outline-offset:-8px"` : ''}><h2${sizeOf(t.layout?.headingsSize, 1.22) !== 1 ? ` style="font-size:${(1.7 * sizeOf(t.layout?.headingsSize, 1.22)).toFixed(2)}em"` : ''}>${heading(sl)}</h2>${sl.visual && (sl.visual.kind === 'picture' || sl.visual.kind === 'chart') && list ? `<div class="pair">${list}${vis}</div>` : `${vis}${list}`}${icon ? `<div class="pic">${iconSvg(icon, t.icon)}</div>` : ''}${n}</section>`;
   }).join('');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><style>
   :root { color-scheme: light; } body { margin: 0; padding: 24px 16px; background: #e9e7e2; font: 15px/1.5 Calibri, "Segoe UI", system-ui, sans-serif; color: #1a1a1a; }
@@ -2091,7 +2093,10 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     const plainMd = schemaMarkdown(markdown);
     // A sheet takes its tables from the words alone.
     if (kind === 'xlsx') return makeDocument(kind, plainMd, question, theme, { revise });
-    const asked = theme && (theme.main || theme.accent || theme.parts || theme.layout || revise || !doc.meta.look);
+    // (A look's own changes too, asked first: "make it dark", "make it elegant", "make it calmer", "use a serif font",
+    // "remove the pictures" left a document with a look of its own as it was, 2026-11-07; they held only after a
+    // move or a colour.)
+    const asked = theme && (theme.main || theme.accent || theme.parts || theme.layout || theme.named || theme.dark || theme.soft || theme.vivid || theme.minimal || theme.font || theme.nopics || theme.less?.length || revise || !doc.meta.look);
     // The page's look over the document's only where the person named one (themes.js's `named`); its colours, parts
     // and moves always.
     const spec = asked ? { ...docSpec(doc), ...Object.fromEntries(Object.entries(theme).filter(([k, v]) => v !== null && v !== undefined && (theme.named || !doc.meta.look || (k !== 'name' && k !== 'pictures')))) } : null;

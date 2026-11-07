@@ -804,7 +804,8 @@ export function docPdf(doc, theme = null) {
       const p = (lo + hi) / 2;
       if (layout(doc, t, W, H, { piece, scale: s, pics: p }).pages === 1) { pics = p; lo = p; } else hi = p;
     }
-    return layout(doc, t, W, H, { piece, scale: s, pics, centre: true });
+    // (Smaller words asked for: below the size that fills it, "make the text smaller" on a poster changed nothing.)
+    return layout(doc, t, W, H, { piece, scale: t.layout?.textSize === 'small' ? s * 0.82 : s, pics, centre: true });
   }
   // A research poster fills its one page: its columns at the largest scale that keeps it to one (at A3 its words
   // filled the top third, 2026-11-07); one too long for a page at half size flows on as a document.
