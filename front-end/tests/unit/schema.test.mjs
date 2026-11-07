@@ -1273,3 +1273,22 @@ test('"use Times New Roman" keeps the look (its "New" isn\'t a new look); "give 
   const looks = documentTurns(['Design a poster for a charity fun run', 'give it a new look', 'try another look']).slice(1).map((t) => t.theme.name);
   assert.ok(looks.every((l) => !['festive', 'winter', 'autumn', 'artdeco'].includes(l)) && looks[0] !== looks[1], looks.join(' '));
 });
+
+test('invitation and menu follow-ups: "make it rustic" and "more upmarket" are looks, "make the font cursive" a font, "make it smaller" a size down, "remove the date" only the date (the model\'s), "watercolour" soft, "make the text darker" the page\'s, "mark the spicy dishes" a change (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const inv = 'Make a baby shower invitation for Emma, Sunday 12 April at 2pm, 7 Lake Road';
+  const turn = (first, a) => documentTurns([first, a])[1];
+  assert.equal(turn(inv, 'make it rustic').theme.name, 'outdoors');
+  assert.equal(turn('Make a menu for a Thai restaurant called Lotus', 'make it look more upmarket').theme.name, 'elegant');
+  assert.equal(turn(inv, 'make the font cursive').theme.font, 'serif');
+  assert.ok(turn(inv, 'make it look like a watercolour').theme.soft);
+  const del = turn(inv, 'remove the date');
+  assert.ok(del.revise && !del.restyle && del.theme?.layout?.details !== 'none', 'only the date, by the model');
+  const dark = turn(inv, 'make the text darker');
+  assert.ok(dark.restyle && dark.theme.layout.inkDark);
+  assert.ok(turn('Make a menu for a Thai restaurant called Lotus', 'mark the spicy dishes')?.revise);
+  const small = turn(inv, 'make it smaller');
+  assert.ok(small.restyle);
+  const md = '---\ntype: invitation\nlook: elegant\n---\n# Baby Shower for Emma\n\nJoin us.\n\n::: fields\n- When: Sunday 12 April, 2pm\n:::';
+  assert.match(new TextDecoder('latin1').decode(makeDocument('pdf', md, inv, small.theme, { revise: true }).bytes), /MediaBox \[0 0 297\.64 419\.53\]/, 'A5 to A6');
+});

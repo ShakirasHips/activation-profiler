@@ -58,7 +58,7 @@ export function documentKind(question) {
 // Asked to restyle a PDF, the chat took it for an ordinary question, the model wasn't told its reply becomes the
 // file, and it wrote "I cannot directly generate a downloadable .pdf file" (2026-11-06).
 // (A recipe's quantities scaled, "double the quantities", 2026-11-07: answered in the chat, the card's look lost.)
-const REVISE = /\b(number(?:ed)? the|bold(?:er)?|underlin(?:e|ed|ing)|italic(?:s|i[sz]e)?|spacing|spaced?|caps|capitals|upper ?case|doubl(?:e|ing)|halv(?:e|ing)|tripl(?:e|ing)|scal(?:e|ing) (?:it|this|the recipe|(?:it |the recipe )?(?:up|down))|(?:to )?serves? \d+|for \d+ (?:people|servings|guests|kids|adults)|move|put|place|centre|center|align|swap|hide|show|enlarge|shrink|resize|bigger|smaller|adjust(?:ing)?|chang(?:e|ing)|edit(?:ing)?|updat(?:e|ing)|revis(?:e|ing)|rewrit(?:e|ing)|redo|re-do|add(?:ing)?|remov(?:e|ing)|delet(?:e|ing)|drop(?:ping)?|includ(?:e|ing)|shorten(?:ing)?|lengthen(?:ing)?|expand(?:ing)?|extend(?:ing)?|cut(?:ting)?|trim(?:ming)?|fix(?:ing)?|turn(?:ing)?|convert(?:ing)?|put(?:ting)?|reformat|format|shorter|longer|simpler|replac(?:e|ing)|swap(?:ping)?|renam(?:e|ing)|translat(?:e|ing)|simplify|tweak|improv(?:e|ing)|modify|reword|rephrase|polish|tailor|reorder|sort|split|merg(?:e|ing)|combin(?:e|ing)|instead|mak(?:e|ing) (?:it|this|that|them|the|these|those|each|every|all|my|a bit|some))\b|\btoo (?:long|short|much|many|plain|boring|busy|wordy|formal|casual|bland|dull)\b/i;
+const REVISE = /\b(mark(?:ed)? the|label the|number(?:ed)? the|bold(?:er)?|underlin(?:e|ed|ing)|italic(?:s|i[sz]e)?|spacing|spaced?|caps|capitals|upper ?case|doubl(?:e|ing)|halv(?:e|ing)|tripl(?:e|ing)|scal(?:e|ing) (?:it|this|the recipe|(?:it |the recipe )?(?:up|down))|(?:to )?serves? \d+|for \d+ (?:people|servings|guests|kids|adults)|move|put|place|centre|center|align|swap|hide|show|enlarge|shrink|resize|bigger|smaller|adjust(?:ing)?|chang(?:e|ing)|edit(?:ing)?|updat(?:e|ing)|revis(?:e|ing)|rewrit(?:e|ing)|redo|re-do|add(?:ing)?|remov(?:e|ing)|delet(?:e|ing)|drop(?:ping)?|includ(?:e|ing)|shorten(?:ing)?|lengthen(?:ing)?|expand(?:ing)?|extend(?:ing)?|cut(?:ting)?|trim(?:ming)?|fix(?:ing)?|turn(?:ing)?|convert(?:ing)?|put(?:ting)?|reformat|format|shorter|longer|simpler|replac(?:e|ing)|swap(?:ping)?|renam(?:e|ing)|translat(?:e|ing)|simplify|tweak|improv(?:e|ing)|modify|reword|rephrase|polish|tailor|reorder|sort|split|merg(?:e|ing)|combin(?:e|ing)|instead|mak(?:e|ing) (?:it|this|that|them|the|these|those|each|every|all|my|a bit|some))\b|\btoo (?:long|short|much|many|plain|boring|busy|wordy|formal|casual|bland|dull)\b/i;
 // A question about it ("is there anything I've missed?") is answered as one; "what about adding a map?" isn't one.
 const ASKING_BACK = /^\s*(what|how|why|when|where|which|who|is|are|does|do|should)\b(?!\s+about\b)/i;
 // Thanks, which may name the look ("love the colours") without asking for another.
@@ -112,6 +112,7 @@ export function documentTurn(question, prev = null) {
     const moved = layoutAsks(q);
     if (moved.textSize || moved.align || moved.frame || moved.titleSize || moved.headingsSize || moved.caps) said = said.replace(/\b(text|words|writing|fonts?|names?|title|headings?|border|frame)\b/gi, '');
     if (moved.frame === 'add') said = said.replace(/\b(add(?:ing)?|put|draw)\b/gi, '');
+    if (moved.inkDark) said = said.replace(/\b(text|words|writing|font)\b/gi, '');
     // ("Move the date to the top": where the details go, the page's, where the message gives no new value.)
     if ((moved.details === 'top' || moved.details === 'bottom') && !/\d/.test(q)) said = said.replace(/\b(move|put|place|bring|date|time|venue|address|details|info(?:rmation)?|location|number|phone|contact)\b/gi, '');
     // ("Make the price stand out": the page's.)
@@ -1681,6 +1682,7 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     if (moves.title) doc.title = moves.title;
     if (moves.subtitle === 'none') doc.subtitle = '';
     if (moves.spacing) doc.meta.spacing = moves.spacing;
+    if (moves.inkDark) doc.meta.text = '111111';
     // A slide or section taken out: its heading and what follows it, to the next heading of its level.
     // (A deck's slides are counted with its cover as the first, as its view numbers them: "delete slide 2" took out
     // the third, 2026-11-07.) Two swapped: "swap slides 2 and 3".
@@ -1723,6 +1725,12 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     // left out (the 4B copied the note's "A5 landscape" onto a poster, 2026-11-07).
     if (moves.page) doc.meta.page = moves.page;
     else if (!new RegExp(PAGE_ASK.source, 'i').test(String(question ?? ''))) { delete doc.meta.page; delete doc.meta.size; delete doc.meta.orientation; }
+    // A size down or up ("make it smaller"): from the page it has (a card's A5, a poster's A4).
+    if (moves.pageStep && !moves.page) {
+      const LADDER = ['a6', 'a5', 'a4', 'a3'], now = String(doc.meta.page ?? '').toLowerCase().match(/a[3-6]/)?.[0] ?? (/\b(card|invitation|invite|postcard)\b/i.test(doc.meta.type ?? '') ? 'a5' : 'a4');
+      const k = Math.max(0, Math.min(LADDER.length - 1, LADDER.indexOf(now) + moves.pageStep));
+      doc.meta.page = `${LADDER[k].toUpperCase()}${/landscape/i.test(`${doc.meta.page ?? ''} ${doc.meta.orientation ?? ''}`) ? ' landscape' : ''}`;
+    }
     const moved = (bs, test, where) => {
       const take = bs.filter(test), rest = bs.filter((b) => !test(b));
       if (!take.length) return bs;
