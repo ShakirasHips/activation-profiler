@@ -1500,6 +1500,9 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
   const formLike = FORMS[type0] && !/^\s*:{3,}\s*[A-Za-z]/m.test(markdown) && (FORMS[type0].fields.filter(([k]) => fm0.fields[k] !== undefined && String(fm0.fields[k]).trim()).length >= 2 || !schemaKeys);
   if (isSchema(markdown) && !formLike && (kind === 'pdf' || kind === 'docx' || kind === 'pptx' || kind === 'xlsx')) {
     const doc = parseDoc(markdown);
+    // No kind of its own (a header lost in a rewrite: the 4B's menu came back as "---" and its title, laid out as a
+    // report on an empty page): the kind asked for.
+    if (!doc.meta.type && theme?.piece) doc.meta.type = theme.piece;
     // No title of its own (the 4B's Brewbox deck began at "## Slide 1: …", its cover said "Slides"): what was asked for.
     if (!doc.title) {
       const about = String(question ?? '').replace(/^\s*(please\s+)?((can|could|would|will) you\s+)?(please\s+)?(write|draft|make|create|generate|prepare|produce|put together|compose|design|give me|i need|i want)\s+(me\s+|us\s+)?((a|an|the|my|some)\s+)?/i, '').replace(/^\d+[- ](slides?|pages?)\s+/i, '').replace(/[.?!]+$/, '').trim();

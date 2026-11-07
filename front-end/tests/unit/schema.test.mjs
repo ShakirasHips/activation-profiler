@@ -520,3 +520,13 @@ test('"make it look vintage" is a look the page sets (it went to the model as an
   assert.equal(t('make it look more modern').theme.name, 'modern');
   assert.equal(t('it looks great thanks'), null);
 });
+
+test("a rewrite that lost its header's type is the kind asked for; \"$[Price]\" is a price's place (the 4B's coffee menu, 2026-11-07)", async () => {
+  const { menuItems } = await import('../../chat/schema.js');
+  const { documentTurns } = await import('../../chat/documents.js');
+  const ts = documentTurns(['Create a menu for a coffee shop called Bean There', 'make it look vintage']);
+  const pdf = latin(makeDocument('pdf', "---\n# Bean There\nCoffee and pastries\n\n## Drinks\n- **Espresso** - rich [Price]\n- **Latte** - milky [Price]\n\n::: bottom\nOpen daily\n:::", ts[1].about, ts[1].theme, { revise: true }).bytes);
+  assert.ok(/\(Bean\) Tj/.test(pdf) || /\/F6 (?:[4-9]\d|\d{3})[\d.]* Tf/.test(pdf), 'laid out as a design: the title as display type');
+  const d = parseDoc('---\ntype: menu\n---\n# Bean\n\n- **Espresso** - Double shot $[Price]\n- **Latte** - Milky $[Price]');
+  assert.deepEqual(menuItems(d.blocks.find((b) => b.type === 'list'), true).map((x) => [x.desc, x.price]), [['Double shot', '$[Price]'], ['Milky', '$[Price]']]);
+});

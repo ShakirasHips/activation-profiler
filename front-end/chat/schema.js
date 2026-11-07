@@ -128,7 +128,7 @@ function front(text) {
 // The blocks that hold no blocks of their own.
 // A list whose every item ends in a price, as dishes: [{ name, desc, price }], or null.
 // (A price left as a placeholder, "[Price]", is the price's place: the request gave none.)
-const PRICE_END = /^(.*?)[\s.·…]*[-–—:]?\s*(?:[[(]?((?:[£$€]|A\$|AU\$|US\$)\s?\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*\.\d{2}(?:\s?(?:€|eur|aud|usd|gbp))?)\s*[\])]?|(\[(?:price|cost|\$|£|€)[^\]]{0,12}\]))\s*$/i;
+const PRICE_END = /^(.*?)[\s.·…]*[-–—:]?\s*(?:[[(]?((?:[£$€]|A\$|AU\$|US\$)\s?\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*\.\d{2}(?:\s?(?:€|eur|aud|usd|gbp))?)\s*[\])]?|([£$€]?\[(?:price|cost|\$|£|€)[^\]]{0,12}\]))\s*$/i;
 export function menuItems(b, menu = false) {
   if (b.ordered || b.items.length < 2 || b.items.some((it) => it.sub)) return null;
   const out = [];
