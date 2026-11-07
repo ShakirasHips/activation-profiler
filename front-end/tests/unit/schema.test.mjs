@@ -1236,3 +1236,8 @@ test('a meal plan table wider than its page keeps its first column readable; "ma
   const blue = new TextDecoder('latin1').decode(makeDocument('pdf', md, ts[0].about, ts[1].theme, { revise: true }).bytes);
   assert.match(blue, /0\.12\d* 0\.37\d* 0\.67\d* rg/, 'the table\'s header blue');
 });
+
+test('a certificate\'s recipient isn\'t one of its signatories (the 2B\'s netball certificate, 2026-11-07)', () => {
+  const d = parseDoc('---\ntype: certificate\nlook: elegant\n---\n# Player of the Season\nPresented to\n\n## Mia Lopez\n\nFor leading the team.\n\n::: signature\n- Mia Lopez, Player of the Season, Under 10s\n- 2026 Netball Association\n:::');
+  assert.deepEqual(d.blocks.find((b) => b.type === 'signature').people, ['2026 Netball Association']);
+});

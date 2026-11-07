@@ -621,6 +621,12 @@ export function parseDoc(text) {
     b.fields = b.fields.filter(([k, v]) => !(/^(full )?name$/i.test(k) && title && v.trim().toLowerCase() === String(title).trim().toLowerCase()));
     for (const f of b.fields) if (f[0] && f[0].length <= 20 && /^\[\s*(placeholder|\.\.\.|…)\s*\]$/i.test(f[1].trim())) f[1] = `[${f[0].toLowerCase()}]`;
   }
+  // A certificate's recipient isn't one of its signatories ("Mia Lopez, Player of the Season" on a signature line, the
+  // 2B's, 2026-11-07).
+  if (/\b(certificate|award|diploma)\b/i.test(meta.type ?? '')) {
+    const h = blocks.find((b) => b.type === 'heading'), who = h ? plain(h.runs).trim().toLowerCase() : '';
+    if (who && who.split(/\s+/).length <= 4) for (const b of blocks) if (b.type === 'signature') b.people = b.people.filter((p) => !String(p).toLowerCase().startsWith(who));
+  }
   // A CV's or a letter's contact details written at its end: under the name, where they go.
   if (/\b(cv|resume|résumé|letter)\b/i.test(meta.type ?? '')) {
     const k = blocks.findIndex((b) => b.type === 'fields' && b.fields.length && b.fields.every(([key]) => /^(e-?mail|phone|mobile|tel(ephone)?|address|location|city|website|web|portfolio|linkedin|github)$/i.test(key)));
