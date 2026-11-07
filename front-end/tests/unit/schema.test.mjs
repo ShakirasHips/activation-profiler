@@ -169,3 +169,19 @@ test('a roadmap: milestones and spans, years rolling on after December, the one 
   assert.ok(pdf.includes('(10) Tj'), "a stacked column's total over it");
   assert.ok(schemaMarkdown('# R\n\n::: timeline\n- Vote | Nov 20\n:::').includes('| Vote | Nov 20 |'));
 });
+
+test("the 4B on localhost: a chart closed before its table takes it, a total only as the last row, and a one-page request kept to one page", () => {
+  const table = '| Month | Revenue (£) | vs Target |\n|---|---|---|\n| July | 3,200 | -8% |\n| August | 6,500 | +12% |\n| September | 4,800 | -4% |';
+  const d = parseDoc(`# T\n\n::: chart bar | Monthly Sales Trend (Q3) |\n:::\n${table}\n:::\n\nAfter.`);
+  const ch = d.blocks.find((b) => b.type === 'chart');
+  assert.equal(ch.rows.length, 3);
+  assert.equal(ch.title, 'Monthly Sales Trend (Q3)', 'no trailing bar');
+  assert.ok(!d.blocks.some((b) => b.type === 'table'), 'the table is the chart, not beside it');
+  assert.ok(!parseDoc('# T\n\n::: chart bar | Empty\n:::\n\nText.').blocks.some((b) => b.type === 'chart'), 'an empty chart is not drawn');
+  const pdf = latin(docPdf(parseDoc('# T\n\n| Metric | Actual |\n|---|---|\n| Total revenue | 14,500 |\n| Repairs | 85 |')).bytes);
+  assert.ok(!/\/F2 [\d.]+ Tf[^(]*\(Total revenue\) Tj/.test(pdf), 'a first row named "Total" is no totals row');
+  const long = `---\ntype: report\n---\n# Q3\n\n${Array.from({ length: 14 }, (_, k) => `## Part ${k}\n\n${'Words about the quarter and what changed in it. '.repeat(8)}`).join('\n\n')}\n\n::: picture wide | a workshop\n:::`;
+  assert.ok(pages(makeDocument('pdf', long, 'a report about Q3').bytes) > 1);
+  assert.equal(pages(makeDocument('pdf', long, 'Make a one-page Q3 report').bytes), 1);
+  assert.equal(pages(makeDocument('pdf', long.replace('type: report', 'type: report\nfit: 2'), 'Make a one-page Q3 report').bytes), pages(makeDocument('pdf', long.replace('type: report', 'type: report\nfit: 2'), 'a report').bytes), "the header's fit wins");
+});

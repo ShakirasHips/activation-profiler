@@ -32,54 +32,48 @@ p2 65,496 F1 10.5 Inflate to the recommended range on the tire sidewall.
 p2 65,479 F1 10.5 Look for cuts, punctures, or embedded objects.
 p2 63,436 F2 22.0 25 PSI
 p2 63,421 F1 8.5 Typical Road Bike Pressure
-p2 51,382 F2 10.5 Tire Pressure Guide (Low, Ideal, High)
-p2 72,223 F1 7.5 0
-p2 72,261 F1 7.5 0
-p2 72,298 F1 7.5 0
-p2 72,336 F1 7.5 0
-p2 72,373 F1 7.5 0
-p2 51,174 F2 12.5 Chain Care
-p2 51,157 F1 10.5 A clean chain extends the life of your bike.
-p2 52,132 F2 10.5 1.
-p2 65,134 F1 10.5 Clean the chain with a degreaser.
-p2 52,115 F2 10.5 2.
-p2 65,117 F1 10.5 Dry it thoroughly.
-p2 52,97 F2 10.5 3.
-p2 65,99 F1 10.5 Apply lubricant to the rollers.
-p2 52,79 F2 10.5 4.
-p2 65,81 F1 10.5 Wipe off excess oil.
+p2 51,372 F2 12.5 Chain Care
+p2 51,355 F1 10.5 A clean chain extends the life of your bike.
+p2 52,330 F2 10.5 1.
+p2 65,332 F1 10.5 Clean the chain with a degreaser.
+p2 52,313 F2 10.5 2.
+p2 65,315 F1 10.5 Dry it thoroughly.
+p2 52,295 F2 10.5 3.
+p2 65,297 F1 10.5 Apply lubricant to the rollers.
+p2 52,277 F2 10.5 4.
+p2 65,279 F1 10.5 Wipe off excess oil.
+p2 51,244 F2 12.5 Brake Adjustments
+p2 51,227 F1 10.5 Ensure brakes stop the bike effectively.
+p2 65,205 F1 10.5 Check cable tension.
+p2 65,187 F1 10.5 Adjust pads for proper clearance.
+p2 65,170 F1 10.5 Test stopping power before letting the customer ride.
+p2 77,132 F2 15.0 Troubleshooting Common Issues
 p2 529,28 F1 8.0 2 / 3
-p3 51,769 F2 12.5 Brake Adjustments
-p3 51,751 F1 10.5 Ensure brakes stop the bike effectively.
-p3 65,729 F1 10.5 Check cable tension.
-p3 65,712 F1 10.5 Adjust pads for proper clearance.
-p3 65,694 F1 10.5 Test stopping power before letting the customer ride.
-p3 77,656 F2 15.0 Troubleshooting Common Issues
-p3 57,631 F2 9.5 Symptom
-p3 178,631 F2 9.5 Possible Cause
-p3 333,631 F2 9.5 Quick Fix
-p3 57,609 F1 9.5 Bike won't start
-p3 178,609 F1 9.5 Chain too tight or loose
-p3 333,609 F1 9.5 Adjust derailleur or tensioner
-p3 57,587 F1 9.5 Wobbly handlebars
-p3 178,587 F1 9.5 Loose stem bolts
-p3 333,587 F1 9.5 Tighten stem bolts with wrench
-p3 57,565 F1 9.5 No brakes
-p3 178,565 F1 9.5 Worn pads or loose cable
-p3 333,565 F1 9.5 Replace pads or adjust cable tension
-p3 57,543 F1 9.5 Hard to pedal
-p3 178,543 F1 9.5 Low tire pressure
-p3 333,543 F1 9.5 Inflate tires to correct PSI
-p3 77,500 F2 15.0 Customer Service Tips
-p3 65,479 F1 10.5 Ask the customer what they are experiencing.
-p3 65,461 F1 10.5 Explain the fix clearly in simple terms.
-p3 65,443 F1 10.5 Provide a quote before starting work.
-p3 65,426 F1 10.5 Get a signature on any work orders.
-p3 51,366 F1 9.0 [Employee Name], Bike Repair Technician
-p3 77,330 F2 15.0 Next Steps
-p3 65,309 F1 10.5 Practice on a spare bike.
-p3 65,291 F1 10.5 Review this guide weekly.
-p3 65,273 F1 10.5 Ask senior staff for clarification on complex issues.
-p3 71,235 F2 13.0 Start your first repair today
+p3 57,777 F2 9.5 Symptom
+p3 178,777 F2 9.5 Possible Cause
+p3 333,777 F2 9.5 Quick Fix
+p3 57,755 F1 9.5 Bike won't start
+p3 178,755 F1 9.5 Chain too tight or loose
+p3 333,755 F1 9.5 Adjust derailleur or tensioner
+p3 57,733 F1 9.5 Wobbly handlebars
+p3 178,733 F1 9.5 Loose stem bolts
+p3 333,733 F1 9.5 Tighten stem bolts with wrench
+p3 57,711 F1 9.5 No brakes
+p3 178,711 F1 9.5 Worn pads or loose cable
+p3 333,711 F1 9.5 Replace pads or adjust cable tension
+p3 57,689 F1 9.5 Hard to pedal
+p3 178,689 F1 9.5 Low tire pressure
+p3 333,689 F1 9.5 Inflate tires to correct PSI
+p3 77,646 F2 15.0 Customer Service Tips
+p3 65,625 F1 10.5 Ask the customer what they are experiencing.
+p3 65,607 F1 10.5 Explain the fix clearly in simple terms.
+p3 65,589 F1 10.5 Provide a quote before starting work.
+p3 65,572 F1 10.5 Get a signature on any work orders.
+p3 51,512 F1 9.0 [Employee Name], Bike Repair Technician
+p3 77,476 F2 15.0 Next Steps
+p3 65,454 F1 10.5 Practice on a spare bike.
+p3 65,437 F1 10.5 Review this guide weekly.
+p3 65,419 F1 10.5 Ask senior staff for clarification on complex issues.
+p3 71,381 F2 13.0 Start your first repair today
 p3 51,76 F1 10.5 This guide is a starting point. Always refer to manufacturer manuals for specific bike models.
 p3 529,28 F1 8.0 3 / 3

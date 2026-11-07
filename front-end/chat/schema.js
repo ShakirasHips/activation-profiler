@@ -151,8 +151,17 @@ function blocksIn(lines, notes) {
         else if (CLOSE.test(lines[j]) && --depth === 0) break;
         inner.push(lines[j]);
       }
-      const name = open[1].toLowerCase(), args = open[2].replace(/^\|\s*/, '').split(/\s+\|\s+/).map((s) => s.trim()).filter(Boolean);
+      const name = open[1].toLowerCase(), args = open[2].replace(/^\|\s*/, '').replace(/\s*\|\s*$/, '').split(/\s+\|\s+/).map((s) => s.trim()).filter(Boolean);
       const type = ALIAS[name] ?? 'unknown';
+      // A chart closed before its data, its table after the close (the 4B on localhost, 2026-11-07: "::: chart bar |
+      // Monthly Sales Trend (Q3) |", ":::", the table, ":::"; an empty chart was drawn): the table is its data.
+      if (type === 'chart' && !inner.some((l) => /\S/.test(l))) {
+        let k = j + 1;
+        while (k < lines.length && !lines[k].trim()) k++;
+        let e = k;
+        while (e < lines.length && /^\s*\|/.test(lines[e])) e++;
+        if (e - k >= 3) { out.push(block(type, name, args, lines.slice(k, e), notes)); i = e - 1; continue; }
+      }
       // A block that holds no blocks (tiles, a chart, fields, a picture, a button…) ends at the next block or heading
       // where its close was left out (the 0.8B's chart swallowed the rest of its deck; the 4B nested a caption in a
       // picture in a split, none closed).
@@ -177,7 +186,8 @@ function blocksIn(lines, notes) {
     md.push(line.replace(/\[\^(\w+)\](?!:)/g, '[$1]'));
   }
   flush();
-  return out;
+  // A chart with nothing in it isn't drawn (its axes at 0 were).
+  return out.filter((b) => !(b.type === 'chart' && !b.rows?.length));
 }
 
 // Which way a change went, and whether that's good: "▲ 615", "+18.8%" up; "▼ 3.4 pts", "−0.2" down; "(good)" or
@@ -192,7 +202,12 @@ export function changeOf(text) {
 const GOOD = '2E7D32', BAD = 'C62828', WARN = 'B26A00';
 /** A table cell's tone where its column says how things stand (status, severity, priority): good, warn, bad or null. */
 export function statusTone(text) {
-  const t = String(text ?? '').trim().toLowerCase();
+  // An emoji or mark before the words ("⚠️ Below Target") aside.
+  const t = String(text ?? '').trim().toLowerCase().replace(/^[^\p{L}\p{N}]+/u, '');
+  // Against a target or a budget (the 4B's "Below Target", "Missed Target").
+  if (/^(above|ahead of|over|exceeded|beat|met|hit|on) (the )?(target|plan|goal)\b|^(under|within|on) budget\b/.test(t)) return 'good';
+  if (/^(missed|failed) (the )?(target|plan|goal)\b|^over budget\b/.test(t)) return 'bad';
+  if (/^(below|under|short of|behind) (the )?(target|plan|goal)\b/.test(t)) return 'warn';
   if (/^(on track|done|complete(d)?|yes|low|good|pass(ed)?|ok|green|active|approved|resolved|met|ahead|healthy)$/.test(t)) return 'good';
   if (/^(at risk|medium|in progress|pending|amber|partial|review|waiting|moderate|watch|due)$/.test(t)) return 'warn';
   if (/^(off track|critical|high|blocked|overdue|no|bad|fail(ed)?|red|late|rejected|severe|missed|behind)$/.test(t)) return 'bad';
@@ -230,6 +245,8 @@ function dayOf(text, year, prev) {
  *  2023: 11,200" (the rest after the bar kept with the label), "43% of breaches involve phishing". */
 export function tileOf(s) {
   const digit = /\d/;
+  // The note's keys as parts of their own ("Value | 84% | Label: Target Achievement", the 4B on localhost).
+  s = String(s).replace(/(^\s*|\|\s*)(value|label)\s*\|\s*/gi, '$1$2: ');
   // A third part is the change ("A$4.56M | Revenue | ▲ A$0.16M vs target").
   const parts = String(s).split(/\s*\|\s*/);
   if (parts.length >= 3 && !/^\s*(value|label)\s*:/i.test(parts[0])) { const head = tileOf(parts.slice(0, 2).join(' | ')); return { ...head, change: parts.slice(2).join(' | ').trim() }; }
@@ -260,11 +277,15 @@ function block(type, name, args, inner, notes) {
       // A table, or "label | value" (or "label: value") lines, a "Title: …" line naming it.
       const titled = inner.map((l) => /^\s*title\s*:\s*(.+)$/i.exec(l)?.[1]).find(Boolean);
       if (titled && !args.slice(1).length && !(args[0] && !/^(pie|donut|line|bar|column)s?$/i.test(args[0]))) args.push(inl(titled));
-      const rows = table ? table.rows.map((r) => r.map((c) => inl(plain(c)))) : inner.filter((l) => !/^\s*title\s*:/i.test(l)).map((l) => /^\s*(?:[-*]\s+)?(.+?)\s*[|:]\s*([^|:]+?)\s*$/.exec(l)).filter(Boolean).map((m) => [inl(m[1]), inl(m[2])]);
+      let rows = table ? table.rows.map((r) => r.map((c) => inl(plain(c)))) : inner.filter((l) => !/^\s*title\s*:/i.test(l)).map((l) => /^\s*(?:[-*]\s+)?(.+?)\s*[|:]\s*([^|:]+?)\s*$/.exec(l)).filter(Boolean).map((m) => [inl(m[1]), inl(m[2])]);
+      // A column of changes beside the figures ("Variance", "vs Target": the 4B on localhost) isn't a series of its own.
+      let head = table ? table.head.map((c) => inl(plain(c))) : [];
+      const changes = head.map((h, k) => k > 0 && CHANGE_HEAD.test(h));
+      if (changes.some(Boolean) && head.some((h, k) => k > 0 && !changes[k])) { head = head.filter((_, k) => !changes[k]); rows = rows.map((r) => r.filter((_, k) => !changes[k])); }
       // A chart of things that aren't numbers ("Water | Yes"): its table, not empty bars.
       const numbers = rows.filter((r) => /\d/.test(r[1] ?? '') && Number.isFinite(Number(String(r[1]).replace(/[^\d.\-]/g, '')))).length;
-      if (numbers < 2 && rows.length) return { type: 'table', head: (table ? table.head.map((c) => inl(plain(c))) : ['Item', '']).map((t) => [{ t }]), rows: rows.map((r) => r.map((t) => [{ t: String(t ?? '') }])) };
-      return { type, kind: /stack/i.test(args[0] ?? '') ? 'stacked' : /pie|donut|line|bar|column/i.exec(args[0] ?? '')?.[0].toLowerCase().replace('column', 'bar').replace('donut', 'pie') ?? 'bar', title: args.find((a, k) => k > 0 || !/^(pie|donut|line|bar|column|stacked(?: bars?)?)s?$/i.test(a)) ?? '', head: table ? table.head.map((c) => inl(plain(c))) : [], rows };
+      if (numbers < 2 && rows.length) return { type: 'table', head: (table ? head : ['Item', '']).map((t) => [{ t }]), rows: rows.map((r) => r.map((t) => [{ t: String(t ?? '') }])) };
+      return { type, kind: /stack/i.test(args[0] ?? '') ? 'stacked' : /pie|donut|line|bar|column/i.exec(args[0] ?? '')?.[0].toLowerCase().replace('column', 'bar').replace('donut', 'pie') ?? 'bar', title: args.find((a, k) => k > 0 || !/^(pie|donut|line|bar|column|stacked(?: bars?)?)s?$/i.test(a)) ?? '', head, rows };
     }
     case 'callout': return { type, tone: ['note', 'tip', 'warning', 'info', 'important', 'caution'].includes(name) ? name : (args[0] ?? '').toLowerCase().split(/\s/)[0] || 'note', title: args.find((a) => !/^(note|tip|warning|info|important|caution)$/i.test(a)) ?? '', blocks: kids() };
     case 'columns': return { type, n: Math.max(2, Math.min(4, parseInt(args[0], 10) || 2)), blocks: kids() };
@@ -467,17 +488,28 @@ export function docPdf(doc, theme = null) {
     }
     return layout(doc, t, W, H, { piece, scale: s, pics, centre: true });
   }
-  // Kept to `fit` pages (a print constraint: "make it fit on one page"): the largest scale, down to half, that does.
+  // Kept to `fit` pages (a print constraint: "make it fit on one page"): its pictures give way first (to a fifth of their
+  // size), then the type, down to half; then the pictures grow into the room left.
   const fit = parseInt(doc.meta.fit, 10);
   if (fit > 0) {
     let r = layout(doc, t, W, H, { piece: false, scale: 1 });
     if (r.pages > fit) {
-      let lo = 0.5, hi = 1, best = null;
-      for (let k = 0; k < 7; k++) {
-        const s = (lo + hi) / 2, q = layout(doc, t, W, H, { piece: false, scale: s });
-        if (q.pages <= fit) { best = s; lo = s; } else hi = s;
+      const fits = (s, p) => layout(doc, t, W, H, { piece: false, scale: s, pics: p }).pages <= fit;
+      let s = 1;
+      if (!fits(1, 0.2)) {
+        let lo = 0.5, hi = 1, best = null;
+        for (let k = 0; k < 7; k++) {
+          const m = (lo + hi) / 2;
+          if (fits(m, 0.2)) { best = m; lo = m; } else hi = m;
+        }
+        s = best ?? 0.5;
       }
-      r = layout(doc, t, W, H, { piece: false, scale: best ?? 0.5 });
+      let lo = 0.2, hi = 1, pics = 0.2;
+      for (let k = 0; k < 5; k++) {
+        const p = (lo + hi) / 2;
+        if (fits(s, p)) { pics = p; lo = p; } else hi = p;
+      }
+      r = layout(doc, t, W, H, { piece: false, scale: s, pics });
     }
     return r;
   }
@@ -809,7 +841,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
       case 'split': {
         // The picture on its side, the blocks beside it, as tall as the taller.
         const half = (w - S(14)) / 2, inner = b.blocks.flatMap((x) => atomsOf(x, half, al === 'centre' ? 'centre' : 'left'));
-        const ih = inner.reduce((s2, a) => s2 + a.h, 0), ph = Math.max(ih, half * 1.1 * (piece ? pics : 0.8));
+        const ih = inner.reduce((s2, a) => s2 + a.h, 0), ph = Math.max(ih, half * 1.1 * (piece ? pics : 0.8 * pics));
         if (tooTall(ph)) return [pictureAtom({ shape: 'wide', size: 'half', side: b.side, about: b.about, caption: '' }, w), ...b.blocks.flatMap((x) => atomsOf(x, w, al))];
         return [{ h: ph + S(10), draw: (x, yy, ww) => {
           const px = b.side === 'right' ? x + ww - half : x, tx = b.side === 'right' ? x : x + half + S(14);
@@ -866,7 +898,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     // green or red, a totals row bold over a rule.
     const statusCol = head.map((h) => STATUS_HEAD.test(h)), changeCol = head.map((h) => CHANGE_HEAD.test(h));
     const row = (cells, k) => {
-      const total = k >= 0 && TOTAL_ROW.test(cells[0] ?? '');
+      const total = k >= 0 && k === rows.length - 1 && TOTAL_ROW.test(cells[0] ?? ''); // the last row only ("Total revenue" first in the 4B's metrics was no total)
       const fontOf = k < 0 || total ? body.b : body.r;
       const ls = cells.map((s, i) => c.wrap(s ?? '', size, widths[i] - 2 * pad, fontOf));
       const h = Math.max(1, ...ls.map((l) => l.length)) * size * 1.3 + 2 * pad * 0.8;
@@ -998,7 +1030,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   function pictureAtom(b, w) {
     const ratio = { tall: 1.25, square: 1, small: 0.75, banner: 0.3, full: 0.75, wide: 0.56 }[b.shape] ?? 0.56;
     const share = { icon: 0.12, quarter: 0.25, third: 0.34, half: 0.5, whole: 1 }[b.size] ?? (b.shape === 'small' ? 0.5 : 1);
-    const pw = w * share, ph = Math.min(pw * ratio * (piece ? pics : 1), (page.bottom - page.top) * (b.shape === 'full' ? 0.85 : 0.55));
+    const pw = w * share, ph = Math.min(pw * ratio * pics, (page.bottom - page.top) * (b.shape === 'full' ? 0.85 : 0.55));
     const cap = b.caption ? c.wrap(b.caption, S(8.5), pw, body.i) : [];
     return { h: ph + cap.length * S(11.5) + S(12), draw: (x, yy, ww) => {
       const side = b.side ?? (align === 'centre' || (share < 1 && !b.size) ? 'centre' : 'left');
@@ -1150,7 +1182,7 @@ export function schemaMarkdown(text) {
   for (const line of body.split('\n')) {
     const open = OPEN.exec(line);
     if (open && !CLOSE.test(line)) {
-      const name = ALIAS[open[1].toLowerCase()] ?? 'unknown', args = open[2].replace(/^\|\s*/, '').split(/\s+\|\s+/).map((x) => x.trim()).filter(Boolean);
+      const name = ALIAS[open[1].toLowerCase()] ?? 'unknown', args = open[2].replace(/^\|\s*/, '').replace(/\s*\|\s*$/, '').split(/\s+\|\s+/).map((x) => x.trim()).filter(Boolean);
       stack.push(name);
       if ((name === 'callout' || name === 'chart' || name === 'sidebar') && args.length) out.push(`**${args.filter((a) => !/^(note|tip|warning|info|important|caution|bar|line|pie|column|donut)$/i.test(a)).join(' — ') || args[0]}**`, '');
       else if (name === 'picture') { const words = args.filter((a) => !/^(wide|tall|square|full|small|banner|icon|quarter|third|half|whole|left|right|centre|center|\s)+$/i.test(a)); if (words.length) out.push(`*${words.at(-1)}*`, ''); }

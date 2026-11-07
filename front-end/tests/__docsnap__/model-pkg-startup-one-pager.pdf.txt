@@ -1,43 +1,40 @@
-p1 51,778 F2 26.0 FutureTech AI
-p1 51,761 F3 12.0 Transforming the Future with AI
-p1 63,686 F2 22.0 99%
-p1 63,671 F1 8.5 Increase in Efficiency
-p1 231,686 F2 22.0 500+
-p1 231,671 F1 8.5 Projects Delivered
-p1 399,686 F2 22.0 1000+
-p1 399,671 F1 8.5 Users Satisfied
-p1 51,632 F2 10.5 Project Growth
-p1 72,473 F1 7.5 0
-p1 68,511 F1 7.5 20
-p1 68,548 F1 7.5 40
-p1 68,586 F1 7.5 60
-p1 68,623 F1 7.5 80
-p1 179,464 F1 8.0 Project A
-p1 409,464 F1 8.0 Project B
-p1 93,449 F1 8.0 1
-p1 183,449 F1 8.0 2
-p1 273,449 F1 8.0 3
-p1 363,449 F1 8.0 4
-p1 65,414 F2 10.0 Key Features
-p1 79,398 F1 10.5 Real-time data analysis
-p1 79,380 F1 10.5 AI-driven automation
-p1 79,362 F1 10.5 Secure cloud storage
-p1 529,28 F1 8.0 1 / 3
-p2 51,504 F3 8.5 A team of innovators collaborating to develop cutting-edge solutions
-p2 79,247 F1 10.5 Customizable AI models
-p2 79,230 F1 10.5 24/7 support
-p2 79,212 F1 10.5 Transparent pricing
-p2 152,149 F3 15.0 AI is the engine of tomorrow."  Unknown
-p2 51,120 F2 9.5 Founded
-p2 103,120 F1 10.0 2023
-p2 51,102 F2 9.5 Location
-p2 103,102 F1 10.0 [City, Country]
-p2 51,84 F2 9.5 Website
-p2 103,84 F1 10.0 [website]
-p2 529,28 F1 8.0 2 / 3
-p3 51,780 F2 9.5 Email
-p3 103,780 F1 10.0 [email]
-p3 51,762 F2 9.5 Phone
-p3 103,762 F1 10.0 [phone]
-p3 71,730 F2 13.0 Explore Our Solutions
-p3 529,28 F1 8.0 3 / 3
+p1 51,783 F2 21.4 FutureTech AI
+p1 51,769 F3 9.9 Transforming the Future with AI
+p1 60,706 F2 18.1 99%
+p1 60,693 F1 7.0 Increase in Efficiency
+p1 228,706 F2 18.1 500+
+p1 228,693 F1 7.0 Projects Delivered
+p1 395,706 F2 18.1 1000+
+p1 395,693 F1 7.0 Users Satisfied
+p1 51,661 F2 8.7 Project Growth
+p1 69,530 F1 6.2 0
+p1 65,561 F1 6.2 20
+p1 65,592 F1 6.2 40
+p1 65,623 F1 6.2 60
+p1 65,654 F1 6.2 80
+p1 178,523 F1 6.6 Project A
+p1 411,523 F1 6.6 Project B
+p1 85,510 F1 6.6 1
+p1 159,510 F1 6.6 2
+p1 234,510 F1 6.6 3
+p1 308,510 F1 6.6 4
+p1 62,481 F2 8.2 Key Features
+p1 74,468 F1 8.7 Real-time data analysis
+p1 74,453 F1 8.7 AI-driven automation
+p1 74,438 F1 8.7 Secure cloud storage
+p1 51,351 F3 7.0 A team of innovators collaborating to develop cutting-edge solutions
+p1 74,271 F1 8.7 Customizable AI models
+p1 74,257 F1 8.7 24/7 support
+p1 74,242 F1 8.7 Transparent pricing
+p1 177,190 F3 12.4 AI is the engine of tomorrow."  Unknown
+p1 51,167 F2 7.8 Founded
+p1 94,167 F1 8.2 2023
+p1 51,152 F2 7.8 Location
+p1 94,152 F1 8.2 [City, Country]
+p1 51,137 F2 7.8 Website
+p1 94,137 F1 8.2 [website]
+p1 51,122 F2 7.8 Email
+p1 94,122 F1 8.2 [email]
+p1 51,107 F2 7.8 Phone
+p1 94,107 F1 8.2 [phone]
+p1 67,81 F2 10.7 Explore Our Solutions

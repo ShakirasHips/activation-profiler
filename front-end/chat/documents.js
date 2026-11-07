@@ -320,7 +320,7 @@ function docxBody(blocks, t, ids, nested = false) {
         const colour = head && themed ? t.tableHeadInk : tone ? mix(TONE[tone], '000000', 0.15) : ch?.dir ? TONE[ch.verdict] : null;
         return `<w:tc><w:tcPr><w:tcW w:w="${Math.floor(9000 / cols)}" w:type="dxa"/>${fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>` : ''}</w:tcPr>${docxPara(mark + docxRuns(box ? box.runs : rs, { bold: head || total, colour }))}</w:tc>`;
       };
-      const row = (r, head, k) => { const total = !head && TOTAL_ROW.test(plain(r[0] ?? []).trim()); return `<w:tr>${Array.from({ length: cols }, (_, i) => cell(r[i] ?? [], head, themed && t.zebra && k % 2 === 1, i, total)).join('')}</w:tr>`; };
+      const row = (r, head, k) => { const total = !head && k === b.rows.length - 1 && TOTAL_ROW.test(plain(r[0] ?? []).trim()); return `<w:tr>${Array.from({ length: cols }, (_, i) => cell(r[i] ?? [], head, themed && t.zebra && k % 2 === 1, i, total)).join('')}</w:tr>`; };
       out.push(`<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="0" w:type="auto"/><w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((s) => `<w:${s} w:val="single" w:sz="4" w:space="0" w:color="${themed ? t.line : '999999'}"/>`).join('')}</w:tblBorders></w:tblPr>${row(b.head, true, 0)}${b.rows.map((r, k) => row(r, false, k)).join('')}</w:tbl>`);
     }
   }
@@ -1419,6 +1419,10 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
   const formLike = FORMS[type0] && !/^\s*:{3,}\s*[A-Za-z]/m.test(markdown) && (FORMS[type0].fields.filter(([k]) => fm0.fields[k] !== undefined && String(fm0.fields[k]).trim()).length >= 2 || !schemaKeys);
   if (isSchema(markdown) && !formLike && (kind === 'pdf' || kind === 'docx' || kind === 'pptx' || kind === 'xlsx')) {
     const doc = parseDoc(markdown);
+    // A page count in the request ("a one-page Q3 report": the 4B's ran to three) keeps the PDF to it, unless the
+    // header says otherwise.
+    const pagesAsked = /\b(one|1|single|two|2|three|3)[- ]page(?:s|r)?\b/i.exec(question ?? '');
+    if (pagesAsked && !doc.meta.fit) doc.meta.fit = String({ one: 1, single: 1, two: 2, three: 3 }[pagesAsked[1].toLowerCase()] ?? pagesAsked[1]);
     const plainMd = schemaMarkdown(markdown);
     // A sheet takes its tables from the words alone.
     if (kind === 'xlsx') return makeDocument(kind, plainMd, question, theme, { revise });

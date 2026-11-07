@@ -1089,7 +1089,18 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     `chat-schema` until `?schema=0`): the ask carries `document.schema` and no form, and the worker gives `SCHEMA_NOTE`
     (the looks named where the model answers alone, since the 2B and 4B made them up); without the 0.8B's package
     published, the 0.8B writes in it badly (17 of 235 fit to use), so it is for the 2B and 4B. A page test
-    (`?schema=1 asks for documents in the layout schema`) checks the switch with the stand-in model.
+    (`?schema=1 asks for documents in the layout schema`) checks the switch with the stand-in model. Run for real
+    (the 4B in headless Chromium, Think off, "Make a one-page Q3 report for my bike shop, Spoke & Chain, as a PDF…",
+    `runs/build/docschema/local-4b`; 681 and 848 tokens at 12–17 a second), the page's faults it found were fixed: a
+    chart closed before its table (`::: chart bar | Title |`, `:::`, the table) drew empty axes and now takes the table
+    after it (an empty chart is left out, an opener's trailing `|` dropped); a first row named "Total revenue" was
+    drawn as a totals row (only the last row is now); a column of changes in a chart ("Variance", "vs Target") was a
+    series (now left out where other series remain); tiles written "Value | 84% | Label: Target Achievement" were
+    labelled "Value"; "⚠️ Below Target" and "Missed Target" weren't coloured as statuses; and "one-page" in the request
+    ran to three pages: a page count asked for ("one-page", "two pages", "a one-pager") is now the PDF's `fit` unless
+    the header gives one, its pictures shrinking to a fifth before the type does. The 4B's own faults stay its own:
+    Q3 as September to November, "engine rebuilds" at a bike shop, 15 new customers against 40 "On Track", a
+    Download button in a PDF.
     **The 2B and 4B without a package** (step 4 of the plan the user agreed: their packages only if they fall short;
     `runs/logs/docschema-sizes.sh`): the 2B (with its loop edit) and the 4B answered the same 235 requests with the
     note. By `judgeDoc` as written, 25 and 10 were fit to use, but nearly all of their misses were looks that don't

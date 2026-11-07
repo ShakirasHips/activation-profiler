@@ -20,8 +20,8 @@ p1 363,443 F1 8.0 Q3
 p1 478,443 F1 8.0 Q4
 p1 57,410 F2 9.5 Sales Metric
 p1 513,410 F2 9.5 Value
-p1 57,388 F2 9.5 Total Sales
-p1 518,388 F2 9.5 2400
+p1 57,388 F1 9.5 Total Sales
+p1 518,388 F1 9.5 2400
 p1 57,366 F1 9.5 Revenue Growth
 p1 514,366 F1 9.5 125%
 p1 57,345 F1 9.5 Customer Satisfaction

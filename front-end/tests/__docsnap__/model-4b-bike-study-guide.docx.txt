@@ -31,7 +31,6 @@ Check tire pressure weekly.
 [ListParagraph] Look for cuts, punctures, or embedded objects.
 25 PSI
 Typical Road Bike Pressure
-Tire Pressure Guide (Low, Ideal, High)
 [Heading3] Chain Care
 A clean chain extends the life of your bike.
 [ListParagraph] Clean the chain with a degreaser.
