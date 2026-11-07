@@ -864,7 +864,10 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   const atomsOf = (b, w, al = align) => {
     switch (b.type) {
       case 'heading': {
-        const lvl = Math.min(3, b.level), size = S([20, 15, 12.5][lvl - 1] * (piece ? 1.2 : 1)), text = inl(plain(b.runs));
+        // A certificate's first heading is who it is for: set large, in the title's italic face (the name was barely
+        // bigger than the words, 2026-11-07).
+        const named = piece && /certificate|award|diploma/i.test(meta.type ?? '') && b === doc.blocks.find((x) => x.type === 'heading');
+        const lvl = Math.min(3, b.level), size = S(named ? 30 : [20, 15, 12.5][lvl - 1] * (piece ? 1.2 : 1)), text = inl(plain(b.runs));
         const icon = t.pictures && lvl <= 2 && !piece ? iconFor(text, t.name) : null, is = size * 1.35;
         const tx = icon && al !== 'centre' ? is + 6 : 0;
         const ls = c.wrap(t.upper && lvl <= 2 ? text.toUpperCase() : text, size, w - tx, head.b);
@@ -873,7 +876,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
         return [{ h, keep: true, heading: { text, lvl }, draw: (x, yy, ww) => {
           let by = yy + S(lvl === 1 ? 14 : 10);
           if (icon && al !== 'centre') c.icon(icon, x, by + size * 1.05 - is * 0.86, is, t.icon);
-          for (const l of ls) { by += size * 1.22; c.text(l, al === 'centre' ? x + ww / 2 : x + tx, by - size * 0.2, { font: head.b, size, colour: t.head, align: al }); }
+          for (const l of ls) { by += size * 1.22; c.text(l, al === 'centre' ? x + ww / 2 : x + tx, by - size * 0.2, { font: named ? head.bi ?? head.b : head.b, size, colour: named ? t.accent : t.head, align: al }); }
           if (rule) c.line(x, by + S(4), x + ww, by + S(4), t.accent, 0.7, t.rule === 'dashed' ? '4 3' : null);
         } }];
       }

@@ -642,3 +642,9 @@ test('"make the ingredients a checklist": that section\'s items, tiles or fields
   assert.ok(pdf.includes('(Mash the bananas.) Tj'), 'the method untouched');
   assert.ok(/re B|re S/.test(pdf), 'boxes drawn');
 });
+
+test("a certificate's name, its first heading, is set large in the title's italic (2026-11-07)", () => {
+  const pdf = latin(docPdf(parseDoc('---\ntype: certificate\nlook: elegant\n---\n# Certificate of Completion\nPresented to\n\n## Jordan Lee\n\nCompleted the First Aid Course')).bytes);
+  const size = Number(/\/F9 ([\d.]+) Tf[^(]*\(Jordan Lee\) Tj/.exec(pdf)?.[1]);
+  assert.ok(size > 30, `large (${size})`);
+});
