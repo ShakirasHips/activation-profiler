@@ -9,7 +9,7 @@
 import { parse, plain } from './md.js';
 import { zip } from './zip.js';
 import { FACES, RG, circle, clean, n2, pdfFile, pdfText, poly, rg, widthOf, wrap } from './pdf-kit.js';
-import { CSS_FONTS, OFFICE_FONTS, PAGE_ASK, PICTURE_OF, asksForLook, colourAsks, designTheme, mix, palette, themeFor, topicLook } from './themes.js';
+import { CSS_FONTS, OFFICE_FONTS, PAGE_ASK, PICTURE_OF, asksForLook, layoutAsks, colourAsks, designTheme, mix, palette, themeFor, topicLook } from './themes.js';
 const hasColourAsk = (q) => { const c = colourAsks(q); return c.main.length > 0 || Object.keys(c.parts).length > 0; };
 import { FORMS, formLook, formOf, frontMatter } from './forms.js';
 import { formPdf, invoiceSums } from './layouts.js';
@@ -100,6 +100,10 @@ export function documentTurn(question, prev = null) {
     // ("Make the name bigger": a size, not a new name.)
     let said = hasColourAsk(q) ? q.replace(/\b(text|writing|words|fonts?|lettering)\b/gi, '') : q;
     if (/\b(bigger|larger|smaller|enlarge|shrink)\b/i.test(q)) said = said.replace(/\b(the|my|their|his|her) names?\b/gi, '');
+    // (A size, a line-up or a border asked of the text, the title or the name: the page's, not new words.)
+    const moved = layoutAsks(q);
+    if (moved.textSize || moved.align || moved.frame || moved.titleSize) said = said.replace(/\b(text|words|writing|fonts?|names?|title|border|frame)\b/gi, '');
+    if (moved.frame === 'add') said = said.replace(/\b(add(?:ing)?|put|draw)\b/gi, '');
     // ("Add a picture of a lemon": the page's to draw, not new words.)
     if (turn.theme?.layout?.picture && PICTURE_OF.test(q)) said = said.replace(PICTURE_OF, '').replace(/\badd(?:ing)?\b/gi, '');
     return kind === prev.kind && !CONTENT.test(said) && !THIN.test(q) && JSON.stringify(turn.theme) !== JSON.stringify(prev.theme) ? { ...turn, restyle: true } : turn;

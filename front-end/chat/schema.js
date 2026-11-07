@@ -624,8 +624,10 @@ export function docPdf(doc, theme = null) {
       }
       return best;
     };
-    const s = fitted(0.4) ?? 0.45;
-    let lo = 0.4, hi = 1.6, pics = 0.4;
+    // Bigger words asked for: the pictures smaller, so the type can grow.
+    const small = t.layout?.textSize === 'big';
+    const s = fitted(small ? 0.25 : 0.4) ?? 0.45;
+    let lo = small ? 0.25 : 0.4, hi = small ? 0.7 : 1.6, pics = lo;
     for (let k = 0; k < 6; k++) {
       const p = (lo + hi) / 2;
       if (layout(doc, t, W, H, { piece, scale: s, pics: p }).pages === 1) { pics = p; lo = p; } else hi = p;
@@ -675,8 +677,11 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   }
   const body = FACES[t.bodyFont] ?? FACES.sans, head = FACES[t.headFont] ?? FACES.sans;
   const M = Math.max(18, Math.min(56, Math.min(W, H) * 0.085));
-  const S = (v) => v * scale;
-  const align = centre || piece || /cent/i.test(meta.align ?? '') ? 'centre' : 'left';
+  // The words bigger or smaller where asked (a piece is fitted to its page: there its pictures give way, docPdf).
+  const tk = !piece && t.layout?.textSize === 'big' ? 1.15 : !piece && t.layout?.textSize === 'small' ? 0.9 : 1;
+  const S = (v) => v * scale * tk;
+  const lineUp = t.layout?.align ?? meta.align ?? '';
+  const align = /left/i.test(lineUp) ? 'left' : centre || piece || /cent/i.test(lineUp) ? 'centre' : 'left';
   const justify = yes(meta.justify);
   const numbers = !piece && !no(meta.numbers);
   const unknown = [], headings = [];
@@ -694,7 +699,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     if (pages.length) c.page();
     if (t.paper !== 'FFFFFF') c.fill(t.paper);
     if (backdrop) { const k = Math.min(W, H) * 0.7; c.icon(iconFor(backdrop, t0.name), W / 2 - k / 2, H / 2 - k / 2, k, mix(t.paper, 'FFFFFF', 0.08)); }
-    if (t.frame && t.name !== 'plain' && (piece || W < 700)) c.frame(t, Math.min(18, M * 0.4));
+    if (t.frame && (t.name !== 'plain' || t.layout?.frame === 'add') && (piece || W < 700)) c.frame(t, Math.min(18, M * 0.4));
     const p = { i: pages.length, top: M + (header ? 16 : 0), bottom: H - M - (numbers || footer ? 14 : 0), notes: [] };
     pages.push(p);
     return p;

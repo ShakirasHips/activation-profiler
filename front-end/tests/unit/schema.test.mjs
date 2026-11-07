@@ -487,3 +487,16 @@ test("a design's emblem: what the picture shows, else what the document is about
   const poster = (about) => latin(docPdf(parseDoc(`---\ntype: poster\nlook: party\n---\n# Science Fair\nCome along\n\n::: picture wide | ${about}\n:::\n\nWords.`)).bytes);
   assert.equal(poster('a happy crowd of visitors'), poster('a flask'), 'the title names it when the picture says nothing');
 });
+
+test('"make the text bigger", "centre everything", "add a border": the page does them, on a document with no look of its own too (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const ts = documentTurns(['Write a one page report on remote work', 'make the text bigger', 'centre everything', 'add a border', 'change the text to say hello']);
+  assert.ok(ts.slice(1, 4).every((t) => t.restyle), 'laid out again by the page');
+  assert.deepEqual(ts[3].theme.layout, { textSize: 'big', align: 'centre', frame: 'add' });
+  assert.ok(ts[4].revise && !ts[4].restyle, 'new words go to the model');
+  const doc = '---\ntype: report\nlook: modern\n---\n# Remote Work\nPros and cons\n\nRemote work saves commuting time.\n\n## Pros\n- Flexibility';
+  const a = latin(makeDocument('pdf', doc, ts[0].about, null).bytes), b = latin(makeDocument('pdf', doc, ts[0].about, ts[3].theme, { revise: true }).bytes);
+  const size = (s) => Number(/\/F1 ([\d.]+) Tf[^(]*\(Remote work saves/.exec(s)[1]);
+  assert.ok(size(b) > size(a) * 1.1, 'bigger words');
+  assert.ok(!/ re S/.test(a) && / re S/.test(b), 'a border');
+});

@@ -26,6 +26,13 @@ export function layoutAsks(text) {
   // A page size or way round ("make it A5 landscape"), which the page sets itself.
   const page = q.match(PAGE_ASK);
   if (page) out.page = [...new Set(page.map((w) => w.toLowerCase()))].join(' ');
+  // The words' size, where things line up, and a border ("make the text bigger", "centre everything", "add a border":
+  // nothing changed, 2026-11-07).
+  if (/\b(text|words|writing|fonts?|type|everything|it all)\b[^.]*\b(bigger|larger|smaller)\b|\b(bigger|larger|smaller)\s+(text|font|type|words|writing)\b/i.test(q) && !/\b(title|headline|name)\b/i.test(q)) out.textSize = /smaller/i.test(q) ? 'small' : 'big';
+  if (/\b(left[- ]align(?:ed)?|align(?:ed)?\s+(?:it\s+|everything\s+|the text\s+)?(?:to the\s+)?left|on the left)\b/i.test(q)) out.align = 'left';
+  else if (/\b(cent(?:er|re)(?:d)?\s+(?:it|everything|the text|all)|(?:align|put)\s+(?:it\s+|everything\s+)?(?:in the\s+)?(?:cent(?:er|re)|middle))\b/i.test(q)) out.align = 'centre';
+  if (/\b(remove|no|without|drop|lose|get rid of)\b[^.]*\b(border|frame)\b/i.test(q)) out.frame = 'none';
+  else if (/\b(add|put|give it|with|draw)\b[^.]*\b(border|frame)\b/i.test(q) && !hasColour(colourAsks(q))) out.frame = 'add';
   const pic = PICTURE_OF.exec(q);
   if (pic && !/\b(remove|delete|drop|no|without)\b/i.test(q)) out.picture = pic[1].trim();
   const cols = COLUMNS.exec(q);
@@ -208,7 +215,8 @@ export function themeFor(question, prev = null, about = '') {
   if (MINIMAL.test(q) && !hasColour(asked) && !topicOf(q.replace(MINIMAL, '')) && !FONT.test(q)) return prev ? { ...prev, pictures: false, nopics: true, minimal: true } : { name: 'plain', named: true, main: null, accent: null, pictures: false, minimal: true };
   // Only where something goes: the look as it is, with that.
   const moves = layoutAsks(q);
-  if (!STYLE.test(q) && !hasColour(asked) && !PICTURES.test(q) && !DARK.test(q) && !LIGHT.test(q) && !FONT.test(q)) return prev && Object.keys(moves).length ? { ...prev, layout: { ...prev.layout, ...moves } } : prev;
+  // (A document with no look of the page's, a report, keeps them too: they were dropped, 2026-11-07.)
+  if (!STYLE.test(q) && !hasColour(asked) && !PICTURES.test(q) && !DARK.test(q) && !LIGHT.test(q) && !FONT.test(q)) return Object.keys(moves).length ? { ...(prev ?? { name: topicOf(about) ?? 'modern', named: false, main: null, accent: null, pictures: true }), layout: { ...prev?.layout, ...moves } } : prev;
   // A colour for a part keeps the look ("make the sea purple" on a camping document isn't the ocean look).
   let name = partly && prev ? prev.name : topicOf(q), cycled = false;
   if (!name) {
@@ -276,6 +284,8 @@ export function palette(spec) {
   } else if (spec?.accent) look.accent = spec.accent;
   if (look.name !== 'plain' && !spec?.main) Object.assign(look, { tableHead: look.band ?? look.accent, tableHeadInk: look.bandInk ?? 'FFFFFF' });
   if (spec?.font) Object.assign(look, { headFont: spec.font, bodyFont: spec.font });
+  if (spec?.layout?.frame === 'add' && !look.frame) look.frame = 'solid';
+  if (spec?.layout?.frame === 'none') look.frame = null;
   // Less of a colour: what is near it in the look turns to the look's other colour, or a grey if that is near too.
   for (const away of spec?.less ?? []) {
     const near = (c) => c && [0, 2, 4].reduce((d, i) => d + Math.abs(parseInt(c.slice(i, i + 2), 16) - parseInt(away.slice(i, i + 2), 16)), 0) < 140;
