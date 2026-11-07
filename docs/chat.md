@@ -1168,6 +1168,17 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       barely bigger than its words (set large in italic after "Presented to"), a newsletter was all "[Title]" and
       "[Author]" (only personal details are placeholders now), and parts of the model's own naming ("::: Member
       Attendance") lost their names (kept as small headings).
+    - *Those kinds again, and one flyer changed ten times* (`d9`, `d10`). The 4B changed the phone number it was
+      given ("Call 0400 242 334" for 0400 222 333: a number or email the request gives is the document's now),
+      appended a jumble for "add an interval after the third performance" (the page puts an item at a place in a
+      list), sent a certificate back unchanged for "add a signature line for the instructor, Dana Wu" (the page adds
+      signature lines, and they add up) and a recipe's method and checklist lost their numbers and boxes on a
+      centred card (set as a left-aligned block in the middle). A change that comes back unchanged now says so under
+      the file. On the bake-sale flyer every one of ten changes held through the rest (colours, a list, a bigger
+      title, a picture, a day, details moved, A5, a serif, the picture removed): two went to the model, eight the
+      page did in a second. "Undo that", "change it back" and "go back to how it was" now take back the last
+      change (they were answered in the chat, or kept the change), and "put a picture of mountains in the
+      background" puts one behind a poster.
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
