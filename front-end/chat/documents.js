@@ -9,7 +9,7 @@
 import { parse, plain } from './md.js';
 import { zip } from './zip.js';
 import { FACES, RG, circle, clean, n2, pdfFile, pdfText, poly, rg, widthOf, wrap } from './pdf-kit.js';
-import { CSS_FONTS, OFFICE_FONTS, PAGE_ASK, PICTURE_OF, asksForLook, layoutAsks, colourAsks, designTheme, lookSuits, mix, palette, themeFor, topicLook } from './themes.js';
+import { CSS_FONTS, OFFICE_FONTS, PAGE_ASK, PICTURE_OF, asksForLook, layoutAsks, colourAsks, designTheme, lookFor, lookSuits, mix, palette, themeFor, topicLook } from './themes.js';
 const hasColourAsk = (q) => { const c = colourAsks(q); return c.main.length > 0 || Object.keys(c.parts).length > 0; };
 import { FORMS, formLook, formOf, frontMatter } from './forms.js';
 import { formPdf, invoiceSums } from './layouts.js';
@@ -1602,7 +1602,7 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     const doc = parseDoc(markdown);
     // A look of an occasion or era the conversation doesn't call for (Christmas for a science-fair certificate, art
     // deco for a primary school assembly, the 4B's, 2026-11-07): the page's pick for the request instead.
-    if (doc.meta.look && !theme?.named && !lookSuits(doc.meta.look, `${question ?? ''} ${heard ?? ''}`)) doc.meta.look = theme?.name && lookSuits(theme.name, `${question ?? ''}`) ? theme.name : 'modern';
+    if (doc.meta.look && !theme?.named) doc.meta.look = lookFor(doc.meta.look, `${question ?? ''} ${heard ?? ''}`, theme?.name && lookSuits(theme.name, `${question ?? ''}`) ? theme.name : 'modern');
     // No kind of its own (a header lost in a rewrite: the 4B's menu came back as "---" and its title, laid out as a
     // report on an empty page): the kind asked for.
     if (!doc.meta.type && theme?.piece) doc.meta.type = theme.piece;

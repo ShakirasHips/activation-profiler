@@ -970,3 +970,14 @@ test("a look of an occasion the request doesn't call for is the page's pick: Chr
   const xmas = documentTurn('make it christmassy');
   assert.ok(!xmas || xmas.theme?.name !== 'party');
 });
+
+test("a subject's look the request doesn't call for gives way to the one its words are about, where they are about one (the 4B's garden for a dinosaur birthday, 2026-11-07)", async () => {
+  const { lookFor } = await import('../../chat/themes.js');
+  assert.equal(lookFor('garden (spring, flowers)', "Design a birthday party invitation for Leo's 5th birthday, dinosaur theme"), 'party');
+  assert.equal(lookFor('garden', "Create a dinner menu for an Italian restaurant called Nonna's"), 'kitchen');
+  assert.equal(lookFor('kitchen', 'Make a sign for my lemonade stand, 50 cents a cup'), 'kitchen', 'nothing else called for: the model\'s');
+  assert.equal(lookFor('outdoors', 'Make a 5-slide presentation about the water cycle'), 'outdoors');
+  // Its details written without bullets ("**Dress Code:** …") are kept.
+  const d = parseDoc('---\ntype: invitation\nlook: party\n---\n# Leo\n\n::: details\n**Dress Code:** Dinosaur costumes.\n**Menu:** Nuggets.\n:::');
+  assert.deepEqual(d.blocks[0].fields, [['Dress Code', 'Dinosaur costumes.'], ['Menu', 'Nuggets.']]);
+});

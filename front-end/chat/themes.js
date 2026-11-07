@@ -117,12 +117,29 @@ const OCCASION = { festive: /\b(holidays|seasonal|season'?s greetings|carols?|ad
  *  other look is. The 4B chose Christmas for a science-fair certificate, a unicorn birthday and a charity fun run, and
  *  art deco for a primary school's reading assembly (2026-11-07). */
 export function lookSuits(look, text) {
-  // (Its first word: "artdeco (1920s, galas, jazz)", the 4B's, copying the note's description.)
-  const name = (/[a-z]+(?:[ -]deco)?/.exec(String(look ?? '').toLowerCase())?.[0] ?? '').replace(/[ -]/g, '');
-  if (!(name in OCCASION)) return true;
-  const t = String(text ?? '');
+  const name = lookName(look);
+  return !(name in OCCASION) || lookCalledFor(name, text);
+}
+// (A look's first word: "artdeco (1920s, galas, jazz)", the 4B's, copying the note's description.)
+const lookName = (look) => (/[a-z]+(?:[ -]deco)?/.exec(String(look ?? '').toLowerCase())?.[0] ?? '').replace(/[ -]/g, '');
+/** Whether a text's words call for a look: its topic's words, an occasion's, or its name. */
+export function lookCalledFor(look, text) {
+  const name = lookName(look), t = String(text ?? '');
   const topic = TOPICS.find(([n]) => n === name)?.[1];
-  return (topic && new RegExp(topic.source, 'i').test(t)) || OCCASION[name].test(t) || new RegExp(`\\b${name}\\b`, 'i').test(t.replace(/art deco/gi, 'artdeco'));
+  return !!((topic && new RegExp(topic.source, 'i').test(t)) || OCCASION[name]?.test(t) || new RegExp(`\\b${name}\\b`, 'i').test(t.replace(/art deco/gi, 'artdeco')));
+}
+/** The look a document gets where its model chose one (`look`) the request (`text`) doesn't call for: an occasion's
+ *  or era's (festive, art deco…) gives way to `fallback`; a subject's (garden, ocean, outdoors, kitchen) to the look
+ *  the request's own words are about, where they are about one (the 4B's "garden (spring, flowers)" for a dinosaur
+ *  birthday, 2026-11-07: a party); otherwise the model's stands. */
+export function lookFor(look, text, fallback = 'modern') {
+  const name = lookName(look);
+  if (name in OCCASION) return lookCalledFor(name, text) ? look : fallback;
+  if (['garden', 'ocean', 'outdoors', 'kitchen'].includes(name) && !lookCalledFor(name, text)) {
+    const own = topicOf(text);
+    if (own && own !== name) return own;
+  }
+  return look;
 }
 // A describing word that is part of a name ("Bright Studio", "Fun Factory", "Modern Dental"): not the subject.
 const NAMED_WORD = /\b(?:Bright|Fun|Playful|Colou?rful|Modern|Classic|Vintage|Retro|Fancy|Sleek|Cosy|Cozy|Rustic|Elegant|Formal|Professional|Luxury|Sophisticated)(?=\s+[A-Z][a-z])|(?<=\b[A-Z][a-z]+\s+)(?:Bright|Fun|Playful|Colou?rful|Modern|Classic|Vintage|Retro|Fancy|Sleek|Cosy|Cozy|Rustic|Elegant|Formal|Professional|Luxury|Sophisticated)\b/g;
