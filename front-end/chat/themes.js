@@ -100,7 +100,10 @@ export function layoutAsks(text) {
   // references section": the model's, 2026-11-07).
   const PLACE_WORDS = /^(?:details?|date|time|venue|address|info(?:rmation)?|title|heading|name|picture|photo|image|icon|logo|heart|it|this|everything|text|price|phone(?: number)?|contact)$/i;
   const named = !mv && /\b(?:put|move)\s+(?:the\s+|my\s+)?([a-z][\w &-]{2,30}?)(?:\s+section)?\s+(first|last|(?:(?:to|at)\s+)(?:the\s+)?(?:top|start|beginning|front|end|bottom))\b/i.exec(q);
-  if (named && !PLACE_WORDS.test(named[1].trim())) out.drop = [...(out.drop ?? []), { op: 'move', what: 'section', at: named[1].trim(), to: /last|end|bottom/i.test(named[2]) ? 'end' : 'start' }];
+  // ("Put a unicorn picture at the top": a picture of it, where pictures go, not a section, 2026-11-07.)
+  const pictured = named && /^(?:an?\s+|the\s+|some\s+)?([a-z][a-z' -]{1,30}?)\s+(?:picture|image|photo|drawing|illustration|graphic|icon)$/i.exec(named[1].trim());
+  if (pictured && !PICTURE_OF.test(q)) out.picture = pictured[1].trim().toLowerCase();
+  if (named && !pictured && !PLACE_WORDS.test(named[1].trim())) out.drop = [...(out.drop ?? []), { op: 'move', what: 'section', at: named[1].trim(), to: /last|end|bottom/i.test(named[2]) ? 'end' : 'start' }];
   const gone = !cut && /\b(?:remove|delete|drop|take out|get rid of|lose)\s+(?:the\s+|my\s+)?([a-z][\w &-]{2,30}?)\s+section\b/i.exec(q);
   if (gone) out.drop = [...(out.drop ?? []), { what: 'section', at: gone[1].trim() }];
   // Headings numbered ("number the headings", 2026-11-07: answered in the chat), or not.

@@ -2086,3 +2086,11 @@ test('a title that names books gives the picture its book before the description
   assert.equal(pictureIcon('A vintage-style illustration of a cozy library interior with a warm glow from a lamp', 'Book Club December Meeting'), 'book');
   assert.equal(pictureIcon('a surfer riding a wave', 'Learn to Surf'), 'wave');
 });
+
+test('"put a unicorn picture at the top" is a picture of one where pictures go, not a section called "a unicorn picture" (2026-11-07); "put the rules section at the top" is still a section', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const q = "Make a birthday invitation for Mia's 7th, unicorn theme";
+  const t = documentTurns([q, 'put a unicorn picture at the top'])[1];
+  assert.ok(t.restyle && t.theme.layout.picture === 'unicorn' && t.theme.layout.icon === 'top' && !t.theme.layout.drop, JSON.stringify(t.theme.layout));
+  assert.equal(documentTurns([q, 'put the rules section at the top'])[1].theme.layout.drop[0].at, 'rules');
+});
