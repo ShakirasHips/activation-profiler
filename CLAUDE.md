@@ -133,7 +133,7 @@ How each method works, and every result so far, is in `docs/`, one file per area
 A change that alters how something works, or adds a result, updates its area's file in the same change, and this
 file's "Current state" if that changes.
 
-## Current state (2026-11-04)
+## Current state (2026-11-08)
 
 - **Live** at tiny-ai.duckii.dev: the chat at `/`, the packages page at `/packages/` and an About page at `/about/`.
   The guesser's page was taken down on 2026-10-28 (its address goes to the chat).
@@ -235,12 +235,12 @@ file's "Current state" if that changes.
   engine writing the header's keys (`forms.js`'s `forcer`; `docs/chat.md` *Documents with a form*). A change to a
   document's look alone (colours, a part's colour, a style, where its icon goes: "move the heart to the bottom") is
   laid out again from the reply before without the model; a checklist gets boxes and two columns; there is a winter
-  look (`docs/chat.md` *Changes to a document, checklists, and the model choosing the document*). Not released.
+  look (`docs/chat.md` *Changes to a document, checklists, and the model choosing the document*). Released 2026-11-08 (front end, `Release front-end` run 42425157556).
   Since 2026-11-07 a **layout schema** (`schema.js`: front matter over Markdown with `::: stats`, `chart`, `callout`,
   `columns`, `split`, `panel`, `picture`, `fields`, `bottom`, stacked charts, a `timeline` roadmap… and no positions) is laid out as a PDF, and natively in
   Word and slides; 2,000 DocLayNet pages and 2,000 Crello designs round-trip through it (words 90.8%/92.7%, one page kept 97%/99%); a documents
   package on it is being made, with Claude reading the data before training and the answers blind after
-  (`docs/chat.md` *The layout schema*). Not released. On this computer `?schema=1` has the chat ask in it; the 2B and
+  (`docs/chat.md` *The layout schema*). Released 2026-11-08 behind a switch: `?schema=1` on the page (live or local) has that browser ask in it; the 2B and
   4B get a note for the kind asked for (`schemaNoteAlone`), and designs were tested as a person uses them with the
   real 4B and follow-ups (`runs/build/docschema/local-4b/human.mjs`; *Designs tested as a person uses them*): most
   look and layout follow-ups are now the page's own (colours, dark, minimal, a typeface, title size, details moved,
