@@ -695,7 +695,13 @@ export function docTheme(doc, spec = null) {
   // Words always read on their page: a colour too close to the page's gives way to black or white (WCAG's ratios).
   const on = lum(t.paper) > 0.45 ? '1A1A1A' : 'FFFFFF';
   if (contrast(t.ink, t.paper) < 4.5) t.ink = on;
-  if (contrast(t.head, t.paper) < 3) t.head = on;
+  // (A colour asked for, "make the headings orange" on a cream page, darkened only as far as reads: replaced by the
+  // page's ink, the slides' headings came out black, 2026-11-07.)
+  if (contrast(t.head, t.paper) < 3) {
+    let h = t.head;
+    for (let k = 0; k < 10 && contrast(h, t.paper) < 3; k++) h = mix(h, lum(t.paper) > 0.5 ? '000000' : 'FFFFFF', 0.12);
+    t.head = contrast(h, t.paper) >= 3 ? h : on;
+  }
   if (contrast(t.accent, t.paper) < 2) t.accent = t.head;
   if (t.tableHead && contrast(t.tableHeadInk ?? 'FFFFFF', t.tableHead) < 3) t.tableHeadInk = lum(t.tableHead) > 0.45 ? '1A1A1A' : 'FFFFFF';
   return t;

@@ -1139,3 +1139,12 @@ test('"add a picture of cookies" on a recipe card: a cookie, drawn as a small em
   const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, qs[0], ts[2].theme, { revise: true }).bytes);
   assert.equal((pdf.match(/\/Type \/Page\b/g) ?? []).length, 1, 'one page');
 });
+
+test('"make the headings orange" on a cream deck: orange headings, darkened only as far as they read, not black (the 4B\'s pitch deck, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const ts = documentTurns(['Make a 5-slide pitch deck for a dog-walking app called Walkies', 'make the headings orange']);
+  const md = '---\ntype: slides\nlook: outdoors\n---\n# Walkies\nA pitch\n\n## The Problem\n- Walks get skipped';
+  const head = /\.slide h2 \{ color: #([0-9A-F]{6})/.exec(makeDocument('pptx', md, ts[0].about, ts[1].theme, { revise: true }).html)[1];
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(head.slice(i, i + 2), 16));
+  assert.ok(r > g + 40 && g > b + 20, `orange: #${head}`);
+});
