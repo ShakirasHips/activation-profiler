@@ -819,3 +819,11 @@ test("a table without bars at its ends is a table (a sign-up sheet's printed as 
   const gaps = xs.slice(1).map((x, k) => x - xs[k]);
   assert.ok(Math.max(...gaps) - Math.min(...gaps) < 1, `even columns (${gaps.map(Math.round)})`);
 });
+
+test('a small design with more than its page holds moves up a size (A5, then A4) rather than onto a second tiny page; an asked-for size stays (2026-11-07)', () => {
+  const long = '---\ntype: business card\n---\n# Lily Johnson\nEvent Coordinator\n\n' + Array.from({ length: 10 }, (_, k) => `## Part ${k}\n\nSome words about the event and what to bring along.`).join('\n\n');
+  const pdf = latin(docPdf(parseDoc(long)).bytes);
+  assert.equal((pdf.match(/\/Type \/Page\b/g) ?? []).length, 1);
+  assert.ok(!pdf.includes('/MediaBox [0 0 255.12 155.91]'), 'not the business card size');
+  assert.ok(latin(docPdf(parseDoc('---\ntype: business card\n---\n# Sam Lee\nPhotographer')).bytes).includes('/MediaBox [0 0 255.12 155.91]'), 'a short one keeps it');
+});

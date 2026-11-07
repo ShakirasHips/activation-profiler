@@ -663,7 +663,16 @@ const muted = (t) => mix(t.ink, t.paper, 0.38);
  */
 export function docPdf(doc, theme = null) {
   const t = docTheme(doc, theme);
-  const [W, H] = pageSize(doc.meta);
+  let [W, H] = pageSize(doc.meta);
+  // A small piece (a ticket, a business card) with more on it than its page holds even at its smallest type, on a page
+  // its kind chose (none asked for): the next size up, A5 then A4, rather than a second tiny page (the 2B's business
+  // cards ran to two, 2026-11-07).
+  if (!doc.meta.page && !doc.meta.size && W * H < 419.53 * 595.28 * 0.9 && PIECE.test(doc.meta.type ?? '') && !yes(doc.meta.flow)) {
+    for (const [w, h] of [[W, H], [419.53, 595.28], [595.28, 841.89]]) {
+      [W, H] = W > H && w < h ? [h, w] : [w, h];
+      if (layout(doc, t, W, H, { piece: true, scale: 0.45, pics: 0.4 }).pages === 1) break;
+    }
+  }
   const piece = !yes(doc.meta.flow) && (PIECE.test(doc.meta.type ?? '') || (W < 450 && H < 650 && !doc.blocks.some((b) => b.type === 'table' && b.rows.length > 8)));
   // A piece is fitted to its one page: laid out at the largest scale that fits.
   // Its pictures give way first: the type is fitted with them small, then they grow into the room left.

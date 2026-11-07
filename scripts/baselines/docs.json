@@ -2,16 +2,16 @@
   "written": "2026-11-07",
   "roundTrip": {
     "doclaynet": {
-      "words": 90.9,
-      "place": 13.1,
-      "order": 0.703,
-      "onePage": 97.15
+      "words": 90.7,
+      "place": 13.2,
+      "order": 0.702,
+      "onePage": 98.65
     },
     "crello": {
-      "words": 93.1,
-      "place": 15.2,
-      "order": 0.935,
-      "onePage": 99
+      "words": 93,
+      "place": 15.1,
+      "order": 0.936,
+      "onePage": 99.55
     }
   },
   "answers": {
@@ -20,15 +20,15 @@
       "of": 235
     },
     "base": {
-      "valid": 111,
+      "valid": 113,
       "of": 235
     },
     "base-2b": {
-      "valid": 165,
+      "valid": 168,
       "of": 235
     },
     "base-4b": {
-      "valid": 198,
+      "valid": 203,
       "of": 235
     }
   }
