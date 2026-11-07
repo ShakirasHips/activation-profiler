@@ -1147,6 +1147,17 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       box-drawn line under a title (printed "?????"), slot words as text, and its poster five times over: each is
       left out or stopped now, and a change to a document is asked without a skeleton. Menus are set as dishes in
       Word too (a dotted tab to the price).
+    - *Think on, and the 2B* (`d6`, `d7`). With Think on (a desktop's default) the 4B's thinking ran to the 3,072-token
+      cap before nearly every design, about three minutes for 140 words, and 178 s before adding a school's name to a
+      poster; its designs without thinking were as good. A document now thinks 1,024 tokens at most and a change to
+      one doesn't think at all (on every model; a page test reads what the page asks). "Make it look vintage" went to
+      the model as an edit (a look now), a rewrite that lost its header's type was laid out as a report (the kind
+      asked for now), a deck's cover was gold on gold (its ink reads on its banner now), a checklist or menu "put in a
+      spreadsheet" was a column of lines (a table now), and a Text view showed the schema's header and `:::` lines
+      (the words now). The 2B is three to ten times as fast (5–17 s a turn) but follows the slot note less: it kept
+      values in their slots' brackets ("type: <invitation>", "Time: <3:00 PM>"), left slots unfilled and invented a
+      date against the request; the page now tells a filled slot from an unfilled one, but its content wants the
+      documents package the plan gives it.
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
