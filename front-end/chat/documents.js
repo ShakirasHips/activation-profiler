@@ -365,7 +365,7 @@ function docxBody(blocks, t, ids, nested = false) {
       // Dishes with prices (schema.js's menuItems): the name bold, the price at the right margin on a dotted
       // leader, what is in it in italics under them (the menu as Word was run-on lines, "[£6.50]" and all).
       for (const d of menuItems(b)) {
-        out.push(`<w:p><w:pPr><w:keepNext/><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${WORD_TEXT}"/></w:tabs><w:spacing w:before="120" w:after="0"/></w:pPr>${wRun(d.name, { b: true, colour: themed ? t.head : null })}<w:r><w:tab/></w:r>${wRun(d.price, { b: true, colour: themed ? t.accent : null })}</w:p>`);
+        out.push(`<w:p><w:pPr><w:keepNext/><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${WORD_TEXT}"/></w:tabs><w:spacing w:before="120" w:after="0"/></w:pPr>${wRun(d.name, { b: true, colour: themed ? t.head : null })}<w:r><w:tab/></w:r>${wRun(d.price, { b: true, colour: themed ? t.accent : null, sz: /^(price|cost|fee)$/.test(t.layout?.stress ?? '') ? 30 : 0 })}</w:p>`);
         if (d.desc) out.push(wPara(wRun(d.desc, { i: true, sz: 19, colour: mix(t.ink, t.paper, 0.35) }), { after: 60 }));
       }
     } else if (b.type === 'list') docxList(b, 0, out, t);

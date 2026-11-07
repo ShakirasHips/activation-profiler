@@ -1017,3 +1017,14 @@ test('a certificate is landscape and its made-up date is today\'s; "move the dat
   assert.ok(!ts[2].restyle, 'a new value is the model\'s');
   assert.deepEqual(parseDoc('# A\n\n::: fields\n- 14 March, 10:00 AM to 2:00 PM\n- Where: School Hall\n:::').blocks[0].fields, [['', '14 March, 10:00 AM to 2:00 PM'], ['Where', 'School Hall']]);
 });
+
+test('"make the prices stand out" on a menu sets its prices larger, in the PDF and Word (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const ts = documentTurns(['Make a menu for a breakfast cafe called Sunny Side with 8 dishes and prices', 'make the prices stand out']);
+  assert.ok(ts[1].restyle && ts[1].theme.layout.stress === 'price');
+  const md = '---\ntype: menu\nlook: kitchen\n---\n# Sunny Side\n\n## Breakfast\n- **Eggs Benedict** - Poached eggs; $16\n- **Pancakes** - Maple syrup; $14';
+  const size = (theme) => Number(/\/F\d+ ([\d.]+) Tf [^\n]*?Td \(\$16\)/.exec(new TextDecoder('latin1').decode(makeDocument('pdf', md, ts[0].about, theme, { revise: true }).bytes))?.[1]);
+  assert.ok(size(ts[1].theme) > size(ts[0].theme) * 1.25, `${size(ts[0].theme)} -> ${size(ts[1].theme)}`);
+  const w = new TextDecoder().decode(unzip(makeDocument('docx', md, ts[0].about, ts[1].theme, { revise: true }).bytes).find((f) => f.name === 'word/document.xml').data);
+  assert.match(w, /<w:sz w:val="30"\/><\/w:rPr><w:t xml:space="preserve">\$16</);
+});

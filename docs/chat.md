@@ -1207,6 +1207,20 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       "[placeholder]"s became "[website]", "[phone]" and "Call [phone]"; only in a printed piece, a letter or a CV,
       where the details are the person's own (a report's helplines and sources are real). Every other follow-up held:
       a reward added, the names bigger, navy and gold, an RSVP line, a vegetarian section, A5, a yellow background.
+    - *A dinosaur party, a yoga flyer, a certificate and a science fair* (`d15`), with the 4B's choice of look read
+      against every round's: it chose Christmas for a science-fair certificate, a December unicorn birthday and a
+      charity fun run, art deco for a primary school's reading assembly and a science fair, autumn for a November
+      newsletter (spring here) and a garden for a dinosaur party. A look of an occasion or era (festive, art deco,
+      winter, autumn) now needs the conversation's words (`lookSuits`), and a subject's (garden, ocean, outdoors,
+      kitchen) gives way where the request is about another (`lookFor`); a lemonade stand's kitchen stands. "Make it
+      calmer looking" went to the model, which wrote "look: calm, serene, soft", laid out in the default navy: calmer,
+      softer, muted or pastel is the page's now (the look's colours greyed and lightened, `soft`), and a rewrite's
+      made-up look keeps the one before. "Make the price stand out more" came back unchanged (a detail asked to stand
+      out is set large, bold and in the accent colour, in the PDF and Word: `stress`), "move the date to the top" went
+      to the model, which dropped the details' names (the page's, where no new value is given), a time's colon split
+      "10:00 AM" into a key and a value, the note's look description ("outdoor: camping, hiking, yoga") was printed
+      before a second header, and a certificate was portrait with a made-up 2023 date (an award certificate is
+      landscape and dated today, a long one with tables stays portrait). The dinosaur party's five changes all held.
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
