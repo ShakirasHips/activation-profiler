@@ -659,6 +659,30 @@ export function sheets(markdown) {
       out.push({ title, rows: b.code.split('\n').filter((l) => l.trim()).map((l) => csvCells(l, sep)) });
     }
   }
+  // No tables: a checklist as its items in sections with a Done column, a menu as its dishes and prices (a camping
+  // checklist "put in a spreadsheet" was one column of "[ ] Tent" lines, 2026-11-07).
+  if (!out.length) {
+    const lists = blocks.filter((b) => b.type === 'list'), items = lists.flatMap((b) => b.items);
+    if (items.length >= 2 && items.filter((it) => /^\s*\[[ xX✓✔]?\]/.test(plain(it.lines[0]))).length >= items.length * 0.6) {
+      const rows = [['Section', 'Item', 'Done']];
+      let section = '';
+      for (const b of blocks) {
+        if (b.type === 'heading' && b.level > 1) section = plain(b.runs);
+        else if (b.type === 'list') for (const it of b.items) { const m = /^\s*\[([ xX✓✔]?)\]\s*(.*)$/.exec(plain(it.lines[0])); rows.push([section, m ? m[2] : plain(it.lines[0]), m && m[1].trim() ? '✓' : '']); }
+      }
+      return [{ title: null, rows }];
+    }
+    const dishes = lists.map((b) => menuItems(b));
+    if (lists.length && dishes.every(Boolean)) {
+      const rows = [['Section', 'Dish', "What's in it", 'Price']];
+      let section = '', k = 0;
+      for (const b of blocks) {
+        if (b.type === 'heading' && b.level > 1) section = plain(b.runs);
+        else if (b.type === 'list') for (const d of dishes[k++]) rows.push([section, d.name, d.desc, d.price]);
+      }
+      return [{ title: null, rows }];
+    }
+  }
   if (!out.length) {
     const lines = [];
     for (const b of blocks) {

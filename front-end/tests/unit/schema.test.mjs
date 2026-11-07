@@ -530,3 +530,13 @@ test("a rewrite that lost its header's type is the kind asked for; \"$[Price]\" 
   const d = parseDoc('---\ntype: menu\n---\n# Bean\n\n- **Espresso** - Double shot $[Price]\n- **Latte** - Milky $[Price]');
   assert.deepEqual(menuItems(d.blocks.find((b) => b.type === 'list'), true).map((x) => [x.desc, x.price]), [['Double shot', '$[Price]'], ['Milky', '$[Price]']]);
 });
+
+test('a checklist or a menu put in a spreadsheet is a table: section, item, done; section, dish, what is in it, price (2026-11-07)', async () => {
+  const { sheets, documentTurns } = await import('../../chat/documents.js');
+  const list = sheets(schemaMarkdown('---\ntype: checklist\n---\n# Camping\n\n## Shelter\n- [ ] Tent\n- [x] Sleeping bag\n\n## Food\n- [ ] Stove'));
+  assert.deepEqual(list[0].rows, [['Section', 'Item', 'Done'], ['Shelter', 'Tent', ''], ['Shelter', 'Sleeping bag', '✓'], ['Food', 'Stove', '']]);
+  const menu = sheets(schemaMarkdown('---\ntype: menu\n---\n# Bean\n\n## Drinks\n- **Espresso** - rich $3.50\n- **Latte** - milky $4.50'));
+  assert.deepEqual(menu[0].rows[1], ['Drinks', 'Espresso', 'rich', '$3.50']);
+  assert.deepEqual(sheets('# Notes\n\nSome words.\n\n- one\n- two')[0].rows, [['Notes'], ['Some words.'], ['one'], ['two']], 'other replies: their lines');
+  assert.equal(documentTurns(['make a packing checklist for a weekend camping trip as a PDF', 'put it in a spreadsheet'])[1].kind, 'xlsx');
+});
