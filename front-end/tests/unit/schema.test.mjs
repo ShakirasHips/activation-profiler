@@ -765,3 +765,13 @@ test('name tags: a tag for each person, with the event, laid out two to a row (t
   for (const n of ['Ana Silva', 'Ben Okoro', 'Chloe Martin']) assert.ok(pdf.includes(`(${n}) Tj`), n);
   assert.equal((pdf.match(/\(DevDays 2027\) Tj/g) ?? []).length, 4, 'the event on each tag, and as the title');
 });
+
+test('name tags in Word (a table of bordered tags) and slides (a line each): none lost (2026-11-07)', async () => {
+  const { documentTurn } = await import('../../chat/documents.js');
+  const t = documentTurn('Make name tags for a conference: Ana Silva, Ben Okoro and Chloe Martin');
+  const md = '---\ntype: name tags\n---\n# DevDays 2027\n\n## Ana Silva\nSpeaker\n\n## Ben Okoro\n\n## Chloe Martin\nOrganiser';
+  const xml = new TextDecoder().decode(unzip(makeDocument('docx', md, t.about, t.theme).bytes).find((f) => f.name === 'word/document.xml').data);
+  for (const n of ['Ana Silva', 'Ben Okoro', 'Chloe Martin', 'Organiser']) assert.ok(xml.includes(`>${n}<`), n);
+  assert.ok(/<w:insideV w:val="single"/.test(xml), 'lines to cut on');
+  assert.ok(makeDocument('pptx', md, t.about, t.theme).html.includes('Chloe Martin — Organiser'));
+});

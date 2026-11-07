@@ -461,7 +461,12 @@ function docxSchemaBlock(b, t, ids) {
     // A roadmap in Word: its items and their dates as a table, the one that matters bold.
     case 'timeline': return [...(b.title ? [wPara(wRun(b.title, { b: true, colour: t.head }), { after: 80, keep: true })] : []), wTable(b.items.map((it) => [wCell(wPara(wRun(it.label, { b: it.key }), { after: 0 }), W0 * 0.6, { pad: 50 }), wCell(wPara(wRun(it.when, { b: it.key, colour: it.key ? t.accent : muted }), { after: 0 }), W0 * 0.4, { pad: 50 })]), [W0 * 0.6, W0 * 0.4])];
     case 'cover': return [inner(b.blocks), '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'];
-    case 'columns': return [wSection(1), inner(b.blocks), wSection(b.n)];
+    // Name tags (columns of tags): a table of bordered cells, two to a row, each the event, the name large, the role.
+    case 'columns': if (b.blocks.length && b.blocks.every((x) => x.type === 'tag')) {
+      const w = WORD_TEXT / 2, rows = [];
+      for (let k = 0; k < b.blocks.length; k += 2) rows.push(b.blocks.slice(k, k + 2).map((x) => wCell(wPara(wRun(x.event ?? '', { b: true, sz: 16, colour: t.accent }), { jc: 'center', after: 120 }) + wPara(wRun(x.name, { b: true, sz: 44, colour: t.head }), { jc: 'center', after: 60 }) + wPara(wRun(x.role ?? '', { sz: 18, colour: muted }), { jc: 'center', after: 120 }), w, { pad: 200 })));
+      return [wTable(rows.map((r) => (r.length < 2 ? [...r, wCell(wPara(''), w)] : r)), [w, w], 80).replace(NO_BORDERS, `<w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((x) => `<w:${x} w:val="single" w:sz="6" w:space="0" w:color="${t.line ?? '999999'}"/>`).join('')}</w:tblBorders>`)];
+    } else return [wSection(1), inner(b.blocks), wSection(b.n)];
     case 'unknown': { const label = unknownLabel(b); return [...(label && b.blocks.length ? [docxPara(docxRuns([{ t: label }]), 'Heading3')] : []), inner(b.blocks)]; }
     case 'bottom': case 'centre': case 'group': return [inner(b.blocks)];
     default: return [];
@@ -919,6 +924,7 @@ export function schemaSlides(doc) {
       else if (b.type === 'action') visual({ kind: 'action', text: b.text });
       else if (b.type === 'caption') bullet(b.text);
       else if (b.type === 'timeline') for (const it of b.items) bullet(`${it.label} — ${it.when}`);
+      else if (b.type === 'tag') bullet(b.role ? `${b.name} — ${b.role}` : b.name);
       else if (b.blocks) walk(b.blocks);
     }
   };
