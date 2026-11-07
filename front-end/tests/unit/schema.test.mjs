@@ -1573,3 +1573,10 @@ test('an infographic fills its page as a printed piece, not in the plain look un
   assert.ok(size('Sort your trash') > 16, `large (${size('Sort your trash')})`);
   assert.notEqual(pdf, new TextDecoder('latin1').decode(makeDocument('pdf', md, q, { name: 'plain', named: true, main: null, accent: null, pictures: false }).bytes));
 });
+
+test('university writing is made as a document: a literature review, a dissertation chapter, a reflective journal entry (essays), an annotated bibliography, a policy brief; asking about one or for help with one is a question (2026-11-07)', async () => {
+  const { documentTurn, whatOf } = await import('../../chat/documents.js');
+  for (const q of ['Write a literature review on screen time and sleep in teenagers', 'Write a 500-word reflective journal entry on my first nursing placement', 'Write a 2000-word dissertation chapter on urban heat islands']) { assert.equal(documentTurn(q)?.kind, 'docx', q); assert.equal(whatOf(q), 'essay', q); }
+  for (const q of ['Write an annotated bibliography on climate policy', 'Write a policy brief on housing affordability']) assert.equal(documentTurn(q)?.kind, 'docx', q);
+  for (const q of ['what is a literature review?', 'help me with my assignment on photosynthesis']) assert.equal(documentTurn(q), null, q);
+});
