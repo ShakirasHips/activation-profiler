@@ -1326,6 +1326,13 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       line under it: The Grand Ballroom"), "[weight placeholder]", 48 invented guests (names the conversation
       didn't give are lines to write on), and the infographic laid out as a short report at the top of a plain page
       (a printed piece now, in a look with pictures).
+    - *Casual asks live* (`d26`). "Too plain", "tone it down a bit", "I don't like the pink", "make the time stand
+      out", "jazz it up", "everything is too small" and "put the address at the bottom" were all the page's and did
+      what was asked. "Bigger pic" on an invitation turned its emblem into a pale box with a small icon (the emblem is
+      larger now), "can the title be on one line" left it on two (it is sized to fit one now, its banner too), and a
+      coding club's emblem was a star (a laptop now; not for a dress code). University writing (a literature review,
+      a dissertation chapter, a reflective journal entry, an annotated bibliography, a policy brief) was answered in
+      the chat; it is made as a Word document now, the reflective pieces as essays.
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
