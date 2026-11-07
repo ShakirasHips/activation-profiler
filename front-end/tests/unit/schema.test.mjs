@@ -500,3 +500,9 @@ test('"make the text bigger", "centre everything", "add a border": the page does
   assert.ok(size(b) > size(a) * 1.1, 'bigger words');
   assert.ok(!/ re S/.test(a) && / re S/.test(b), 'a border');
 });
+
+test('a menu whose prices are placeholders ("[Price]", no prices given) still has them in the price\'s place (2026-11-07)', async () => {
+  const { menuItems } = await import('../../chat/schema.js');
+  const d = parseDoc('---\ntype: menu\n---\n# Bean There\n\n## Drinks\n- **Espresso** - Double shot of rich espresso [Price]\n- **Cappuccino** - Steamed milk, espresso and foam [Price]');
+  assert.deepEqual(menuItems(d.blocks.find((b) => b.type === 'list'), true).map((x) => [x.desc, x.price]), [['Double shot of rich espresso', '[Price]'], ['Steamed milk, espresso and foam', '[Price]']]);
+});
