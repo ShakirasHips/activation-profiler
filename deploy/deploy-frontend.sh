@@ -85,8 +85,10 @@ rm -f "$TMP" "$PREV"
 # added later is too: the code page (/code/, 2026-11-02) wasn't on a list written by hand, and CloudFront went on
 # serving a day-old copy of it whose scripts a later deploy had removed, so the panel showed "Not found".
 PAGES=$(cd "$DIST" && find . -mindepth 2 -name index.html | sed 's#^\./##; s#/index\.html$##; s#.*#/&/*#' | sort -u)
+# And every file at the top, found from the build too: a list written by hand left out assets.json and sw.js, and
+# CloudFront served the day-old assets.json after a release (2026-11-08), so the service worker kept the old files.
+TOP=$(cd "$DIST" && find . -maxdepth 1 -type f | sed 's#^\./#/#' | sort)
 # shellcheck disable=SC2086
-aws cloudfront create-invalidation --distribution-id "$(output DistributionId)" --paths "/" "/chat/*" $PAGES \
-  "/404.html" "/favicon.svg" "/favicon.ico" "/apple-touch-icon*" "/og.png" "/robots.txt" "/sitemap.xml" "/fonts/*" \
+aws cloudfront create-invalidation --distribution-id "$(output DistributionId)" --paths "/" "/chat/*" "/fonts/*" $PAGES $TOP \
   --query Invalidation.Id --output text > /dev/null
 echo "Pages at $URL"
