@@ -156,6 +156,12 @@ export function menuItems(b, menu = false) {
   }
   return out;
 }
+/** An unknown block's name as the model wrote it ("::: Member Attendance": "Member Attendance"), or '' for one of a
+ *  word that names no heading ("::: RSVP" kept as "RSVP"). */
+export function unknownLabel(b) {
+  const words = [b.name, b.title].filter(Boolean).join(' ').replace(/[:|]+/g, ' ').trim();
+  return /[a-z]/i.test(words) && words.length <= 40 ? (words[0].toUpperCase() + words.slice(1)).replace(/\s+/g, ' ') : '';
+}
 // Blocks with content of their own (not a picture, a break or the contents).
 const TAKES = new Set(['stats', 'chart', 'callout', 'quote', 'fields', 'signature', 'action', 'panel', 'sidebar', 'bottom', 'caption', 'timeline', 'group', 'centre', 'columns', 'split']);
 // …said of the document itself ("the card features", "the text is printed", "the name … is centred").
@@ -249,6 +255,8 @@ function blocksIn(lines, notes) {
       const name = open[1].toLowerCase();
       let args = open[2].replace(/^\|\s*/, '').replace(/\s*\|\s*$/, '').split(/\s+\|\s+/).map((s) => s.trim()).filter(Boolean);
       const type = ALIAS[name] ?? 'unknown';
+      // "::: Quote of the Month": a title over the quote, not who said it.
+      if (type === 'quote' && /^of\b/i.test(args[0] ?? '')) { flush(); out.push({ type: 'heading', level: 3, runs: [{ t: `Quote ${args.shift()}` }] }); }
       // A block that only says how it should look ("::: colour palette | Pink, Gold, and White", the 4B): not content.
       if (type === 'unknown' && /^(colou?rs?|palette|theme|style|look|fonts?|design|layout)$/.test(name)) { i = j; continue; }
       // Its content written into the opener in the note's shorthand ("::: stats (- 60% | Brown Material)",
@@ -515,7 +523,7 @@ function block(type, name, args, inner, notes) {
       // "- Louis Armstrong", ":::", the 4B): that way round.
       else if (/^\s*["“]/.test(args[0] ?? '') && /^\s*[-—–]/.test(inner.find((l) => l.trim()) ?? '') && inner.filter((l) => l.trim()).length === 1) { by = text; text = args[0]; }
       // Who said it after the closing mark, inside the words ("\"Most people buy coffee…\" - Coffee Industry Report").
-      const said = /^\s*["“](.+?)["”]\s*[-—–]+\s*(.+)$/.exec(text);
+      const said = /^\s*["“](.+?)["”]\s*(?:[-—–]+\s*)?([A-Z][^"“”]{2,60})$/.exec(text);
       if (said && !by) { text = said[1]; by = said[2]; }
       text = text.replace(/^["“”']+|["“”']+$/g, '').trim();
       return { type: 'quote', pull: true, text, by: by.replace(/^[-—–\s]+/, '') };
@@ -1092,7 +1100,9 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
       case 'footer': footer = inl(b.blocks.map((x) => (x.type === 'para' ? x.lines.map(plain).join(' ') : '')).join(' ')) || footer; return [];
       case 'header': header = inl(b.blocks.map((x) => (x.type === 'para' ? x.lines.map(plain).join(' ') : '')).join(' ')) || header; return [];
       case 'cover': case 'sidebar': return [];
-      case 'unknown': unknown.push(b.name); return b.blocks.flatMap((x) => atomsOf(x, w, al));
+      // A part of the model's own naming ("::: Member Attendance", "::: Quote of the Month"): its name as a small heading
+      // over what is in it (the name was lost, 2026-11-07).
+      case 'unknown': { unknown.push(b.name); const label = unknownLabel(b); return [...(label && b.blocks.length ? atomsOf({ type: 'heading', level: 3, runs: [{ t: label }] }, w, al) : []), ...b.blocks.flatMap((x) => atomsOf(x, w, al))]; }
       default: unknown.push(b.type); return [];
     }
   };
@@ -1707,7 +1717,7 @@ ${SKELETONS[shape]}
 
 A part that isn't Markdown opens with a ::: line naming it and closes with a ::: line; what is in it goes on the lines between, never on the ::: line. If the request names colours, a page size or columns, put them in the header as it names them.
 
-Colours, fonts, sizes and where things go are set by the page: never write them into the document's words. Use what the request gives, and write the rest in full. Never make up people's names, dates, times, places, quotes, phone numbers, emails or web addresses the request doesn't give: a short [placeholder] instead. No buttons: this is a printed file. Say what each part is, never where it goes or how big: the page lays it out. Say nothing about how to make, style, save or print it.)`;
+Colours, fonts, sizes and where things go are set by the page: never write them into the document's words. Use what the request gives, and write the rest in full: ideas, descriptions, suggestions, real books, dishes or places. Only people's names, dates, times, addresses, quotes, phone numbers, emails and web addresses the request doesn't give are a short [placeholder]. No buttons: this is a printed file. Say what each part is, never where it goes or how big: the page lays it out. Say nothing about how to make, style, save or print it.)`;
 }
 /** The note for a document of no known kind (a report), as tests and the page's checks read it. */
 export const SCHEMA_NOTE_ALONE = schemaNoteAlone(null, 'pdf');

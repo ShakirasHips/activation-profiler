@@ -13,7 +13,7 @@ import { CSS_FONTS, OFFICE_FONTS, PAGE_ASK, PICTURE_OF, asksForLook, layoutAsks,
 const hasColourAsk = (q) => { const c = colourAsks(q); return c.main.length > 0 || Object.keys(c.parts).length > 0; };
 import { FORMS, formLook, formOf, frontMatter } from './forms.js';
 import { formPdf, invoiceSums } from './layouts.js';
-import { CHANGE_HEAD, STATUS_HEAD, TONE, TOTAL_ROW, changeOf, docPdf, docSpec, docTheme, isSchema, menuItems, parseDoc, schemaMarkdown, statusTone } from './schema.js';
+import { CHANGE_HEAD, STATUS_HEAD, TONE, TOTAL_ROW, changeOf, docPdf, docSpec, docTheme, isSchema, menuItems, parseDoc, schemaMarkdown, statusTone, unknownLabel } from './schema.js';
 import { ART_ROOM, WORD_PICTURE_NS, artShapes, circle as circlePath, dmlShapes, iconFor, iconShapes, iconSvg, pdfShapes, svgShapes, wordPicture } from './pictures.js';
 
 const WRITE = /\b(write|draft|make|create|generate|prepare|produce|put together|compose|type up|give me|need|want|design|lay out|layout|typeset|style|render|redesign|do (?:me |us )?(?:a|an|some)|(?:can|could|may) (?:i|we) (?:have|get)|i'?d (?:like|love)|i would (?:like|love)|how about)\b/i;
@@ -439,7 +439,8 @@ function docxSchemaBlock(b, t, ids) {
     case 'timeline': return [...(b.title ? [wPara(wRun(b.title, { b: true, colour: t.head }), { after: 80, keep: true })] : []), wTable(b.items.map((it) => [wCell(wPara(wRun(it.label, { b: it.key }), { after: 0 }), W0 * 0.6, { pad: 50 }), wCell(wPara(wRun(it.when, { b: it.key, colour: it.key ? t.accent : muted }), { after: 0 }), W0 * 0.4, { pad: 50 })]), [W0 * 0.6, W0 * 0.4])];
     case 'cover': return [inner(b.blocks), '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'];
     case 'columns': return [wSection(1), inner(b.blocks), wSection(b.n)];
-    case 'bottom': case 'centre': case 'group': case 'unknown': return [inner(b.blocks)];
+    case 'unknown': { const label = unknownLabel(b); return [...(label && b.blocks.length ? [docxPara(docxRuns([{ t: label }]), 'Heading3')] : []), inner(b.blocks)]; }
+    case 'bottom': case 'centre': case 'group': return [inner(b.blocks)];
     default: return [];
   }
 }

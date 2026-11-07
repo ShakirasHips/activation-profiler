@@ -476,7 +476,7 @@ test('"add a picture of a lemon": the page sets what the picture shows (or adds 
   const sign = '---\ntype: poster\nlook: kitchen\n---\n# Lemonade\n50 cents\n\nCold and fresh.\n\n::: fields\n- Price: 50 cents\n:::';
   const pdf = latin(makeDocument('pdf', sign, ts[1].about, ts[1].theme, { revise: true }).bytes);
   assert.ok(/ c [\d.]+ [\d.]+ [\d.]+ [\d.]+ [\d.]+ [\d.]+ c /.test(pdf), 'a picture added where there was none');
-  assert.ok(schemaNoteAlone('poster', 'pdf').includes('dates, times, places'));
+  assert.ok(schemaNoteAlone('poster', 'pdf').includes('dates, times, addresses'));
 });
 
 test("a design's emblem: what the picture shows, else what the document is about (a science fair had a gift), a flask for science (2026-11-07)", async () => {
@@ -652,4 +652,14 @@ test("a certificate's name, its first heading, is set large in the title's itali
 test('a certificate heading is its name only after "Presented to" (not "Annual Membership Certificate")', () => {
   const pdf = latin(docPdf(parseDoc('---\ntype: certificate\nlook: elegant\n---\n# Green Leaf Yoga\nCongratulations\n\n## Annual Membership Certificate\n\nWords.')).bytes);
   assert.ok(!/\/F9 [\d.]+ Tf[^(]*\(Annual Membership Certificate\) Tj/.test(pdf));
+});
+
+test("a part of the model's own naming keeps its name as a small heading (\"::: Member Attendance\"), and the note asks for real suggestions, not placeholders (a book club newsletter was all [Title] and [Author])", async () => {
+  const { schemaNoteAlone } = await import('../../chat/schema.js');
+  const d = parseDoc('---\ntype: newsletter\n---\n# Club\n\n::: Member Attendance\n- 12 | Expected attendees\n:::\n\n::: Quote of the Month\n> "Books are a uniquely portable magic." Stephen King\n:::');
+  const pdf = latin(docPdf(d).bytes);
+  assert.ok(pdf.includes('(Member Attendance) Tj') && pdf.includes('(Quote of the Month) Tj'));
+  const xml = new TextDecoder().decode(unzip(makeDocument('docx', '---\ntype: newsletter\n---\n# Club\n\n::: Member Attendance\n- 12 attending\n:::', 'a newsletter').bytes).find((f) => f.name === 'word/document.xml').data);
+  assert.ok(xml.includes('>Member Attendance<'));
+  assert.ok(schemaNoteAlone(null, 'docx').includes('real books, dishes or places'));
 });
