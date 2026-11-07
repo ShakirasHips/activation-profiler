@@ -619,3 +619,13 @@ test("a programme: a printed design with a running order of its own (a concert's
   const d = parseDoc('---\ntype: programme\n---\n# Concert\n\n::: stats\n- 01 act | [placeholder]\n- 02 act | [placeholder]\n:::\n\n::: stats\n- 6 | performances\n:::');
   assert.deepEqual(d.blocks.filter((b) => b.type === 'stats').map((b) => b.tiles.length), [1], 'tiles of placeholders dropped');
 });
+
+test('every form the page knows has a shape for a model answering alone (a recipe card got the report\'s: ingredients as tiles, a chart of the baking time), 2026-11-07', async () => {
+  const { schemaNoteAlone } = await import('../../chat/schema.js');
+  const { FORMS } = await import('../../chat/forms.js');
+  assert.ok(schemaNoteAlone('recipe', 'pdf').includes('## Ingredients') && schemaNoteAlone('recipe', 'pdf').includes('## Method'));
+  assert.ok(schemaNoteAlone('letter', 'docx').includes('Dear <the person>,'));
+  assert.ok(schemaNoteAlone('invoice', 'pdf').includes('| Item | Qty | Price | Amount |'));
+  const report = schemaNoteAlone(null, 'pdf');
+  for (const form of Object.keys(FORMS)) if (!['article', 'cover'].includes(form)) assert.notEqual(schemaNoteAlone(form, 'pdf'), report, `${form} has its own shape`);
+});

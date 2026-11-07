@@ -1604,6 +1604,51 @@ A slide with numbers can have one of these in place of points:
 ::: bottom
 <thanks, or what happens after>
 :::`,
+  // (A banana bread recipe card got the report's: its ingredients as tiles and a chart of the baking time.)
+  recipe: `# <the dish>
+<a line about it>
+
+<a sentence or two about the dish>
+
+::: fields
+- Serves: <how many>
+- Prep: <the time>
+- Cook: <the time>
+:::
+
+## Ingredients
+- <amount> <ingredient>
+- <amount> <ingredient>
+
+## Method
+1. <a step, in a full sentence>
+2. <the next step>`,
+  letter: `# <the subject>
+<the sender's name and details, as the request gives them>
+
+<the date>
+
+Dear <the person>,
+
+<the letter, in a few paragraphs>
+
+<a closing, such as Yours sincerely>
+<the sender's name>`,
+  invoice: `# Invoice <its number>
+<the business's name>
+
+::: fields
+- Date: <the date>
+- To: <the client>
+- Due: <the date it is due>
+:::
+
+| Item | Qty | Price | Amount |
+|---|---|---|---|
+| <an item> | <how many> | <its price> | <the amount> |
+| Total | | | <the total> |
+
+<how to pay>`,
   cv: `# <the person's name>
 <the role they want>
 
@@ -1637,7 +1682,7 @@ A section with numbers can have one of these:
 |---|---|
 | <value> | <value> |`,
 };
-const SKELETON_OF = { menu: 'menu', flyer: 'poster', poster: 'poster', invitation: 'invitation', card: 'card', certificate: 'certificate', cv: 'cv', businesscard: 'businesscard', programme: 'programme', agenda: 'programme', itinerary: 'programme' };
+const SKELETON_OF = { menu: 'menu', flyer: 'poster', poster: 'poster', invitation: 'invitation', card: 'card', certificate: 'certificate', cv: 'cv', businesscard: 'businesscard', programme: 'programme', agenda: 'programme', itinerary: 'programme', planner: 'programme', recipe: 'recipe', letter: 'letter', invoice: 'invoice' };
 /** The note for a model answering alone, for the kind asked for (`what`: forms.js's kind or the printed piece; `kind`:
  *  the file). */
 export function schemaNoteAlone(what, kind, { revise = false } = {}) {
