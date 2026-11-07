@@ -1421,6 +1421,18 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       page's), "make the names gold" recoloured the look (the names now), "use a script font for the names" went
       to the model. Not done: "add a timeline slide" gives a slide of dated bullets, as slides draw a timeline;
       a timeline of years (not months) would need the timeline block to read years.
+    - *The report again, a wedding invitation* (`d35`, and phrasings read first). With the note asking for them the
+      report ended with ## References, but made up ("Smith, J. (2023)…"): a document that cites sources says to
+      check them, when written or when its sources are asked about (`citedOf`; a page test). The invitation said
+      "Sunday, 12 April 2027", a Monday (a weekday beside a full date is the calendar's now; two regression fixtures
+      had wrong weekdays too), headed its `::: RSVP` "Rsvp" (acronyms kept), and drew the elegant look's star (a
+      wedding is a heart). Found reading phrasings: **a look's own change asked first did nothing** on a document
+      whose model chose its look: "make it dark", "make it elegant", "make it calmer", pastel, a font, minimal, "remove
+      the pictures", "less blue" were laid out again unchanged, the page saying they'd changed (only colours, parts
+      and moves counted as asked; they held only after one of those, which is why the rounds before missed it). A
+      test now makes every restyle of a list of asks, asked first, on a poster, a report and a deck, and fails on
+      any that changes nothing; it also found that slides drew no border asked for and a poster's text didn't go
+      smaller. "Make the masthead bigger" is the title's size.
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
