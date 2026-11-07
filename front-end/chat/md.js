@@ -136,16 +136,20 @@ export function render(src, { partial = false, ghost = '' } = {}) {
 
 // --- The same Markdown as structure, for documents (documents.js: Word, PDF, spreadsheets, slides) ---
 
-/** Inline text as runs: [{ t, b (bold), i (italic), c (code) }]. */
+/** Inline text as runs: [{ t, b (bold), i (italic), c (code), s (struck through), href (a link's address) }]. */
 export function runs(s) {
   const out = [];
-  const re = /`([^`\n]*)(?:`|$)|\*\*(?=\S)([^*]*?\S)\*\*|__(?=\S)([^_]*?\S)__|(?<![*\w])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?!\*)|(?<!\w)_(?=[^\s_])([^_\n]*?[^\s_])_(?!\w)/g;
+  // Code, a link, bold italic, bold, italic, struck through (links: http(s), mailto and #, the rest left as text).
+  const re = /`([^`\n]*)(?:`|$)|\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:|#)[^)\s]*)\)|\*\*\*(?=\S)([^*]*?\S)\*\*\*|\*\*(?=\S)([^*]*?\S)\*\*|__(?=\S)([^_]*?\S)__|(?<![*\w])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?!\*)|(?<!\w)_(?=[^\s_])([^_\n]*?[^\s_])_(?!\w)|~~(?=\S)([^~]*?\S)~~/g;
   let at = 0, m;
   while ((m = re.exec(s))) {
     if (m.index > at) out.push({ t: s.slice(at, m.index) });
     if (m[1] !== undefined) out.push({ t: m[1], c: true });
-    else if (m[2] !== undefined || m[3] !== undefined) out.push({ t: m[2] ?? m[3], b: true });
-    else out.push({ t: m[4] ?? m[5], i: true });
+    else if (m[2] !== undefined) out.push({ t: m[2], href: m[3] });
+    else if (m[4] !== undefined) out.push({ t: m[4], b: true, i: true });
+    else if (m[5] !== undefined || m[6] !== undefined) out.push({ t: m[5] ?? m[6], b: true });
+    else if (m[7] !== undefined || m[8] !== undefined) out.push({ t: m[7] ?? m[8], i: true });
+    else out.push({ t: m[9], s: true });
     at = m.index + m[0].length;
   }
   if (at < s.length) out.push({ t: s.slice(at) });

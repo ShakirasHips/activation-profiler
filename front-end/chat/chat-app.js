@@ -977,7 +977,7 @@ function documentCard(reply, turn, text, question) {
   let d;
   try {
     // A document written again is named as the one it rewrites.
-    d = makeDocument(kind, text, turn.revise ? turn.about : question, turn.theme);
+    d = makeDocument(kind, text, turn.revise ? turn.about : question, turn.theme, { revise: !!turn.revise });
   } catch (e) {
     // No file of it (a picture the model didn't draw): the reply as text, under a line that says so.
     console.warn(`no ${kind} of this reply: ${e.message ?? e}`);

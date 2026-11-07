@@ -1,0 +1,1133 @@
+// The document schema (2026-11-07; the user: "we need to create a document schema, for describing layout", then, of
+// Claude's pushback that a model can't place things on a page: "yes" to a schema of what each part is, the renderer
+// doing the geometry). A document is front matter (its page, look, colours, font, columns, running header and footer)
+// above Markdown, with blocks Markdown lacks written as fenced divs (`::: name`, as Pandoc and Docusaurus write them,
+// which small models have read): stat tiles, a chart, a callout, columns, a sidebar, a picture's place, fields, lines
+// to sign, contents, a call to action, a cover. Nothing in it is a position: `docPdf` flows the blocks into pages,
+// columns and a side column, fits a one-page piece (a poster, a flyer, an invitation) to its page, and centres it.
+// The forms (forms.js) are kinds of document with fields of their own; this is the general case.
+//
+//   ---
+//   type: report            (what it is: report, poster, flyer, newsletter, brochure, letter, menu, certificate, …)
+//   page: A4                (A4, A5, A3, letter, A4 landscape, square, business card, or 1080x1350 in pixels)
+//   look: modern            (themes.js's: modern, elegant, outdoors, ocean, kitchen, party, festive, winter, …)
+//   colours: navy, teal     (names or #hex: the main colour, then the accent)
+//   background: #F7F2E6     (the page's colour), text: #222222
+//   font: serif             (serif, sans, mono)
+//   align: centre           (left, centre)
+//   columns: 2              (the body in columns)
+//   banner: yes             (the title in a band of the main colour, with the look's picture)
+//   header: Ledgerly · Annual report 2026
+//   footer: Confidential    (page numbers: yes/no as `numbers`)
+//   ---
+//   # Title
+//   A subtitle (a line straight after the title)
+//
+//   ::: stats
+//   - 42% | Growth
+//   - £1.2m | Revenue | ▲ £0.2m vs target      (a change: green up, red down; "(good)" where down is good)
+//   :::
+//
+//   ::: chart bar | Sales by quarter
+//   | Quarter | Sales |
+//   |---|---|
+//   | Q1 | 120 |
+//   :::
+//
+//   ::: callout tip | Before you start          (also note, warning, info, important, box)
+//   ::: columns 2   ::: sidebar   ::: centre   ::: cover   ::: pagebreak
+//   ::: picture wide | A rider on a mountain trail | Caption under it      (or ![caption](what it shows))
+//   ::: fields      (- Key: value)      ::: signature (- Name, Role)     ::: contents     ::: action Book now
+//   ::: quote       (a pull quote)      footnotes: [^1] and [^1]: its text
+//   backdrop: a city at night     (a picture behind the whole page, the text on it)
+//   ::: split right | a woman reading      (that picture on the right, the blocks inside on the left)
+//   ::: panel #E53935   (the blocks on a panel of that colour)      ::: bottom   (the blocks at the page's foot)
+//   fit: 1              (kept to that many pages)
+
+import { parse, plain } from './md.js';
+import { canvas } from './layouts.js';
+import { FACES, clean, n2, nearest, pictograph, rg, widthOf } from './pdf-kit.js';
+import { artShapes, iconFor, iconShapes, pdfShapes, ART_ROOM } from './pictures.js';
+import { colourAsks, mix, palette, themeFor } from './themes.js';
+
+// --- Reading ---
+
+const KEYS = new Set(['type', 'title', 'subtitle', 'page', 'look', 'style', 'theme', 'colours', 'colors', 'colour', 'color', 'background', 'backdrop', 'text', 'font', 'align', 'columns', 'banner', 'header', 'footer', 'numbers', 'logo', 'date', 'author', 'organisation', 'organization', 'justify', 'size', 'orientation', 'pictures', 'fit']);
+/** The blocks the schema knows (and what each name may also be written as). */
+export const BLOCKS = {
+  stats: ['stats', 'stat', 'kpis', 'kpi', 'figures', 'numbers', 'tiles'],
+  chart: ['chart', 'graph'],
+  callout: ['callout', 'note', 'tip', 'warning', 'info', 'important', 'caution', 'box', 'aside', 'highlight'],
+  columns: ['columns', 'cols', 'grid'],
+  sidebar: ['sidebar', 'side'],
+  picture: ['picture', 'image', 'photo', 'figure', 'illustration', 'map', 'infographic', 'icon', 'logo', 'diagram'],
+  fields: ['fields', 'details', 'facts', 'info-list'],
+  signature: ['signature', 'signatures', 'sign'],
+  contents: ['contents', 'toc'],
+  action: ['action', 'button', 'cta'],
+  cover: ['cover', 'title-page'],
+  pagebreak: ['pagebreak', 'page-break', 'newpage', 'break'],
+  centre: ['centre', 'center', 'centered', 'centred'],
+  quote: ['quote', 'pullquote', 'pull-quote', 'blockquote'],
+  footer: ['footer'],
+  header: ['header'],
+  // Added after the first round trip of designed pieces (Crello, 2026-11-07): a picture beside the text, a coloured
+  // panel with text on it, what sits at the page's foot.
+  split: ['split', 'beside', 'side-by-side'],
+  panel: ['panel', 'band', 'block', 'card'],
+  bottom: ['bottom', 'foot', 'footer-block'],
+  // A grouping with nothing of its own (a column inside ::: columns, a section): its blocks as they are.
+  group: ['column', 'col', 'section', 'div', 'group', 'row', 'left', 'right', 'table', 'checklist', 'list', 'caption'],
+};
+const ALIAS = Object.fromEntries(Object.entries(BLOCKS).flatMap(([k, names]) => names.map((n) => [n, k])));
+
+// Front matter, read as forms.js reads it but kept to the schema's keys (a key it doesn't know is kept too, as a
+// field: an invoice's, a card's).
+function front(text) {
+  let s = String(text ?? '').replace(/^\s*```(?:ya?ml|markdown|md|text)?[ \t]*\n/i, '').replace(/\n?```\s*$/, '');
+  const open = /^\s*---[ \t]*\n/.exec(s);
+  if (!open) return { meta: {}, body: s };
+  const lines = s.slice(open[0].length).split('\n'), meta = {};
+  let i = 0;
+  for (; i < lines.length; i++) {
+    if (/^\s*---\s*$/.test(lines[i])) { i++; break; }
+    const kv = /^\s*([A-Za-z][\w -]{0,30}?)\s*:\s*(.*?)\s*$/.exec(lines[i]);
+    if (!kv) { if (lines[i].trim()) break; continue; }
+    meta[kv[1].toLowerCase().replace(/[ -]+/g, '_')] = kv[2].replace(/^["'](.*)["']$/, '$1').trim();
+  }
+  return { meta, body: lines.slice(i).join('\n') };
+}
+
+// "::: name args" opens a block, ":::" alone closes the innermost; the args after the name, split at " | ".
+const OPEN = /^\s*:{3,}\s*\{?\s*\.?([A-Za-z][\w-]*)\s*\}?\s*(.*?)\s*$/, CLOSE = /^\s*:{3,}\s*$/;
+const PICTURE = /^\s*!\[([^\]]*)\]\(([^)]*)\)\s*$/, NOTE = /^\s*\[\^([^\]]+)\]:\s*(.*)$/, BREAK = /^\s*(\\pagebreak|\\newpage|<!--\s*page ?break\s*-->)\s*$/i;
+
+// Lines as the bigger models wrote them, set right: a block closed on its last line ("- Until: 31 December :::"),
+// an item with the block's marks before it ("::: - [ ] Pack a snack").
+function tidyLines(lines) {
+  const out = [];
+  for (const l of lines) {
+    const tail = /^(.*\S)\s+:{3,}\s*$/.exec(l);
+    if (tail) { out.push(tail[1], ':::'); continue; }
+    const lead = /^\s*:{3,}\s*([^A-Za-z{.\s].*)$/.exec(l);
+    out.push(lead ? lead[1] : l);
+  }
+  return out;
+}
+
+function blocksIn(lines, notes) {
+  lines = tidyLines(lines);
+  const out = [];
+  let md = [];
+  const flush = () => {
+    if (!md.length) return;
+    for (const b of parse(md.join('\n'))) {
+      // A paragraph of quoted lines is a quote.
+      if (b.type === 'para' && b.lines.every((l) => /^\s*>/.test(l[0]?.t ?? ''))) {
+        out.push({ type: 'quote', text: b.lines.map((l) => plain(l).replace(/^\s*>\s?/, '')).join(' ').trim(), pull: false });
+      } else out.push(b);
+    }
+    md = [];
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const open = OPEN.exec(line);
+    if (open && !CLOSE.test(line)) {
+      flush();
+      // Its lines up to the matching close (blocks inside blocks counted).
+      let depth = 1, j = i + 1;
+      const inner = [];
+      for (; j < lines.length; j++) {
+        if (OPEN.exec(lines[j]) && !CLOSE.test(lines[j])) depth++;
+        else if (CLOSE.test(lines[j]) && --depth === 0) break;
+        inner.push(lines[j]);
+      }
+      const name = open[1].toLowerCase(), args = open[2].replace(/^\|\s*/, '').split(/\s+\|\s+/).map((s) => s.trim()).filter(Boolean);
+      out.push(block(ALIAS[name] ?? 'unknown', name, args, inner, notes));
+      i = j;
+      continue;
+    }
+    if (CLOSE.test(line)) continue;
+    const pic = PICTURE.exec(line), note = NOTE.exec(line);
+    if (pic) { flush(); out.push({ type: 'picture', about: pic[2] || pic[1], caption: pic[1], shape: 'wide' }); continue; }
+    if (note) { notes.push({ id: note[1], text: note[2] }); continue; }
+    if (BREAK.test(line)) { flush(); out.push({ type: 'pagebreak' }); continue; }
+    // A footnote's mark as the page shows it ("[1]").
+    md.push(line.replace(/\[\^(\w+)\](?!:)/g, '[$1]'));
+  }
+  flush();
+  return out;
+}
+
+// Which way a change went, and whether that's good: "▲ 615", "+18.8%" up; "▼ 3.4 pts", "−0.2" down; "(good)" or
+// "(bad)" after it says so where down is good (churn, costs); otherwise up is good.
+export function changeOf(text) {
+  const t = String(text ?? '').trim();
+  const dir = /^(▲|\+|↑|up\b)/i.test(t) ? 'up' : /^(▼|−|–|-(?=\s?\d)|↓|down\b)/i.test(t) ? 'down' : null;
+  const verdict = /\((good|better)\)/i.test(t) ? 'good' : /\((bad|worse)\)/i.test(t) ? 'bad' : dir === 'up' ? 'good' : dir === 'down' ? 'bad' : null;
+  // The sign written as a symbol of its own ("▲ 615", "+ 615", which the page draws as a triangle) left out.
+  return { dir, verdict, text: t.replace(/^(▲|▼|↑|↓)\s*/, '').replace(/^[+\-–−]\s+/, '').replace(/\s*\((good|better|bad|worse)\)\s*/i, ' ').trim() };
+}
+const GOOD = '2E7D32', BAD = 'C62828', WARN = 'B26A00';
+/** A table cell's tone where its column says how things stand (status, severity, priority): good, warn, bad or null. */
+export function statusTone(text) {
+  const t = String(text ?? '').trim().toLowerCase();
+  if (/^(on track|done|complete(d)?|yes|low|good|pass(ed)?|ok|green|active|approved|resolved|met|ahead|healthy)$/.test(t)) return 'good';
+  if (/^(at risk|medium|in progress|pending|amber|partial|review|waiting|moderate|watch|due)$/.test(t)) return 'warn';
+  if (/^(off track|critical|high|blocked|overdue|no|bad|fail(ed)?|red|late|rejected|severe|missed|behind)$/.test(t)) return 'bad';
+  return null;
+}
+export const STATUS_HEAD = /^(status|severity|priority|rag|state|health|result|risk(?: level)?|progress|outcome|on track\??)\b/i;
+export const CHANGE_HEAD = /(change|delta|\bvs\.?\b|growth|variance|diff|trend|yoy|mom|qoq|movement)/i;
+export const TOTAL_ROW = /^(total|totals|grand total|sum|overall|net|all)\b/i;
+export const TONE = { good: GOOD, warn: WARN, bad: BAD };
+
+/** A stat tile from a line however it was written: "42% | Growth", "Growth | 42%", "Growth: 42%", "Total: 12,500 |
+ *  2023: 11,200" (the rest after the bar kept with the label), "43% of breaches involve phishing". */
+export function tileOf(s) {
+  const digit = /\d/;
+  // A third part is the change ("A$4.56M | Revenue | ▲ A$0.16M vs target").
+  const parts = String(s).split(/\s*\|\s*/);
+  if (parts.length >= 3 && !/^\s*(value|label)\s*:/i.test(parts[0])) { const head = tileOf(parts.slice(0, 2).join(' | ')); return { ...head, change: parts.slice(2).join(' | ').trim() }; }
+  // The note's own words as keys ("Value: 3 Days | Label: Festival Duration", as the 4B wrote them).
+  const vl = /^\s*value\s*:\s*(.+?)\s*\|\s*label\s*:\s*(.+)$/i.exec(String(s)), lv = /^\s*label\s*:\s*(.+?)\s*\|\s*value\s*:\s*(.+)$/i.exec(String(s));
+  if (vl) return { value: vl[1].trim(), label: vl[2].trim() };
+  if (lv) return { value: lv[2].trim(), label: lv[1].trim() };
+  const [a, ...rest] = String(s).split(/\s*\|\s*/), b = rest.join(' · ');
+  const kv = /^(.{1,60}?):\s+(.+)$/.exec(a);
+  if (kv && digit.test(kv[2]) && !digit.test(kv[1])) return { value: kv[2].trim(), label: b ? `${kv[1].trim()} (${b})` : kv[1].trim() };
+  if (rest.length) return !digit.test(a) && digit.test(b) ? { value: b, label: a } : { value: a, label: b };
+  const lead = /^([£$€¥]?\s?[\d.,]+\s*(?:%|[kKmMbB]n?\b|x\b|\+)?)\s+(.+)$/.exec(a);
+  if (lead) return { value: lead[1].trim(), label: lead[2].trim() };
+  if (kv) return { value: kv[2].trim(), label: kv[1].trim() };
+  return { value: a, label: '' };
+}
+// A list's items as plain lines.
+const items = (lines) => lines.map((l) => /^\s*(?:[-*+•]|\d+[.)])\s+(.*)$/.exec(l)?.[1] ?? null).filter((s) => s !== null && s.trim()).map((s) => inl(s));
+const inl = (s) => clean(String(s ?? '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/__(.+?)__/g, '$1').replace(/(?<![\w*])\*(?!\s)(.+?)\*(?!\w)/g, '$1').replace(/`([^`]*)`/g, '$1').replace(/\[\^([^\]]+)\]/g, '[$1]'));
+
+function block(type, name, args, inner, notes) {
+  const kids = () => blocksIn(inner, notes);
+  switch (type) {
+    case 'stats':
+      return { type, tiles: items(inner).map(tileOf) };
+    case 'chart': {
+      const table = parse(inner.join('\n')).find((b) => b.type === 'table');
+      // A table, or "label | value" (or "label: value") lines, a "Title: …" line naming it.
+      const titled = inner.map((l) => /^\s*title\s*:\s*(.+)$/i.exec(l)?.[1]).find(Boolean);
+      if (titled && !args.slice(1).length && !(args[0] && !/^(pie|donut|line|bar|column)s?$/i.test(args[0]))) args.push(inl(titled));
+      const rows = table ? table.rows.map((r) => r.map((c) => inl(plain(c)))) : inner.filter((l) => !/^\s*title\s*:/i.test(l)).map((l) => /^\s*(?:[-*]\s+)?(.+?)\s*[|:]\s*([^|:]+?)\s*$/.exec(l)).filter(Boolean).map((m) => [inl(m[1]), inl(m[2])]);
+      // A chart of things that aren't numbers ("Water | Yes"): its table, not empty bars.
+      const numbers = rows.filter((r) => /\d/.test(r[1] ?? '') && Number.isFinite(Number(String(r[1]).replace(/[^\d.\-]/g, '')))).length;
+      if (numbers < 2 && rows.length) return { type: 'table', head: (table ? table.head.map((c) => inl(plain(c))) : ['Item', '']).map((t) => [{ t }]), rows: rows.map((r) => r.map((t) => [{ t: String(t ?? '') }])) };
+      return { type, kind: /pie|donut|line|bar|column/i.exec(args[0] ?? '')?.[0].toLowerCase().replace('column', 'bar').replace('donut', 'pie') ?? 'bar', title: args.find((a, k) => k > 0 || !/^(pie|donut|line|bar|column)s?$/i.test(a)) ?? '', head: table ? table.head.map((c) => inl(plain(c))) : [], rows };
+    }
+    case 'callout': return { type, tone: ['note', 'tip', 'warning', 'info', 'important', 'caution'].includes(name) ? name : (args[0] ?? '').toLowerCase().split(/\s/)[0] || 'note', title: args.find((a) => !/^(note|tip|warning|info|important|caution)$/i.test(a)) ?? '', blocks: kids() };
+    case 'columns': return { type, n: Math.max(2, Math.min(4, parseInt(args[0], 10) || 2)), blocks: kids() };
+    case 'sidebar': case 'centre': case 'cover': case 'footer': case 'header': return { type, title: args[0] ?? '', blocks: kids() };
+    case 'picture': {
+      // Its shape, how much of the width it takes, and which side it sits on, in any order before the first " | ".
+      const words = (args[0] ?? '').toLowerCase().split(/\s+/);
+      const known = words.every((w) => /^(wide|tall|square|full|small|banner|icon|quarter|third|half|whole|left|right|centre|center)$/.test(w));
+      const hints = known ? (args.shift(), words) : [];
+      return { type, shape: hints.find((w) => /^(wide|tall|square|full|banner|small)$/.test(w)) ?? 'wide', size: hints.find((w) => /^(icon|quarter|third|half|whole)$/.test(w)) ?? null, side: hints.find((w) => /^(left|right|centre|center)$/.test(w))?.replace('center', 'centre') ?? null, about: args[0] ?? inl(inner.join(' ')), caption: args[1] ?? '' };
+    }
+    case 'fields': {
+      // "- Key: Gluten-free / - Value: Clearly marked" (the note's words as keys): one field.
+      const list = items(inner), fields = [];
+      for (let k = 0; k < list.length; k++) {
+        const key = /^key\s*:\s*(.+)$/i.exec(list[k]), value = /^value\s*:\s*(.+)$/i.exec(list[k + 1] ?? '');
+        if (key && value) { fields.push([key[1].trim(), value[1].trim()]); k++; continue; }
+        const m = /^([^:]{1,40}):\s*(.*)$/.exec(list[k]);
+        fields.push(m ? [m[1].trim(), m[2].trim()] : ['', list[k]]);
+      }
+      return { type, fields };
+    }
+    case 'signature': {
+      // "- Name: Sarah & James" then "- Role: The Couple" (the note's words as keys): one person, "Sarah & James, The Couple".
+      const people = [];
+      for (const l of items(inner).length ? items(inner) : inner.map((x) => inl(x)).filter(Boolean)) {
+        const m = /^(name|role|title|position)\s*:\s*(.+)$/i.exec(l);
+        if (m && /^(role|title|position)$/i.test(m[1]) && people.length) people[people.length - 1] += `, ${m[2]}`;
+        else people.push(m ? m[2] : l);
+      }
+      return { type, people: people.length ? people : args.length ? args : ['Signature'] };
+    }
+    case 'contents': return { type, title: args[0] ?? 'Contents' };
+    case 'action': {
+      // The note's own words copied before the button's ("button words: Book now", "Button: Apply", "[Apply Now]",
+      // "- Action: …"), as the 2B and 4B wrote them: the button's words alone.
+      const bare = (x) => inl(String(x ?? '').replace(/^\s*[-*]\s+/, '').replace(/^(?:button(?:\s+words|\s+text)?|action|cta|label)\s*:?\s*/i, '').replace(/^\[(.+)\]$/, '$1'));
+      if (/^button(\s+words)?$|^words$/i.test(args[0] ?? '')) args.shift();
+      const lines = inner.map(bare).filter(Boolean), text = args.map(bare).filter(Boolean).join(' — ') || lines[0] || 'Find out more';
+      return { type, text, more: args.length && lines.length ? lines.join(' ') : lines.slice(1).join(' ') };
+    }
+    case 'pagebreak': return { type };
+    case 'split': {
+      const side = /^(left|right)\b/i.exec(args[0] ?? '')?.[1].toLowerCase() ?? 'left';
+      if (/^(left|right)\b/i.test(args[0] ?? '')) args.shift();
+      return { type, side, about: args[0] ?? '', blocks: kids() };
+    }
+    case 'panel': return { type, colour: args[0] ?? '', blocks: kids() };
+    case 'bottom': return { type, blocks: kids() };
+    case 'group': return { type, blocks: kids() };
+    case 'quote': {
+      // The words on the opening line, the block empty ("::: quote | \"Beauty is…\" | Walter Crane", as the 4B wrote
+      // them): the first quoted part is the quote, the rest who said it.
+      let text = inl(inner.join(' ').replace(/^\s*>\s?/gm, '')), by = args[0] ?? '';
+      if (!text && args.length) { text = args[0]; by = args[1] ?? ''; }
+      text = text.replace(/^["“”']+|["“”']+$/g, '').trim();
+      return { type: 'quote', pull: true, text, by: by.replace(/^[-—–\s]+/, '') };
+    }
+    default: return { type: 'unknown', name, title: args[0] ?? '', blocks: kids() };
+  }
+}
+
+/**
+ * A reply in the schema: { meta (the front matter's keys), title, subtitle, blocks, notes (footnotes) }. A reply with
+ * no front matter and no ::: blocks is still read (as plain Markdown).
+ */
+export function parseDoc(text) {
+  const { meta, body } = front(text);
+  const notes = [];
+  const blocks = blocksIn(body.split('\n'), notes);
+  let title = inl(meta.title ?? ''), subtitle = inl(meta.subtitle ?? '');
+  // An opening # heading is the title, and a short paragraph straight after it the subtitle.
+  const first = blocks.findIndex((b) => b.type !== 'cover');
+  if (blocks[first]?.type === 'heading' && blocks[first].level === 1) {
+    if (!title) title = inl(plain(blocks[first].runs));
+    blocks.splice(first, 1);
+    const next = blocks[first];
+    if (!subtitle && next?.type === 'para' && next.lines.length <= 2 && plain(next.lines.flat()).length < 140) {
+      subtitle = inl(next.lines.map(plain).join(' '));
+      blocks.splice(first, 1);
+    }
+  }
+  // A title set on a panel or beside a picture (a poster's "DEC 13" on its red panel), or under a line above it (an
+  // address over a poster's headline): found there, and left there (drawn where it is, not again at the top).
+  let inBlock = false;
+  if (!title) {
+    const find = (bs) => { for (const b of bs) { if (b.type === 'heading' && b.level === 1) return b; const f = b.blocks && find(b.blocks); if (f) return f; } return null; };
+    const h = find(blocks);
+    if (h) { title = inl(plain(h.runs)); inBlock = true; }
+  }
+  return { meta, title, subtitle, blocks, notes, inBlock };
+}
+
+/** Whether a reply is written in the schema (front matter with its keys, or a ::: block). */
+export const isSchema = (text) => /^\s*:{3,}\s*\w/m.test(String(text ?? '')) || Object.keys(front(text).meta).some((k) => KEYS.has(k));
+
+// --- Laying out ---
+
+const PAGES = { a4: [595.28, 841.89], a5: [419.53, 595.28], a3: [841.89, 1190.55], letter: [612, 792], legal: [612, 1008], square: [595.28, 595.28], 'business card': [255.12, 155.91], postcard: [419.53, 297.64], dl: [283.46, 595.28] };
+function pageSize(meta) {
+  const p = String(meta.page ?? meta.size ?? 'A4').toLowerCase();
+  const px = /(\d{3,5})\s*[x×]\s*(\d{3,5})/.exec(p);
+  let [w, h] = px ? (() => { const a = Number(px[1]), b = Number(px[2]), k = 841.89 / Math.max(a, b); return [a * k, b * k]; })()
+    : PAGES[Object.keys(PAGES).find((k) => p.includes(k)) ?? 'a4'];
+  if (/landscape/.test(`${p} ${meta.orientation ?? ''}`) && h > w) [w, h] = [h, w];
+  if (/portrait/.test(`${p} ${meta.orientation ?? ''}`) && w > h) [w, h] = [h, w];
+  return [w, h];
+}
+// Kinds of document that are one page, laid out as a piece: centred, large, fitted to the page.
+const PIECE = /\b(poster|flyer|flayer|invitation|invite|card|postcard|certificate|ticket|coupon|label|cover|sign|announcement|save the date|menu)\b/i;
+const yes = (v) => /^(yes|true|on|1)$/i.test(String(v ?? ''));
+const no = (v) => /^(no|false|off|0|none)$/i.test(String(v ?? ''));
+
+/** The look for a document: the front matter's look and colours (themes.js), else one from what it is about. */
+/** The look its header asks for, as themes.js's spec ({ name, main, accent }). */
+export function docSpec(doc) {
+  const m = doc.meta, colours = [m.colours, m.colors, m.colour, m.color].filter(Boolean).join(', ');
+  const look = String(m.look ?? m.style ?? m.theme ?? '').toLowerCase();
+  const spec = themeFor(`${look} theme ${colours ? `in ${colours}` : ''}`.trim(), null, `${doc.title} ${m.type ?? ''}`) ?? { name: 'modern' };
+  if (/\bplain\b/.test(look)) spec.name = 'plain';
+  return spec;
+}
+/** Its look as colours and faces: `spec` (the page's, for a change asked of it) or its header's, with the header's
+ *  page colour, text colour and font, and words kept readable. */
+export function docTheme(doc, spec = null) {
+  const m = doc.meta;
+  const t = palette(spec ?? docSpec(doc));
+  if (m.background && /#?[0-9a-f]{6}/i.test(m.background)) t.paper = m.background.replace('#', '').slice(0, 6).toUpperCase();
+  if (m.text && /#?[0-9a-f]{6}/i.test(m.text)) t.ink = m.text.replace('#', '').slice(0, 6).toUpperCase();
+  if (/serif/i.test(m.font ?? '') && !/sans/i.test(m.font)) t.headFont = t.bodyFont = 'serif';
+  else if (/mono|typewriter|courier/i.test(m.font ?? '')) t.headFont = t.bodyFont = 'mono';
+  else if (/sans|helvetica|arial|grotesk/i.test(m.font ?? '')) t.headFont = t.bodyFont = 'sans';
+  if (t.name === 'plain') Object.assign(t, { head: t.head ?? '1A1A1A', accent: t.accent ?? '444444' });
+  // Words always read on their page: a colour too close to the page's gives way to black or white (WCAG's ratios).
+  const on = lum(t.paper) > 0.45 ? '1A1A1A' : 'FFFFFF';
+  if (contrast(t.ink, t.paper) < 4.5) t.ink = on;
+  if (contrast(t.head, t.paper) < 3) t.head = on;
+  if (contrast(t.accent, t.paper) < 2) t.accent = t.head;
+  if (t.tableHead && contrast(t.tableHeadInk ?? 'FFFFFF', t.tableHead) < 3) t.tableHeadInk = lum(t.tableHead) > 0.45 ? '1A1A1A' : 'FFFFFF';
+  return t;
+}
+// Contrast between two colours, as WCAG measures it (1 to 21).
+function contrast(a, b) {
+  const L = (hex) => [0, 2, 4].map((i) => parseInt(String(hex ?? '000000').slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const [x, y] = [L(a), L(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+}
+
+// A tile's, a picture's, a callout's soft fill.
+const soft = (t, k = 0.1) => mix(t.paper, t.accent, k);
+const muted = (t) => mix(t.ink, t.paper, 0.38);
+
+/**
+ * The document as a PDF: { bytes, pages, unknown (blocks it couldn't place, by name) }. `theme`: a look to use in
+ * place of the front matter's.
+ */
+export function docPdf(doc, theme = null) {
+  const t = docTheme(doc, theme);
+  const [W, H] = pageSize(doc.meta);
+  const piece = !yes(doc.meta.flow) && (PIECE.test(doc.meta.type ?? '') || (W < 450 && H < 650 && !doc.blocks.some((b) => b.type === 'table' && b.rows.length > 8)));
+  // A piece is fitted to its one page: laid out at the largest scale that fits.
+  // Its pictures give way first: the type is fitted with them small, then they grow into the room left.
+  if (piece) {
+    const fitted = (pics) => {
+      let lo = 0.45, hi = 2.2, best = null;
+      for (let k = 0; k < 9; k++) {
+        const s = (lo + hi) / 2;
+        if (layout(doc, t, W, H, { piece, scale: s, pics }).pages === 1) { best = s; lo = s; } else hi = s;
+      }
+      return best;
+    };
+    const s = fitted(0.4) ?? 0.45;
+    let lo = 0.4, hi = 1.6, pics = 0.4;
+    for (let k = 0; k < 6; k++) {
+      const p = (lo + hi) / 2;
+      if (layout(doc, t, W, H, { piece, scale: s, pics: p }).pages === 1) { pics = p; lo = p; } else hi = p;
+    }
+    return layout(doc, t, W, H, { piece, scale: s, pics, centre: true });
+  }
+  // Kept to `fit` pages (a print constraint: "make it fit on one page"): the largest scale, down to half, that does.
+  const fit = parseInt(doc.meta.fit, 10);
+  if (fit > 0) {
+    let r = layout(doc, t, W, H, { piece: false, scale: 1 });
+    if (r.pages > fit) {
+      let lo = 0.5, hi = 1, best = null;
+      for (let k = 0; k < 7; k++) {
+        const s = (lo + hi) / 2, q = layout(doc, t, W, H, { piece: false, scale: s });
+        if (q.pages <= fit) { best = s; lo = s; } else hi = s;
+      }
+      r = layout(doc, t, W, H, { piece: false, scale: best ?? 0.5 });
+    }
+    return r;
+  }
+  // Contents need each heading's page: laid out once to find them.
+  const first = layout(doc, t, W, H, { piece: false, scale: 1 });
+  return first.headings && doc.blocks.some((b) => b.type === 'contents') ? layout(doc, t, W, H, { piece: false, scale: 1, toc: first.headings }) : first;
+}
+
+function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics = 1 }) {
+  const c = canvas([W, H]), meta = doc.meta;
+  // A picture behind the page: the page dark with it, the words light on it.
+  const t = { ...t0 };
+  // Only a piece (a poster, a flyer, an invitation) has one: a report or a checklist on a dark page is hard to use.
+  const backdrop = piece && meta.backdrop && !no(meta.backdrop) ? inl(meta.backdrop) : '';
+  if (backdrop) {
+    const dark = mix(t0.band ?? t0.head ?? '333333', '000000', 0.5);
+    Object.assign(t, { paper: dark, ink: 'F4F4F4', head: contrast(t0.head ?? '000000', dark) >= 4.5 ? t0.head : 'FFFFFF', line: mix(dark, 'FFFFFF', 0.35), zebra: mix(dark, 'FFFFFF', 0.08), band: null, frame: null, icon: 'FFFFFF' });
+    if (contrast(t.accent, dark) < 3) t.accent = mix(t.accent, 'FFFFFF', 0.55);
+  }
+  const body = FACES[t.bodyFont] ?? FACES.sans, head = FACES[t.headFont] ?? FACES.sans;
+  const M = Math.max(18, Math.min(56, Math.min(W, H) * 0.085));
+  const S = (v) => v * scale;
+  const align = centre || piece || /cent/i.test(meta.align ?? '') ? 'centre' : 'left';
+  const justify = yes(meta.justify);
+  const numbers = !piece && !no(meta.numbers);
+  const unknown = [], headings = [];
+  let header = meta.header ? inl(meta.header) : '', footer = meta.footer ? inl(meta.footer) : '';
+  const notesById = Object.fromEntries(doc.notes.map((n) => [n.id, inl(n.text)]));
+
+  // Pages, each with its frames: the main flow's columns and the side column; `bottom` where the main flow stops
+  // (footnotes take room from it).
+  const pages = [];
+  const sideBlocks = doc.blocks.filter((b) => b.type === 'sidebar');
+  const sideW = sideBlocks.length && W > 400 ? (W - 2 * M) * 0.3 : 0, gap = S(16);
+  const cols = Math.max(1, Math.min(3, parseInt(meta.columns, 10) || 1));
+  const newPage = () => {
+    // The canvas starts with a page.
+    if (pages.length) c.page();
+    if (t.paper !== 'FFFFFF') c.fill(t.paper);
+    if (backdrop) { const k = Math.min(W, H) * 0.7; c.icon(iconFor(backdrop, t0.name), W / 2 - k / 2, H / 2 - k / 2, k, mix(t.paper, 'FFFFFF', 0.08)); }
+    if (t.frame && t.name !== 'plain' && (piece || W < 700)) c.frame(t, Math.min(18, M * 0.4));
+    const p = { i: pages.length, top: M + (header ? 16 : 0), bottom: H - M - (numbers || footer ? 14 : 0), notes: [] };
+    pages.push(p);
+    return p;
+  };
+  let page = newPage();
+  let y = page.top;
+  const top0 = c.mark();
+
+  // The title: in a band of the main colour with the look's picture, or set large on the page.
+  const plainHead = /\b(letter|memo|cv|resume|résumé|invoice|minutes|contract|essay)\b/i.test(meta.type ?? '');
+  const banner = !no(meta.banner) && t.band && t.name !== 'plain' && (yes(meta.banner) || ((!piece || W >= 400) && !plainHead)) && !doc.blocks.some((b) => b.type === 'cover');
+  if (t.band && contrast(t.bandInk ?? 'FFFFFF', t.band) < 3) t.bandInk = lum(t.band) > 0.45 ? '1A1A1A' : 'FFFFFF';
+  const titleSize = S(piece ? 30 : 26), subSize = S(piece ? 14 : 12);
+  // A piece's title is display type: in one to three balanced lines, as large as fills the width (Crello's posters set
+  // "40% OFF" across the page; at a fixed size it was lost in the round trip).
+  const display = (width) => {
+    const ws = doc.title.split(/\s+/).filter(Boolean);
+    let best = null;
+    for (let n = 1; n <= Math.min(3, ws.length); n++) {
+      const per = Math.ceil(doc.title.length / n), lines = [];
+      let cur = '';
+      for (const w of ws) { if (cur && (cur + ' ' + w).length > per && lines.length < n - 1) { lines.push(cur); cur = w; } else cur = cur ? `${cur} ${w}` : w; }
+      lines.push(cur);
+      const size = Math.min((width * 0.94) / Math.max(...lines.map((l) => c.width(l, 1, head.b))), (H * 0.3) / (lines.length * 1.1), titleSize * 2.6);
+      if (!best || size > best.size) best = { size, lines };
+    }
+    return best;
+  };
+  const titleBlock = (x, width, ink, sub) => {
+    const big = piece && doc.title && !banner ? display(width) : null;
+    const tl = big ? big.lines : c.wrap(doc.title, titleSize, width, head.b), ts = big ? Math.max(titleSize, big.size) : titleSize;
+    let yy = y;
+    for (const l of tl) { yy += ts * 1.08; c.text(t.upper && !piece ? l.toUpperCase() : l, align === 'centre' ? x + width / 2 : x, yy, { font: head.b, size: ts, colour: ink, align }); }
+    if (doc.subtitle) yy = c.para(doc.subtitle, x, yy + S(4), width, { font: body.i, size: subSize, colour: sub, align, leading: 1.3 });
+    const by = [meta.author, meta.organisation ?? meta.organization, meta.date].filter(Boolean).map(inl).join('  ·  ');
+    if (by) yy = c.para(by, x, yy + S(2), width, { font: body.r, size: S(9.5), colour: sub, align, leading: 1.3 });
+    return yy;
+  };
+  if (doc.title && !doc.inBlock) {
+    if (banner) {
+      const room = ART_ROOM[t.art] ?? 0, inner = W - 2 * M;
+      const tl = c.wrap(doc.title, titleSize, inner, head.b).length;
+      const bh = Math.min(H * 0.42, M * 0.7 + tl * titleSize * 1.12 + (doc.subtitle ? subSize * 1.6 : 0) + (meta.date || meta.author ? 14 : 0) + S(14) + room);
+      c.rect(0, 0, W, bh, t.band);
+      // The picture kept off the title and the lines under it.
+      const under = (doc.subtitle ? c.wrap(doc.subtitle, subSize, inner, body.i).length * subSize * 1.3 + S(4) : 0) + (meta.date || meta.author ? 14 : 0);
+      if (t.pictures) c.art(t, 0, 0, W, bh, { x0: M - 6, x1: W - M + 6, y0: bh - M * 0.7 - tl * titleSize * 1.2 - under - 4, y1: bh });
+      y = M * 0.7;
+      titleBlock(M, inner, t.bandInk ?? 'FFFFFF', mix(t.bandInk ?? 'FFFFFF', t.band, 0.2));
+      y = bh + S(18);
+    } else {
+      y = titleBlock(M, W - 2 * M - (sideW ? sideW + gap : 0), t.head, muted(t)) + S(8);
+      if (!piece && t.rule) { c.line(M, y, W - M - (sideW ? sideW + gap : 0), y, t.accent, 0.8, t.rule === 'dashed' ? '4 3' : null); y += S(12); }
+      else y += S(6);
+    }
+  }
+  const startY = y;
+
+  // --- Atoms: pieces of a block with their height, drawn at (x, y) in a frame `w` wide ---
+  const font = (b) => (b ? body.b : body.r);
+  const lineAtoms = (text, w, { f = body.r, size = S(10.5), colour = t.ink, lead = 1.45, al = align, indent = 0, first = null, after = S(6), just = justify } = {}) => {
+    const ls = c.wrap(text, size, w - indent, f);
+    return ls.map((l, k) => ({
+      h: size * lead + (k === ls.length - 1 ? after : 0),
+      draw: (x, yy, ww) => {
+        if (k === 0 && first) first(x, yy, ww);
+        const words = just && al === 'left' && k < ls.length - 1 ? Math.max(0, (ww - indent - c.width(l, size, f)) / Math.max(1, l.split(' ').length - 1)) : 0;
+        c.text(l, al === 'centre' ? x + ww / 2 : x + indent, yy + size * (lead - (lead - 1) / 2) - size * 0.22, { font: f, size, colour, align: al, words: words < size * 0.6 ? words : 0 });
+      },
+      refs: k === 0 ? [...String(text).matchAll(/\[(\w+)\]/g)].map((m) => m[1]).filter((id) => notesById[id]) : [],
+    }));
+  };
+  // Runs (md.js) as words in their own styles, wrapped to `w`; each line an atom drawn word by word: bold, italic,
+  // code on grey, a link underlined in the accent colour (and clickable), struck through.
+  const tidyText = (s2) => [...nearest(s2)].filter((ch) => !pictograph(ch.codePointAt(0))).join('');
+  const richAtoms = (rs, w, { size = S(10.5), colour = t.ink, lead = 1.45, al: a2 = align, indent = 0, first = null, after = S(6), base = body } = {}) => {
+    const toks = [];
+    for (const r of rs) {
+      const f = r.c ? 'F4' : r.b && r.i ? base.bi ?? base.b : r.b ? base.b : r.i ? base.i : base.r;
+      // (Measured as they are: the canvas's own measure trims, and a space would weigh nothing.)
+      for (const piece of tidyText(r.t).split(/(\s+)/)) if (piece) toks.push({ s: piece.trim() ? piece : ' ', sp: !piece.trim(), f, r, w: widthOf(piece.trim() ? piece : ' ', r.c ? size * 0.92 : size, f) });
+    }
+    const lines = [[]];
+    let lw = 0;
+    for (const tok of toks) {
+      if (tok.sp) { if (lines.at(-1).length) { lines.at(-1).push(tok); lw += tok.w; } continue; }
+      if (lw + tok.w > w - indent && lines.at(-1).some((x) => !x.sp)) { while (lines.at(-1).at(-1)?.sp) lines.at(-1).pop(); lines.push([]); lw = 0; }
+      lines.at(-1).push(tok);
+      lw += tok.w;
+    }
+    while (lines.at(-1).at(-1)?.sp) lines.at(-1).pop();
+    const kept = lines.filter((l) => l.length);
+    const plainOf = (l) => l.map((x) => x.s).join('');
+    return kept.map((l, k) => ({
+      h: size * lead + (k === kept.length - 1 ? after : 0),
+      refs: [...plainOf(l).matchAll(/\[(\w+)\]/g)].map((m) => m[1]).filter((id) => notesById[id]),
+      draw: (x, yy, ww) => {
+        if (k === 0 && first) first(x, yy, ww);
+        const width = l.reduce((s2, x2) => s2 + x2.w, 0), gaps = l.filter((x2) => x2.sp).length;
+        const spare = justify && a2 === 'left' && k < kept.length - 1 && gaps ? Math.min((ww - indent - width) / gaps, size * 0.6) : 0;
+        let px = a2 === 'centre' ? x + (ww - width) / 2 : x + indent;
+        const base2 = yy + size * (lead - (lead - 1) / 2) - size * 0.22;
+        // Words of one style drawn as one string (spaces and all), justified by the PDF's word spacing.
+        const segs = [];
+        for (const tok of l) {
+          const last = segs.at(-1), same = last && last.f === tok.f && last.r.href === tok.r.href && !!last.r.s === !!tok.r.s && !!last.r.c === !!tok.r.c;
+          if (same) { last.s += tok.s; last.w += tok.w; last.gaps += tok.sp ? 1 : 0; } else segs.push({ s: tok.s, w: tok.w, f: tok.f, r: tok.r, gaps: tok.sp ? 1 : 0 });
+        }
+        for (const seg of segs) {
+          const sw = seg.w + seg.gaps * spare, col = seg.r.href ? t.accent : colour, sz = seg.r.c ? size * 0.92 : size;
+          if (seg.r.c && seg.s.trim()) c.rect(px - 1, base2 - size * 0.82, sw + 2, size * 1.08, mix(t.paper, t.ink, 0.07));
+          // (The canvas trims a string: a leading space is the room before it.)
+          const leadSp = /^\s*/.exec(seg.s)[0].length;
+          c.text(seg.s, px + leadSp * (widthOf(' ', sz, seg.f) + spare), base2, { font: seg.f, size: sz, colour: col, words: spare });
+          if (seg.r.href && seg.s.trim()) { c.line(px, base2 + size * 0.15, px + sw, base2 + size * 0.15, t.accent, 0.5); c.link(px, base2 - size * 0.85, sw, size * 1.1, seg.r.href); }
+          if (seg.r.s && seg.s.trim()) c.line(px, base2 - size * 0.3, px + sw, base2 - size * 0.3, col, 0.6);
+          px += sw;
+        }
+      },
+    }));
+  };
+  const bullet = (x, yy, size, colour, level) => {
+    const cx = x + size * 0.35, cy = yy + size * 0.95, r = size * 0.18;
+    if (t.bullet === 'diamond' && level === 0) c.op(`${rg(colour)} ${n2(cx)} ${n2(H - cy + r * 1.4)} m ${n2(cx + r * 1.4)} ${n2(H - cy)} l ${n2(cx)} ${n2(H - cy - r * 1.4)} l ${n2(cx - r * 1.4)} ${n2(H - cy)} l h f`);
+    else if (t.bullet === 'tri' && level === 0) c.op(`${rg(colour)} ${n2(cx - r * 1.3)} ${n2(H - cy - r)} m ${n2(cx + r * 1.3)} ${n2(H - cy - r)} l ${n2(cx)} ${n2(H - cy + r * 1.5)} l h f`);
+    else c.rect(cx - r, cy - r, 2 * r, 2 * r, level ? 'FFFFFF' : colour, level ? colour : null, 0.6);
+  };
+  const atomsOf = (b, w, al = align) => {
+    switch (b.type) {
+      case 'heading': {
+        const lvl = Math.min(3, b.level), size = S([20, 15, 12.5][lvl - 1] * (piece ? 1.2 : 1)), text = inl(plain(b.runs));
+        const icon = t.pictures && lvl <= 2 && !piece ? iconFor(text, t.name) : null, is = size * 1.35;
+        const tx = icon && al !== 'centre' ? is + 6 : 0;
+        const ls = c.wrap(t.upper && lvl <= 2 ? text.toUpperCase() : text, size, w - tx, head.b);
+        const rule = lvl <= 2 && t.rule && !piece;
+        const h = S(lvl === 1 ? 14 : 10) + ls.length * size * 1.22 + (rule ? S(8) : S(4));
+        return [{ h, keep: true, heading: { text, lvl }, draw: (x, yy, ww) => {
+          let by = yy + S(lvl === 1 ? 14 : 10);
+          if (icon && al !== 'centre') c.icon(icon, x, by + size * 1.05 - is * 0.86, is, t.icon);
+          for (const l of ls) { by += size * 1.22; c.text(l, al === 'centre' ? x + ww / 2 : x + tx, by - size * 0.2, { font: head.b, size, colour: t.head, align: al }); }
+          if (rule) c.line(x, by + S(4), x + ww, by + S(4), t.accent, 0.7, t.rule === 'dashed' ? '4 3' : null);
+        } }];
+      }
+      case 'para': {
+        // Each line of the paragraph in its own styles (a line ends where the writer ended it).
+        const ls = b.lines.filter((l) => plain(l).trim());
+        return ls.flatMap((l, k) => richAtoms(l, w, { al, after: k === ls.length - 1 ? S(7) : 0 }));
+      }
+      case 'list': {
+        const out = [];
+        const walk = (l, level) => {
+          let n = l.start;
+          for (const it of l.items) {
+            const raw = it.lines.map((x) => plain(x)).join(' ');
+            const box = /^\s*\[([ xX✓✔]?)\]\s*/.exec(raw);
+            const size = S(10.5), ind = S(14) * (level + 1);
+            const mark = l.ordered ? `${n++}.` : null;
+            // The item's runs (its lines joined), without its box; a done item struck through and muted.
+            let rs = it.lines.flatMap((ln, j) => (j ? [{ t: ' ' }, ...ln] : ln));
+            if (box) { let cut = box[0].length; rs = rs.map((r) => { if (cut <= 0) return r; const take = Math.min(cut, r.t.length); cut -= take; return { ...r, t: r.t.slice(take) }; }).filter((r) => r.t); }
+            const done = box && box[1].trim();
+            if (done) rs = rs.map((r) => ({ ...r, s: true }));
+            out.push(...richAtoms(rs, w, { indent: al === 'centre' ? 0 : ind, al, after: S(2.5), colour: done ? muted(t) : t.ink, first: al === 'centre' ? null : (x, yy) => {
+              const mx = x + ind - S(13);
+              if (box) { c.rect(mx, yy + size * 0.45, size * 0.78, size * 0.78, 'FFFFFF', t.box, 0.8); if (box[1].trim()) c.line(mx + 1.5, yy + size * 0.85, mx + size * 0.7, yy + size * 0.6, t.accent, 1.2); }
+              else if (mark) c.text(mark, mx, yy + size * 1.2, { font: body.b, size, colour: t.accent });
+              else bullet(mx, yy, size, t.bulletColour ?? t.accent, level);
+            } }));
+            if (it.sub) walk(it.sub, level + 1);
+          }
+        };
+        walk(b, 0);
+        if (out.length) out.at(-1).h += S(5);
+        return out;
+      }
+      case 'table': return tableAtoms(b, w);
+      case 'code': {
+        const size = S(8.8), ls = b.code.split('\n').flatMap((l) => c.wrap(l || ' ', size, w - 14, 'F4'));
+        return ls.map((l, k) => ({ h: size * 1.45 + (k === ls.length - 1 ? S(8) : 0), draw: (x, yy, ww) => {
+          c.rect(x, yy, ww, size * 1.45, mix(t.paper, t.ink, 0.06));
+          c.text(l, x + 7, yy + size * 1.08, { font: 'F4', size, colour: t.ink });
+        } }));
+      }
+      case 'rule': return [{ h: S(14), draw: (x, yy, ww) => c.line(x, yy + S(7), x + ww, yy + S(7), t.line, 0.6) }];
+      case 'quote': {
+        if (!b.pull) return lineAtoms(b.text, w, { f: body.i, indent: S(14), colour: muted(t), al, first: (x, yy) => c.rect(x + S(3), yy + 2, 2, S(14), t.line) });
+        const size = S(15), ls = c.wrap(`“${b.text}”`, size, w - S(20), head.i ?? body.i);
+        const h = S(14) + ls.length * size * 1.35 + (b.by ? S(16) : 0) + S(14);
+        return [{ h, draw: (x, yy, ww) => {
+          c.line(x + ww * 0.3, yy + S(6), x + ww * 0.7, yy + S(6), t.accent, 1);
+          let by = yy + S(14);
+          for (const l of ls) { by += size * 1.35; c.text(l, x + ww / 2, by - size * 0.25, { font: head.i ?? body.i, size, colour: t.head, align: 'centre' }); }
+          if (b.by) { by += S(14); c.text(`— ${b.by}`, x + ww / 2, by, { font: body.r, size: S(9.5), colour: muted(t), align: 'centre' }); }
+          c.line(x + ww * 0.3, by + S(8), x + ww * 0.7, by + S(8), t.accent, 1);
+        } }];
+      }
+      case 'stats': {
+        // Tiles: a figure, what it is, and where given how it moved (a triangle and the change, green or red; the
+        // tile's edge in the same colour).
+        const n = b.tiles.length, per = Math.min(n, w < 260 ? 1 : w < 420 ? 2 : 4), tw = (w - (per - 1) * S(10)) / per;
+        const changed = b.tiles.some((x) => x.change), th = S(62) + (changed ? S(14) : 0);
+        const rows = Math.ceil(n / per), out = [];
+        for (let r = 0; r < rows; r++) out.push({ h: th + S(10), draw: (x, yy) => {
+          b.tiles.slice(r * per, r * per + per).forEach((tile, k) => {
+            const tx = x + k * (tw + S(10)), ch = tile.change ? changeOf(tile.change) : null;
+            const edge = ch?.verdict ? TONE[ch.verdict] : t.accent;
+            c.rect(tx, yy, tw, th, soft(t, 0.12));
+            c.rect(tx, yy, S(3), th, edge);
+            const vs = Math.min(S(22), (tw - S(16)) / Math.max(1, c.width(tile.value, 1, head.b)));
+            c.text(tile.value, tx + S(12), yy + S(8) + vs, { font: head.b, size: vs, colour: t.head });
+            const ly = c.para(tile.label, tx + S(12), yy + S(14) + vs, tw - S(18), { font: body.r, size: S(8.5), colour: muted(t), leading: 1.25 });
+            if (ch) {
+              const cy = Math.min(yy + th - S(6), ly + S(11)), tc = ch.verdict ? TONE[ch.verdict] : muted(t), sz = S(4.2);
+              if (ch.dir) c.op(`${rg(tc)} ${n2(tx + S(12))} ${n2(H - cy + (ch.dir === 'up' ? 0 : sz * 1.2))} m ${n2(tx + S(12) + sz * 1.4)} ${n2(H - cy + (ch.dir === 'up' ? 0 : sz * 1.2))} l ${n2(tx + S(12) + sz * 0.7)} ${n2(H - cy + (ch.dir === 'up' ? sz * 1.2 : 0))} l h f`);
+              c.text(ch.text, tx + S(12) + (ch.dir ? sz * 1.4 + S(4) : 0), cy, { font: body.b, size: S(8), colour: tc });
+            }
+          });
+        } });
+        return out;
+      }
+      case 'chart': return [chartAtom(b, w)];
+      case 'callout': {
+        const inner = b.blocks.flatMap((x) => atomsOf(x, w - S(26), 'left'));
+        const label = b.title || (b.tone !== 'box' ? b.tone[0].toUpperCase() + b.tone.slice(1) : '');
+        const tone = { warning: 'C0392B', caution: 'C0392B', important: 'B5652B', tip: '2E7D32' }[b.tone] ?? t.accent;
+        const lh = label ? S(16) : 0, h = S(10) + lh + inner.reduce((s, a) => s + a.h, 0) + S(6);
+        return [{ h: h + S(8), draw: (x, yy, ww) => {
+          c.rect(x, yy, ww, h, mix(t.paper, tone, 0.09));
+          c.rect(x, yy, S(3), h, tone);
+          if (label) c.text(label, x + S(14), yy + S(8) + S(10), { font: body.b, size: S(10), colour: tone });
+          let by = yy + S(8) + lh;
+          for (const a of inner) { a.draw(x + S(14), by, ww - S(26)); by += a.h; }
+        } }];
+      }
+      case 'picture': return [pictureAtom(b, w)];
+      case 'fields': {
+        const kw = Math.min(w * 0.34, Math.max(...b.fields.map(([k]) => c.width(k, S(9.5), body.b))) + S(12));
+        return b.fields.flatMap(([k, v]) => {
+          const ls = c.wrap(v || ' ', S(10), w - kw, body.r);
+          return [{ h: ls.length * S(14) + S(4), draw: (x, yy, ww) => {
+            if (al === 'centre' && !k) { c.para(v, x, yy, ww, { font: body.r, size: S(10), colour: t.ink, align: 'centre' }); return; }
+            c.text(k, x, yy + S(11), { font: body.b, size: S(9.5), colour: muted(t) });
+            ls.forEach((l, i) => c.text(l, x + kw, yy + S(11) + i * S(14), { font: body.r, size: S(10), colour: t.ink }));
+            c.line(x, yy + ls.length * S(14) + S(2), x + ww, yy + ls.length * S(14) + S(2), mix(t.paper, t.line, 0.6), 0.4);
+          } }];
+        });
+      }
+      case 'signature': {
+        const n = b.people.length, per = Math.min(n, 3), sw = (w - (per - 1) * S(24)) / per;
+        return Array.from({ length: Math.ceil(n / per) }, (_, r) => ({ h: S(58), draw: (x, yy) => {
+          b.people.slice(r * per, r * per + per).forEach((p, k) => {
+            const sx = x + k * (sw + S(24));
+            c.line(sx, yy + S(34), sx + sw, yy + S(34), t.ink, 0.6);
+            c.text(p, sx + (al === 'centre' ? sw / 2 : 0), yy + S(47), { font: body.r, size: S(9), colour: muted(t), align: al === 'centre' ? 'centre' : 'left' });
+          });
+        } }));
+      }
+      case 'contents': {
+        const list = toc ?? [];
+        return [{ h: S(28), draw: (x, yy) => c.text(b.title, x, yy + S(20), { font: head.b, size: S(16), colour: t.head }) },
+          ...list.filter((e) => e.lvl <= 2).map((e) => ({ h: S(17), draw: (x, yy, ww) => {
+            const ind = e.lvl === 2 ? S(14) : 0, size = S(e.lvl === 1 ? 11 : 10);
+            const tw = c.text(e.text, x + ind, yy + S(12), { font: e.lvl === 1 ? body.b : body.r, size, colour: t.ink });
+            c.line(x + ind + tw + 4, yy + S(12), x + ww - S(22), yy + S(12), t.line, 0.5, '1 2');
+            c.text(String(e.page), x + ww, yy + S(12), { font: body.r, size, colour: t.ink, align: 'right' });
+          } })), { h: S(10), draw: () => {} }];
+      }
+      case 'action': {
+        // Its words on one line, smaller where they would run past the button.
+        const size = Math.min(S(13), (w - S(30)) / Math.max(1, c.width(b.text, 1, body.b))), bw = Math.min(w, c.width(b.text, size, body.b) + S(40));
+        return [{ h: S(44) + (b.more ? S(16) : 0), draw: (x, yy, ww) => {
+          const bx = al === 'centre' ? x + (ww - bw) / 2 : x;
+          c.rect(bx, yy + S(6), bw, S(30), t.accent);
+          c.text(b.text, bx + bw / 2, yy + S(6) + S(19.5), { font: body.b, size, colour: readable(t.accent), align: 'centre' });
+          if (b.more) c.text(b.more, al === 'centre' ? x + ww / 2 : x, yy + S(52), { font: body.r, size: S(9), colour: muted(t), align: al });
+        } }];
+      }
+      case 'centre': return b.blocks.flatMap((x) => atomsOf(x, w, 'centre'));
+      case 'split': {
+        // The picture on its side, the blocks beside it, as tall as the taller.
+        const half = (w - S(14)) / 2, inner = b.blocks.flatMap((x) => atomsOf(x, half, al === 'centre' ? 'centre' : 'left'));
+        const ih = inner.reduce((s2, a) => s2 + a.h, 0), ph = Math.max(ih, half * 1.1 * (piece ? pics : 0.8));
+        return [{ h: ph + S(10), draw: (x, yy, ww) => {
+          const px = b.side === 'right' ? x + ww - half : x, tx = b.side === 'right' ? x : x + half + S(14);
+          c.rect(px, yy, half, ph, soft(t, 0.13));
+          const is = Math.min(half, ph) * 0.45;
+          c.icon(iconFor(b.about, t.name), px + half / 2 - is / 2, yy + ph / 2 - is / 2, is, mix(t.accent, t.paper, 0.25));
+          let by = yy + (ph - ih) / 2;
+          for (const a of inner) { a.draw(tx, by, half); by += a.h; }
+        } }];
+      }
+      case 'panel': {
+        // A panel of a colour (the look's accent where none is named), its words in what reads on it.
+        const named = /#?([0-9a-f]{6})\b/i.exec(b.colour)?.[1]?.toUpperCase() ?? colourAsks(b.colour).main[0] ?? t.accent;
+        const on = readable(named), keep = { ink: t.ink, head: t.head, accent: t.accent };
+        Object.assign(t, { ink: on, head: on, accent: on });
+        const inner = b.blocks.flatMap((x) => atomsOf(x, w - S(28), al));
+        Object.assign(t, keep);
+        const h = inner.reduce((s2, a) => s2 + a.h, 0) + S(24);
+        return [{ h: h + S(8), draw: (x, yy, ww) => {
+          c.rect(x, yy, ww, h, named);
+          Object.assign(t, { ink: on, head: on, accent: on });
+          let by = yy + S(12);
+          for (const a of inner) { a.draw(x + S(14), by, ww - S(28)); by += a.h; }
+          Object.assign(t, keep);
+        } }];
+      }
+      case 'bottom': return [];
+      case 'group': return b.blocks.flatMap((x) => atomsOf(x, w, al));
+      case 'columns': return [{ columns: true, n: b.n, blocks: b.blocks, h: 0, draw: () => {} }];
+      case 'pagebreak': return [{ h: 0, breakAfter: true, draw: () => {} }];
+      case 'footer': footer = inl(b.blocks.map((x) => (x.type === 'para' ? x.lines.map(plain).join(' ') : '')).join(' ')) || footer; return [];
+      case 'header': header = inl(b.blocks.map((x) => (x.type === 'para' ? x.lines.map(plain).join(' ') : '')).join(' ')) || header; return [];
+      case 'cover': case 'sidebar': return [];
+      case 'unknown': unknown.push(b.name); return b.blocks.flatMap((x) => atomsOf(x, w, al));
+      default: unknown.push(b.type); return [];
+    }
+  };
+  const readable = (hex) => (lum(hex) > 0.55 ? '1A1A1A' : 'FFFFFF');
+
+  function tableAtoms(b, w) {
+    const head = b.head.map((x) => inl(plain(x))), rows = b.rows.map((r) => r.map((x) => inl(plain(x))));
+    const n = Math.max(head.length, ...rows.map((r) => r.length));
+    const size = S(n > 5 ? 8.2 : 9.5), pad = S(6);
+    const num = Array.from({ length: n }, (_, i) => rows.length > 0 && rows.every((r) => !r[i] || /^[\s£$€¥%+\-−(),.\d]+[kmbKMB%]?\)?$/.test(r[i])));
+    const want = Array.from({ length: n }, (_, i) => Math.max(c.width(head[i] ?? '', size, body.b), ...rows.map((r) => c.width(r[i] ?? '', size, body.r))) + 2 * pad);
+    const total = want.reduce((s, v) => s + v, 0);
+    const widths = total <= w ? want.map((v) => (v * w) / total) : (() => {
+      const fair = w / n, small = want.filter((v) => v <= fair), rest = w - small.reduce((s, v) => s + v, 0), big = want.filter((v) => v > fair).reduce((s, v) => s + v, 0);
+      return want.map((v) => (v <= fair ? v : (v / big) * rest));
+    })();
+    // What the columns say: a status column's cells tinted by how things stand, a change column's signed figures
+    // green or red, a totals row bold over a rule.
+    const statusCol = head.map((h) => STATUS_HEAD.test(h)), changeCol = head.map((h) => CHANGE_HEAD.test(h));
+    const row = (cells, k) => {
+      const total = k >= 0 && TOTAL_ROW.test(cells[0] ?? '');
+      const fontOf = k < 0 || total ? body.b : body.r;
+      const ls = cells.map((s, i) => c.wrap(s ?? '', size, widths[i] - 2 * pad, fontOf));
+      const h = Math.max(1, ...ls.map((l) => l.length)) * size * 1.3 + 2 * pad * 0.8;
+      return { h, draw: (x, yy) => {
+        const all = widths.reduce((s, v) => s + v, 0);
+        if (k < 0) c.rect(x, yy, all, h, t.tableHead ?? t.accent);
+        else if (total) { c.rect(x, yy, all, h, mix(t.paper, t.ink, 0.07)); c.line(x, yy, x + all, yy, t.ink, 0.8); }
+        else if (k % 2 === 1) c.rect(x, yy, all, h, t.zebra ?? mix(t.paper, t.ink, 0.04));
+        let cx = x;
+        ls.forEach((l, i) => {
+          let colour = k < 0 ? t.tableHeadInk ?? 'FFFFFF' : t.ink;
+          if (k >= 0 && statusCol[i] && statusTone(cells[i])) { const tone = TONE[statusTone(cells[i])]; c.rect(cx, yy, widths[i], h, mix(t.paper, tone, 0.14)); colour = mix(tone, '000000', 0.15); }
+          else if (k >= 0 && changeCol[i]) { const ch = changeOf(cells[i]); if (ch.dir) colour = TONE[ch.verdict]; }
+          l.forEach((s, j) => c.text(s, num[i] ? cx + widths[i] - pad : cx + pad, yy + pad * 0.8 + size * (1.05 + j * 1.3), { font: fontOf, size, colour, align: num[i] ? 'right' : 'left' }));
+          cx += widths[i];
+        });
+        if (k >= 0) c.line(x, yy + h, x + all, yy + h, mix(t.paper, t.line, 0.7), 0.4);
+      } };
+    };
+    const out = [...(head.length ? [{ ...row(head, -1), keep: true }] : []), ...rows.map((r, k) => row(r, k))];
+    if (out.length) out.at(-1).h += S(10);
+    // A short table kept whole.
+    const all = out.reduce((s2, a) => s2 + a.h, 0);
+    if (out.length > 1 && all < (H - 2 * M) * 0.4) return [{ h: all, draw: (x, yy, ww) => { let by = yy; for (const a of out) { a.draw(x, by, ww); by += a.h; } } }];
+    return out;
+  }
+
+  function chartAtom(b, w) {
+    const labels = b.rows.map((r) => r[0] ?? ''), series = Math.max(1, (b.head.length || (b.rows[0]?.length ?? 2)) - 1);
+    const vals = b.rows.map((r) => Array.from({ length: series }, (_, s) => Number(String(r[s + 1] ?? '').replace(/[^\d.\-]/g, '')) || 0));
+    const max = Math.max(1e-9, ...vals.flat()), ch = S(150), lh = b.title ? S(18) : 0;
+    const colours = [t.accent, t.head, mix(t.accent, t.paper, 0.45), mix(t.head, t.paper, 0.45)];
+    return { h: lh + ch + S(30) + (series > 1 ? S(14) : 0), draw: (x, yy, ww) => {
+      if (b.title) c.text(b.title, x, yy + S(12), { font: body.b, size: S(10.5), colour: t.head });
+      const top = yy + lh, bx = x + S(30), bw = ww - S(34), base = top + ch;
+      if (b.kind === 'pie') {
+        const tot = vals.reduce((s, v) => s + v[0], 0) || 1, r = ch / 2 - S(4), cx = x + r + S(6), cy = top + ch / 2;
+        let a0 = -Math.PI / 2;
+        vals.forEach((v, k) => {
+          const a1 = a0 + (2 * Math.PI * v[0]) / tot, pts = [[cx, cy]];
+          for (let a = a0; a < a1; a += 0.05) pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+          pts.push([cx + r * Math.cos(a1), cy + r * Math.sin(a1)]);
+          c.op(`${rg(mix(colours[k % 2], t.paper, Math.floor(k / 2) * 0.3))} ${pts.map(([px, py], i) => `${n2(px)} ${n2(H - py)} ${i ? 'l' : 'm'}`).join(' ')} h f`);
+          c.rect(cx + r + S(20), top + S(6) + k * S(15), S(9), S(9), mix(colours[k % 2], t.paper, Math.floor(k / 2) * 0.3));
+          c.text(`${labels[k]} (${Math.round((100 * v[0]) / tot)}%)`, cx + r + S(34), top + S(14) + k * S(15), { font: body.r, size: S(9), colour: t.ink });
+          a0 = a1;
+        });
+        return;
+      }
+      for (let g = 0; g <= 4; g++) {
+        const gy = base - (ch * g) / 4;
+        c.line(bx, gy, bx + bw, gy, mix(t.paper, t.ink, g ? 0.1 : 0.4), g ? 0.3 : 0.7);
+        c.text(fmt((max * g) / 4), bx - S(4), gy + S(3), { font: body.r, size: S(7.5), colour: muted(t), align: 'right' });
+      }
+      const step = bw / Math.max(1, labels.length);
+      if (b.kind === 'line') {
+        for (let s = 0; s < series; s++) {
+          const pts = vals.map((v, k) => [bx + step * (k + 0.5), base - (ch * v[s]) / max]);
+          c.op(`${pts.map(([px, py], i) => `${n2(px)} ${n2(H - py)} ${i ? 'l' : 'm'}`).join(' ')} ${n2(1.8)} w ${rgbStroke(colours[s % 4])} S`);
+          for (const [px, py] of pts) c.rect(px - 2, py - 2, 4, 4, colours[s % 4]);
+        }
+      } else {
+        const bwid = (step * 0.7) / series;
+        vals.forEach((v, k) => v.forEach((val, s) => {
+          const h = (ch * Math.max(0, val)) / max;
+          c.rect(bx + step * k + step * 0.15 + s * bwid, base - h, bwid - 1, h, colours[s % 4]);
+          if (series === 1) c.text(fmt(val), bx + step * k + step / 2, base - h - S(3), { font: body.r, size: S(7.5), colour: t.ink, align: 'centre' });
+        }));
+      }
+      labels.forEach((l, k) => c.text(c.wrap(l, S(8), step - 2, body.r)[0] ?? '', bx + step * (k + 0.5), base + S(12), { font: body.r, size: S(8), colour: t.ink, align: 'centre' }));
+      if (series > 1) b.head.slice(1).forEach((name, s) => { c.rect(bx + s * S(90), base + S(20), S(8), S(8), colours[s % 4]); c.text(name, bx + s * S(90) + S(12), base + S(27), { font: body.r, size: S(8), colour: t.ink }); });
+    } };
+  }
+  const rgbStroke = (hex) => `${[0, 2, 4].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(3)).join(' ')} RG`;
+  const fmt = (v) => (Math.abs(v) >= 1000 ? `${+(v / 1000).toFixed(1)}k` : `${+v.toFixed(Math.abs(v) < 10 ? 1 : 0)}`);
+
+  function pictureAtom(b, w) {
+    const ratio = { tall: 1.25, square: 1, small: 0.75, banner: 0.3, full: 0.75, wide: 0.56 }[b.shape] ?? 0.56;
+    const share = { icon: 0.12, quarter: 0.25, third: 0.34, half: 0.5, whole: 1 }[b.size] ?? (b.shape === 'small' ? 0.5 : 1);
+    const pw = w * share, ph = Math.min(pw * ratio * (piece ? pics : 1), (page.bottom - page.top) * (b.shape === 'full' ? 0.85 : 0.55));
+    const cap = b.caption ? c.wrap(b.caption, S(8.5), pw, body.i) : [];
+    return { h: ph + cap.length * S(11.5) + S(12), draw: (x, yy, ww) => {
+      const side = b.side ?? (align === 'centre' || (share < 1 && !b.size) ? 'centre' : 'left');
+      const px = side === 'centre' ? x + (ww - pw) / 2 : side === 'right' ? x + ww - pw : x;
+      c.rect(px, yy, pw, ph, soft(t, 0.13));
+      const is = Math.min(ph * 0.5, pw * 0.35);
+      c.icon(iconFor(b.about, t.name), px + pw / 2 - is / 2, yy + ph / 2 - is / 2, is, mix(t.accent, t.paper, 0.25));
+      cap.forEach((l, k) => c.text(l, side === 'centre' ? px + pw / 2 : px, yy + ph + S(11) + k * S(11.5), { font: body.i, size: S(8.5), colour: muted(t), align: side === 'centre' ? 'centre' : 'left' }));
+    } };
+  }
+
+  // --- Placing: the main flow into its frames (columns), page by page ---
+  const mainW = W - 2 * M - (sideW ? sideW + gap : 0);
+  const colW = (n, width = mainW) => (width - (n - 1) * gap) / n;
+  // Room the footnotes take at a page's foot.
+  const noteH = (ids) => ids.reduce((s, id) => s + c.wrap(`[${id}] ${notesById[id]}`, S(8), mainW, body.r).length * S(10.5), 0) + (ids.length ? S(10) : 0);
+  let frame = { col: 0, n: cols, top: y, x: M };
+  const fx = () => frame.x + frame.col * (colW(frame.n) + gap);
+  const nextFrame = () => {
+    if (frame.col + 1 < frame.n) { frame.col++; y = frame.top; return; }
+    page = newPage();
+    frame = { col: 0, n: frame.n, top: page.top, x: M };
+    y = page.top;
+  };
+  const room = () => page.bottom - noteH(page.notes) - y;
+  const place = (a, w) => {
+    if (a.breakAfter) { page = newPage(); frame = { col: 0, n: cols, top: page.top, x: M }; y = page.top; return; }
+    const extra = a.refs?.length ? noteH([...page.notes, ...a.refs]) - noteH(page.notes) : 0;
+    if (a.h + extra > room() && y > frame.top + 1) nextFrame();
+    if (a.refs?.length) page.notes.push(...a.refs.filter((r) => !page.notes.includes(r)));
+    if (a.heading) headings.push({ ...a.heading, page: pages.length });
+    a.draw(fx(), y, w);
+    y += a.h;
+  };
+  const flow = (atoms) => {
+    for (let k = 0; k < atoms.length; k++) {
+      const a = atoms[k];
+      if (a.columns) { columnsGroup(a); continue; }
+      // A heading kept with what follows it.
+      if (a.keep && atoms[k + 1] && a.h + Math.min(atoms[k + 1].h, S(40)) > room() && y > frame.top + 1) nextFrame();
+      place(a, colW(frame.n));
+    }
+  };
+  // A ::: columns block: its atoms at a column's width, balanced across the columns on the room left on the page.
+  const columnsGroup = (g) => {
+    const w = colW(g.n), atoms = g.blocks.flatMap((b) => atomsOf(b, w, 'left'));
+    let at = 0;
+    while (at < atoms.length) {
+      const total = atoms.slice(at).reduce((s, a) => s + a.h, 0);
+      const target = Math.min(room(), Math.max(total / g.n, ...atoms.slice(at, at + 1).map((a) => a.h)) + S(4));
+      const top = y;
+      let bottom = top;
+      for (let col = 0; col < g.n && at < atoms.length; col++) {
+        let yy = top;
+        while (at < atoms.length && (yy - top + atoms[at].h <= target + 0.5 || yy === top)) {
+          if (atoms[at].heading) headings.push({ ...atoms[at].heading, page: pages.length });
+          atoms[at].draw(M + col * (w + gap), yy, w);
+          yy += atoms[at].h;
+          at++;
+          if (yy - top > room()) break;
+        }
+        bottom = Math.max(bottom, yy);
+      }
+      y = bottom + S(6);
+      if (at < atoms.length) { page = newPage(); frame = { col: 0, n: cols, top: page.top, x: M }; y = page.top; }
+    }
+  };
+
+  // A cover first: its blocks on a page of their own, the title large in the band.
+  const cover = doc.blocks.find((b) => b.type === 'cover');
+  if (cover) {
+    c.rect(0, 0, W, H * 0.62, t.band ?? t.head);
+    if (t.pictures && t.band) c.art(t, 0, 0, W, H * 0.62, { x0: M - 6, x1: W - M + 6, y0: H * 0.18, y1: H * 0.5 });
+    y = H * 0.3;
+    titleBlock(M, W - 2 * M, t.bandInk ?? 'FFFFFF', mix(t.bandInk ?? 'FFFFFF', t.band ?? t.head, 0.2));
+    y = H * 0.66;
+    flow(cover.blocks.flatMap((b) => atomsOf(b, W - 2 * M)));
+    page = newPage();
+    frame = { col: 0, n: cols, top: page.top, x: M };
+    y = page.top;
+  }
+  const mark = c.mark();
+  flow(doc.blocks.flatMap((b) => atomsOf(b, colW(frame.n))));
+  let end = y;
+  // What sits at the page's foot: under the flow on its last page (a page more if there's no room).
+  const foot = doc.blocks.filter((b) => b.type === 'bottom').flatMap((b) => b.blocks.flatMap((x) => atomsOf(x, W - 2 * M)));
+  let footTop = page.bottom;
+  if (foot.length) {
+    const fh = foot.reduce((s2, a) => s2 + a.h, 0);
+    if (y + fh + S(10) > page.bottom) { page = newPage(); y = page.top; end = y; }
+    footTop = page.bottom - fh;
+  }
+  // Drawn after a piece is centred (which moves what was drawn before it).
+  const drawFoot = () => { let fy = footTop; for (const a of foot) { a.draw(M, fy, W - 2 * M); fy += a.h; } };
+
+  // The side column: on the first page of the body, beside the main flow, onto the next pages as it runs on.
+  if (sideBlocks.length) {
+    const sx = W - M - sideW;
+    let sp = cover ? 1 : 0, sy = startY;
+    const side = sideBlocks.flatMap((b) => [...(b.title ? atomsOf({ type: 'heading', level: 3, runs: [{ t: b.title }] }, sideW - S(16), 'left') : []), ...b.blocks.flatMap((x) => atomsOf(x, sideW - S(16), 'left'))]);
+    c.withPage(sp, () => c.rect(sx, sy - S(6), sideW, pages[sp].bottom - sy + S(6), soft(t, 0.07)));
+    for (const a of side) {
+      if (sy + a.h > pages[sp].bottom) {
+        sp++;
+        if (sp >= pages.length) { newPage(); }
+        sy = pages[sp].top;
+        c.withPage(sp, () => c.rect(sx, sy - S(6), sideW, pages[sp].bottom - sy + S(6), soft(t, 0.07)));
+      }
+      c.withPage(sp, () => a.draw(sx + S(8), sy, sideW - S(16)));
+      sy += a.h;
+    }
+  }
+
+  // A piece sits in the middle of the room it has.
+  if (piece && centre && pages.length === 1) c.shift(banner ? mark : top0, (footTop - end) / 2);
+  drawFoot();
+
+  // Running header and footer, page numbers, footnotes.
+  pages.forEach((p, i) => c.withPage(i, () => {
+    if (header && !(i === 0 && banner)) c.text(header, W - M, M * 0.6 + 4, { font: body.r, size: 8, colour: muted(t), align: 'right' });
+    if (footer) c.text(footer, M, H - M * 0.55, { font: body.r, size: 8, colour: muted(t) });
+    if (numbers && pages.length > 1) c.text(`${i + 1} / ${pages.length}`, W - M, H - M * 0.55, { font: body.r, size: 8, colour: muted(t), align: 'right' });
+    if (p.notes.length) {
+      let ny = p.bottom - noteH(p.notes) + S(6);
+      c.line(M, ny, M + 80, ny, t.line, 0.5);
+      for (const id of p.notes) ny = c.para(`[${id}] ${notesById[id]}`, M, ny + 1, mainW, { font: body.r, size: S(8), colour: muted(t), leading: 1.3 });
+    }
+  }));
+  return { bytes: c.bytes(), pages: pages.length, unknown, headings };
+}
+
+function lum(hex) {
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(String(hex).slice(i, i + 2), 16) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** A reply in the schema as a PDF (its bytes), the look as written unless `theme` is given. */
+export const schemaPdf = (text, theme = null) => docPdf(parseDoc(text), theme).bytes;
+
+/**
+ * A reply in the schema as plain Markdown, for a Word document, slides or a sheet: the blocks' words kept (a tile as
+ * "**value** label", a callout's or chart's title as a bold line, a picture as its caption, a pull quote as a quote,
+ * an action in bold) and the ::: lines and the header left out.
+ */
+export function schemaMarkdown(text) {
+  const { meta, body } = front(text);
+  const out = [], stack = [];
+  if (meta.title && !/^\s*#\s/m.test(body)) out.push(`# ${meta.title}`, '');
+  for (const line of body.split('\n')) {
+    const open = OPEN.exec(line);
+    if (open && !CLOSE.test(line)) {
+      const name = ALIAS[open[1].toLowerCase()] ?? 'unknown', args = open[2].replace(/^\|\s*/, '').split(/\s+\|\s+/).map((x) => x.trim()).filter(Boolean);
+      stack.push(name);
+      if ((name === 'callout' || name === 'chart' || name === 'sidebar') && args.length) out.push(`**${args.filter((a) => !/^(note|tip|warning|info|important|caution|bar|line|pie|column|donut)$/i.test(a)).join(' — ') || args[0]}**`, '');
+      else if (name === 'picture') { const words = args.filter((a) => !/^(wide|tall|square|full|small|banner|icon|quarter|third|half|whole|left|right|centre|center|\s)+$/i.test(a)); if (words.length) out.push(`*${words.at(-1)}*`, ''); }
+      else if (name === 'action' && args.length) out.push(`**${args.join(' — ')}**`, '');
+      else if (name === 'quote' && args.length) stack[stack.length - 1] = `quote|${args[0]}`;
+      continue;
+    }
+    if (CLOSE.test(line)) {
+      const top = stack.pop();
+      if (top?.startsWith('quote|')) out.push(`> — ${top.slice(6)}`);
+      out.push('');
+      continue;
+    }
+    const inside = stack.at(-1) ?? '';
+    if (inside === 'stats') { const m = /^(\s*[-*]\s+)(.+?)\s*\|\s*(.+)$/.exec(line); if (m) { out.push(`${m[1]}**${m[2]}** ${m[3]}`); continue; } }
+    if (inside.startsWith('quote') && line.trim()) { out.push(`> ${line.replace(/^\s*>\s?/, '')}`); continue; }
+    if (inside === 'signature') { const m = /^\s*[-*]\s+(.+)$/.exec(line); if (m) { out.push(`______________________  ${m[1]}`, ''); continue; } }
+    if (BREAK.test(line)) continue;
+    out.push(line);
+  }
+  return out.join('\n').replace(/^\s*\[\^(\w+)\]:\s*/gm, '[$1] ').replace(/\[\^(\w+)\]/g, '[$1]').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+// --- What the models are told ---
+
+/** The chat model's note for a document in the schema (short: the 0.8B reads it with every request for one). */
+export const SCHEMA_NOTE = `(Write the document itself in this format and nothing else: a header between --- lines with its type and, where asked, its look, colours or page; then Markdown: a # title, a short subtitle line, ## headings, lists, tables, - [ ] for things to tick. Blocks Markdown lacks go between ::: lines, where they suit it: ::: stats (- value | label), ::: chart bar | title (a table under it), ::: callout tip | title, ::: columns 2, ::: picture wide | what it shows | caption, ::: split right | what the picture shows, ::: panel colour, ::: quote | who said it, ::: fields (- Key: value), ::: signature (- Name, role), ::: action button words, ::: bottom (what sits at the foot). For slides, a ## heading for each slide. Say what each part is, never where it goes or how big: the page is laid out for you. For example:
+---
+type: flyer
+look: party
+---
+# Summer Fun Run
+Saturday 14 June · Riverside Park
+
+::: picture wide | runners crossing a finish line
+:::
+
+Join us for a 5 km run for all ages, with a medal for everyone who finishes.
+
+::: fields
+- Start: 10am
+- Entry: £5, children free
+:::
+
+::: action Sign up at the school office
+:::
+
+Fill it from the request above, not from this example; a short [placeholder] where the request doesn't say. Say nothing about how to make, style, save or print it.)`;
+
+/** The teacher's guide to the schema (Qwen3-8B writes the training documents with it). */
+export const SCHEMA_GUIDE = `You write documents in a layout format. Your whole reply is the document: a header between --- lines, then the document in Markdown with a few extra blocks. The page is laid out for you from what each part is.
+
+The header's keys (leave out any you don't need):
+type: what it is, in a word or two (report, newsletter, flyer, poster, invitation, card, menu, certificate, letter, cv, checklist, brochure, one-pager, programme, itinerary, agenda, invoice, study guide, handout, recipe, slides, ...)
+look: exactly one of modern, elegant, outdoors, ocean, kitchen, party, festive, winter, garden, autumn, artdeco, plain
+colours: only if the request asks for colours: one or two colour names or #hex codes
+page: only if not A4: A5, letter, square, A4 landscape, postcard, business card
+columns: 2 only for a newsletter or article with long paragraphs
+backdrop: only for a poster or flyer that has a photo behind everything: what the photo shows
+
+After the header: a # title, then a subtitle line if it has one, then the content: ## headings, paragraphs, - lists, 1. steps, - [ ] checklist items, | tables |. Where the content has them, these blocks, each opened by a ::: line and closed by a ::: line:
+::: stats (key figures, a "- value | label" line each; where it moved, "| ▲ 615 vs target" or "| ▼ 3.4 pts" after it)
+::: chart bar | its title (bar, line or pie; a table of labels and numbers inside)
+::: callout tip | its title (note, tip, warning, info or important: an aside in a box)
+::: columns 2 (what is inside set in two columns)
+::: sidebar | its title (a column beside the main text: a CV's skills, a newsletter's dates)
+::: picture wide | what it shows | a caption (the picture's shape: wide, tall, square or banner)
+::: split right | what the picture shows (that picture on one side, what is inside beside it)
+::: panel colour (what is inside on a coloured panel)
+::: quote | who said it (a pull quote)
+::: fields (details as "- Key: value" lines: date, time, venue, price, contact)
+::: signature (lines to sign, a "- Name, role" line each)
+::: contents (a table of contents, for a long report)
+::: action the button's words (a call to action)
+::: bottom (what goes at the foot of the page: an address, small print)
+
+An example, for a request for a flyer for a pottery class:
+---
+type: flyer
+look: garden
+---
+# Clay Days
+Beginners' pottery on Thursday evenings
+
+::: picture wide | hands shaping a bowl on a potter's wheel
+:::
+
+Learn to throw, glaze and fire your own pots in a friendly six-week course. All clay and tools are included.
+
+::: fields
+- Starts: Thursday [date], 7–9pm
+- Where: [venue]
+- Cost: [price] for six weeks
+:::
+
+::: action Book your place
+:::
+
+::: bottom
+[Studio name] · [phone] · [website]
+:::
+
+Rules:
+- Write real content for this request: what it says, in full. Use the names, dates, prices and places the request gives; where it doesn't give one that the document needs (a person's name, a date, an address, a phone number, an email, a website, a price), write a short [placeholder] in brackets. Never make up contact details or prices.
+- Headings name the content ("What to bring", "Lineup"), never the blocks or their places ("Call to action", "Bottom of the page", "Sidebar").
+- Never give positions, sizes in units, fonts or layout instructions, and nothing outside the document.
+- A poster, flyer, invitation, card, certificate or ticket is short and fits one page: a title, a few lines, fields, perhaps a picture and an action; at most two headings.
+- A report or newsletter uses stats, a chart, callouts, quotes, columns and tables only where its content has them.
+- A checklist is "- [ ] item" lines, a few words each, under ## group headings; no backdrop.
+- A letter is a letter: the date, the address, Dear …, its paragraphs, a sign-off; no title banner, no blocks but ::: fields for the address and ::: signature.
+- Slides (a presentation, a deck): type: slides; the # title and a subtitle line are the cover; then a ## heading for each slide, five to eight of them, each with two to five short bullet points or one block (stats, a chart, a quote, a picture, a split, a callout) and a line or two.`;

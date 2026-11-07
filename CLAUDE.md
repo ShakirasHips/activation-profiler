@@ -236,6 +236,11 @@ file's "Current state" if that changes.
   document's look alone (colours, a part's colour, a style, where its icon goes: "move the heart to the bottom") is
   laid out again from the reply before without the model; a checklist gets boxes and two columns; there is a winter
   look (`docs/chat.md` *Changes to a document, checklists, and the model choosing the document*). Not released.
+  Since 2026-11-07 a **layout schema** (`schema.js`: front matter over Markdown with `::: stats`, `chart`, `callout`,
+  `columns`, `split`, `panel`, `picture`, `fields`, `bottom`… and no positions) is laid out as a PDF, and natively in
+  Word and slides; 2,000 DocLayNet pages and 2,000 Crello designs round-trip through it (words 90.8%/92.7%, one page kept 97%/99%); a documents
+  package on it is being made, with Claude reading the data before training and the answers blind after
+  (`docs/chat.md` *The layout schema*). Not released.
 - **The code page** (2026-11-02, `front-end/code/`, `docs/chat.md`): Run under a reply's HTML, CSS and JavaScript (one
   Run per page they make) opens them in a panel that slides in on the chat's right (a sheet over the chat on a phone): the
   code in an editor, coloured, beside the page it makes in a sandboxed frame, with its console; the chat's code
@@ -390,6 +395,11 @@ $B pack-train --gpu --model runs/models/qwen35-page --data data/teacher-if/law -
     --seq-len 512 --base-bits 4 --eval-every 500 --out runs/packs-q35/law-r2        # about 20 minutes a domain
 #   add --long 2048 to train conversations up to 2,048 tokens in 512-token pieces, each after the ones before it
 $B pack-answer --gpu --model runs/models/qwen35-page --packs runs/packs-q35 --data <folders> --system "..." --think ...
+# The layout schema (docs/chat.md, The layout schema): real documents through it and back, and its package's data
+node scripts/doc_data.mjs fetch doclaynet|crello runs/build/docschema 2000          # from the Hugging Face dataset server
+node scripts/doc_schema.mjs score runs/build/docschema doclaynet|crello             # convert, render, score the round trip
+node scripts/doc_schema.mjs sheet runs/build/docschema crello <out.png> 12 0         # originals beside the regenerated pages
+node scripts/docschema_data.mjs review|build|score|blind|unblind runs/build/docschema   # Claude's gates: verified.json, blind/verdicts.json
 # Pictures (docs/chat.md, Pictures): the drawing package's requests, and the drawings looked at in headless Chromium
 node scripts/svg_data.mjs runs/build/svg/requests 600                     # requests with the chat's picture note; `system`: the teacher's style
 node scripts/svg_check.mjs filter <teacher answers.jsonl> <kept.jsonl>   # the drawings that parse, draw something, keep to the style

@@ -12,7 +12,7 @@ import { RG, clean, n2, pdfFile, pdfText, poly, rg, widthOf, wrap } from './pdf-
 import { artShapes, iconShapes, pdfShapes, star } from './pictures.js';
 import { mix, palette } from './themes.js';
 
-const SIZES = { A4: [595.28, 841.89], A5: [419.53, 595.28], A4L: [841.89, 595.28] };
+export const SIZES = { A4: [595.28, 841.89], A5: [419.53, 595.28], A4L: [841.89, 595.28] };
 
 // Markdown's inline marks left out (the layouts set their own weights).
 const inline = (s) => String(s ?? '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/__(.+?)__/g, '$1').replace(/(?<![\w*])\*(?!\s)(.+?)\*(?!\w)/g, '$1').replace(/`([^`]*)`/g, '$1').trim();
@@ -24,8 +24,8 @@ const value = (fields, key) => {
 
 // A page to draw on, its y measured from the top (as the layouts think of it); text is cleaned of emoji and wrapped
 // by the font's widths.
-function canvas(size) {
-  const [W, H] = SIZES[size] ?? SIZES.A4;
+export function canvas(size) {
+  const [W, H] = Array.isArray(size) ? size : SIZES[size] ?? SIZES.A4;
   const pages = [];
   let ops = null;
   const c = {
@@ -84,6 +84,8 @@ function canvas(size) {
         c.rect(inset + 4, inset + 4, W - 2 * inset - 8, H - 2 * inset - 8, null, t.line, 0.6);
       } else ops.push(`${RG(t.line)} 1.2 w ${t.frame === 'dashed' ? '[5 4] 0 d ' : ''}${n2(inset)} ${n2(inset)} ${n2(W - 2 * inset)} ${n2(H - 2 * inset)} re S [] 0 d`);
     },
+    // A link's area (x, y top-left, w by h), opening `url` (pdfFile writes it as an annotation).
+    link(x, y, w, h, url) { (ops.links ??= []).push({ x0: x, y0: H - y - h, x1: x + w, y1: H - y, url }); },
     // What is drawn from `mark` on is moved down by dy (to sit a block in the middle of the room it has).
     mark: () => ops.length,
     shift(from, dy) { if (dy > 1) { ops.splice(from, 0, `q 1 0 0 1 0 ${n2(-dy)} cm`); ops.push('Q'); } },

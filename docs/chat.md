@@ -1005,6 +1005,114 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     from the model it runs, so a question asked before the page knows is decided the same way (the page sends
     `decide` with every message, `might` for the 0.8B's gate). In the page the 2B made "card to say thanks to my kid's
     teacher" a card. The 4B not measured.
+  - *The layout schema* (2026-11-07; the user: "we need to create a document schema, for describing layout. Pull 1000s
+    of documents from hugging face and parse them, and see if we can regenerate the document from the schema. We then
+    need to train packages for all the models on that schema", then, after Claude's pushback that small models can't
+    place things on a page (the drawing pilot) and that packages for the 2B and 4B should wait for measurements, "yes").
+    `front-end/chat/schema.js`: a document is front matter (type, look, colours, page, font, columns, header, footer,
+    backdrop, fit) over Markdown, with blocks Markdown lacks as fenced divs (`::: name`, Pandoc's and Docusaurus's
+    syntax): stats, chart (bar, line, pie from a table), callout, columns, sidebar, picture (shape, size, side), split
+    (a picture beside the blocks), panel (a coloured panel), quote (a pull quote), fields, signature, contents, action,
+    bottom (the page's foot), cover, pagebreak, and footnotes. Nothing in it is a position. `docPdf` flows the blocks
+    into pages, columns and a side column; a one-page piece (poster, flyer, invitation, card, certificate) is fitted to
+    its page (its type at the largest scale that fits, then its pictures grown into the room left) and centred; `fit:
+    N` keeps a document to N pages; words always read on their page (WCAG contrast, a colour too close giving way to
+    black or white). The forms (forms.js) stay as they are; a reply in the schema that isn't a form is laid out by it.
+    **Word and slides** take the blocks as their own (the user: "Does this extend to slides and docx?"): in Word, tiles
+    and fields are tables, callouts, sidebars and panels shaded boxes, a chart's bars shaded paragraphs as long as their
+    values (Word's own text, editable), columns a section's, contents Word's TOC field (updated on opening), a picture
+    a drawn placeholder, a running header and a footer with the page number; in slides, the title and subtitle are the
+    cover and each ## section a slide, its bullets beside or under its block (tiles, bars with their labels, a pull
+    quote, a picture's place, a callout, a button). A sheet takes the words alone (`schemaMarkdown`).
+    **Round trip** (`scripts/doc_data.mjs` fetches, `scripts/doc_schema.mjs` converts, renders and scores): 2,000 pages
+    of DocLayNet v1.2 (reports, manuals, laws, articles, tenders, patents; each box labelled, its text from the PDF) and
+    2,000 print designs from Crello (posters, flyers, invitations, cards, certificates, menus, resumes, invoices,
+    newsletters, brochures; each element's box, font, colours and text), each written in the schema by rules (reading
+    order by columns, a section's level by its size, a table's grid from its cells' lines and left edges, a picture's
+    shape, share of the width and side; for designs, a photo under the page a backdrop, a picture down one side a
+    split, a coloured shape with words on it a panel, what sits near the foot `bottom`, the largest words the title),
+    rendered, and scored against the original: the original's words found on the regenerated page, how far each
+    element's words are from where it was (centre to centre, a share of the page's diagonal), the reading order
+    (Kendall's tau), and whether one page stays one. DocLayNet, all 2,000: words 90.8% (median 94.4%), place 13.1%,
+    order 0.70, one page 1,943 of 2,000 (with `fit: 1`; 816 of 1,152 before it); by kind, laws 95%, manuals 90%,
+    patents 83% (their line numbers). Crello, all 2,000: words 92.7% (median 95.8%), place 15.1%, order 0.94, one page
+    1,980 of 2,000 (a resume or newsletter with `fit: 1`), after the schema gained backdrop, split, panel and bottom (before them: the photo behind a poster
+    became a box beside its words, and the words shrank to fit) and display titles (a poster's "40% OFF" across the
+    page). What doesn't come back: text inside pictures (not counted), decorative shapes (the look's own ornaments
+    stand in), words set on their side (set upright), a design's own fonts, and pictures (placeholders with the icon of
+    what they show). Contact sheets: `runs/build/docschema/sheet-*.png`.
+    **Training data** (`scripts/docschema_data.mjs`, `runs/logs/docschema.sh`, `docschema-slides.sh`,
+    `docschema-train.sh`): Qwen3-8B writes requests for 42 kinds of document on 48 subjects in six ways people ask
+    (1,848, a tenth held out), then each document under the schema's guide (`SCHEMA_GUIDE`, with a filled example: the
+    first guide's template lines were copied into documents, "A short subtitle line (optional)"), and the request
+    behind each Crello design (back-translation); a second batch of slide decks (eight kinds). Checks (`judgeDoc`): it
+    parses, has a title (a letter needn't), lays out, a piece on one page, only known blocks and looks, no positions,
+    no template text or scraped "[email protected]", no heading naming a block, nothing of the note's example. Then
+    **Claude reads a sample** (the user: "Can you put yourself in there as a verification step"): `review` writes 72–84
+    of what passed, as text and drawn; Claude writes `verified.json` (rejected ids, rules found, a verdict), and `build`
+    refuses to write the training set without "train". After training, Claude reads the package's and the base's
+    documents for the held-out requests blind (`blind`: each pair as 1 and 2 in an order kept in a key Claude doesn't
+    open; `unblind` counts the verdicts) before anything is reported. The chat model's note (`SCHEMA_NOTE`, about 1,300
+    characters, a filled flyer as its example) is what the package learns with and what the chat will send.
+    **What Claude's reading found** (two samples of 96, as text and drawn; `runs/build/docschema/verified.json`): the
+    teacher's words were good (coherent, specific, [placeholders] where the request gave nothing) and its blocks
+    weren't: it put every block in every document. Tiles of things that aren't figures ("Format: Video + PDF"), a bar
+    chart of them, "Label: 12,500 | 2023: 11,200" tiles, charts as "April | 1,200" lines with no table (drawn empty),
+    a picture's place in a cheat sheet, a button on a press release ("Discover More"), a sidebar in a product sheet, a
+    foot of nothing but "[Company Name] · [Email] · [Phone]" on almost everything (1,716 of 1,991), A4 landscape on
+    1,436 nobody asked to turn, "Slide 1:" before slide headings, blocks left open, a deck's schedule repeated in a
+    split, a letter's lines to sign after its sign-off, and the guide's example copied for a pottery request ("Clay
+    Days", "[price] for six weeks"). Each became a rule (`tidy`, then `judgeDoc`), applied to every document, not only
+    the ones read: 1,796 of 1,991 kept (1,603 to train on, 193 to measure it), feet 1,716 → about 465, buttons 1,536 →
+    1,023, charts 353 → 243. The reader became lenient where the 0.8B will slip the same way (`tileOf` reads a tile
+    however it is written; a chart from "label | value" lines and a "Title:" line). Crello's designs aren't trained
+    on: the converter's structure is noisy (a title split across panels, every coloured shape a panel, many designs are
+    templates with "NAME: PREP TIME: Step 1:"), so they shaped and tested the schema only. Renderer faults the reading
+    found, fixed: a banner's title at display size overflowed it; a pale title on a pale band; a banner's scattered
+    picture over the subtitle; a title set on a panel, or under a line above it, read as no title.
+    **The 0.8B's package** (`runs/packs-docschema/docschema-r2`: rank 2 on the edited base, 2,000 steps, conversations to
+    1,536 tokens, 11 minutes): test perplexity of the teacher's documents 4.42 → 2.51 (−43%). On the 235 held-out
+    requests (the teacher's tenth, its decks' tenth, the user's 24 design prompts), both told the schema
+    (`SCHEMA_NOTE`): documents fit to use (`judgeDoc`: parses, lays out, known blocks and looks, no example copied)
+    233 of 235 with the package, 17 with the base alone (the base invented looks 111 times, wrote no header 63 times,
+    copied the note's "Summer Fun Run" 38 times, and often looped: `::: fields` / `::: action` dozens of times, a
+    film programme's "Film Screening" ten times). Claude's blind reading of 40 pairs (each request's two documents as
+    1 and 2 in an order Claude didn't see; `blind/verdicts.json`): the package's better 37 times, the base's 2 (an
+    invoice in plain Markdown that read better than the package's, which listed its fields twice; a formal letter
+    with the address, date and subject a letter needs), the same once. The blinding was partial: the base's
+    copying and looping were easy to tell. On the user's 24 design prompts all 24 were documents and laid out
+    (`runs/build/docschema/bench-pack/sheet.png`: tiles and charts in the reports, the Art Deco gala in gold and black,
+    a 70s poster), but the package ignores specific asks: two columns, landscape, a 90×55 mm card, three themes; and
+    the schema has no drop cap or vertical text. Mistakes of fact remain the 0.8B's (a pottery worksheet fires clay in
+    an oven at "550–600°C"). Not wired into the chat or released.
+    **The 2B and 4B without a package** (step 4 of the plan the user agreed: their packages only if they fall short;
+    `runs/logs/docschema-sizes.sh`): the 2B (with its loop edit) and the 4B answered the same 235 requests with the
+    note. By `judgeDoc` as written, 25 and 10 were fit to use, but nearly all of their misses were looks that don't
+    exist ("modern minimalist", "retro": the note doesn't list the looks, which the 0.8B's package learnt from its
+    data, and the page picks one from the subject anyway); with those ignored: the package 234, the 4B 202, the 2B 170,
+    the 0.8B alone 113. Claude's blind readings of 15 pairs each: the 4B alone against the 0.8B's package, 11 to 3 (1
+    the same): richer, complete documents (an invoice with its order table and totals, a case study as challenge and
+    solution, an itinerary keeping to the budget), with the note's words leaking in ("action button words: Book Your
+    Spot Now", "::: signature (- Name: …)"). The 2B alone against the package, 3 to 11 (1 the same): it copied the
+    note's example 28 times of 235 (a fun run for a sports day) and leaked syntax ("::: title", "Key: London"). So the
+    4B needs no package; the 2B falls short. The reader now takes a button's words however a model wrapped them
+    ("button words:", "Button:", "[Apply Now]").
+    **At the level of a real report** (the user's Halcyon Q3 operations review, 7 pages: a hero panel of KPI tiles
+    with changes against target, a scorecard with coloured status, a stacked chart, a flowchart, a Gantt roadmap,
+    a risk table, a checklist, an appendix of code; "what about this level"): its content written in the schema by
+    hand renders as 6 pages with its structure (`runs/build/docschema/halcyon/`). That showed a bug, characters the
+    PDF's standard fonts lack printing "?" (the minus in "−0.2 pts", ≤, ▲, ▼; `pdf-kit.js`'s `nearest` now maps them:
+    the minus an en dash, ≤ "<=", ▲ "+"), and three gaps, now closed: **inline styles** (md.js's runs read ~~struck~~,
+    [links](https://…) and ***bold italic***; the PDF lays out a paragraph's or item's runs word by word in their own
+    faces, words of one style as one string, justified by the PDF's word spacing, code on grey, a link underlined in
+    the accent and clickable, a done checklist item struck through; Word has them as its own, links as hyperlinks);
+    **a tile's change** (`- A$4.56M | Revenue | ▲ A$0.16M vs target`: a green or red triangle and the change under the
+    label, the tile's edge in the same colour; "(good)" where down is good; Word and slides too); **tables that say
+    how things stand** (a Status, Severity or Priority column's cells tinted green, amber or red by their words, a
+    Change, Growth or "vs" column's signed figures green or red, a Total row bold over a rule; Word too). Still
+    missing for that level: stacked bars with totals and annotations, a Gantt-style timeline, a flowchart, date and
+    @mention chips, kept code indentation, and a serif-over-sans look. The models can't write that much consistent
+    content: the 4B might manage a two-to-three-page version.
   - *Pictures* (2026-11-06; the user: "can we add 2d images?", then "both": pictures in documents and in the chat).
     **In documents** (`pictures.js`): a themed document gets an icon by each section heading and its banner's
     picture in every kind of file, not only the PDF. The icons are 61 of our own (tent, mountain, pot, first aid,

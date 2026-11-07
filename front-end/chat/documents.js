@@ -12,6 +12,7 @@ import { FACES, RG, circle, clean, n2, pdfFile, pdfText, poly, rg, widthOf, wrap
 import { CSS_FONTS, OFFICE_FONTS, asksForLook, designTheme, mix, palette, themeFor, topicLook } from './themes.js';
 import { FORMS, formLook, formOf, frontMatter } from './forms.js';
 import { formPdf, invoiceSums } from './layouts.js';
+import { CHANGE_HEAD, STATUS_HEAD, TONE, TOTAL_ROW, changeOf, docPdf, docSpec, docTheme, isSchema, parseDoc, schemaMarkdown, statusTone } from './schema.js';
 import { ART_ROOM, WORD_PICTURE_NS, artShapes, circle as circlePath, dmlShapes, iconFor, iconShapes, iconSvg, pdfShapes, svgShapes, wordPicture } from './pictures.js';
 
 const WRITE = /\b(write|draft|make|create|generate|prepare|produce|put together|compose|type up|give me|need|want|design|lay out|layout|typeset|style|render|redesign|do (?:me |us )?(?:a|an|some)|(?:can|could|may) (?:i|we) (?:have|get)|i'?d (?:like|love)|i would (?:like|love)|how about)\b/i;
@@ -246,11 +247,17 @@ const SYMBOL = '<w:rFonts w:ascii="Segoe UI Symbol" w:hAnsi="Segoe UI Symbol" w:
 const officeFont = (kind) => `<w:rFonts w:ascii="${OFFICE_FONTS[kind]}" w:hAnsi="${OFFICE_FONTS[kind]}" w:cs="${OFFICE_FONTS[kind]}"/>`;
 const BORDER = { solid: 'single', dashed: 'dashed', double: 'double' };
 
-// A run's properties in the order Word's schema wants them; `bold` and `colour` for every run (a table's header).
-function docxRuns(rs, { bold = false, colour = null } = {}) {
+// A run's properties in the order Word's schema wants them; `bold` and `colour` for every run (a table's header). A
+// link is a hyperlink (its address one of the file's relationships, WORD_LINKS), underlined in the look's accent.
+let WORD_LINKS = [];
+function docxRuns(rs, { bold = false, colour = null, accent = '0563C1' } = {}) {
   return rs.map((r) => {
-    const props = [r.c ? '<w:rStyle w:val="Code"/>' : '', r.b || bold ? '<w:b/>' : '', r.i ? '<w:i/>' : '', colour ? `<w:color w:val="${colour}"/>` : ''].join('');
-    return `<w:r>${props ? `<w:rPr>${props}</w:rPr>` : ''}<w:t xml:space="preserve">${esc(r.t)}</w:t></w:r>`;
+    const props = [r.c ? '<w:rStyle w:val="Code"/>' : '', r.b || bold ? '<w:b/>' : '', r.i ? '<w:i/>' : '', r.s ? '<w:strike/>' : '', r.href ? `<w:color w:val="${accent}"/><w:u w:val="single"/>` : colour ? `<w:color w:val="${colour}"/>` : ''].join('');
+    const run = `<w:r>${props ? `<w:rPr>${props}</w:rPr>` : ''}<w:t xml:space="preserve">${esc(r.t)}</w:t></w:r>`;
+    if (!r.href) return run;
+    const id = `rIdL${WORD_LINKS.length + 1}`;
+    WORD_LINKS.push({ id, url: r.href });
+    return `<w:hyperlink r:id="${id}">${run}</w:hyperlink>`;
   }).join('');
 }
 const docxPara = (inner, style = '', num = '') => `<w:p>${style || num ? `<w:pPr>${style ? `<w:pStyle w:val="${style}"/>` : ''}${num}</w:pPr>` : ''}${inner}</w:p>`;
@@ -269,10 +276,10 @@ function docxList(list, level, out, t) {
   }
 }
 
-function docxBody(blocks, t, ids) {
+function docxBody(blocks, t, ids, nested = false) {
   const themed = t.name !== 'plain', out = [];
   let at = 0;
-  if (themed) {
+  if (themed && !nested) {
     // A themed document's title (and the line under it) in the look's banner, its picture under them (a paragraph
     // of the banner's colour too, so the three are one box).
     const o = opening(blocks);
@@ -292,24 +299,112 @@ function docxBody(blocks, t, ids) {
       out.push(docxPara(pic + docxRuns(icon ? bare(b.runs) : b.runs), `Heading${lvl}`));
     }
     else if (b.type === 'para') out.push(docxPara(docxLines(b.lines)));
-    else if (b.type === 'quote') out.push(docxPara(docxLines(b.lines), 'Quote'));
+    else if (b.type === 'quote' && b.lines) out.push(docxPara(docxLines(b.lines), 'Quote'));
+    else if (SCHEMA_BLOCKS.has(b.type)) out.push(...docxSchemaBlock(b, t, ids));
     else if (b.type === 'list') docxList(b, 0, out, t);
     else if (b.type === 'code') out.push(...b.code.split('\n').map((l) => docxPara(docxRuns([{ t: l, c: true }]), 'CodeBlock')));
     else if (b.type === 'rule') out.push(`<w:p><w:pPr><w:pBdr><w:bottom w:val="${themed ? BORDER[t.rule] ?? 'single' : 'single'}" w:sz="4" w:space="1" w:color="${themed ? t.line : '999999'}"/></w:pBdr></w:pPr></w:p>`);
     else if (b.type === 'table') {
       const cols = Math.max(b.head.length, ...b.rows.map((r) => r.length));
-      const cell = (rs, head, zebra) => {
-        const box = boxed(rs);
-        const fill = head && themed ? t.tableHead : zebra ? t.zebra : null;
+      // As in the PDF: a status column's cells shaded by how things stand, a change column's signed figures green or
+      // red, a totals row bold.
+      const heads = b.head.map((h) => plain(h)), statusCol = heads.map((h) => STATUS_HEAD.test(h)), changeCol = heads.map((h) => CHANGE_HEAD.test(h));
+      const cell = (rs, head, zebra, i = 0, total = false) => {
+        const box = boxed(rs), text = plain(rs).trim(), tone = !head && statusCol[i] ? statusTone(text) : null;
+        const ch = !head && changeCol[i] ? changeOf(text) : null;
+        const fill = tone ? mix('FFFFFF', TONE[tone], 0.16) : head && themed ? t.tableHead : total ? mix(t.paper, t.ink, 0.07) : zebra ? t.zebra : null;
 
         const mark = box ? `<w:r><w:rPr>${SYMBOL}${themed ? `<w:color w:val="${t.box}"/>` : ''}</w:rPr><w:t xml:space="preserve">${box.done ? '☒' : '☐'} </w:t></w:r>` : '';
-        return `<w:tc><w:tcPr><w:tcW w:w="${Math.floor(9000 / cols)}" w:type="dxa"/>${fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>` : ''}</w:tcPr>${docxPara(mark + docxRuns(box ? box.runs : rs, { bold: head, colour: head && themed ? t.tableHeadInk : null }))}</w:tc>`;
+        const colour = head && themed ? t.tableHeadInk : tone ? mix(TONE[tone], '000000', 0.15) : ch?.dir ? TONE[ch.verdict] : null;
+        return `<w:tc><w:tcPr><w:tcW w:w="${Math.floor(9000 / cols)}" w:type="dxa"/>${fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>` : ''}</w:tcPr>${docxPara(mark + docxRuns(box ? box.runs : rs, { bold: head || total, colour }))}</w:tc>`;
       };
-      const row = (r, head, k) => `<w:tr>${Array.from({ length: cols }, (_, i) => cell(r[i] ?? [], head, themed && t.zebra && k % 2 === 1)).join('')}</w:tr>`;
+      const row = (r, head, k) => { const total = !head && TOTAL_ROW.test(plain(r[0] ?? []).trim()); return `<w:tr>${Array.from({ length: cols }, (_, i) => cell(r[i] ?? [], head, themed && t.zebra && k % 2 === 1, i, total)).join('')}</w:tr>`; };
       out.push(`<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="0" w:type="auto"/><w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((s) => `<w:${s} w:val="single" w:sz="4" w:space="0" w:color="${themed ? t.line : '999999'}"/>`).join('')}</w:tblBorders></w:tblPr>${row(b.head, true, 0)}${b.rows.map((r, k) => row(r, false, k)).join('')}</w:tbl>`);
     }
   }
   return out.join('');
+}
+
+// --- The layout schema's blocks in Word (schema.js; 2026-11-07, the user: "Does this extend to slides and docx?") ---
+
+const SCHEMA_BLOCKS = new Set(['stats', 'chart', 'callout', 'columns', 'sidebar', 'picture', 'fields', 'signature', 'contents', 'action', 'cover', 'pagebreak', 'centre', 'quote', 'split', 'panel', 'bottom', 'group', 'unknown']);
+// The text's width on the page, in twentieths of a point (A4 with inch margins; set for the document being written).
+let WORD_TEXT = 9026;
+const wRun = (text, { b = false, i = false, sz = 0, colour = null, caps = false } = {}) => `<w:r><w:rPr>${b ? '<w:b/>' : ''}${i ? '<w:i/>' : ''}${caps ? '<w:caps/>' : ''}${colour ? `<w:color w:val="${colour}"/>` : ''}${sz ? `<w:sz w:val="${sz}"/>` : ''}</w:rPr><w:t xml:space="preserve">${esc(text)}</w:t></w:r>`;
+const wPara = (runs, { jc = '', before = null, after = null, shd = null, border = '', keep = false } = {}) => `<w:p><w:pPr>${keep ? '<w:keepNext/>' : ''}${border}${shd ? `<w:shd w:val="clear" w:color="auto" w:fill="${shd}"/>` : ''}${before !== null || after !== null ? `<w:spacing${before !== null ? ` w:before="${before}"` : ''}${after !== null ? ` w:after="${after}"` : ''}/>` : ''}${jc ? `<w:jc w:val="${jc}"/>` : ''}</w:pPr>${runs}</w:p>`;
+const NO_BORDERS = `<w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((x) => `<w:${x} w:val="nil"/>`).join('')}</w:tblBorders>`;
+const wCell = (inner, w, { fill = null, left = null, pad = 140 } = {}) => `<w:tc><w:tcPr><w:tcW w:w="${Math.round(w)}" w:type="dxa"/>${left ? `<w:tcBorders><w:left w:val="single" w:sz="24" w:space="0" w:color="${left}"/></w:tcBorders>` : ''}${fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>` : ''}<w:tcMar><w:top w:w="${pad}" w:type="dxa"/><w:left w:w="${pad + 40}" w:type="dxa"/><w:bottom w:w="${pad}" w:type="dxa"/><w:right w:w="${pad + 40}" w:type="dxa"/></w:tcMar></w:tcPr>${inner || '<w:p/>'}</w:tc>`;
+// A table of cells without lines (and a paragraph after it, so the next table isn't joined to it).
+const wTable = (rows, widths, gap = 0) => `<w:tbl><w:tblPr><w:tblW w:w="${Math.round(widths.reduce((a, b) => a + b, 0))}" w:type="dxa"/>${NO_BORDERS}<w:tblLayout w:type="fixed"/>${gap ? `<w:tblCellSpacing w:w="${gap}" w:type="dxa"/>` : ''}</w:tblPr><w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${Math.round(w)}"/>`).join('')}</w:tblGrid>${rows.map((r) => `<w:tr><w:trPr><w:cantSplit/></w:trPr>${r.join('')}</w:tr>`).join('')}</w:tbl>${wPara('', { after: 120 })}`;
+// A picture's place: a soft box with the icon of what it shows, `w` by `h` points.
+function wPicture(t, about, w, h, ids) {
+  const is = Math.min(w, h) * 0.45, ox = (w - is) / 2, oy = (h - is) / 2;
+  const shapes = [{ cmds: [['M', 0, 0], ['L', w, 0], ['L', w, h], ['L', 0, h], ['Z']], fill: mix(t.paper, t.accent, 0.13) }, ...iconShapes(iconFor(about, t.name), mix(t.accent, t.paper, 0.25)).map((sh) => ({ ...sh, cmds: sh.cmds.map(([c, ...n]) => [c, ...n.map((v, k) => (k % 2 ? oy + (v * is) / 100 : ox + (v * is) / 100))]) }))];
+  return wordPicture(shapes, (pt) => pt, w, h, ids());
+}
+const wReadable = (hex) => { const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255); return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.55 ? '1A1A1A' : 'FFFFFF'; };
+// The section breaks a ::: columns block sits between (Word's columns are a section's).
+let WORD_SECTION = '';
+const wSection = (cols) => `<w:p><w:pPr><w:sectPr>${WORD_SECTION}<w:cols w:num="${cols}" w:space="440"/><w:type w:val="continuous"/></w:sectPr></w:pPr></w:p>`;
+
+function docxSchemaBlock(b, t, ids) {
+  const muted = mix(t.ink, t.paper, 0.4), W0 = WORD_TEXT, inner = (blocks) => docxBody(blocks, t, ids, true);
+  switch (b.type) {
+    case 'stats': {
+      const per = Math.min(4, b.tiles.length || 1), w = W0 / per, rows = [];
+      for (let k = 0; k < b.tiles.length; k += per) rows.push(b.tiles.slice(k, k + per).map((tile) => {
+        const ch = tile.change ? changeOf(tile.change) : null, tone = ch?.verdict ? TONE[ch.verdict] : null;
+        const change = ch ? wPara(wRun(`${ch.dir === 'up' ? '▲ ' : ch.dir === 'down' ? '▼ ' : ''}${ch.text}`, { b: true, sz: 17, colour: tone ?? muted }), { after: 0, before: 40 }) : '';
+        return wCell(wPara(wRun(tile.value, { b: true, sz: 40, colour: t.head }), { after: 40 }) + wPara(wRun(tile.label, { sz: 18, colour: muted }), { after: 0 }) + change, w, { fill: mix(t.paper, t.accent, 0.12), left: tone ?? t.accent });
+      }));
+      return [wTable(rows, Array(per).fill(w), 60)];
+    }
+    case 'fields': return [wTable(b.fields.map(([k, v]) => [wCell(wPara(wRun(k, { b: true, sz: 19, colour: muted }), { after: 0 }), W0 * 0.3, { pad: 60 }), wCell(wPara(wRun(v), { after: 0 }), W0 * 0.7, { pad: 60 })]), [W0 * 0.3, W0 * 0.7])];
+    case 'callout': case 'sidebar': case 'panel': {
+      const tone = b.type === 'panel' ? (/#?([0-9a-f]{6})\b/i.exec(b.colour ?? '')?.[1]?.toUpperCase() ?? t.accent) : ({ warning: 'C0392B', caution: 'C0392B', important: 'B5652B', tip: '2E7D32' }[b.tone] ?? t.accent);
+      const label = b.title || (b.type === 'callout' && b.tone !== 'box' ? b.tone[0].toUpperCase() + b.tone.slice(1) : '');
+      // A panel's own colour, lightened where the words (in the page's ink) wouldn't read on it.
+      const fill = b.type === 'panel' ? (wReadable(tone) === 'FFFFFF' ? mix(tone, 'FFFFFF', 0.78) : tone) : mix(t.paper, tone, b.type === 'sidebar' ? 0.06 : 0.09);
+      return [wTable([[wCell((label ? wPara(wRun(label, { b: true, colour: tone }), { after: 60 }) : '') + inner(b.blocks), W0, { fill, left: b.type === 'panel' ? null : tone })]], [W0])];
+    }
+    case 'chart': {
+      // Bars as shaded paragraphs, each as long as its value (its right indent the rest): Word's own text, which the
+      // reader can edit; a pie's slices as shares.
+      const vals = b.rows.map((r) => Number(String(r[1] ?? '').replace(/[^\d.\-]/g, '')) || 0), max = Math.max(1e-9, ...vals), total = vals.reduce((a, v) => a + v, 0) || 1;
+      const lw = W0 * 0.28, bw = W0 * 0.72;
+      return [wPara(wRun(b.title || 'Chart', { b: true, colour: t.head }), { after: 80, keep: true }), wTable(b.rows.map((r, k) => {
+        const share = b.kind === 'pie' ? vals[k] / total : vals[k] / max, label = b.kind === 'pie' ? `${Math.round((100 * vals[k]) / total)}%` : String(r[1] ?? '');
+        return [wCell(wPara(wRun(r[0] ?? '', { sz: 19 }), { after: 0, jc: 'right' }), lw, { pad: 30 }), wCell(`<w:p><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="${k % 2 ? mix(t.accent, t.paper, 0.35) : t.accent}"/><w:spacing w:after="0"/><w:ind w:right="${Math.round((bw - 160) * (1 - Math.max(0.02, share)))}"/></w:pPr>${wRun(` ${label}`, { sz: 18, b: true, colour: wReadable(t.accent) })}</w:p>`, bw, { pad: 30 })];
+      }), [lw, bw])];
+    }
+    case 'picture': {
+      const share = { icon: 0.15, quarter: 0.25, third: 0.34, half: 0.5, whole: 1 }[b.size] ?? (b.shape === 'small' ? 0.5 : 1), w = (W0 / 20) * share;
+      const h = w * ({ tall: 1.25, square: 1, small: 0.75, banner: 0.3, full: 0.75, wide: 0.56 }[b.shape] ?? 0.56);
+      return [wPara(wPicture(t, b.about, w, Math.min(h, 420), ids), { jc: b.side === 'right' ? 'right' : b.side === 'left' ? 'left' : 'center', after: b.caption ? 40 : 160 }), ...(b.caption ? [wPara(wRun(b.caption, { i: true, sz: 18, colour: muted }), { jc: 'center' })] : [])];
+    }
+    case 'split': {
+      const half = W0 / 2, pic = wCell(wPara(wPicture(t, b.about, half / 20 - 16, (half / 20) * 0.8, ids), { after: 0 }), half, { pad: 40 });
+      const text = wCell(inner(b.blocks), half, { pad: 120 });
+      return [wTable([b.side === 'right' ? [text, pic] : [pic, text]], [half, half])];
+    }
+    case 'quote': {
+      const border = `<w:pBdr><w:top w:val="single" w:sz="8" w:space="8" w:color="${t.accent}"/><w:bottom w:val="single" w:sz="8" w:space="8" w:color="${t.accent}"/></w:pBdr>`;
+      if (!b.pull) return [docxPara(docxRuns([{ t: b.text }]), 'Quote')];
+      return [wPara(wRun(`“${b.text}”`, { i: true, sz: 32, colour: t.head }) + (b.by ? `<w:r><w:br/></w:r>${wRun(`— ${b.by}`, { sz: 19, colour: muted })}` : ''), { jc: 'center', border, before: 240, after: 240 })];
+    }
+    case 'signature': {
+      const per = Math.min(3, b.people.length), w = W0 / per, rows = [];
+      for (let k = 0; k < b.people.length; k += per) rows.push(b.people.slice(k, k + per).map((who) => wCell(wPara('', { before: 600, after: 0, border: `<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="${t.ink}"/></w:pBdr>` }) + wPara(wRun(who, { sz: 18, colour: muted }), { after: 0 }), w, { pad: 100 })));
+      return [wTable(rows, Array(per).fill(w))];
+    }
+    case 'action': return [wPara(wRun(` ${b.text} `, { b: true, sz: 26, colour: wReadable(t.accent) }), { jc: 'center', shd: t.accent, before: 200, after: b.more ? 60 : 240 }), ...(b.more ? [wPara(wRun(b.more, { sz: 18, colour: muted }), { jc: 'center' })] : [])];
+    case 'contents': return [docxPara(docxRuns([{ t: b.title || 'Contents' }]), 'Heading1'), `<w:p><w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \\o "1-2" \\h \\z \\u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${wRun('The contents are filled in when Word updates the document.', { i: true, colour: muted })}<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>`];
+    case 'pagebreak': return ['<w:p><w:r><w:br w:type="page"/></w:r></w:p>'];
+    case 'cover': return [inner(b.blocks), '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'];
+    case 'columns': return [wSection(1), inner(b.blocks), wSection(b.n)];
+    case 'bottom': case 'centre': case 'group': case 'unknown': return [inner(b.blocks)];
+    default: return [];
+  }
 }
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -362,26 +457,60 @@ function docxNumbering(t) {
 
 /** A Word file of the Markdown, as bytes; `theme`: themes.js's themeFor (null: the plain look). */
 export function docx(markdown, theme = null) {
-  const t = palette(theme), themed = t.name !== 'plain';
+  return docxFile(blocksOf(markdown), palette(theme));
+}
+
+/**
+ * A Word file of a document in the layout schema (schema.js's parseDoc; `t`: its look as colours, docTheme): its
+ * blocks as Word's own (tiles and fields as tables, callouts and panels shaded, columns as a section's, contents as
+ * Word's field), its page's size, its running header and footer with page numbers, its footnotes as notes at the end.
+ */
+export function docxSchema(doc, t) {
+  const blocks = [];
+  if (doc.title) blocks.push({ type: 'heading', level: 1, runs: [{ t: doc.title }] });
+  if (doc.subtitle) blocks.push({ type: 'para', lines: [[{ t: doc.subtitle }]] });
+  blocks.push(...doc.blocks.filter((b) => b.type !== 'header' && b.type !== 'footer'));
+  if (doc.notes.length) blocks.push({ type: 'heading', level: 3, runs: [{ t: 'Notes' }] }, ...doc.notes.map((n) => ({ type: 'para', lines: [[{ t: `[${n.id}] ${n.text}` }]] })));
+  const m = doc.meta, p = String(m.page ?? '').toLowerCase();
+  let page = /a5/.test(p) ? [8391, 11906] : /letter/.test(p) ? [12240, 15840] : /a3/.test(p) ? [16838, 23811] : [11906, 16838];
+  if (/landscape/.test(`${p} ${m.orientation ?? ''}`)) page = [page[1], page[0]];
+  const words = (bs) => bs.map((b) => (b.type === 'para' ? b.lines.map(plain).join(' ') : '')).join(' ').trim();
+  const header = m.header ?? words(doc.blocks.find((b) => b.type === 'header')?.blocks ?? []);
+  const footer = m.footer ?? words(doc.blocks.find((b) => b.type === 'footer')?.blocks ?? []);
+  return docxFile(blocks, t, { page, header, footer, numbers: !/^(no|false|off)$/i.test(m.numbers ?? ''), contents: doc.blocks.some((b) => b.type === 'contents') });
+}
+
+function docxFile(blocks, t, { page = [11906, 16838], header = '', footer = '', numbers = false, contents = false } = {}) {
+  const themed = t.name !== 'plain';
   let pictures = 0;
-  const body = docxBody(blocksOf(markdown), t, () => ++pictures);
+  WORD_LINKS = [];
+  WORD_TEXT = page[0] - 2880;
+  // A running header, and a footer with the page's number (named by every section: the columns' too).
+  const muted = mix(t.ink, t.paper, 0.4);
+  const hdr = header ? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:hdr xmlns:w="${W}">${wPara(wRun(header, { sz: 16, colour: muted }), { jc: 'right', after: 0 })}</w:hdr>` : null;
+  const ftr = footer || numbers ? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:ftr xmlns:w="${W}"><w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="${WORD_TEXT}"/></w:tabs><w:spacing w:after="0"/></w:pPr>${footer ? wRun(footer, { sz: 16, colour: muted }) : ''}${numbers ? `<w:r><w:tab/></w:r><w:r><w:rPr><w:color w:val="${muted}"/><w:sz w:val="16"/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:rPr><w:color w:val="${muted}"/><w:sz w:val="16"/></w:rPr><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:rPr><w:color w:val="${muted}"/><w:sz w:val="16"/></w:rPr><w:fldChar w:fldCharType="end"/></w:r>` : ''}</w:p></w:ftr>` : null;
+  const refs = `${hdr ? '<w:headerReference w:type="default" r:id="rId4"/>' : ''}${ftr ? '<w:footerReference w:type="default" r:id="rId5"/>' : ''}`;
+  WORD_SECTION = `${refs}<w:pgSz w:w="${page[0]}" w:h="${page[1]}"${page[0] > page[1] ? ' w:orient="landscape"' : ''}/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>`;
+  const body = docxBody(blocks, t, () => ++pictures);
   // A themed page: its colour (shown with displayBackgroundShape in the settings) and its frame.
   const background = themed && t.paper !== 'FFFFFF' ? `<w:background w:color="${t.paper}"/>` : '';
   const frame = themed && t.frame ? `<w:pgBorders w:offsetFrom="page">${['top', 'left', 'bottom', 'right'].map((s) => `<w:${s} w:val="${BORDER[t.frame]}" w:sz="${t.frame === 'double' ? 4 : 8}" w:space="24" w:color="${t.line}"/>`).join('')}</w:pgBorders>` : '';
   const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="${W}" ${WORD_PICTURE_NS}>${background}<w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>${frame}</w:sectPr></w:body></w:document>`;
+<w:document xmlns:w="${W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ${WORD_PICTURE_NS}>${background}<w:body>${body}<w:sectPr>${WORD_SECTION}${frame}</w:sectPr></w:body></w:document>`;
   return zip([
     { name: '[Content_Types].xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/></Types>` },
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>${hdr ? '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>' : ''}${ftr ? '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>' : ''}</Types>` },
     { name: '_rels/.rels', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>` },
     { name: 'word/_rels/document.xml.rels', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>` },
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>${hdr ? '<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>' : ''}${ftr ? '<Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>' : ''}${WORD_LINKS.map((l) => `<Relationship Id="${l.id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${esc(l.url)}" TargetMode="External"/>`).join('')}</Relationships>` },
     { name: 'word/document.xml', data: document },
     { name: 'word/styles.xml', data: docxStyles(t) },
     { name: 'word/numbering.xml', data: docxNumbering(t) },
     { name: 'word/settings.xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:settings xmlns:w="${W}">${background ? '<w:displayBackgroundShape/>' : ''}</w:settings>` },
+<w:settings xmlns:w="${W}">${background ? '<w:displayBackgroundShape/>' : ''}${contents ? '<w:updateFields w:val="true"/>' : ''}</w:settings>` },
+    ...(hdr ? [{ name: 'word/header1.xml', data: hdr }] : []),
+    ...(ftr ? [{ name: 'word/footer1.xml', data: ftr }] : []),
   ]);
 }
 
@@ -392,6 +521,9 @@ const htmlRuns = (rs) => rs.map((r) => {
   if (r.c) t = `<code>${t}</code>`;
   if (r.b) t = `<strong>${t}</strong>`;
   if (r.i) t = `<em>${t}</em>`;
+  if (r.s) t = `<s>${t}</s>`;
+  // (md.js lets only http(s), mailto and # addresses be links.)
+  if (r.href) t = `<a href="${esc(r.href)}" target="_blank" rel="noopener noreferrer">${t}</a>`;
   return t;
 }).join('');
 const htmlLines = (lines) => lines.map(htmlRuns).join('<br>');
@@ -634,6 +766,52 @@ export function slides(markdown, fallbackTitle) {
   return out.filter((sl) => out.length === 1 || sl.title !== fallbackTitle || sl.bullets.length > 1);
 }
 
+/**
+ * A document in the layout schema as slides (schema.js; the user: "Does this extend to slides and docx?"): its title
+ * and subtitle the cover; each ## section a slide, its words as bullets and its first block with a look of its own
+ * (tiles, a chart, a pull quote, a picture, a split, a callout, an action) drawn on it; a second such block starts a
+ * slide of its own under the same title.
+ */
+export function schemaSlides(doc) {
+  const out = [];
+  let cur = null;
+  // "Slide 3: What to pack" as the 4B wrote its headings: the heading alone.
+  const open = (title) => out.push((cur = { title: String(title).replace(/^\s*slide\s*\d+\s*[:.\-–—]\s*/i, ''), bullets: [], visual: null }));
+  open(doc.title || 'Slides');
+  if (doc.subtitle) cur.bullets.push({ text: doc.subtitle, level: 0 });
+  const cover = cur;
+  let section = doc.title || 'Slides';
+  const here = () => { if (cur === cover) open(section); return cur; };
+  const bullet = (text, level = 0) => { if (String(text).trim()) here().bullets.push({ text: String(text).trim(), level }); };
+  const visual = (v) => { if (here().visual) open(section); cur.visual = v; };
+  const linesOf = (bs) => bs.flatMap((b) => (b.type === 'para' ? b.lines.map(plain) : b.type === 'list' ? b.items.map((it) => plain(it.lines[0])) : b.type === 'heading' ? [plain(b.runs)] : []));
+  const walk = (blocks) => {
+    for (const b of blocks) {
+      if (b.type === 'heading' && b.level <= 2) open((section = plain(b.runs)));
+      else if (b.type === 'heading') bullet(plain(b.runs));
+      else if (b.type === 'para') for (const l of b.lines) bullet(plain(l));
+      else if (b.type === 'list') {
+        const items = (l, level) => { for (const it of l.items) { const box = boxed(it.lines[0]); bullet((box ? `${box.done ? '☒' : '☐'} ` : '') + plain(box ? box.runs : it.lines[0]), level); if (it.sub) items(it.sub, Math.min(level + 1, 4)); } };
+        items(b, 0);
+      } else if (b.type === 'table') for (const r of [b.head, ...b.rows]) bullet(r.map(plain).join(' · '));
+      else if (b.type === 'code') for (const l of b.code.split('\n')) bullet(l);
+      else if (b.type === 'fields') for (const [k, v] of b.fields) bullet(k ? `${k}: ${v}` : v);
+      else if (b.type === 'signature') for (const who of b.people) bullet(`Signed: ${who}`);
+      else if (b.type === 'quote' && !b.pull) bullet(b.text);
+      else if (b.type === 'quote') visual({ kind: 'quote', text: b.text, by: b.by });
+      else if (b.type === 'stats') visual({ kind: 'stats', tiles: b.tiles });
+      else if (b.type === 'chart') visual({ kind: 'chart', chart: b });
+      else if (b.type === 'picture') visual({ kind: 'picture', about: b.about, caption: b.caption, side: b.side === 'left' ? 'left' : 'right' });
+      else if (b.type === 'split') { visual({ kind: 'picture', about: b.about, side: b.side, caption: '' }); walk(b.blocks); }
+      else if (b.type === 'callout') visual({ kind: 'callout', title: b.title || (b.tone !== 'box' ? b.tone[0].toUpperCase() + b.tone.slice(1) : ''), lines: linesOf(b.blocks) });
+      else if (b.type === 'action') visual({ kind: 'action', text: b.text });
+      else if (b.blocks) walk(b.blocks);
+    }
+  };
+  walk(doc.blocks);
+  return out.filter((sl, i) => i === 0 || sl.bullets.length || sl.visual);
+}
+
 const P_NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
 const REL_NS = 'xmlns="http://schemas.openxmlformats.org/package/2006/relationships"';
 const OD = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -649,6 +827,60 @@ function coverArt(t, titleWidth) {
   const k = SLIDE_PT.w / 595, h = SLIDE_PT.band / k;
   const clear = { x0: 60 / k - 6, x1: (60 + titleWidth) / k + 10, y0: (SLIDE_PT.band - 300) / k, y1: (SLIDE_PT.band - 50) / k };
   return { shapes: artShapes(t, 595, h, clear), map: ([x, y]) => [x * k, SLIDE_PT.band - y * k] };
+}
+
+// A slide's block drawn in the content area (x 66–906 pt, y 144–486 pt), and where its bullets go beside or under it.
+function slideVisual(v, t, ids, hasText) {
+  const emu = (pt) => Math.round(pt * 12700), fill = (c) => `<a:solidFill><a:srgbClr val="${c}"/></a:solidFill>`;
+  const muted = mix(t.ink, t.paper, 0.4), X = 66, Y = 144, CW = 840, CH = 342;
+  const rect = (x, y, w, h, colour, round = false) => `<p:sp><p:nvSpPr><p:cNvPr id="${ids()}" name="Shape"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${emu(x)}" y="${emu(y)}"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm><a:prstGeom prst="${round ? 'roundRect' : 'rect'}"><a:avLst/></a:prstGeom>${fill(colour)}<a:ln><a:noFill/></a:ln></p:spPr></p:sp>`;
+  const text = (x, y, w, h, paras, { anchor = 'ctr', bg = null } = {}) => `<p:sp><p:nvSpPr><p:cNvPr id="${ids()}" name="Text"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${emu(x)}" y="${emu(y)}"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${bg ? fill(bg) : '<a:noFill/>'}</p:spPr><p:txBody><a:bodyPr wrap="square" lIns="91440" rIns="91440" anchor="${anchor}"><a:normAutofit/></a:bodyPr><a:lstStyle/>${paras}</p:txBody></p:sp>`;
+  const para = (s, sz, colour, { b = false, i = false, algn = 'l', font = t.bodyFont } = {}) => `<a:p><a:pPr algn="${algn}"/><a:r><a:rPr lang="en-US" sz="${sz}"${b ? ' b="1"' : ''}${i ? ' i="1"' : ''}>${fill(colour)}<a:latin typeface="${OFFICE_FONTS[font]}"/></a:rPr><a:t>${esc(s)}</a:t></a:r></a:p>`;
+  const icon = (about, x, y, size) => dmlShapes(iconShapes(iconFor(about, t.name), mix(t.accent, t.paper, 0.25)), ([px, py]) => [x + (px * size) / 100, y + (py * size) / 100], 'p', ids);
+  if (v.kind === 'stats') {
+    const n = Math.min(4, v.tiles.length), tw = (CW - (n - 1) * 16) / n, th = 104;
+    let out = '';
+    v.tiles.slice(0, 4).forEach((tile, k) => {
+      const x = X + k * (tw + 16);
+      out += rect(x, Y, tw, th, mix(t.paper, t.accent, 0.12)) + rect(x, Y, 5, th, t.accent);
+      const ch = tile.change ? changeOf(tile.change) : null;
+      out += text(x + 12, Y + 8, tw - 18, th - 16, para(tile.value, 3200, t.head, { b: true, font: t.headFont }) + para(tile.label, 1400, muted) + (ch ? para(`${ch.dir === 'up' ? '▲ ' : ch.dir === 'down' ? '▼ ' : ''}${ch.text}`, 1200, ch.verdict ? TONE[ch.verdict] : muted, { b: true }) : ''), { anchor: 't' });
+    });
+    return { shapes: out, text: [emu(X), emu(Y + th + 18), emu(CW), emu(CH - th - 18)] };
+  }
+  if (v.kind === 'chart') {
+    const c = v.chart, vals = c.rows.map((r) => Number(String(r[1] ?? '').replace(/[^\d.\-]/g, '')) || 0), max = Math.max(1e-9, ...vals);
+    const cx = hasText ? X + CW * 0.45 : X, cw = hasText ? CW * 0.55 : CW, top = Y + 26, ch = CH - 60, step = cw / Math.max(1, vals.length);
+    let out = c.title ? text(cx, Y - 2, cw, 26, para(c.title, 1500, t.head, { b: true })) : '';
+    out += rect(cx, top + ch, cw, 1.5, mix(t.paper, t.ink, 0.4));
+    vals.forEach((val, k) => {
+      const h = (ch * Math.max(0, val)) / max, bx = cx + step * k + step * 0.18;
+      out += rect(bx, top + ch - h, step * 0.64, h, k % 2 ? mix(t.accent, t.paper, 0.35) : t.accent);
+      out += text(cx + step * k, top + ch - h - 22, step, 20, para(String(c.rows[k][1] ?? ''), 1100, t.ink, { algn: 'ctr' }));
+      out += text(cx + step * k, top + ch + 4, step, 26, para(String(c.rows[k][0] ?? ''), 1100, t.ink, { algn: 'ctr' }), { anchor: 't' });
+    });
+    return { shapes: out, text: hasText ? [emu(X), emu(Y), emu(CW * 0.42), emu(CH)] : null };
+  }
+  if (v.kind === 'quote') {
+    const h = hasText ? CH * 0.55 : CH;
+    return { shapes: rect(X + CW * 0.3, Y + 6, CW * 0.4, 2, t.accent) + text(X + 40, Y + 14, CW - 80, h - 28, para(`“${v.text}”`, 2800, t.head, { i: true, algn: 'ctr', font: t.headFont }) + (v.by ? para(`— ${v.by}`, 1500, muted, { algn: 'ctr' }) : '')) + rect(X + CW * 0.3, Y + h - 8, CW * 0.4, 2, t.accent), text: hasText ? [emu(X), emu(Y + h + 10), emu(CW), emu(CH - h - 10)] : null };
+  }
+  if (v.kind === 'picture') {
+    const pw = hasText ? CW * 0.42 : CW * 0.7, px = !hasText ? X + (CW - pw) / 2 : v.side === 'left' ? X : X + CW - pw, ph = Math.min(CH - (v.caption ? 26 : 0), pw * 0.75);
+    let out = rect(px, Y, pw, ph, mix(t.paper, t.accent, 0.13)) + icon(v.about, px + pw / 2 - ph * 0.22, Y + ph / 2 - ph * 0.22, ph * 0.44);
+    if (v.caption) out += text(px, Y + ph + 2, pw, 24, para(v.caption, 1200, muted, { i: true, algn: 'ctr' }), { anchor: 't' });
+    return { shapes: out, text: hasText ? [emu(v.side === 'left' ? X + pw + 24 : X), emu(Y), emu(CW - pw - 24), emu(CH)] : null };
+  }
+  if (v.kind === 'callout') {
+    const h = Math.min(CH, 40 + v.lines.length * 30), y = hasText ? Y + CH - h : Y;
+    return { shapes: rect(X, y, CW, h, mix(t.paper, t.accent, 0.1)) + rect(X, y, 6, h, t.accent) + text(X + 16, y + 6, CW - 24, h - 12, (v.title ? para(v.title, 1600, t.accent, { b: true }) : '') + v.lines.map((l) => para(l, 1600, t.ink)).join(''), { anchor: 't' }), text: hasText ? [emu(X), emu(Y), emu(CW), emu(CH - h - 12)] : null };
+  }
+  if (v.kind === 'action') {
+    const bw = Math.min(CW, 120 + v.text.length * 11), y = hasText ? Y + CH - 56 : Y + CH / 2 - 28;
+    const ink = (() => { const [r, g, b] = [0, 2, 4].map((i) => parseInt(t.accent.slice(i, i + 2), 16) / 255); return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.55 ? '1A1A1A' : 'FFFFFF'; })();
+    return { shapes: rect(X + (CW - bw) / 2, y, bw, 52, t.accent, true) + text(X + (CW - bw) / 2, y, bw, 52, para(v.text, 2000, ink, { b: true, algn: 'ctr' })), text: hasText ? [emu(X), emu(Y), emu(CW), emu(CH - 70)] : null };
+  }
+  return { shapes: '', text: null };
 }
 
 function slideXml(sl, n, t, cover = false) {
@@ -673,8 +905,8 @@ function slideXml(sl, n, t, cover = false) {
     bodyXml = placeholder(3, 'Content', '<p:ph idx="1"/>', [emu(60), emu(214), emu(840), emu(70)], 't', sub);
   } else {
     // A themed slide: a band of the look's colour along its top, a thin line of its accent under it, and its icon on
-    // a soft circle at the right, the text beside it.
-    const icon = themed && t.pictures ? iconFor(sl.title, t.name) : null;
+    // a soft circle at the right, the text beside it (not where the slide has a block of its own to show).
+    const icon = themed && t.pictures && !sl.visual ? iconFor(sl.title, t.name) : null;
     if (themed) shapes = rectSp('Band', 0, 0, SW, 228600, t.band ?? t.head) + rectSp('Accent', 0, 228600, SW, 45720, t.accent);
     if (icon) {
       const d = 190, cx = SLIDE_PT.w - 66 - d / 2, cy = 315, is = 118;
@@ -683,7 +915,13 @@ function slideXml(sl, n, t, cover = false) {
     }
     titleXml = placeholder(2, 'Title', '<p:ph type="title"/>', [838200, 365125, 10515600, 1325563], 'b', `<a:p><a:r><a:rPr lang="en-US" sz="3600" b="1">${look(t.head, t.headFont)}</a:rPr><a:t>${esc(title)}</a:t></a:r></a:p>`);
     const paras = sl.bullets.length ? sl.bullets.map((b) => `<a:p><a:pPr lvl="${b.level}"/><a:r><a:rPr lang="en-US" sz="${b.level ? 1800 : 2200}">${look(t.ink, t.bodyFont)}</a:rPr><a:t>${esc(b.text)}</a:t></a:r></a:p>`).join('') : '<a:p><a:endParaRPr lang="en-US"/></a:p>';
-    bodyXml = placeholder(3, 'Content', '<p:ph idx="1"/>', [838200, 1825625, icon ? emu(SLIDE_PT.w - 66 - 190 - 24) - 838200 : 10515600, 4351338], '', paras);
+    let box = [838200, 1825625, icon ? emu(SLIDE_PT.w - 66 - 190 - 24) - 838200 : 10515600, 4351338];
+    if (sl.visual) {
+      const v = slideVisual(sl.visual, t, ids, !!sl.bullets.length);
+      shapes += v.shapes;
+      box = v.text ?? box;
+    }
+    bodyXml = sl.bullets.length || !sl.visual ? placeholder(3, 'Content', '<p:ph idx="1"/>', box, '', paras) : '';
   }
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sld ${P_NS}><p:cSld name="Slide ${n}"><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>${shapes}${titleXml}${bodyXml}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`;
@@ -706,8 +944,12 @@ const PPTX_LAYOUT = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 
 /** A slides file of the reply, as bytes; `theme` as for docx. */
 export function pptx(markdown, fallbackTitle = 'Slides', theme = null) {
-  const t = palette(theme);
-  const ss = slides(markdown, fallbackTitle);
+  return pptxFile(slides(markdown, fallbackTitle), palette(theme));
+}
+/** A slides file of a document in the layout schema (schemaSlides), `t` its look (schema.js's docTheme). */
+export const pptxSchema = (doc, t) => pptxFile(schemaSlides(doc), t);
+
+function pptxFile(ss, t) {
   const files = [
     { name: '[Content_Types].xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>${ss.map((_, i) => `<Override PartName="/ppt/slides/slide${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`).join('')}</Types>` },
@@ -735,8 +977,26 @@ export function pptx(markdown, fallbackTitle = 'Slides', theme = null) {
 
 /** The slides as a page: one card each. */
 export function slidesHtml(markdown, title, theme = null) {
-  const t = palette(theme), themed = t.name !== 'plain';
-  const ss = slides(markdown, title), cover = isCover(t, ss);
+  return slidesPage(slides(markdown, title), title, palette(theme));
+}
+/** A document in the layout schema's slides as a page (its blocks drawn on them as in the file). */
+export const slidesHtmlSchema = (doc, t) => slidesPage(schemaSlides(doc), doc.title || 'Slides', t);
+// A slide's block in the page's view: tiles, bars, a quote, a picture's place, a callout, a button.
+function visualHtml(v, t) {
+  const muted = mix(t.ink, t.paper, 0.4);
+  if (v.kind === 'stats') return `<div class="tiles">${v.tiles.slice(0, 4).map((x) => `<div class="tile" style="background:#${mix(t.paper, t.accent, 0.12)};border-left:4px solid #${t.accent}"><b style="color:#${t.head}">${esc(x.value)}</b><span style="color:#${muted}">${esc(x.label)}</span></div>`).join('')}</div>`;
+  if (v.kind === 'chart') {
+    const vals = v.chart.rows.map((r) => Number(String(r[1] ?? '').replace(/[^\d.\-]/g, '')) || 0), max = Math.max(1e-9, ...vals);
+    return `<figure class="chart">${v.chart.title ? `<figcaption style="color:#${t.head}">${esc(v.chart.title)}</figcaption>` : ''}<div class="bars">${vals.map((x, k) => `<div class="bar"><span>${esc(v.chart.rows[k][1] ?? '')}</span><i style="height:${Math.max(2, (100 * x) / max).toFixed(0)}%;background:#${k % 2 ? mix(t.accent, t.paper, 0.35) : t.accent}"></i><em>${esc(v.chart.rows[k][0] ?? '')}</em></div>`).join('')}</div></figure>`;
+  }
+  if (v.kind === 'quote') return `<blockquote class="pull" style="color:#${t.head};border-color:#${t.accent}">“${esc(v.text)}”${v.by ? `<cite style="color:#${muted}">— ${esc(v.by)}</cite>` : ''}</blockquote>`;
+  if (v.kind === 'picture') return `<figure class="ph ${v.side === 'left' ? 'left' : ''}" style="background:#${mix(t.paper, t.accent, 0.13)}">${iconSvg(iconFor(v.about, t.name), mix(t.accent, t.paper, 0.25))}${v.caption ? `<figcaption style="color:#${muted}">${esc(v.caption)}</figcaption>` : ''}</figure>`;
+  if (v.kind === 'callout') return `<aside class="callout" style="background:#${mix(t.paper, t.accent, 0.1)};border-left:5px solid #${t.accent}">${v.title ? `<b style="color:#${t.accent}">${esc(v.title)}</b>` : ''}${v.lines.map((l) => `<p>${esc(l)}</p>`).join('')}</aside>`;
+  if (v.kind === 'action') return `<div class="action"><span style="background:#${t.accent}">${esc(v.text)}</span></div>`;
+  return '';
+}
+function slidesPage(ss, title, t) {
+  const themed = t.name !== 'plain', cover = isCover(t, ss);
   const heading = (sl) => esc(themed && t.pictures ? bareText(sl.title) : sl.title);
   const body = ss.map((sl, i) => {
     const n = `<span class="n">${i + 1} / ${ss.length}</span>`;
@@ -746,14 +1006,24 @@ export function slidesHtml(markdown, title, theme = null) {
       const art = t.pictures ? `<svg class="art" viewBox="0 0 ${SLIDE_PT.w} ${SLIDE_PT.band}" preserveAspectRatio="none" aria-hidden="true">${svgShapes(shapes, map)}</svg>` : '';
       return `<section class="slide cover"><div class="band">${art}<h2>${heading(sl)}</h2>${sl.bullets.map((b) => `<p>${esc(b.text)}</p>`).join('')}</div>${n}</section>`;
     }
-    const icon = themed && t.pictures ? iconFor(sl.title, t.name) : null;
-    return `<section class="slide${icon ? ' pictured' : ''}"><h2>${heading(sl)}</h2><ul>${sl.bullets.map((b) => `<li style="margin-left:${b.level * 1.4}em">${esc(b.text)}</li>`).join('')}</ul>${icon ? `<div class="pic">${iconSvg(icon, t.icon)}</div>` : ''}${n}</section>`;
+    const icon = themed && t.pictures && !sl.visual ? iconFor(sl.title, t.name) : null;
+    const list = sl.bullets.length ? `<ul>${sl.bullets.map((b) => `<li style="margin-left:${b.level * 1.4}em">${esc(b.text)}</li>`).join('')}</ul>` : '';
+    const vis = sl.visual ? visualHtml(sl.visual, t) : '';
+    return `<section class="slide${icon ? ' pictured' : ''}${sl.visual ? ` has-${sl.visual.kind}` : ''}"><h2>${heading(sl)}</h2>${sl.visual && (sl.visual.kind === 'picture' || sl.visual.kind === 'chart') && list ? `<div class="pair">${list}${vis}</div>` : `${vis}${list}`}${icon ? `<div class="pic">${iconSvg(icon, t.icon)}</div>` : ''}${n}</section>`;
   }).join('');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><style>
   :root { color-scheme: light; } body { margin: 0; padding: 24px 16px; background: #e9e7e2; font: 15px/1.5 Calibri, "Segoe UI", system-ui, sans-serif; color: #1a1a1a; }
   .slide { position: relative; max-width: 720px; aspect-ratio: 16 / 9; margin: 0 auto 20px; background: #fff; padding: 36px 48px; box-sizing: border-box; box-shadow: 0 1px 3px rgb(0 0 0 / 0.2), 0 12px 32px -16px rgb(0 0 0 / 0.4); overflow: hidden; display: flex; flex-direction: column; }
   .slide h2 { margin: 0 0 16px; font-size: 1.7em; } .slide ul { margin: 0; padding-left: 22px; font-size: 1.05em; } .slide li { margin: 4px 0; list-style: disc; }
   .slide .n { position: absolute; right: 16px; bottom: 10px; font-size: 0.7em; color: #888; }
+  .slide .tiles { display: flex; gap: 10px; margin-bottom: 12px; } .slide .tile { flex: 1; padding: 8px 10px; display: flex; flex-direction: column; } .slide .tile b { font-size: 1.6em; } .slide .tile span { font-size: 0.8em; }
+  .slide .pair { display: flex; gap: 18px; align-items: flex-start; } .slide .pair > ul { flex: 1; } .slide .pair > figure { flex: 0 0 45%; }
+  .slide figure { margin: 0; } .slide .chart figcaption { font-weight: 700; margin-bottom: 4px; } .slide .bars { display: flex; align-items: flex-end; gap: 6px; height: 150px; border-bottom: 1px solid #999; }
+  .slide .bar { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; font-size: 0.7em; } .slide .bar i { display: block; width: 64%; } .slide .bar em { font-style: normal; height: 0; overflow: visible; transform: translateY(4px); }
+  .slide .ph { aspect-ratio: 4 / 3; display: grid; place-items: center; position: relative; } .slide .ph svg { width: 40%; height: 40%; } .slide .ph figcaption { position: absolute; bottom: -1.4em; font-size: 0.75em; font-style: italic; }
+  .slide .pull { margin: 8px 10%; padding: 10px 0; border-top: 2px solid; border-bottom: 2px solid; text-align: center; font-size: 1.4em; font-style: italic; } .slide .pull cite { display: block; font-size: 0.6em; font-style: normal; }
+  .slide .callout { padding: 8px 14px; margin-top: 10px; } .slide .callout p { margin: 2px 0; }
+  .slide .action { text-align: center; margin-top: 14px; } .slide .action span { display: inline-block; padding: 8px 22px; border-radius: 8px; color: #fff; font-weight: 700; }
   ${themed ? `.slide { background: #${t.paper}; color: #${t.ink}; font-family: ${CSS_FONTS[t.bodyFont]}; border-top: 12px solid #${t.band ?? t.head}; box-shadow: inset 0 2px 0 #${t.accent}, 0 1px 3px rgb(0 0 0 / 0.2), 0 12px 32px -16px rgb(0 0 0 / 0.4); }
   .slide h2 { color: #${t.head}; font-family: ${CSS_FONTS[t.headFont]}; ${t.upper ? 'text-transform: uppercase;' : ''} } .slide li::marker { color: #${t.bulletColour}; }
   .slide.pictured ul { max-width: 64%; }
@@ -1130,8 +1400,25 @@ export function formMarkdown(form, f, body) {
  * The document of `kind` from a reply's Markdown: { name, mime, bytes, html (the view in the browser; null where
  * the file itself is viewed, as a PDF is) }; `theme`: its look (documentTurn's `theme`; null: plain).
  */
-export function makeDocument(kind, markdown, question, theme = null) {
+export function makeDocument(kind, markdown, question, theme = null, { revise = false } = {}) {
   if ((kind === 'pdf' || kind === 'docx') && isChecklist(question)) markdown = boxItems(markdown);
+  // A reply in the layout schema (schema.js: a header of its kind and look, ::: blocks), not a form: laid out from what
+  // each part is as a PDF, its words as plain Markdown for the rest. Its header's look unless the page's was asked for
+  // (colours, a part's colour, where something goes) or the document is being changed.
+  const fm0 = frontMatter(markdown), type0 = String(fm0?.fields.type ?? '').toLowerCase().replace(/[^a-z]/g, '');
+  if (isSchema(markdown) && !FORMS[type0] && (kind === 'pdf' || kind === 'docx' || kind === 'pptx' || kind === 'xlsx')) {
+    const doc = parseDoc(markdown);
+    const plainMd = schemaMarkdown(markdown);
+    // A sheet takes its tables from the words alone.
+    if (kind === 'xlsx') return makeDocument(kind, plainMd, question, theme, { revise });
+    const asked = theme && (theme.main || theme.accent || theme.parts || theme.layout || revise || !doc.meta.look);
+    const spec = asked ? { ...docSpec(doc), ...Object.fromEntries(Object.entries(theme).filter(([, v]) => v !== null && v !== undefined)) } : null;
+    const name = documentName(kind, plainMd, question), t = docTheme(doc, spec), title = name.replace(/\.\w+$/, '').replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase());
+    // Word and slides with the blocks as their own (docxSchema, pptxSchema); the PDF laid out (schema.js).
+    if (kind === 'docx') return { name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: docxSchema(doc, t), html: documentHtml(plainMd, title, spec ?? docSpec(doc)), schema: true };
+    if (kind === 'pptx') return { name, mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', bytes: pptxSchema(doc, t), html: slidesHtmlSchema(doc, t), schema: true };
+    return { name, mime: 'application/pdf', bytes: docPdf(doc, spec).bytes, html: null, schema: true };
+  }
   // A reply with a form's header (forms.js): its own layout as a PDF, or its fields set out as Markdown for the rest.
   const fm = frontMatter(markdown);
   const type = String(fm?.fields.type ?? '').toLowerCase().replace(/[^a-z]/g, '');

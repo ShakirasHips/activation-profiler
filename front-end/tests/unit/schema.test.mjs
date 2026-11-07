@@ -1,0 +1,156 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseDoc, docPdf, isSchema, schemaMarkdown, SCHEMA_NOTE } from '../../chat/schema.js';
+import { makeDocument } from '../../chat/documents.js';
+
+const latin = (b) => new TextDecoder('latin1').decode(b);
+const pages = (b) => (latin(b).match(/\/Type \/Page\b/g) ?? []).length;
+
+const REPORT = `---
+type: report
+look: modern
+colours: navy, teal
+footer: Ledgerly Ltd
+---
+# Ledgerly Annual Report
+Confident growth
+
+::: stats
+- £48.2m | Revenue
+- Customers | 1.2m
+:::
+
+## Growth
+
+Revenue grew by a third[^1].
+
+::: chart bar | Revenue by quarter
+| Quarter | Revenue |
+|---|---|
+| Q1 | 10 |
+| Q2 | 12 |
+:::
+
+::: callout tip | What changed
+- Instant payouts
+:::
+
+::: quote | Mara Ellis
+We built the bank we wanted.
+:::
+
+[^1]: Since 2019.`;
+
+test('the schema is read: header, title and subtitle, blocks (a tile written label first turned round), footnotes', () => {
+  const d = parseDoc(REPORT);
+  assert.equal(d.meta.type, 'report');
+  assert.equal(d.title, 'Ledgerly Annual Report');
+  assert.equal(d.subtitle, 'Confident growth');
+  assert.deepEqual(d.blocks.map((b) => b.type), ['stats', 'heading', 'para', 'chart', 'callout', 'quote']);
+  assert.deepEqual(d.blocks[0].tiles, [{ value: '£48.2m', label: 'Revenue' }, { value: '1.2m', label: 'Customers' }]);
+  assert.equal(d.blocks[3].kind, 'bar');
+  assert.equal(d.blocks[3].rows.length, 2);
+  assert.equal(d.blocks[5].by, 'Mara Ellis');
+  assert.deepEqual(d.notes, [{ id: '1', text: 'Since 2019.' }]);
+  assert.ok(isSchema(REPORT));
+  assert.ok(!isSchema('# Just Markdown\n\nA paragraph.'));
+});
+
+test('laid out: every block drawn, nothing unknown; a piece fits its one page however much it says', () => {
+  const r = docPdf(parseDoc(REPORT));
+  assert.deepEqual(r.unknown, []);
+  assert.ok(latin(r.bytes).includes('(Ledgerly Annual Report) Tj'));
+  const long = `---\ntype: poster\nbackdrop: a crowd at a concert\n---\n# Big Night\n\n${Array.from({ length: 30 }, (_, i) => `Line ${i} of the poster's details.`).join('\n\n')}\n\n::: bottom\n12 High Street\n:::`;
+  const p = docPdf(parseDoc(long));
+  assert.equal(p.pages, 1);
+  assert.ok(latin(p.bytes).includes('(12 High Street) Tj'), 'a line of one style is one string');
+});
+
+test('fit: 1 keeps a long document to one page; a split, a panel and columns lay out', () => {
+  const body = Array.from({ length: 40 }, (_, i) => `Paragraph ${i} has a few sentences of text in it, enough to wrap onto a second line of the page.`).join('\n\n');
+  assert.ok(docPdf(parseDoc(`---\ntype: report\n---\n# Long\n\n${body}`)).pages > 1);
+  assert.equal(docPdf(parseDoc(`---\ntype: report\nfit: 1\n---\n# Long\n\n${body.split('\n\n').slice(0, 25).join('\n\n')}`)).pages, 1);
+  const r = docPdf(parseDoc('---\ntype: flyer\n---\n# Open Day\n\n::: split right | a school building\n## Come and see\nTours all day.\n:::\n\n::: panel #E53935\nFree entry\n:::\n\n::: columns 2\n::: column\nLeft\n:::\n::: column\nRight\n:::\n:::'));
+  assert.deepEqual(r.unknown, []);
+  assert.equal(r.pages, 1);
+});
+
+test('as Markdown for Word and slides: tiles, titles, quotes and footnotes kept as words, no ::: lines', () => {
+  const md = schemaMarkdown(REPORT);
+  assert.ok(md.includes('- **£48.2m** Revenue'));
+  assert.ok(md.includes('**Revenue by quarter**'));
+  assert.ok(md.includes('> We built the bank we wanted.'));
+  assert.ok(md.includes('> — Mara Ellis'));
+  assert.ok(md.includes('[1] Since 2019.'));
+  assert.ok(!/:::/.test(md));
+});
+
+test('the page makes a reply in the schema its laid-out PDF (and Word from its words); a form stays a form', () => {
+  const d = makeDocument('pdf', REPORT, 'make our annual report');
+  assert.equal(d.schema, true);
+  assert.equal(d.name, 'ledgerly-annual-report.pdf');
+  assert.ok(latin(d.bytes).includes('(Ledgerly Annual Report) Tj'));
+  const w = makeDocument('docx', REPORT, 'make our annual report');
+  assert.equal(w.name, 'ledgerly-annual-report.docx');
+  const inv = makeDocument('pdf', '---\ntype: invitation\nevent: wedding\nnames: Jayden & Conchita\ndate: Saturday 14 June\n---\nrequest the pleasure of your company', 'wedding invitation');
+  assert.equal(inv.form, 'invitation');
+  assert.equal(inv.schema, undefined);
+});
+
+test("the chat model's note is short, and its own example is a document in the schema", () => {
+  assert.ok(SCHEMA_NOTE.length < 1400);
+  const ex = SCHEMA_NOTE.slice(SCHEMA_NOTE.indexOf('For example:\n') + 13, SCHEMA_NOTE.indexOf('Fill it'));
+  const d = parseDoc(ex);
+  assert.equal(d.title, 'Summer Fun Run');
+  assert.equal(docPdf(d).pages, 1);
+});
+
+import { unzip } from '../../chat/zip.js';
+test('Word and slides take the blocks as their own: tiles and fields as tables, columns as sections, a footer with the page number; a slide per section with its tiles, chart, quote or picture drawn', () => {
+  const text = REPORT.replace('## Growth', '::: columns 2\nLeft words.\n\nRight words.\n:::\n\n## Growth');
+  const w = makeDocument('docx', text, 'make our annual report');
+  const files = Object.fromEntries(unzip(w.bytes).map((f) => [f.name, new TextDecoder().decode(f.data)]));
+  const doc = files['word/document.xml'];
+  assert.ok(doc.includes('£48.2m'));
+  assert.ok(doc.includes('<w:cols w:num="2"'));
+  assert.ok(doc.includes('w:footerReference'));
+  assert.ok(files['word/footer1.xml'].includes(' PAGE '));
+  assert.ok(files['word/footer1.xml'].includes('Ledgerly Ltd'));
+  assert.ok(doc.includes('[1]') && !doc.includes('[^1]'));
+  const p = makeDocument('pptx', text, 'make our annual report');
+  const slides = unzip(p.bytes).filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f.name)).map((f) => new TextDecoder().decode(f.data));
+  assert.ok(slides.length >= 4);
+  assert.ok(slides.some((x) => x.includes('£48.2m')));
+  assert.ok(slides.some((x) => x.includes('Revenue by quarter')));
+  assert.ok(slides.some((x) => x.includes('We built the bank we wanted.')));
+  assert.ok(p.html.includes('class="tiles"'));
+});
+
+import { runs } from '../../chat/md.js';
+import { tileOf, changeOf, statusTone } from '../../chat/schema.js';
+test('inline styles: bold, italic, bold italic, struck, code and links read as runs, drawn in their own fonts, links clickable', () => {
+  assert.deepEqual(runs('a **b** *i* ***bi*** ~~s~~ `c` [l](https://x.org) [n](javascript:alert(1))'), [{ t: 'a ' }, { t: 'b', b: true }, { t: ' ' }, { t: 'i', i: true }, { t: ' ' }, { t: 'bi', b: true, i: true }, { t: ' ' }, { t: 's', s: true }, { t: ' ' }, { t: 'c', c: true }, { t: ' ' }, { t: 'l', href: 'https://x.org' }, { t: ' [n](javascript:alert(1))' }]);
+  const r = docPdf(parseDoc('# T\n\n## Summary\n\nQ3 revenue reached **A$4.56M**, a ~~miss~~ [link](https://example.com) and `code`.'));
+  const pdf = latin(r.bytes);
+  assert.ok(/\/F2 [\d.]+ Tf[^(]*\(A\$4\.56M\) Tj/.test(pdf), 'the bold words in the bold face');
+  assert.ok(pdf.includes('/Subtype /Link') && pdf.includes('(https://example.com)'), 'the link an annotation');
+  assert.ok(pdf.includes('(Q3 revenue reached) Tj'), 'words of one style as one string');
+});
+test('tiles take a change (a triangle, green or red), tables colour a status column and signed changes, a totals row is bold', () => {
+  assert.deepEqual(tileOf('A$4.56M | Revenue | ▲ A$0.16M vs target'), { value: 'A$4.56M', label: 'Revenue', change: '▲ A$0.16M vs target' });
+  assert.deepEqual(changeOf('▼ 3.4 pts vs target'), { dir: 'down', verdict: 'bad', text: '3.4 pts vs target' });
+  assert.deepEqual(changeOf('− 0.2 pts (good)'), { dir: 'down', verdict: 'good', text: '0.2 pts' });
+  assert.equal(statusTone('On track'), 'good');
+  assert.equal(statusTone('At risk'), 'warn');
+  assert.equal(statusTone('Critical'), 'bad');
+  assert.equal(statusTone('Finance'), null);
+  const pdf = latin(docPdf(parseDoc('# T\n\n::: stats\n- 61 | NPS | ▲ 6 vs target\n- 58.6% | Margin | ▼ 3.4 pts\n:::\n\n| KPI | Change | Status |\n|---|---|---|\n| Revenue | +18.8% | On track |\n| Margin | −1.4 pts | Off track |\n| Total | +4% | On track |')).bytes);
+  assert.ok(pdf.includes('0.180 0.490 0.196 rg'), 'green');
+  assert.ok(pdf.includes('0.776 0.157 0.157 rg'), 'red');
+  assert.ok(/\/F2 [\d.]+ Tf[^(]*\(Total\) Tj/.test(pdf), 'the totals row bold');
+  const w = unzip(makeDocument('docx', '---\ntype: report\n---\n# T\n\n## Notes\n\nSee [the site](https://example.com), ~~not this~~.\n\n| KPI | Status |\n|---|---|\n| Revenue | On track |', 'a report').bytes);
+  const doc = new TextDecoder().decode(w.find((f) => f.name === 'word/document.xml').data), rels = new TextDecoder().decode(w.find((f) => f.name === 'word/_rels/document.xml.rels').data);
+  assert.ok(doc.includes('<w:hyperlink r:id="rIdL1">') && rels.includes('Target="https://example.com" TargetMode="External"'));
+  assert.ok(doc.includes('<w:strike/>'));
+  assert.ok(doc.includes('w:fill="DDEADE"') || /w:fill="[0-9A-F]{6}"/.test(doc));
+});
