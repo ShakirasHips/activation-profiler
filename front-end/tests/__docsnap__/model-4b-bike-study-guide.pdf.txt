@@ -23,31 +23,32 @@ p2 65,722 F1 10.5 Wear closed-toe shoes to protect feet from tools and parts.
 p2 65,704 F1 10.5 Use eye protection when removing spokes or working with chains.
 p2 65,687 F1 10.5 Keep the work area clear of trip hazards.
 p2 65,657 F2 10.0 Safety Check
-p2 51,624 F1 10.5 Remember: If a customer is unsure about a repair, recommend they bring it to a professional mechanic.
-p2 77,587 F2 15.0 Common Maintenance Tasks
-p2 51,553 F2 12.5 Tire Maintenance
-p2 51,536 F1 10.5 Check tire pressure weekly.
-p2 65,514 F1 10.5 Use a gauge to measure PSI.
-p2 65,496 F1 10.5 Inflate to the recommended range on the tire sidewall.
-p2 65,479 F1 10.5 Look for cuts, punctures, or embedded objects.
-p2 63,436 F2 22.0 25 PSI
-p2 63,421 F1 8.5 Typical Road Bike Pressure
-p2 51,372 F2 12.5 Chain Care
-p2 51,355 F1 10.5 A clean chain extends the life of your bike.
-p2 52,330 F2 10.5 1.
-p2 65,332 F1 10.5 Clean the chain with a degreaser.
-p2 52,313 F2 10.5 2.
-p2 65,315 F1 10.5 Dry it thoroughly.
-p2 52,295 F2 10.5 3.
-p2 65,297 F1 10.5 Apply lubricant to the rollers.
-p2 52,277 F2 10.5 4.
-p2 65,279 F1 10.5 Wipe off excess oil.
-p2 51,244 F2 12.5 Brake Adjustments
-p2 51,227 F1 10.5 Ensure brakes stop the bike effectively.
-p2 65,205 F1 10.5 Check cable tension.
-p2 65,187 F1 10.5 Adjust pads for proper clearance.
-p2 65,170 F1 10.5 Test stopping power before letting the customer ride.
-p2 77,132 F2 15.0 Troubleshooting Common Issues
+p2 65,640 F1 10.5 Remember: If a customer is unsure about a repair, recommend they bring it to a professional
+p2 65,625 F1 10.5 mechanic.
+p2 77,572 F2 15.0 Common Maintenance Tasks
+p2 51,538 F2 12.5 Tire Maintenance
+p2 51,521 F1 10.5 Check tire pressure weekly.
+p2 65,499 F1 10.5 Use a gauge to measure PSI.
+p2 65,481 F1 10.5 Inflate to the recommended range on the tire sidewall.
+p2 65,463 F1 10.5 Look for cuts, punctures, or embedded objects.
+p2 63,421 F2 22.0 25 PSI
+p2 63,406 F1 8.5 Typical Road Bike Pressure
+p2 51,356 F2 12.5 Chain Care
+p2 51,339 F1 10.5 A clean chain extends the life of your bike.
+p2 52,315 F2 10.5 1.
+p2 65,317 F1 10.5 Clean the chain with a degreaser.
+p2 52,297 F2 10.5 2.
+p2 65,299 F1 10.5 Dry it thoroughly.
+p2 52,280 F2 10.5 3.
+p2 65,282 F1 10.5 Apply lubricant to the rollers.
+p2 52,262 F2 10.5 4.
+p2 65,264 F1 10.5 Wipe off excess oil.
+p2 51,229 F2 12.5 Brake Adjustments
+p2 51,212 F1 10.5 Ensure brakes stop the bike effectively.
+p2 65,190 F1 10.5 Check cable tension.
+p2 65,172 F1 10.5 Adjust pads for proper clearance.
+p2 65,154 F1 10.5 Test stopping power before letting the customer ride.
+p2 77,117 F2 15.0 Troubleshooting Common Issues
 p2 529,28 F1 8.0 2 / 3
 p3 57,777 F2 9.5 Symptom
 p3 178,777 F2 9.5 Possible Cause

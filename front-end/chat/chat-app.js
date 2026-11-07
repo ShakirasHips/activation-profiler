@@ -5,6 +5,7 @@ import { blocksOf, groupsOf, handOver, idOf } from '../code/web-code.js';
 import { headDuck } from '../guesser/head-duck.js';
 import { pickScene } from './duck.js';
 import { intro } from './intro.js';
+import { isSchema } from './schema.js';
 import { documentTurns, isChecklist, isPrintPiece, judgedTurn, makeDocument, mightWantFile, pieceOf, svgSize, writingText } from './documents.js';
 import { render } from './md.js';
 import { Meter, meterElement } from './meter.js';
@@ -1635,7 +1636,17 @@ function onWorker({ data: m }) {
     for (const sel of current.route.querySelectorAll('.pick select')) sel.disabled = false;
     if (m.text && !current.spoken && !m.restyled) startFollowUps(m.id, reply);
     const heard = current.spoken;
-    const id = m.id, written = m.text, doc = current.doc, question = chat.at(-1);
+    const id = m.id, written = m.text, question = chat.at(-1);
+    let doc = current.doc;
+    // A reply in the layout schema to a follow-up about the document before that the lists didn't take for one: that
+    // document again, as a file (it showed as the schema's text, 2026-11-07), kept so a kept chat shows it the same.
+    if (!doc && written && isSchema(written)) {
+      const before = docTurns().at(-2);
+      if (before && before.kind !== 'svg' && before.kind !== 'xlsx') {
+        doc = { ...before, revise: true, restyle: false };
+        formats[(chat.length - 1) >> 1] = before.kind;
+      }
+    }
     // A document goes from "Generating…" straight to the file: its text, folded from the start, is put in at once
     // rather than typed out (typed, it showed for a moment and went: the user, "the text quickly shows then fades
     // away").

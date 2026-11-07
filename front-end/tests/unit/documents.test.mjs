@@ -236,6 +236,13 @@ test('a follow-up about the document just made is that document written again, w
   const prev = first;
   // Changes to it, a look for it, and another kind of file of it.
   assert.equal(documentTurn('add a section on cooking gear', prev)?.revise, true);
+  // What it says found thin is written again by the model (the user's "its kind of light on information" went to the chat).
+  for (const q of ['its kind of light on information', 'too thin', 'needs more detail', 'there is not enough information in it', 'can you flesh it out', 'it is a bit basic']) {
+    const t = documentTurn(q, prev);
+    assert.equal(t?.revise, true, q);
+    assert.ok(!t.restyle, q);
+  }
+  for (const q of ['thanks!', 'how long does compost take?', 'the chicken is light on salt']) assert.equal(documentTurn(q, prev), null, q);
   assert.equal(documentTurn('Can you make it shorter?', prev)?.kind, 'pdf');
   assert.equal(documentTurn('what about adding a first aid section?', prev)?.revise, true);
   assert.equal(documentTurn('now turn it into slides', prev)?.kind, 'pptx');
@@ -265,7 +272,7 @@ test('themeFor picks a look by the words asked, by name, by colour, another one,
   assert.equal(themeFor('Write a birthday party invitation with fun colours').name, 'party');
   assert.equal(themeFor('give it a theme', null, 'a recipe card for lasagne').name, 'kitchen');
   assert.equal(themeFor('give it a style', null, 'a report').name, 'modern');
-  assert.deepEqual(themeFor('make it blue and orange'), { name: 'modern', main: '1F5FAD', accent: 'E07B24', pictures: true });
+  assert.deepEqual(themeFor('make it blue and orange'), { name: 'modern', named: false, main: '1F5FAD', accent: 'E07B24', pictures: true });
   const outdoors = { name: 'outdoors', main: null, accent: null };
   assert.notEqual(themeFor('try a different theme', outdoors).name, 'outdoors');
   assert.equal(themeFor('add more snacks', outdoors), outdoors);
@@ -484,7 +491,8 @@ test('colours by part: "make the mountains purple" changes the mountains, not th
   assert.deepEqual(colourAsks('make it coffee coloured').main, ['6F4E37']);
   // On the camping document: the look kept, the colour where it was asked for, the rest as before.
   const camp = documentTurns(['Make a PDF with a packing checklist for a week of camping.', 'give it a camping theme', 'make the mountains purple', 'and the sun orange']);
-  assert.deepEqual(camp[2].theme, { name: 'outdoors', main: null, accent: null, pictures: true, parts: { mountains: '6A3DA8' } });
+  // ("give it a camping theme" named the look: it stays named, 2026-11-07.)
+  assert.deepEqual(camp[2].theme, { name: 'outdoors', named: true, main: null, accent: null, pictures: true, parts: { mountains: '6A3DA8' } });
   assert.deepEqual(camp[3].theme.parts, { mountains: '6A3DA8', sun: 'E07B24' });
   const t = palette(camp[3].theme), plainCamp = palette(camp[1].theme);
   assert.equal(t.ridge, '6A3DA8');
@@ -595,4 +603,21 @@ test('a checklist (the user\'s school camp): its items boxed, two columns of sho
   const d = makeDocument('pdf', '# Camp\n\n## Sleeping\n- Sleeping bag\n- Pillow\n- Roll mat\n- Torch', first, snowy.theme);
   assert.ok(new TextDecoder('latin1').decode(d.bytes).includes('8.5 8.5 re B'));
   assert.equal(documentName('pdf', '- [ ] Tent', first).startsWith('for-me'), false);
+});
+
+test("slides from the schema: a section is one slide (a quote, a button, a callout said on it), a heading under a heading is its line, a table is a table", async () => {
+  const { schemaSlides, makeDocument: make } = await import('../../chat/documents.js');
+  const { parseDoc } = await import('../../chat/schema.js');
+  const deck = `---\ntype: presentation\nlook: garden\n---\n# Compost\n\n## The Power of Composting\n\n::: picture wide | a compost heap\n:::\n\nComposting recycles food waste.\n\n::: quote | "Compost is nature's recycling plant."\n:::\n\n::: action button words | Read the Guide\n:::\n\n## What Goes In?\n## Kitchen Scraps Guide\n\n- Peels\n- Coffee grounds\n\n## What Goes Out?\n\n| Item | Avoid |\n|---|---|\n| Meat | Yes |\n| Dairy | Yes |\n\nPests follow these.`;
+  const ss = schemaSlides(parseDoc(deck));
+  assert.deepEqual(ss.map((s) => s.title), ['Compost', 'The Power of Composting', 'What Goes In?', 'What Goes Out?']);
+  assert.ok(ss[1].bullets.some((b) => b.text.startsWith('“Compost is')) && ss[1].bullets.some((b) => b.text === '→ Read the Guide'));
+  assert.equal(ss[2].bullets[0].text, 'Kitchen Scraps Guide');
+  assert.equal(ss[3].visual.kind, 'table');
+  assert.deepEqual(ss[3].visual.head, ['Item', 'Avoid']);
+  assert.ok(!ss[3].bullets.some((b) => b.text.includes('Item')), 'the header is no bullet');
+  const d = make('pptx', deck, 'slides on compost');
+  assert.ok(d.html.includes('<table class="tbl">') && d.html.includes('<th'));
+  const files = unzip(d.bytes), slide4 = new TextDecoder().decode(files.find((f) => f.name === 'ppt/slides/slide4.xml').data);
+  assert.ok(slide4.includes('<a:tbl>') && slide4.includes('<a:t>Dairy</a:t>'));
 });

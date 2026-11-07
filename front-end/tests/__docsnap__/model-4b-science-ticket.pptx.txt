@@ -10,14 +10,18 @@ slide 2 (8 shapes)
   Adult Tickets: $15
   Event Details
   The annual Science Fair brings together the brightest minds at Greenfield High. Attendees will explore groundbreaking experiments, hear from expert judges, and witness the future of science firsthand.
-slide 3 (10 shapes)
+slide 3 (9 shapes)
   100% Student-Led
   Value
   Community Engagement
   Label
   Greenfield High School Science Fair
-  Student Entry · Adult Entry
-  $10 · $15
+slide 4 (4 shapes)
+  Student Entry
+  Adult Entry
+  $10
+  $15
+  Greenfield High School Science Fair
   Attendees
   ☐ Students (Under 18)
   ☐ Adults (18+)
@@ -26,7 +30,7 @@ slide 3 (10 shapes)
   Tickets must be purchased at the door.
   No outside food or drinks allowed in the gymnasium.
   Please bring a camera to capture the moments.
-slide 4 (6 shapes)
+slide 5 (6 shapes)
   Buy tickets at the school office
   Greenfield High School Science Fair
   Greenfield High School Administration

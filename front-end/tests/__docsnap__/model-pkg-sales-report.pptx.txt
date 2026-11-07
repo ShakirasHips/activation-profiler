@@ -15,8 +15,15 @@ slide 2 (18 shapes)
   25% rise in revenue
   30% increase in customer satisfaction
   15% reduction in operational costs
-  Sales Metric · Value
-  Total Sales · 2400
-  Revenue Growth · 125%
-  Customer Satisfaction · 30%
-  Operational Costs · 15%
+slide 3 (3 shapes)
+  Sales Metric
+  Value
+  Total Sales
+  2400
+  Revenue Growth
+  125%
+  Customer Satisfaction
+  30%
+  Operational Costs
+  15%
+  Key Performance Indicators

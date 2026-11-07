@@ -28,7 +28,5 @@ slide 3 (7 shapes)
   — Sarah
   Welcome to Sarah & James's Beach Wedding
   Signed: Sarah & James, The Couple
-slide 4 (6 shapes)
-  RSVP Now
-  Welcome to Sarah & James's Beach Wedding
+  → RSVP Now
   Thank you for being part of our story

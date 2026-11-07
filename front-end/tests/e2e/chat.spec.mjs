@@ -275,6 +275,14 @@ test('a reply in the layout schema (schema.js) becomes its laid-out PDF and its 
   await page.locator('#input').press('Enter');
   await expect(page.locator('.msg.bot .file')).toHaveCount(2, { timeout: 30000 });
   await expect(page.locator('.msg.bot .file .kind').nth(1)).toHaveText('PPTX');
+  // A follow-up the lists don't take for one, answered in the schema all the same: the deck again as a file, not the
+  // schema's text (the user's "its kind of light on information", 2026-11-07), and so when the chat is opened again.
+  await page.locator('#input').fill('the operations review, once more please');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .file')).toHaveCount(3, { timeout: 30000 });
+  await expect(page.locator('.msg.bot .file .kind').nth(2)).toHaveText('PPTX');
+  await page.reload();
+  await expect(page.locator('.msg.bot .file')).toHaveCount(3, { timeout: 30000 });
 });
 
 test('?schema=1 asks for documents in the layout schema (forms too), the page lays the reply out; ?schema=0 goes back to the forms', async ({ page }) => {

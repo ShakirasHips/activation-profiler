@@ -19,12 +19,12 @@ slide 2 (7 shapes)
   Multi-bit screwdriver set
 slide 3 (7 shapes)
   Safety Check
+  Remember: If a customer is unsure about a repair, recommend they bring it to a professional mechanic.
   Safety First
   Always wear appropriate safety gear when working on bikes.
   Wear closed-toe shoes to protect feet from tools and parts.
   Use eye protection when removing spokes or working with chains.
   Keep the work area clear of trip hazards.
-  Remember: If a customer is unsure about a repair, recommend they bring it to a professional mechanic.
 slide 4 (7 shapes)
   25 PSI
   Typical Road Bike Pressure
@@ -45,13 +45,23 @@ slide 4 (7 shapes)
   Check cable tension.
   Adjust pads for proper clearance.
   Test stopping power before letting the customer ride.
-slide 5 (6 shapes)
+slide 5 (3 shapes)
+  Symptom
+  Possible Cause
+  Quick Fix
+  Bike won't start
+  Chain too tight or loose
+  Adjust derailleur or tensioner
+  Wobbly handlebars
+  Loose stem bolts
+  Tighten stem bolts with wrench
+  No brakes
+  Worn pads or loose cable
+  Replace pads or adjust cable tension
+  Hard to pedal
+  Low tire pressure
+  Inflate tires to correct PSI
   Troubleshooting Common Issues
-  Symptom · Possible Cause · Quick Fix
-  Bike won't start · Chain too tight or loose · Adjust derailleur or tensioner
-  Wobbly handlebars · Loose stem bolts · Tighten stem bolts with wrench
-  No brakes · Worn pads or loose cable · Replace pads or adjust cable tension
-  Hard to pedal · Low tire pressure · Inflate tires to correct PSI
 slide 6 (8 shapes)
   Customer Service Tips
   Ask the customer what they are experiencing.

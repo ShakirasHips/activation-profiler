@@ -31,6 +31,8 @@ const PICTURES = /\b(pictures?|images?|icons?|illustrations?|illustrated|drawing
 const NO_PICTURES = /\b(?:no|without|remove|drop|lose|fewer|less)\b(?:\s+\w+){0,2}\s+(?:pictures?|images?|icons?|illustrations?|drawings?|graphics|clip ?art|visuals?)\b/i;
 // Asks for no look.
 const PLAIN = /\b(plain|no theme|without (?:the |a |any )?(?:theme|style|colou?rs?)|remove the (?:theme|style|colou?rs?)|black and white|monochrome|default (?:look|style))\b/i;
+// Words that ask for a look, beside the subject that names one.
+const NAMES_LOOK = /\b(theme[sd]?|look(?:s|ing)?|styles?|styled|feel|vibe|aesthetic|modern|elegant|outdoorsy|rustic|festive|wintery|wintry|snowy|autumnal|art ?deco|minimal(?:ist)?|vintage|sophisticated|classy|playful|tropical|nautical|floral)\b/i;
 // Asks for another look than the one it has, naming none.
 const OTHER = /\b(different|another|new|other)\b/i;
 
@@ -104,6 +106,9 @@ export function colourAsks(text) {
   for (const clause of String(text ?? '').split(/\s*(?:[,;]|\.\s|\b(?:and|but|with|while|plus)\b)\s*/i)) {
     const found = [];
     for (const m of clause.matchAll(COLOUR)) {
+      // A colour in a name ("a jazz night at The Blue Room", "the Red Lion"): no colour asked for (the poster came out
+      // blue over the look the model chose, 2026-11-07).
+      if (m[2] && /^[A-Z]/.test(m[2]) && m.index > 0 && (/\b[A-Z][\w']*\s+$/.test(clause.slice(0, m.index)) || /^\s+[A-Z]/.test(clause.slice(m.index + m[0].length)))) continue;
       const name = m[2]?.toLowerCase();
       let hex = name ? COLOURS[name] : m[3].slice(1).toUpperCase();
       if (hex.length === 3) hex = [...hex].map((c) => c + c).join('');
@@ -177,18 +182,26 @@ export function themeFor(question, prev = null, about = '') {
   const moves = layoutAsks(q);
   if (!STYLE.test(q) && !hasColour(asked) && !PICTURES.test(q)) return prev && Object.keys(moves).length ? { ...prev, layout: { ...prev.layout, ...moves } } : prev;
   // A colour for a part keeps the look ("make the sea purple" on a camping document isn't the ocean look).
-  let name = partly && prev ? prev.name : topicOf(q);
+  let name = partly && prev ? prev.name : topicOf(q), cycled = false;
   if (!name) {
-    if (prev && OTHER.test(q) && !colours.length) name = CYCLE[(CYCLE.indexOf(prev.name) + 1) % CYCLE.length];
+    if (prev && OTHER.test(q) && !colours.length) { name = CYCLE[(CYCLE.indexOf(prev.name) + 1) % CYCLE.length]; cycled = true; }
     else name = prev?.name ?? topicOf(about) ?? 'modern';
   }
+  // Whether the person asked for this look ("make it look elegant", "a winter theme", "a different style"), not the
+  // page's guess from the subject: only then does it replace the look a document in the layout schema chose for
+  // itself (2026-11-07: every follow-up turned the 4B's elegant poster modern, and "make it purple and pink" its party
+  // invitation elegant).
+  // (The kind of document isn't a look asked for: "a birthday invitation, unicorn theme" is a party, not elegant.)
+  const kindless = q.replace(/\b(invitations?|invites?|menus?|cards?|posters?|flyers?|certificates?)\b/gi, '');
+  if (!(partly && prev) && NAMES_LOOK.test(q) && topicOf(kindless) && topicOf(kindless) !== name) name = topicOf(kindless);
+  const named = cycled || (!(partly && prev) && !!topicOf(kindless) && NAMES_LOOK.test(q)) || (name === prev?.name && !!prev?.named);
   // Colours named now replace the look's; a new look without any drops the ones asked for before. Parts' colours add
   // to those asked for before.
   const same = name === prev?.name;
   const parts = { ...(same ? prev.parts : {}), ...asked.parts };
   // Where things were moved survives a new look.
   const layout = { ...prev?.layout, ...moves };
-  return { name, main: colours[0] ?? (same ? prev.main : null), accent: colours[1] ?? (same && !colours.length ? prev.accent : null), pictures: pictures(name), ...(Object.keys(parts).length ? { parts } : {}), ...(Object.keys(layout).length ? { layout } : {}), ...(prev?.card ? { card: true, piece: prev.piece } : {}) };
+  return { name, named, main: colours[0] ?? (same ? prev.main : null), accent: colours[1] ?? (same && !colours.length ? prev.accent : null), pictures: pictures(name), ...(Object.keys(parts).length ? { parts } : {}), ...(Object.keys(layout).length ? { layout } : {}), ...(prev?.card ? { card: true, piece: prev.piece } : {}) };
 }
 
 /** A printed piece's look (an invitation, a card, a poster: documents.js's DESIGN), asked for or not: the one its
@@ -199,7 +212,7 @@ export function designTheme(question) {
   if (asked) return { ...asked, card: true };
   // No subject: an invitation, card or certificate is elegant; a poster, flyer, sign or menu modern.
   const name = topicOf(q) ?? (/\b(invitations?|invites?|save[- ]the[- ]dates?|cards?|certificates?|announcements?|order of service)\b/i.test(q) ? 'elegant' : 'modern');
-  return { name, main: null, accent: null, pictures: name !== 'elegant', card: true };
+  return { name, named: false, main: null, accent: null, pictures: name !== 'elegant', card: true };
 }
 
 /** The look's colours and typefaces (`spec` from themeFor; null: the plain look). */
@@ -226,6 +239,13 @@ export function palette(spec) {
   if (P.banner && look.band && !P.title) look.bandInk = readableOn(look.band);
   if (P.table || P.banner) look.tableHeadInk = readableOn(look.tableHead);
   if (P.page) look.zebra = mix(look.paper, look.ink, 0.05);
+  // "A dark navy background with gold text" is a scheme of two colours: the text's colour for the title, headings and
+  // ornaments too, and a banner of the page's colour (the poster kept its blue banner, button and bullets, 2026-11-07).
+  if (P.text && !P.headings) look.head = P.text;
+  if (P.text && P.page && !P.lines) look.accent = P.text;
+  if (P.page && !P.banner && look.band && lum(P.page) < 0.3) look.band = mix(P.page, P.text ?? 'FFFFFF', 0.1);
+  if (P.text && look.band && !P.title && Math.abs(lum(P.text) - lum(look.band)) > 0.3) look.bandInk = P.text;
+  if (P.page && !P.table && lum(P.page) < 0.3) { look.tableHead = look.band ?? mix(P.page, look.accent, 0.2); look.tableHeadInk = P.text ?? readableOn(look.tableHead); }
   // Then what the pictures, icons, bullets and boxes are drawn in.
   const band = look.band ?? look.head, ink = look.bandInk ?? 'FFFFFF';
   Object.assign(look, {

@@ -10,16 +10,11 @@ slide 2 (13 shapes)
   Average Attendance
   Executive Summary
   This report outlines the growth trajectory and operational highlights of the Harmony Yoga Studio for the first quarter of the year. Membership numbers have shown consistent upward momentum, driven primarily by the introduction of our new afternoon sessions and community outreach initiatives.
-slide 3 (6 shapes)
-  Executive Summary
   The studio has successfully maintained high retention rates while expanding its reach to new demographics, particularly families and corporate groups.
   Membership Growth: 145 active members
   Class Attendance: 87% average
-slide 4 (6 shapes)
-  “- Sarah Jenkins, Studio Owner”
-  — "We are thrilled to see such a strong commitment from our community as we grow together."
-  Executive Summary
-slide 5 (15 shapes)
+  “We are thrilled to see such a strong commitment from our community as we grow together.” — Sarah Jenkins, Studio Owner
+slide 3 (15 shapes)
   Q1 Membership Growth by Month
   22
   April
@@ -29,11 +24,21 @@ slide 5 (15 shapes)
   June
   Membership Growth Analysis
   Membership numbers have increased steadily across all three months, with the most significant jump occurring in June following the launch of the "Morning Mindfulness" series.
-  April · May · June
-  Focus on introductory classes · Focus on advanced sessions · Focus on group workshops
-  22 new sign-ups · 30 new sign-ups · 15 new sign-ups
-  Low attendance initially · Steady attendance · Peak attendance day
-slide 6 (13 shapes)
+slide 4 (3 shapes)
+  April
+  May
+  June
+  Focus on introductory classes
+  Focus on advanced sessions
+  Focus on group workshops
+  22 new sign-ups
+  30 new sign-ups
+  15 new sign-ups
+  Low attendance initially
+  Steady attendance
+  Peak attendance day
+  Membership Growth Analysis
+slide 5 (13 shapes)
   24
   Peak Class Size
   12
@@ -47,14 +52,14 @@ slide 6 (13 shapes)
   Sunrise Flow: Consistently fills to capacity on Saturday mornings.
   Vinyasa Fusion: Highly rated by members for its moderate intensity.
   Corporate Wellness: A new initiative that has secured 30 recurring corporate clients.
-slide 7 (10 shapes)
+slide 6 (10 shapes)
   Action Items & Goals
   To sustain this momentum, the following actions are recommended for the next quarter:
   ☐ Launch a referral program to encourage existing members to invite friends.
   ☐ Host a summer special event to attract new families.
   ☐ Review pricing models for corporate packages.
   ☐ Schedule maintenance for the studio floor.
-slide 8 (7 shapes)
+slide 7 (7 shapes)
   Next Steps
   The team will review these metrics in the upcoming board meeting and adjust the marketing strategy based on the June data.
   Signed: Sarah Jenkins, Studio Owner & Founder

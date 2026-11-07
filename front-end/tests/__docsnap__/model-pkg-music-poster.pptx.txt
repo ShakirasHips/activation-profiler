@@ -8,12 +8,10 @@ slide 2 (8 shapes)
   When: Saturday, [date], 7:00 PM – 10:00 PM
   Where: [venue], [address]
   Cost: [price] per person
-slide 3 (6 shapes)
+slide 3 (7 shapes)
   What to Bring
   Comfortable shoes
   A positive attitude
   A good time to spend with friends and family
   Sunburst Music Festival
-slide 4 (5 shapes)
-  Join the fun!
-  Sunburst Music Festival
+  → Join the fun!

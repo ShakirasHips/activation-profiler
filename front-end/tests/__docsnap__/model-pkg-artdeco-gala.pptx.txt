@@ -9,6 +9,4 @@ slide 2 (11 shapes)
   Time: [time]
   Venue: [venue]
   Dress Code: [dress code]
-slide 3 (5 shapes)
-  RSVP by [date]
-  Gala of Elegance
+  → RSVP by [date]

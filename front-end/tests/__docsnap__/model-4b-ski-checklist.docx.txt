@@ -39,7 +39,7 @@ $400
 Total
 $3,500
 [Heading3] Travel Insurance
-“- [ ] Who: Adventure Safety Board” — "Travel insurance is non-negotiable for mountain trips."
+“Travel insurance is non-negotiable for mountain trips.” — [ ] Who: Adventure Safety Board
 [Heading3] Slide 1: Arrival & Check-in
 [Heading2] Day 1-2: Arrival & Settle In
 [ListParagraph] ☐	Fly into Aspen-Pitkin County Airport

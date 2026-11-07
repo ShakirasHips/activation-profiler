@@ -63,6 +63,9 @@ const ASKING_BACK = /^\s*(what|how|why|when|where|which|who|is|are|does|do|shoul
 // What is said of the document before, which asks for it better ("the formatting of the document can be better", "this
 // looks bad", "tidy it up": the user's went to the chat, 2026-11-07).
 const FEEDBACK = /\b(format+(?:ing|ed)?|layout|laid out|design|spacing|looks?|looking|style|presentation)\b[^.?!]*\b(better|nicer|improved?|bad|ugly|plain|boring|off|wrong|messy|cluttered|cramped|weird|odd|poor|meh)\b|\b(tidy|neaten|clean|smarten|spruce)\b[^.?!]*\bup\b|\b(polish|improve|prettier|nicer|neater|cleaner|tidier|more professional)\b|\b(looks?|it'?s|that'?s) (?:bad|ugly|messy|boring|plain|off|wrong)\b/i;
+// What is said of what it says, which asks for more (the user's "its kind of light on information" about a deck went
+// to the chat, 2026-11-07: the model, without the schema's note, wrote the deck again as text with its blocks empty).
+const THIN = /\b(light|thin|short|sparse|skimpy|scant|bare|lacking) on (?:the )?(?:info(?:rmation)?|details?|content|substance|facts|examples|words|text|data|numbers|figures|specifics)\b|\b(not|isn'?t|wasn'?t) (?:very |that |really )?(?:enough|much|many)\b[^.?!]*\b(info(?:rmation)?|detail|details|content|depth|substance|facts|examples|words|points)\b|\b(?:too|a bit|kind of|kinda|rather|quite|very|pretty|so|really) (?:thin|sparse|bare|basic|brief|short|shallow|vague|generic|empty|light|skimpy|simple|superficial|lacking)\b|\b(?:needs?|want|wanted|could use|should have|more) (?:a (?:bit|lot) )?(?:more|extra|further)? ?(?:info(?:rmation)?|detail|details|content|depth|substance|facts|examples|meat|points)\b|\b(?:missing|lacks?|lacking) (?:some |any |the )?(?:info(?:rmation)?|detail|details|content|depth|substance)\b|\b(flesh (?:it|this|that) out|go deeper|more in[- ]depth|elaborate|expand on)\b/i;
 // Words that change what a document says, not how it looks: with one, a follow-up is written again by the model.
 const CONTENT = /\b(?:this|it) is (?:in|for|at|during|now)\b|\bit'?s (?:in|for|at|during|now)\b|\b(add(?:ing)?|write|include|mention|say|says|rename|replace|fix|spell(?:ing)?|correct|re-?word|rephrase|translate|longer|shorter|expand|shorten|summari[sz]e|instead|wording|text|date|time|venue|address|names?|rsvp|dress|menu|price|section|paragraph|sentence|line|greeting|message|signed?|from|to say|to read)\b/i;
 const THANKS = /^\s*(thanks|thank you|cheers|great|perfect|nice|awesome|lovely|love (?:it|this|the)|looks good|that'?s (?:great|perfect|good|nice))\b/i;
@@ -83,7 +86,7 @@ export function documentTurn(question, prev = null) {
   const q = String(question ?? '');
   // A kind of file named for the one before ("now as slides", "as a PDF", "put it in a spreadsheet").
   const convert = FORMATS.some(([, re]) => re.test(q)) && /\b(it|this|that|these|them|as|into|instead|now|same)\b/i.test(q);
-  if (prev && !ASKING_BACK.test(q) && (REVISE.test(q) || FEEDBACK.test(q) || convert || (asksForLook(q) && !THANKS.test(q)))) {
+  if (prev && !ASKING_BACK.test(q) && (REVISE.test(q) || FEEDBACK.test(q) || THIN.test(q) || convert || (asksForLook(q) && !THANKS.test(q)))) {
     // A picture stays a picture ("make it blue", "add a hat"), and has no look of the page's: it is drawn as asked.
     if (prev.kind === 'svg') return { kind: 'svg', revise: true, about: prev.about, theme: null };
     const kind = FORMATS.find(([, re]) => re.test(q))?.[0] ?? prev.kind;
@@ -91,7 +94,7 @@ export function documentTurn(question, prev = null) {
     const turn = withForm({ kind, revise: true, about: prev.about, theme: themeFor(q, prev.theme, prev.about), form: kind === 'pdf' || kind === 'docx' ? prev.form ?? null : null });
     // Only its look changed ("make the heart black", "move the heart to the bottom"): the reply before laid out again,
     // without the model (the user's "move the heart to the bottom" had the 0.8B think 43 s and write its text twice).
-    return kind === prev.kind && !CONTENT.test(q) && JSON.stringify(turn.theme) !== JSON.stringify(prev.theme) ? { ...turn, restyle: true } : turn;
+    return kind === prev.kind && !CONTENT.test(q) && !THIN.test(q) && JSON.stringify(turn.theme) !== JSON.stringify(prev.theme) ? { ...turn, restyle: true } : turn;
   }
   const kind = documentKind(q);
   if (!kind) return null;
@@ -788,17 +791,41 @@ export function schemaSlides(doc) {
   let section = doc.title || 'Slides';
   const here = () => { if (cur === cover) open(section); return cur; };
   const bullet = (text, level = 0) => { if (String(text).trim()) here().bullets.push({ text: String(text).trim(), level }); };
-  const visual = (v) => { if (here().visual) open(section); cur.visual = v; };
+  // A slide holds one block. Another after it: a quote, a button or a callout said there in its words, a picture left
+  // out (a placeholder on a slide of its own), the rest on a slide of their own under the same title (the 4B's
+  // composting talk, 2026-11-07: six sections made eleven slides, a quote or a button alone on four of them).
+  const visual = (v) => {
+    if (here().visual) {
+      if (v.kind === 'picture') return;
+      // Said on it while it stays readable (six lines at most), else on a slide of its own.
+      const adds = v.kind === 'callout' ? v.lines.length + (v.title ? 1 : 0) : 1;
+      if (cur.bullets.length + adds <= 6) {
+        if (v.kind === 'quote') return bullet(`“${v.text}”${v.by ? ` — ${v.by}` : ''}`);
+        if (v.kind === 'action') return bullet(`→ ${v.text}`);
+        if (v.kind === 'callout') { bullet(v.title ? `${v.title}${v.lines.length ? ':' : ''}` : ''); for (const l of v.lines) bullet(l, v.title ? 1 : 0); return; }
+      }
+      open(section);
+    }
+    cur.visual = v;
+  };
   const linesOf = (bs) => bs.flatMap((b) => (b.type === 'para' ? b.lines.map(plain) : b.type === 'list' ? b.items.map((it) => plain(it.lines[0])) : b.type === 'heading' ? [plain(b.runs)] : []));
   const walk = (blocks) => {
     for (const b of blocks) {
-      if (b.type === 'heading' && b.level <= 2) open((section = plain(b.runs)));
+      if (b.type === 'heading' && b.level <= 2) {
+        // A heading straight under another ("## What Goes In?" over "## Kitchen Scraps Guide", the 4B's title and
+        // subtitle for a slide): the line under the title, not a slide of its own (it was an empty one).
+        if (cur !== cover && cur.byHeading && !cur.bullets.length && !cur.visual) bullet(plain(b.runs));
+        else { open((section = plain(b.runs))); cur.byHeading = true; }
+      }
       else if (b.type === 'heading') bullet(plain(b.runs));
       else if (b.type === 'para') for (const l of b.lines) bullet(plain(l));
       else if (b.type === 'list') {
         const items = (l, level) => { for (const it of l.items) { const box = boxed(it.lines[0]); bullet((box ? `${box.done ? '☒' : '☐'} ` : '') + plain(box ? box.runs : it.lines[0]), level); if (it.sub) items(it.sub, Math.min(level + 1, 4)); } };
         items(b, 0);
-      } else if (b.type === 'table') for (const r of [b.head, ...b.rows]) bullet(r.map(plain).join(' · '));
+      } else if (b.type === 'table') {
+        // A table as a table (it was bullets, its header one of them), eight rows a slide.
+        for (let k = 0; k < Math.max(1, b.rows.length); k += 8) visual({ kind: 'table', head: b.head.map(plain), rows: b.rows.slice(k, k + 8).map((r) => r.map(plain)) });
+      }
       else if (b.type === 'code') for (const l of b.code.split('\n')) bullet(l);
       else if (b.type === 'fields') for (const [k, v] of b.fields) bullet(k ? `${k}: ${v}` : v);
       else if (b.type === 'signature') for (const who of b.people) bullet(`Signed: ${who}`);
@@ -881,6 +908,13 @@ function slideVisual(v, t, ids, hasText) {
   if (v.kind === 'callout') {
     const h = Math.min(CH, 40 + v.lines.length * 30), y = hasText ? Y + CH - h : Y;
     return { shapes: rect(X, y, CW, h, mix(t.paper, t.accent, 0.1)) + rect(X, y, 6, h, t.accent) + text(X + 16, y + 6, CW - 24, h - 12, (v.title ? para(v.title, 1600, t.accent, { b: true }) : '') + v.lines.map((l) => para(l, 1600, t.ink)).join(''), { anchor: 't' }), text: hasText ? [emu(X), emu(Y), emu(CW), emu(CH - h - 12)] : null };
+  }
+  if (v.kind === 'table') {
+    const cols = Math.min(5, Math.max(v.head.length, ...v.rows.map((r) => r.length))), rh = 32, rows = [...(v.head.length ? [[v.head, true]] : []), ...v.rows.map((r) => [r, false])];
+    const h = rh * rows.length, head = t.tableHead ?? t.head, headInk = t.tableHeadInk ?? 'FFFFFF';
+    const cell = (s, hd, k) => `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="${hd ? 1500 : 1400}"${hd ? ' b="1"' : ''}>${fill(hd ? headInk : t.ink)}<a:latin typeface="${OFFICE_FONTS[t.bodyFont]}"/></a:rPr><a:t>${esc(s ?? '')}</a:t></a:r></a:p></a:txBody><a:tcPr marL="91440" marR="91440" marT="45720" marB="45720" anchor="ctr">${fill(hd ? head : k % 2 ? mix(t.paper, t.accent, 0.08) : t.paper)}</a:tcPr></a:tc>`;
+    const frame = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${ids()}" name="Table"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${emu(X)}" y="${emu(Y)}"/><a:ext cx="${emu(CW)}" cy="${emu(h)}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1" bandRow="1"/><a:tblGrid>${Array.from({ length: cols }, () => `<a:gridCol w="${emu(CW / cols)}"/>`).join('')}</a:tblGrid>${rows.map(([r, hd], k) => `<a:tr h="${emu(rh)}">${Array.from({ length: cols }, (_, i) => cell(r[i], hd, k)).join('')}</a:tr>`).join('')}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
+    return { shapes: frame, text: hasText ? [emu(X), emu(Y + h + 14), emu(CW), emu(Math.max(40, CH - h - 14))] : null };
   }
   if (v.kind === 'action') {
     const bw = Math.min(CW, 120 + v.text.length * 11), y = hasText ? Y + CH - 56 : Y + CH / 2 - 28;
@@ -999,6 +1033,7 @@ function visualHtml(v, t) {
   if (v.kind === 'quote') return `<blockquote class="pull" style="color:#${t.head};border-color:#${t.accent}">“${esc(v.text)}”${v.by ? `<cite style="color:#${muted}">— ${esc(v.by)}</cite>` : ''}</blockquote>`;
   if (v.kind === 'picture') return `<figure class="ph ${v.side === 'left' ? 'left' : ''}" style="background:#${mix(t.paper, t.accent, 0.13)}">${iconSvg(iconFor(v.about, t.name), mix(t.accent, t.paper, 0.25))}${v.caption ? `<figcaption style="color:#${muted}">${esc(v.caption)}</figcaption>` : ''}</figure>`;
   if (v.kind === 'callout') return `<aside class="callout" style="background:#${mix(t.paper, t.accent, 0.1)};border-left:5px solid #${t.accent}">${v.title ? `<b style="color:#${t.accent}">${esc(v.title)}</b>` : ''}${v.lines.map((l) => `<p>${esc(l)}</p>`).join('')}</aside>`;
+  if (v.kind === 'table') return `<table class="tbl"><thead><tr>${v.head.map((h) => `<th style="background:#${t.tableHead ?? t.head};color:#${t.tableHeadInk ?? 'FFFFFF'}">${esc(h)}</th>`).join('')}</tr></thead><tbody>${v.rows.map((r, k) => `<tr${k % 2 ? ` style="background:#${mix(t.paper, t.accent, 0.08)}"` : ''}>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   if (v.kind === 'action') return `<div class="action"><span style="background:#${t.accent}">${esc(v.text)}</span></div>`;
   return '';
 }
@@ -1030,6 +1065,7 @@ function slidesPage(ss, title, t) {
   .slide .ph { aspect-ratio: 4 / 3; display: grid; place-items: center; position: relative; } .slide .ph svg { width: 40%; height: 40%; } .slide .ph figcaption { position: absolute; bottom: -1.4em; font-size: 0.75em; font-style: italic; }
   .slide .pull { margin: 8px 10%; padding: 10px 0; border-top: 2px solid; border-bottom: 2px solid; text-align: center; font-size: 1.4em; font-style: italic; } .slide .pull cite { display: block; font-size: 0.6em; font-style: normal; }
   .slide .callout { padding: 8px 14px; margin-top: 10px; } .slide .callout p { margin: 2px 0; }
+  .slide table.tbl { width: 100%; border-collapse: collapse; font-size: 0.85em; margin-bottom: 12px; } .slide .tbl th { text-align: left; padding: 5px 8px; } .slide .tbl td { padding: 4px 8px; border-bottom: 1px solid rgb(0 0 0 / 0.12); }
   .slide .action { text-align: center; margin-top: 14px; } .slide .action span { display: inline-block; padding: 8px 22px; border-radius: 8px; color: #fff; font-weight: 700; }
   ${themed ? `.slide { background: #${t.paper}; color: #${t.ink}; font-family: ${CSS_FONTS[t.bodyFont]}; border-top: 12px solid #${t.band ?? t.head}; box-shadow: inset 0 2px 0 #${t.accent}, 0 1px 3px rgb(0 0 0 / 0.2), 0 12px 32px -16px rgb(0 0 0 / 0.4); }
   .slide h2 { color: #${t.head}; font-family: ${CSS_FONTS[t.headFont]}; ${t.upper ? 'text-transform: uppercase;' : ''} } .slide li::marker { color: #${t.bulletColour}; }
@@ -1427,7 +1463,9 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     // A sheet takes its tables from the words alone.
     if (kind === 'xlsx') return makeDocument(kind, plainMd, question, theme, { revise });
     const asked = theme && (theme.main || theme.accent || theme.parts || theme.layout || revise || !doc.meta.look);
-    const spec = asked ? { ...docSpec(doc), ...Object.fromEntries(Object.entries(theme).filter(([, v]) => v !== null && v !== undefined)) } : null;
+    // The page's look over the document's only where the person named one (themes.js's `named`); its colours, parts
+    // and moves always.
+    const spec = asked ? { ...docSpec(doc), ...Object.fromEntries(Object.entries(theme).filter(([k, v]) => v !== null && v !== undefined && (theme.named || !doc.meta.look || (k !== 'name' && k !== 'pictures')))) } : null;
     const name = documentName(kind, plainMd, question), t = docTheme(doc, spec), title = name.replace(/\.\w+$/, '').replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase());
     // Word and slides with the blocks as their own (docxSchema, pptxSchema); the PDF laid out (schema.js).
     if (kind === 'docx') return { name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: docxSchema(doc, t), html: documentHtml(plainMd, title, spec ?? docSpec(doc)), schema: true };

@@ -14,7 +14,7 @@ slide 2 (7 shapes)
 slide 3 (6 shapes)
   Don't miss the 70s costume contest!
   Sunburst Sounds Festival
-slide 4 (12 shapes)
+slide 4 (13 shapes)
   3 Days
   Festival Duration
   20 Bands
@@ -22,10 +22,5 @@ slide 4 (12 shapes)
   500+ Guests
   Expected Attendance
   Sunburst Sounds Festival
-slide 5 (6 shapes)
-  “Music brings us all together, one beat at a time.”
-  — Local Community Leader
-  Sunburst Sounds Festival
-slide 6 (5 shapes)
-  Save Your Spot Today
-  Sunburst Sounds Festival
+  “Music brings us all together, one beat at a time.” — Local Community Leader
+  → Save Your Spot Today

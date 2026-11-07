@@ -20,4 +20,4 @@ p1 49,172 F2 9.4 Don't forget your little explorers!
 p1 89,141 F1 9.9 Please RSVP by Friday, 22nd June via email or phone.
 p1 119,120 F1 9.9 Email: events@sunshinemeadow.nursery
 p1 172,103 F1 9.9 Phone: 555-0123
-p1 95,48 F1 8.5 (- Sarah Jenkins, Head Teacher, Sunshine Meadow Nursery)
+p1 100,48 F1 8.5 Sarah Jenkins, Head Teacher, Sunshine Meadow Nursery

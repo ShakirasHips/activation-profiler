@@ -16,74 +16,75 @@ p1 51,218 F2 9.5 Membership Growth
 p1 154,218 F1 10.0 145 active members
 p1 51,200 F2 9.5 Class Attendance
 p1 154,200 F1 10.0 87% average
-p1 188,163 F3 15.0 - Sarah Jenkins, Studio Owner
-p1 100,145 F1 9.5  "We are thrilled to see such a strong commitment from our community as we grow together."
-p1 77,103 F2 15.0 Membership Growth Analysis
-p1 51,82 F1 10.5 Membership numbers have increased steadily across all three months, with the most significant jump
+p1 64,163 F3 15.0 We are thrilled to see such a strong commitment from our community
+p1 224,142 F3 15.0 as we grow together.
+p1 232,125 F1 9.5  Sarah Jenkins, Studio Owner
 p1 529,28 F1 8.0 1 / 3
-p2 51,781 F1 10.5 occurring in June following the launch of the "Morning Mindfulness" series.
-p2 51,757 F2 10.5 Q1 Membership Growth by Month
-p2 72,598 F1 7.5 0
-p2 68,636 F1 7.5 41
-p2 68,673 F1 7.5 82
-p2 64,711 F1 7.5 122
-p2 64,748 F1 7.5 163
-p2 149,589 F1 8.0 April
-p2 303,589 F1 8.0 May
-p2 455,589 F1 8.0 June
-p2 93,574 F1 8.0 New Members
-p2 183,574 F1 8.0 Total Members
-p2 57,542 F2 9.5 April
-p2 139,542 F2 9.5 May
-p2 220,542 F2 9.5 June
-p2 57,520 F1 9.5 Focus on
-p2 57,508 F1 9.5 introductory
-p2 57,496 F1 9.5 classes
-p2 139,520 F1 9.5 Focus on
-p2 139,508 F1 9.5 advanced
-p2 139,496 F1 9.5 sessions
-p2 220,520 F1 9.5 Focus on
-p2 220,508 F1 9.5 group
-p2 220,496 F1 9.5 workshops
-p2 57,474 F1 9.5 22 new sign-ups
-p2 139,474 F1 9.5 30 new
-p2 139,461 F1 9.5 sign-ups
-p2 220,474 F1 9.5 15 new
-p2 220,461 F1 9.5 sign-ups
-p2 57,439 F1 9.5 Low attendance
-p2 57,427 F1 9.5 initially
-p2 139,439 F1 9.5 Steady
-p2 139,427 F1 9.5 attendance
-p2 220,439 F1 9.5 Peak
-p2 220,427 F1 9.5 attendance
-p2 220,415 F1 9.5 day
-p2 77,366 F2 15.0 Class Attendance & Performance
-p2 51,345 F1 10.5 Attendance rates remain robust, with specific classes seeing higher engagement than others. The studio
-p2 51,329 F1 10.5 is now operating at full capacity during peak hours.
-p2 63,288 F2 22.0 24
-p2 63,272 F1 8.5 Peak Class Size
-p2 231,288 F2 22.0 12
-p2 231,272 F1 8.5 Lowest Attendance
-p2 399,288 F2 22.0 85%
-p2 399,272 F1 8.5 Most Attended Class
-p2 51,223 F2 12.5 Most Popular Classes
-p2 51,206 F1 10.5 The following classes have generated the highest engagement and revenue during the reporting period:
-p2 65,184 F2 10.5 Sunrise Flow
-p2 130,184 F1 10.5 : Consistently fills to capacity on Saturday mornings.
-p2 65,166 F2 10.5 Vinyasa Fusion
-p2 142,166 F1 10.5 : Highly rated by members for its moderate intensity.
-p2 65,148 F2 10.5 Corporate Wellness
-p2 163,148 F1 10.5 : A new initiative that has secured 30 recurring corporate clients.
-p2 77,111 F2 15.0 Action Items & Goals
-p2 51,89 F1 10.5 To sustain this momentum, the following actions are recommended for the next quarter:
+p2 77,766 F2 15.0 Membership Growth Analysis
+p2 51,744 F1 10.5 Membership numbers have increased steadily across all three months, with the most significant jump
+p2 51,729 F1 10.5 occurring in June following the launch of the "Morning Mindfulness" series.
+p2 51,706 F2 10.5 Q1 Membership Growth by Month
+p2 72,547 F1 7.5 0
+p2 68,584 F1 7.5 41
+p2 68,622 F1 7.5 82
+p2 64,659 F1 7.5 122
+p2 64,697 F1 7.5 163
+p2 149,538 F1 8.0 April
+p2 303,538 F1 8.0 May
+p2 455,538 F1 8.0 June
+p2 93,523 F1 8.0 New Members
+p2 183,523 F1 8.0 Total Members
+p2 57,491 F2 9.5 April
+p2 139,491 F2 9.5 May
+p2 220,491 F2 9.5 June
+p2 57,469 F1 9.5 Focus on
+p2 57,456 F1 9.5 introductory
+p2 57,444 F1 9.5 classes
+p2 139,469 F1 9.5 Focus on
+p2 139,456 F1 9.5 advanced
+p2 139,444 F1 9.5 sessions
+p2 220,469 F1 9.5 Focus on
+p2 220,456 F1 9.5 group
+p2 220,444 F1 9.5 workshops
+p2 57,422 F1 9.5 22 new sign-ups
+p2 139,422 F1 9.5 30 new
+p2 139,410 F1 9.5 sign-ups
+p2 220,422 F1 9.5 15 new
+p2 220,410 F1 9.5 sign-ups
+p2 57,388 F1 9.5 Low attendance
+p2 57,376 F1 9.5 initially
+p2 139,388 F1 9.5 Steady
+p2 139,376 F1 9.5 attendance
+p2 220,388 F1 9.5 Peak
+p2 220,376 F1 9.5 attendance
+p2 220,363 F1 9.5 day
+p2 77,315 F2 15.0 Class Attendance & Performance
+p2 51,293 F1 10.5 Attendance rates remain robust, with specific classes seeing higher engagement than others. The studio
+p2 51,278 F1 10.5 is now operating at full capacity during peak hours.
+p2 63,236 F2 22.0 24
+p2 63,221 F1 8.5 Peak Class Size
+p2 231,236 F2 22.0 12
+p2 231,221 F1 8.5 Lowest Attendance
+p2 399,236 F2 22.0 85%
+p2 399,221 F1 8.5 Most Attended Class
+p2 51,171 F2 12.5 Most Popular Classes
+p2 51,154 F1 10.5 The following classes have generated the highest engagement and revenue during the reporting period:
+p2 65,132 F2 10.5 Sunrise Flow
+p2 130,132 F1 10.5 : Consistently fills to capacity on Saturday mornings.
+p2 65,114 F2 10.5 Vinyasa Fusion
+p2 142,114 F1 10.5 : Highly rated by members for its moderate intensity.
+p2 65,97 F2 10.5 Corporate Wellness
+p2 163,97 F1 10.5 : A new initiative that has secured 30 recurring corporate clients.
 p2 529,28 F1 8.0 2 / 3
-p3 65,781 F1 10.5 Launch a referral program to encourage existing members to invite friends.
-p3 65,763 F1 10.5 Host a summer special event to attract new families.
-p3 65,745 F1 10.5 Review pricing models for corporate packages.
-p3 65,728 F1 10.5 Schedule maintenance for the studio floor.
-p3 77,690 F2 15.0 Next Steps
-p3 51,669 F1 10.5 The team will review these metrics in the upcoming board meeting and adjust the marketing strategy
-p3 51,653 F1 10.5 based on the June data.
-p3 51,595 F1 9.0 Sarah Jenkins, Studio Owner & Founder
+p3 77,766 F2 15.0 Action Items & Goals
+p3 51,744 F1 10.5 To sustain this momentum, the following actions are recommended for the next quarter:
+p3 65,722 F1 10.5 Launch a referral program to encourage existing members to invite friends.
+p3 65,704 F1 10.5 Host a summer special event to attract new families.
+p3 65,687 F1 10.5 Review pricing models for corporate packages.
+p3 65,669 F1 10.5 Schedule maintenance for the studio floor.
+p3 77,632 F2 15.0 Next Steps
+p3 51,610 F1 10.5 The team will review these metrics in the upcoming board meeting and adjust the marketing strategy
+p3 51,595 F1 10.5 based on the June data.
+p3 51,536 F1 9.0 Sarah Jenkins, Studio Owner & Founder
 p3 51,76 F1 10.5 Harmony Yoga Studio | 45 Wellness Lane, Greenfield | contact@harmony-yoga.com
 p3 529,28 F1 8.0 3 / 3

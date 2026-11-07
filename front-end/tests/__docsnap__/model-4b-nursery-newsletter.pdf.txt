@@ -18,39 +18,39 @@ p1 65,228 F1 10.5 speak up. Your gut is your best guide.
 p1 65,211 F2 10.5 Keep a routine:
 p1 144,211 F1 10.5 Babies thrive on predictability.
 p1 65,195 F1 10.5 Try to maintain similar wake-up and nap times
-p1 320,244 F1 10.5 at home and at nursery.
-p1 320,226 F2 10.5 Take breaks:
-p1 387,226 F1 10.5 It is okay to step away and
-p1 320,211 F1 10.5 breathe. You are doing a great job.
-p1 51,162 F2 12.5 Things to Tick on Your Checklist
-p1 65,145 F1 10.5 Pack a comfortable snack bag for nap time
-p1 65,127 F1 10.5 Bring a favorite blanket or lovey for comfort
-p1 65,109 F1 10.5 Review the nursery's allergy policy
-p1 65,92 F1 10.5 Prepare a few simple songs to sing during drop-off
+p1 65,180 F1 10.5 at home and at nursery.
+p1 320,244 F2 10.5 Take breaks:
+p1 387,244 F1 10.5 It is okay to step away and
+p1 320,228 F1 10.5 breathe. You are doing a great job.
+p1 51,144 F2 12.5 Things to Tick on Your Checklist
+p1 65,127 F1 10.5 Pack a comfortable snack bag for nap time
+p1 65,109 F1 10.5 Bring a favorite blanket or lovey for comfort
+p1 65,92 F1 10.5 Review the nursery's allergy policy
 p1 529,28 F1 8.0 1 / 3
-p2 51,769 F2 12.5 A Peek at Our Little Stars
-p2 51,751 F1 10.5 We are in awe of the personalities emerging in our rooms. From the giggles that echo through the play
-p2 51,736 F1 10.5 kitchen to the quiet concentration of a child building a tower of blocks, every moment is magical.
-p2 63,405 F3 15.0 The greatest gift a parent can give is a child who feels safe enough to
-p2 234,385 F3 15.0 explore the world.
-p2 51,345 F2 12.5 Weekly Highlights
-p2 57,323 F2 9.5 Day
-p2 145,323 F2 9.5 Activity
-p2 289,323 F2 9.5 Notes
-p2 57,301 F1 9.5 Monday
-p2 145,301 F1 9.5 Outdoor Nature Walk
-p2 289,301 F1 9.5 Look for bugs and birds!
-p2 57,279 F1 9.5 Wednesday
-p2 145,279 F1 9.5 Story Time Circle
-p2 289,279 F1 9.5 New book: "The Very Hungry Caterpillar"
-p2 57,258 F1 9.5 Friday
-p2 145,258 F1 9.5 Family Art Day
-p2 289,258 F1 9.5 Bring your own materials!
-p2 51,218 F2 12.5 Upcoming Events
-p2 65,201 F1 10.5 Parent-Teacher Coffee Chat: Next Tuesday at 10am
-p2 65,183 F1 10.5 Open House for New Enrolments: This Saturday
-p2 65,165 F1 10.5 Summer Picnic: Join us for a garden feast!
-p2 51,106 F1 9.0 - Sarah Jenkins, Head Teacher
+p2 65,781 F1 10.5 Prepare a few simple songs to sing during drop-off
+p2 51,746 F2 12.5 A Peek at Our Little Stars
+p2 51,729 F1 10.5 We are in awe of the personalities emerging in our rooms. From the giggles that echo through the play
+p2 51,714 F1 10.5 kitchen to the quiet concentration of a child building a tower of blocks, every moment is magical.
+p2 63,383 F3 15.0 The greatest gift a parent can give is a child who feels safe enough to
+p2 234,362 F3 15.0 explore the world.
+p2 51,322 F2 12.5 Weekly Highlights
+p2 57,301 F2 9.5 Day
+p2 145,301 F2 9.5 Activity
+p2 289,301 F2 9.5 Notes
+p2 57,279 F1 9.5 Monday
+p2 145,279 F1 9.5 Outdoor Nature Walk
+p2 289,279 F1 9.5 Look for bugs and birds!
+p2 57,257 F1 9.5 Wednesday
+p2 145,257 F1 9.5 Story Time Circle
+p2 289,257 F1 9.5 New book: "The Very Hungry Caterpillar"
+p2 57,235 F1 9.5 Friday
+p2 145,235 F1 9.5 Family Art Day
+p2 289,235 F1 9.5 Bring your own materials!
+p2 51,195 F2 12.5 Upcoming Events
+p2 65,178 F1 10.5 Parent-Teacher Coffee Chat: Next Tuesday at 10am
+p2 65,160 F1 10.5 Open House for New Enrolments: This Saturday
+p2 65,142 F1 10.5 Summer Picnic: Join us for a garden feast!
+p2 51,83 F1 9.0 - Sarah Jenkins, Head Teacher
 p2 529,28 F1 8.0 2 / 3
 p3 71,766 F2 13.0 Visit our website for more details
 p3 529,28 F1 8.0 3 / 3

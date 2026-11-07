@@ -39,20 +39,30 @@ slide 2 (13 shapes)
   ☐ Wound dressing exercises
   ☐ AED pad placement drill
   ☐ Scenario-based decision making
-  Component · Duration · Key Focus
-  Emergency Contact · 30 min · Scene safety & calling
-  CPR · 60 min · Chest compressions & rescue breaths
-  Wound Care · 60 min · Bleeding control & dressing
-  AED Demo · 30 min · Pad placement & activation
-  Practice · 60 min · Skill application
-slide 3 (7 shapes)
-  Emergency First Aid is vital for saving lives.
+slide 3 (4 shapes)
+  Component
+  Duration
+  Key Focus
+  Emergency Contact
+  30 min
+  Scene safety & calling
+  CPR
+  60 min
+  Chest compressions & rescue breaths
+  Wound Care
+  60 min
+  Bleeding control & dressing
+  AED Demo
+  30 min
+  Pad placement & activation
+  Practice
+  60 min
+  Skill application
   Day 1 Schedule
+  Emergency First Aid is vital for saving lives.
   Emergency protocols
   CPR guidelines
   Wound management
-  Signed: (- John Doe, First Aid Instructor)
-slide 4 (6 shapes)
-  Register for the workshop
-  Day 1 Schedule
+  Signed: John Doe, First Aid Instructor
+  → Register for the workshop
   Please bring your own water bottle and comfortable clothing for the hands-on session.

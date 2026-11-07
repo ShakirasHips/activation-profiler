@@ -119,7 +119,8 @@ test('Word and slides take the blocks as their own: tiles and fields as tables, 
   assert.ok(doc.includes('[1]') && !doc.includes('[^1]'));
   const p = makeDocument('pptx', text, 'make our annual report');
   const slides = unzip(p.bytes).filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f.name)).map((f) => new TextDecoder().decode(f.data));
-  assert.ok(slides.length >= 4);
+  // A section is a slide, its quote and callout said on it (2026-11-07: they were slides of their own).
+  assert.ok(slides.length >= 3);
   assert.ok(slides.some((x) => x.includes('£48.2m')));
   assert.ok(slides.some((x) => x.includes('Revenue by quarter')));
   assert.ok(slides.some((x) => x.includes('We built the bank we wanted.')));
@@ -184,4 +185,15 @@ test("the 4B on localhost: a chart closed before its table takes it, a total onl
   assert.ok(pages(makeDocument('pdf', long, 'a report about Q3').bytes) > 1);
   assert.equal(pages(makeDocument('pdf', long, 'Make a one-page Q3 report').bytes), 1);
   assert.equal(pages(makeDocument('pdf', long.replace('type: report', 'type: report\nfit: 2'), 'Make a one-page Q3 report').bytes), pages(makeDocument('pdf', long.replace('type: report', 'type: report\nfit: 2'), 'a report').bytes), "the header's fit wins");
+});
+
+test("the 4B's composting deck: content written into the opener kept, a stats block a figure made one row, the note's placeholders left out", () => {
+  const d = parseDoc('# T\n\n## Ratio\n\n::: stats (- 60% | Brown Material)\n::: stats (- 40% | Green Material)\n:::\n\nText.\n\n::: fields (- Key: value)\n:::\n\n::: signature (- Jane Doe, Compost Expert)\n:::\n\n::: fields (- Time to mature: 3-6 months)\n:::');
+  const stats = d.blocks.filter((b) => b.type === 'stats');
+  assert.equal(stats.length, 1);
+  assert.deepEqual(stats[0].tiles.map((x) => x.value), ['60%', '40%']);
+  assert.deepEqual(d.blocks.find((b) => b.type === 'signature').people, ['Jane Doe, Compost Expert']);
+  const fields = d.blocks.filter((b) => b.type === 'fields');
+  assert.deepEqual(fields[0].fields, [], '"(- Key: value)" is the note, not the document');
+  assert.deepEqual(fields[1].fields, [['Time to mature', '3-6 months']]);
 });

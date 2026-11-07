@@ -8,6 +8,4 @@ slide 2 (7 shapes)
   Date: April 5th, 2025
   Location: Greenfield High School, School Gymnasium
   Price: $10 for students | $15 for adults
-slide 3 (5 shapes)
-  Purchase Ticket
-  Science Fair Ticket
+  → Purchase Ticket

@@ -1,19 +1,13 @@
 slide 1 (6 shapes)
   InnovateFlow
   Transforming chaotic data into actionable insights for modern teams.
-slide 2 (6 shapes)
+slide 2 (7 shapes)
   99% efficiency gain
   Pilot Program
   InnovateFlow
-slide 3 (9 shapes)
-  InnovateFlow
   Live data visualization reducing manual reporting time by 80%
-slide 4 (10 shapes)
-  InnovateFlow
   The core product interface featuring intuitive drag-and-drop tools
   Automated Lead Scoring
   Real-time Conflict Resolution
   24/7 AI Support Integration
-slide 5 (6 shapes)
   Revolutionizing how startups manage client data
-  InnovateFlow

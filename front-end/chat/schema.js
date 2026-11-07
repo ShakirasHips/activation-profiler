@@ -103,6 +103,10 @@ function front(text) {
 }
 
 // The blocks that hold no blocks of their own.
+// Blocks with content of their own (not a picture, a break or the contents).
+const TAKES = new Set(['stats', 'chart', 'callout', 'quote', 'fields', 'signature', 'action', 'panel', 'sidebar', 'bottom', 'caption', 'timeline', 'group', 'centre', 'columns', 'split']);
+// The note's own shorthand for what goes inside, copied as content.
+const PLACEHOLDER = /^[-*]?\s*(key\s*:\s*value|value\s*\|\s*label|name,?\s*role|label\s*\|\s*value|what sits at the foot|words|title)\s*$/i;
 const LEAF = new Set(['timeline', 'stats', 'chart', 'picture', 'fields', 'signature', 'contents', 'action', 'pagebreak', 'quote', 'caption', 'footer', 'header']);
 // "::: name args" opens a block, ":::" alone closes the innermost; the args after the name, split at " | ".
 const OPEN = /^\s*:{3,}\s*\{?\s*\.?([A-Za-z][\w-]*)\s*\}?\s*(.*?)\s*$/, CLOSE = /^\s*:{3,}\s*$/;
@@ -151,11 +155,33 @@ function blocksIn(lines, notes) {
         else if (CLOSE.test(lines[j]) && --depth === 0) break;
         inner.push(lines[j]);
       }
-      const name = open[1].toLowerCase(), args = open[2].replace(/^\|\s*/, '').replace(/\s*\|\s*$/, '').split(/\s+\|\s+/).map((s) => s.trim()).filter(Boolean);
+      const name = open[1].toLowerCase();
+      let args = open[2].replace(/^\|\s*/, '').replace(/\s*\|\s*$/, '').split(/\s+\|\s+/).map((s) => s.trim()).filter(Boolean);
       const type = ALIAS[name] ?? 'unknown';
+      // Its content written into the opener in the note's shorthand ("::: stats (- 60% | Brown Material)",
+      // "::: signature (- Jane Doe, Compost Expert)", the 4B, 2026-11-07; it was lost): a line inside, the note's own
+      // placeholders ("(- Key: value)") left out.
+      const said = /^\((.+)\)$/.exec(open[2].trim()), pre = [];
+      if (said && LEAF.has(type)) {
+        args = [];
+        const line = said[1].trim();
+        if (!PLACEHOLDER.test(line)) pre.push(/^[-*]\s/.test(line) ? line : `- ${line}`);
+      }
+      // A block closed before its content, the content after the close and a close of its own after that ("::: callout
+      // tip | Dress code", ":::", the words, ":::", the 4B's poster, 2026-11-07; the box was drawn empty and the words
+      // under it): the content inside. Only where a stray close ends it before any other block or heading.
+      if (TAKES.has(type) && !pre.length && !inner.some((l) => /\S/.test(l)) && j < lines.length) {
+        let e = j + 1;
+        while (e < lines.length && !CLOSE.test(lines[e]) && !OPEN.exec(lines[e]) && !/^\s*#{1,6}\s/.test(lines[e]) && e - j <= 14) e++;
+        if (e < lines.length && CLOSE.test(lines[e]) && lines.slice(j + 1, e).some((l) => /\S/.test(l))) {
+          out.push(block(type, name, args, lines.slice(j + 1, e), notes));
+          i = e;
+          continue;
+        }
+      }
       // A chart closed before its data, its table after the close (the 4B on localhost, 2026-11-07: "::: chart bar |
       // Monthly Sales Trend (Q3) |", ":::", the table, ":::"; an empty chart was drawn): the table is its data.
-      if (type === 'chart' && !inner.some((l) => /\S/.test(l))) {
+      if (type === 'chart' && !pre.length && !inner.some((l) => /\S/.test(l))) {
         let k = j + 1;
         while (k < lines.length && !lines[k].trim()) k++;
         let e = k;
@@ -168,12 +194,12 @@ function blocksIn(lines, notes) {
       if (LEAF.has(type)) {
         const stop = inner.findIndex((l) => (OPEN.exec(l) && !CLOSE.test(l)) || /^\s*#{1,6}\s/.test(l));
         if (stop >= 0) {
-          out.push(block(type, name, args, inner.slice(0, stop), notes));
+          out.push(block(type, name, args, [...pre, ...inner.slice(0, stop)], notes));
           i += stop;
           continue;
         }
       }
-      out.push(block(type, name, args, inner, notes));
+      out.push(block(type, name, args, [...pre, ...inner], notes));
       i = j;
       continue;
     }
@@ -186,8 +212,17 @@ function blocksIn(lines, notes) {
     md.push(line.replace(/\[\^(\w+)\](?!:)/g, '[$1]'));
   }
   flush();
-  // A chart with nothing in it isn't drawn (its axes at 0 were).
-  return out.filter((b) => !(b.type === 'chart' && !b.rows?.length));
+  // A chart with nothing in it isn't drawn (its axes at 0 were); tiles in two blocks one after the other are one row
+  // (the 4B wrote a stats block a figure).
+  const kept = [];
+  for (const b of out) {
+    if (b.type === 'chart' && !b.rows?.length) continue;
+    if (b.type === 'stats' && !b.tiles.length) continue;
+    const last = kept.at(-1);
+    if (b.type === 'stats' && last?.type === 'stats' && last.tiles.length + b.tiles.length <= 4) { last.tiles.push(...b.tiles); continue; }
+    kept.push(b);
+  }
+  return kept;
 }
 
 // Which way a change went, and whether that's good: "▲ 615", "+18.8%" up; "▼ 3.4 pts", "−0.2" down; "(good)" or
@@ -363,6 +398,9 @@ function block(type, name, args, inner, notes) {
       // them): the first quoted part is the quote, the rest who said it.
       let text = inl(inner.join(' ').replace(/^\s*>\s?/gm, '')), by = args[0] ?? '';
       if (!text && args.length) { text = args[0]; by = args[1] ?? ''; }
+      // The words on the opener in quote marks and who said it inside ("::: quote | \"Jazz is…\"", ":::",
+      // "- Louis Armstrong", ":::", the 4B): that way round.
+      else if (/^\s*["“]/.test(args[0] ?? '') && /^\s*[-—–]/.test(inner.find((l) => l.trim()) ?? '') && inner.filter((l) => l.trim()).length === 1) { by = text; text = args[0]; }
       text = text.replace(/^["“”']+|["“”']+$/g, '').trim();
       return { type: 'quote', pull: true, text, by: by.replace(/^[-—–\s]+/, '') };
     }
@@ -717,12 +755,15 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
             if (box) { let cut = box[0].length; rs = rs.map((r) => { if (cut <= 0) return r; const take = Math.min(cut, r.t.length); cut -= take; return { ...r, t: r.t.slice(take) }; }).filter((r) => r.t); }
             const done = box && box[1].trim();
             if (done) rs = rs.map((r) => ({ ...r, s: true }));
-            out.push(...richAtoms(rs, w, { indent: al === 'centre' ? 0 : ind, al, after: S(2.5), colour: done ? muted(t) : t.ink, first: al === 'centre' ? null : (x, yy) => {
+            const lineAtoms = richAtoms(rs, w, { indent: al === 'centre' ? 0 : ind, al, after: S(2.5), colour: done ? muted(t) : t.ink, first: al === 'centre' ? null : (x, yy) => {
               const mx = x + ind - S(13);
               if (box) { c.rect(mx, yy + size * 0.45, size * 0.78, size * 0.78, 'FFFFFF', t.box, 0.8); if (box[1].trim()) c.line(mx + 1.5, yy + size * 0.85, mx + size * 0.7, yy + size * 0.6, t.accent, 1.2); }
               else if (mark) c.text(mark, mx, yy + size * 1.2, { font: body.b, size, colour: t.accent });
               else bullet(mx, yy, size, t.bulletColour ?? t.accent, level);
-            } }));
+            } });
+            // Its lines go together (in two columns an item's second line began the next column).
+            for (const a of lineAtoms.slice(1)) a.cont = true;
+            out.push(...lineAtoms);
             if (it.sub) walk(it.sub, level + 1);
           }
         };
@@ -1076,11 +1117,29 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   };
   // A ::: columns block: its atoms at a column's width, balanced across the columns on the room left on the page.
   const columnsGroup = (g) => {
-    const w = colW(g.n), atoms = g.blocks.flatMap((b) => atomsOf(b, w, 'left'));
+    const w = colW(g.n), atoms = [];
+    // A list item's lines as one piece, so a column never begins inside one.
+    for (const a of g.blocks.flatMap((b) => atomsOf(b, w, 'left'))) {
+      const p = atoms.at(-1);
+      if (a.cont && p && !p.heading) atoms[atoms.length - 1] = { ...p, h: p.h + a.h, draw: (x, yy, ww) => { p.draw(x, yy, ww); a.draw(x, yy + p.h, ww); } };
+      else atoms.push(a);
+    }
     let at = 0;
+    // How many atoms from `from` the columns take at a column height of `h`.
+    const takes = (from, h) => {
+      let k = from;
+      for (let col = 0; col < g.n && k < atoms.length; col++) {
+        let yy = 0;
+        while (k < atoms.length && (yy + atoms[k].h <= h + 0.5 || yy === 0)) { yy += atoms[k].h; k++; }
+      }
+      return k - from;
+    };
     while (at < atoms.length) {
       const total = atoms.slice(at).reduce((s, a) => s + a.h, 0);
-      const target = Math.min(room(), Math.max(total / g.n, ...atoms.slice(at, at + 1).map((a) => a.h)) + S(4));
+      let target = Math.min(room(), Math.max(total / g.n, ...atoms.slice(at, at + 1).map((a) => a.h)) + S(4));
+      // Taller columns till all of it fits where the page has the room (three items in two columns put the third on
+      // a page of its own, and a poster that couldn't be one page was shrunk to nothing, 2026-11-07).
+      for (let k = 0; k < atoms.length && at + takes(at, target) < atoms.length && target < room(); k++) target = Math.min(room(), target + Math.min(...atoms.slice(at).map((a) => a.h)));
       const top = y;
       let bottom = top;
       for (let col = 0; col < g.n && at < atoms.length; col++) {
@@ -1234,6 +1293,56 @@ Join us for a 5 km run for all ages, with a medal for everyone who finishes.
 :::
 
 Fill it from the request above, not from this example; a short [placeholder] where the request doesn't say. Say nothing about how to make, style, save or print it.)`;
+
+/** The note for a model answering alone (the 2B and 4B; 2026-11-07, the user: "I expect high quality", "this is mostly
+ *  just for designs, ask follow ups and see if it follows instructions"). SCHEMA_NOTE is the 0.8B's, short and in a
+ *  shorthand the 4B copied ("::: stats (- 60% | Brown Material)", the content lost); this one shows each block as it
+ *  is written, says what a good one of each kind holds, and forbids what made its designs look unfinished: invented
+ *  people, quotes and contact details, web buttons in a printed file, tables and signatures on a poster. */
+export const SCHEMA_NOTE_ALONE = `(Write the document itself and nothing else, in this format.
+
+A header between --- lines:
+---
+type: poster
+look: elegant
+colours: navy and gold
+page: A5 landscape
+---
+type is what it is (poster, flyer, invitation, card, menu, certificate, report, newsletter, slides, ...). look is one of modern, elegant, outdoors, ocean, kitchen, party, festive, winter, garden, autumn, artdeco or plain. Add colours, page (A4, A5, letter, square; landscape), font (serif or sans) or columns: 2 only when asked.
+
+Then Markdown: a # title, a short line under it, ## headings, paragraphs, - lists, | tables |. Other parts open with a ::: line and close with a ::: line, their content on the lines between, never on the ::: line:
+::: stats
+- 30% | of household waste
+- 3 months | to finished compost
+:::
+::: chart bar | Visitors by month
+| Month | Visitors |
+|---|---|
+| May | 120 |
+| June | 180 |
+:::
+::: fields
+- Date: Saturday 14 June
+- Place: Riverside Park
+:::
+::: picture wide | what the picture shows
+:::
+::: callout tip | Dress code
+Smart casual.
+:::
+::: bottom
+Bookings: [phone]
+:::
+
+What a good one holds:
+- A poster or flyer: the title, a line of what it is, one picture, the when, where and price as fields, two or three short lines, and how to book or contact. No tables, quotes, signatures or boxes.
+- An invitation or card: who it is for and from, the occasion, the date, time and place as fields, and how to reply.
+- A menu: a ## heading for each course and a table of each dish, what is in it and its price.
+- A certificate: the title, "presented to" and the name, what it is for, the date, and a signature line for each person named.
+- Slides: a ## heading for each slide, each with three to five points that carry a fact, figure, step or example.
+- A report or handout: ## sections in full sentences with specific facts and figures, a table or chart for numbers.
+
+Use only what the request gives: never make up names, people, quotes, prices, phone numbers, emails or web addresses; write a short [placeholder] instead. No buttons: this is a printed file. Pictures only on posters, flyers, invitations, cards and covers. Say what each part is, never where it goes or how big: the page lays it out. Say nothing about how to make, style, save or print it.)`;
 
 /** The teacher's guide to the schema (Qwen3-8B writes the training documents with it). */
 export const SCHEMA_GUIDE = `You write documents in a layout format. Your whole reply is the document: a header between --- lines, then the document in Markdown with a few extra blocks. The page is laid out for you from what each part is.

@@ -33,29 +33,29 @@ p1 262,235 F5 9.5  Mara Ellis, CEO
 p1 77,194 F6 15.0 PRODUCTS
 p1 51,172 F5 10.5 Our payments product now handles more than a billion
 p1 51,157 F5 10.5 pounds a month. Merchants can take card, bank and
-p1 306,209 F5 10.5 wallet payments through one account.
-p1 332,172 F6 15.0 PEOPLE
-p1 306,150 F5 10.5 We hired 120 people this year, half of them engineers.
+p1 51,142 F5 10.5 wallet payments through one account.
+p1 332,194 F6 15.0 PEOPLE
+p1 306,172 F5 10.5 We hired 120 people this year, half of them engineers.
+p1 306,157 F5 10.5 Our offices in Lisbon and Leeds opened in spring.
 p1 445,808 F5 8.0 Ledgerly · Annual report 2026
 p1 51,28 F5 8.0 Ledgerly Ltd
 p1 530,28 F5 8.0 1 / 2
 p1 51,69 F5 8.0 [1] Measured against our own results since 2019.
-p2 51,765 F5 10.5 Our offices in Lisbon and Leeds opened in spring.
-p2 57,732 F6 9.5 Region
-p2 342,732 F6 9.5 Customers
-p2 504,732 F6 9.5 Revenue
-p2 57,710 F5 9.5 UK
-p2 355,710 F5 9.5 640,000
-p2 509,710 F5 9.5 £28.1m
-p2 57,688 F5 9.5 Europe
-p2 355,688 F5 9.5 410,000
-p2 509,688 F5 9.5 £15.0m
-p2 57,666 F5 9.5 Americas
-p2 355,666 F5 9.5 150,000
-p2 514,666 F5 9.5 £5.1m
-p2 51,362 F7 8.5 The team at the Leeds office
-p2 51,302 F5 9.0 Mara Ellis, CEO
-p2 310,302 F5 9.0 Tom Reid, CFO
+p2 57,761 F6 9.5 Region
+p2 342,761 F6 9.5 Customers
+p2 504,761 F6 9.5 Revenue
+p2 57,739 F5 9.5 UK
+p2 355,739 F5 9.5 640,000
+p2 509,739 F5 9.5 £28.1m
+p2 57,717 F5 9.5 Europe
+p2 355,717 F5 9.5 410,000
+p2 509,717 F5 9.5 £15.0m
+p2 57,695 F5 9.5 Americas
+p2 355,695 F5 9.5 150,000
+p2 514,695 F5 9.5 £5.1m
+p2 51,390 F7 8.5 The team at the Leeds office
+p2 51,330 F5 9.0 Mara Ellis, CEO
+p2 310,330 F5 9.0 Tom Reid, CFO
 p2 445,808 F5 8.0 Ledgerly · Annual report 2026
 p2 51,28 F5 8.0 Ledgerly Ltd
 p2 530,28 F5 8.0 2 / 2

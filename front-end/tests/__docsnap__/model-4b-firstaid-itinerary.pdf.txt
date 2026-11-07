@@ -64,7 +64,7 @@ p2 65,481 F2 10.0 Emergency First Aid is vital for saving lives.
 p2 63,448 F1 10.0 Emergency protocols
 p2 63,430 F1 10.0 CPR guidelines
 p2 63,412 F1 10.0 Wound management
-p2 51,358 F1 9.0 (- John Doe, First Aid Instructor)
+p2 51,358 F1 9.0 John Doe, First Aid Instructor
 p2 71,322 F2 13.0 Register for the workshop
 p2 51,76 F1 10.5 Please bring your own water bottle and comfortable clothing for the hands-on session.
 p2 529,28 F1 8.0 2 / 2

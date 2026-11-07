@@ -35,7 +35,7 @@ import { cacheReadable, dropOtherModels, modelFile } from './model-file.js';
 import { canGunzip, gunzipped } from './unzip.js';
 import { pictureNote } from './picture-note.js';
 import { formNote, forcer } from './forms.js';
-import { SCHEMA_NOTE } from './schema.js';
+import { SCHEMA_NOTE, SCHEMA_NOTE_ALONE } from './schema.js';
 import { CHECKS } from './model-checks.js';
 
 const CACHE = 'tiny-ai-chat-v1';
@@ -91,7 +91,7 @@ const PIECES = {
 const CARD = (piece) => `in Markdown: a # title that is the piece's own headline (for a card, its greeting, such as Merry Christmas, Grandma!), then the piece itself in a few short lines as it should read: ${PIECES[piece] ?? PIECES.poster}. No lists or tables; where a detail isn't given and is needed, a short placeholder in brackets such as [Name]`;
 // A tag of a picture's that has run on past 1,500 characters (a path drawn back and forth for ever).
 const runaway = (text) => text.length - Math.max(text.lastIndexOf('>'), text.lastIndexOf('<svg')) > 1500;
-const documentNote = (doc) => {
+const documentNote = (doc, question = '') => {
   const kind = typeof doc === 'string' ? doc : doc?.kind;
   // A picture (picture-note.js): drawn as SVG, which the page shows as the picture.
   if (kind === 'svg') return pictureNote(!!doc?.revise);
@@ -99,8 +99,16 @@ const documentNote = (doc) => {
   // page. A model answering alone is told the looks there are (the 0.8B's package learnt them; the 2B and 4B made
   // their own up).
   if (doc?.schema && kind !== 'xlsx') {
-    let note = doc.revise ? SCHEMA_NOTE.replace('(Write the document itself in this format', '(Write the whole document again with this change, in this format') : SCHEMA_NOTE;
-    if (base?.packages === false) note = note.replace('Say what each part is', 'A look is one of modern, elegant, outdoors, ocean, kitchen, party, festive, winter, garden, autumn, artdeco or plain. Say what each part is');
+    // A model answering alone (the 2B and 4B) gets the fuller note (SCHEMA_NOTE_ALONE), the 0.8B the short one its
+    // package learnt.
+    let note = base?.packages === false ? SCHEMA_NOTE_ALONE : SCHEMA_NOTE;
+    // A change to the document before: the change said again where the model starts writing, the rest kept (asked to
+    // "add a line saying featuring the Sam Okafor Trio", the 4B wrote the poster back unchanged, 2026-11-07).
+    if (doc.revise) {
+      const asked = String(question ?? '').trim().replace(/\s+/g, ' ').slice(0, 400);
+      note = note.replace(/^\(Write the document itself( and nothing else)?, in this format|^\(Write the document itself in this format/, `(Write the whole document again with this change made: "${asked}". Do exactly that, and keep everything else as it was. Write it$1, in this format`);
+    }
+    if (kind === 'pptx') note = note.replace(/\)$/, ' It is a slide deck: type: slides.)');
     return `\n\n${note}`;
   }
   // A document with a form (forms.js: a card, an invitation, a CV, an invoice…): the header of fields to fill, then its body.
@@ -783,7 +791,7 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
   }
   // Voice mode: the reply will be heard, not read.
   if (spoken) turns = [...turns.slice(0, -1), `${turns.at(-1)}${SPOKEN}`];
-  else if (documentNote(document)) turns = [...turns.slice(0, -1), `${turns.at(-1)}${documentNote(document)}`];
+  else if (documentNote(document, turns.at(-1))) turns = [...turns.slice(0, -1), `${turns.at(-1)}${documentNote(document, turns.at(-1))}`];
   // Think set to Auto: the model says first whether this question wants thinking through (`judgeMs`, for the page).
   let judgeMs = 0;
   if (thinking === 'auto') {

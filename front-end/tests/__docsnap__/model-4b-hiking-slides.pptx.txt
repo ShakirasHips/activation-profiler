@@ -20,14 +20,24 @@ slide 3 (7 shapes)
   Rule 1: Plan ahead
   Rule 2: Check conditions
   Rule 3: Know your limits
-slide 4 (8 shapes)
+slide 4 (4 shapes)
+  Item Category
+  Essential Items
+  Why It Matters
+  Navigation
+  Map, Compass, Phone
+  Never hike without a map and compass.
+  Hydration
+  Water Bottle, Electrolytes
+  Prevents fatigue and heat illness.
+  Protection
+  Sunscreen, Hat, Sunglasses
+  Shields skin and eyes from UV damage.
+  First Aid
+  Bandages, Blister Plasters
+  Treats minor injuries on the go.
   WHAT TO PACK
   Essential Gear Checklist
-  Item Category · Essential Items · Why It Matters
-  Navigation · Map, Compass, Phone · Never hike without a map and compass.
-  Hydration · Water Bottle, Electrolytes · Prevents fatigue and heat illness.
-  Protection · Sunscreen, Hat, Sunglasses · Shields skin and eyes from UV damage.
-  First Aid · Bandages, Blister Plasters · Treats minor injuries on the go.
   Caption: Properly packed gear is your safety net.
   Must-Have: Water, Map, Sun Protection
   Nice-to-Have: Trekking poles, Snacks
@@ -53,11 +63,9 @@ slide 7 (8 shapes)
   The Old Mill Trail: Famous for its historic stone bridges and 19th-century architecture.
   River Bend Path: Known for spotting herons and kingfishers along the water's edge.
   Sunrise Peak: Offers the best panoramic views of the valley below at dawn.
-slide 8 (7 shapes)
   “Nature is not a thing to be conquered, but a friend to be enjoyed.”
-  LOCAL TRAIL HIGHLIGHTS
   Did you know? Some local trails are designated as "Wilderness" areas with no human structures.
-slide 9 (6 shapes)
+slide 8 (6 shapes)
   Check your answers against the guide
   QUICK QUIZ
   Test Your Knowledge

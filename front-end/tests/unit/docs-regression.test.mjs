@@ -207,7 +207,7 @@ for (const [name, text, about] of formFixtures) {
 for (const look of ['outdoors', 'winter', 'festive', 'elegant', 'party', 'artdeco', 'ocean', 'plain']) {
   test(`the report in the ${look} look: laid out, readable, as before`, () => {
     const text = read(`${FIX}/ledgerly-report.md`);
-    const d = makeDocument('pdf', text, 'annual report', { name: look, main: null, accent: null, pictures: true }, { revise: true });
+    const d = makeDocument('pdf', text, 'annual report', { name: look, named: true, main: null, accent: null, pictures: true }, { revise: true });
     const { texts } = checkPdf(`ledgerly-${look}.pdf`, d.bytes, text);
     snapshot(`look-${look}.pdf.txt`, pdfLines(texts));
   });
