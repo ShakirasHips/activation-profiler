@@ -20,6 +20,11 @@ const ROW = /^[ \t]*\|.*\|[ \t]*$/;
 // A row after the header may leave out its closing bar ("| Clean toys | [ ] | [ ]", the 4B's chore chart: the rest of
 // its table became a paragraph of bars, 2026-11-07).
 const BODY_ROW = /^[ \t]*\|[^|]*\|/;
+// A table may leave out the bars at its ends altogether ("Name | Email", "---|---", the 4B's sign-up sheet): a line with
+// a bar over a rule with bars starts one, and lines with a bar go on it.
+const BARE = (line, next) => !/^[ \t]*\|/.test(line) && /\S[ \t]*\|[ \t]*\S/.test(line) && /\|/.test(next ?? '') && RULE.test(next ?? '');
+const tableAt = (lines, i) => (ROW.test(lines[i]) || BARE(lines[i], lines[i + 1])) && RULE.test(lines[i + 1] ?? '');
+const rowOf = (bare) => (l) => (bare ? /\S[ \t]*\|/.test(l) && l.trim() !== '' : BODY_ROW.test(l));
 const RULE = /^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(\|[ \t]*:?-{2,}:?[ \t]*)*\|?[ \t]*$/;
 // A horizontal rule (***, ---, ___): a break between parts, drawn as a line.
 const HR = /^[ \t]*([-*_])[ \t]*(?:\1[ \t]*){2,}$/;
@@ -100,11 +105,11 @@ function blocks(src) {
     } else if (HR.test(line)) {
       out.push('<hr>');
       i++;
-    } else if (ROW.test(line) && RULE.test(lines[i + 1] ?? '')) {
+    } else if (tableAt(lines, i)) {
       // A table: its header row, the rule under it, then rows until a line that isn't one.
-      const head = cells(line);
+      const head = cells(line), isRow = rowOf(!ROW.test(line));
       const rows = [];
-      for (i += 2; i < lines.length && BODY_ROW.test(lines[i]); i++) rows.push(cells(lines[i]));
+      for (i += 2; i < lines.length && isRow(lines[i]); i++) rows.push(cells(lines[i]));
       const tr = (r, tag) => `<tr>${r.map((c) => `<${tag}>${inline(c)}</${tag}>`).join('')}</tr>`;
       out.push(`<table><thead>${tr(head, 'th')}</thead><tbody>${rows.map((r) => tr(r, 'td')).join('')}</tbody></table>`);
     } else if (ITEM.test(line)) {
@@ -113,7 +118,7 @@ function blocks(src) {
       i = l.next;
     } else {
       const para = [];
-      for (; i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !HEADING.test(lines[i]) && !ITEM.test(lines[i]) && !HR.test(lines[i]) && !(ROW.test(lines[i]) && RULE.test(lines[i + 1] ?? '')); i++) {
+      for (; i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !HEADING.test(lines[i]) && !ITEM.test(lines[i]) && !HR.test(lines[i]) && !tableAt(lines, i); i++) {
         para.push(lines[i]);
       }
       out.push(`<p>${para.map(inline).join('<br>')}</p>`);
@@ -217,10 +222,10 @@ export function parse(src) {
     } else if (HR.test(line)) {
       out.push({ type: 'rule' });
       i++;
-    } else if (ROW.test(line) && RULE.test(lines[i + 1] ?? '')) {
-      const head = cells(line).map(runs);
+    } else if (tableAt(lines, i)) {
+      const head = cells(line).map(runs), isRow = rowOf(!ROW.test(line));
       const rows = [];
-      for (i += 2; i < lines.length && BODY_ROW.test(lines[i]); i++) rows.push(cells(lines[i]).map(runs));
+      for (i += 2; i < lines.length && isRow(lines[i]); i++) rows.push(cells(lines[i]).map(runs));
       out.push({ type: 'table', head, rows });
     } else if (ITEM.test(line)) {
       const l = listItems(lines, i, indentOf(ITEM.exec(line)[1]));
@@ -228,7 +233,7 @@ export function parse(src) {
       i = l.next;
     } else {
       const para = [];
-      for (; i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !HEADING.test(lines[i]) && !ITEM.test(lines[i]) && !HR.test(lines[i]) && !(ROW.test(lines[i]) && RULE.test(lines[i + 1] ?? '')); i++) {
+      for (; i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !HEADING.test(lines[i]) && !ITEM.test(lines[i]) && !HR.test(lines[i]) && !tableAt(lines, i); i++) {
         para.push(runs(lines[i]));
       }
       out.push({ type: 'para', lines: para });

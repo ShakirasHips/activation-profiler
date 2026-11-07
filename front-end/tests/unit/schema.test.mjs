@@ -806,3 +806,16 @@ test("a table's rows without a closing bar stay in it (most of a chore chart bec
   const size = Number(/\/F2 ([\d.]+) Tf[^(]*\(Wednesday\) Tj/.exec(pdf)[1]);
   assert.ok(xs[0] + size * 4.6 < xs[1] + 1, 'Wednesday ends before Thursday starts');
 });
+
+test("a table without bars at its ends is a table (a sign-up sheet's printed as text), placeholder rows on a sign-up sheet are blank ones, a header cell listing columns is split, and a blank table's columns are even (2026-11-07)", () => {
+  assert.deepEqual(parse('Name | Email | Shirt Size\n---|---|---\n[placeholder] | [placeholder] | [placeholder]\n\nAfter.').map((b) => b.type), ['table', 'para']);
+  assert.deepEqual(parse('A sentence with a | bar in it.\n\nNext.').map((b) => b.type), ['para', 'para']);
+  const d = parseDoc('---\ntype: signup\n---\n# Fun Run: Sign-Up Sheet\n\n| Name | Event Entry, Distance Choice, Registration Fee |\n|---|---|\n| | |');
+  const t = d.blocks.find((b) => b.type === 'table');
+  assert.deepEqual(t.head.map(plain), ['Name', 'Event Entry', 'Distance Choice', 'Registration Fee']);
+  assert.equal(t.rows.length, 15);
+  const pdf = latin(docPdf(d).bytes);
+  const xs = ['Name', 'Event Entry', 'Distance Choice', 'Registration Fee'].map((w) => Number(new RegExp(`([\\d.]+) [\\d.]+ Td \\(${w}\\) Tj`).exec(pdf)[1]));
+  const gaps = xs.slice(1).map((x, k) => x - xs[k]);
+  assert.ok(Math.max(...gaps) - Math.min(...gaps) < 1, `even columns (${gaps.map(Math.round)})`);
+});

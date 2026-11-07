@@ -576,8 +576,11 @@ export function parseDoc(text) {
   }
   // A sign-up sheet or register: its table given blank rows to write in (it had one, or none).
   if (/sign[- ]?up|register|attendance|roster|roll call|sign[- ]in/i.test(`${meta.type ?? ''} ${title}`)) {
-    for (const b of blocks) if (b.type === 'table' && b.head.length && b.rows.filter((r) => r.some((x) => plain(x).trim())).length < 3) {
-      b.rows = b.rows.filter((r) => r.some((x) => plain(x).trim()));
+    const filled = (r) => r.some((x) => plain(x).trim() && !/^\s*\[[^\]]*\]\s*$/.test(plain(x)));
+    for (const b of blocks) if (b.type === 'table' && b.head.length && b.rows.filter(filled).length < 3) {
+      // A header cell that lists several columns ("Event Entry, Distance Choice, Registration Fee"): them, each a column.
+      b.head = b.head.flatMap((h) => (plain(h).split(/\s*,\s*|\s+and\s+/).length >= 3 ? plain(h).split(/\s*,\s*|\s+and\s+/).filter(Boolean).map((x) => [{ t: x }]) : [h]));
+      b.rows = b.rows.filter(filled);
       while (b.rows.length < 15) b.rows.push(b.head.map(() => [{ t: '' }]));
     }
   }
@@ -1152,7 +1155,10 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     const size = S(n > 5 ? 8.2 : 9.5), pad = S(6);
     // (A column with nothing in it isn't one of numbers: a sign-up sheet's "Shirt size" was set to the right.)
     const num = Array.from({ length: n }, (_, i) => rows.some((r) => String(r[i] ?? '').trim()) && rows.every((r) => !r[i] || /^[\s£$€¥%+\-−(),.\d]+[kmbKMB%]?\)?$/.test(r[i])));
-    const want = Array.from({ length: n }, (_, i) => Math.max(c.width(head[i] ?? '', size, body.b), ...rows.map((r) => c.width(r[i] ?? '', size, body.r))) + 2 * pad);
+    // A table to fill in (its rows blank, a sign-up sheet's): its columns of one width, not its headings' (the Name
+    // column was the narrowest).
+    const empty = rows.length > 0 && rows.every((r) => r.every((x) => !String(x ?? '').trim()));
+    const want = Array.from({ length: n }, (_, i) => (empty ? 1 : Math.max(c.width(head[i] ?? '', size, body.b), ...rows.map((r) => c.width(r[i] ?? '', size, body.r))) + 2 * pad));
     const total = want.reduce((s, v) => s + v, 0);
     const widths = total <= w ? want.map((v) => (v * w) / total) : (() => {
       const fair = w / n, small = want.filter((v) => v <= fair), rest = w - small.reduce((s, v) => s + v, 0), big = want.filter((v) => v > fair).reduce((s, v) => s + v, 0);
@@ -1727,9 +1733,9 @@ Dear <the person>,
   signup: `# <the event's name>: sign-up sheet
 <what it is for, and where to hand it in>
 
-| Name | <a column for each thing the request asks for> |
-|---|---|
-| | |`,
+| Name | <a thing to fill in> | <another thing to fill in> |
+|---|---|---|
+| | | |`,
   tags: `# <the event's name>
 
 ## <a person's name>
