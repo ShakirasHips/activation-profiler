@@ -1317,3 +1317,14 @@ test('a Word document\'s view shows the page\'s own changes: numbered headings, 
   assert.deepEqual(heads, ['1. Shared Reality', '2. Conclusion']);
   assert.ok(/line-height: 2;/.test(html) && !html.includes('====') && /<strong>outrage<\/strong>|<b>outrage<\/b>/.test(html));
 });
+
+test('a deck\'s "make the title all caps" is in capitals on its slides; design notes written as bullets aren\'t printed, a CV\'s "Background:" is (the 4B\'s climate deck, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const ts = documentTurns(['Make a 6-slide presentation about climate change for year 9', 'make the title all caps']);
+  const md = '---\ntype: slides\n---\n# Climate Change: Our Shared Future\nA journey\n\n## Act Now\n- Every person has a role\n- Color Palette: Gold, deep red, and cream\n- Font Style: Serif headers, sans-serif body\n- Layout: Two-column text with decorative borders';
+  const html = makeDocument('pptx', md, ts[0].about, ts[1].theme, { revise: true }).html;
+  assert.ok(html.includes('CLIMATE CHANGE: OUR SHARED FUTURE'));
+  assert.ok(!/Color Palette|Font Style|decorative borders/.test(html) && html.includes('Every person has a role'));
+  const cv = parseDoc('---\ntype: cv\n---\n# Sam\n\n## About\n- Background: ten years in nursing');
+  assert.equal(cv.blocks[1].items.length, 1);
+});

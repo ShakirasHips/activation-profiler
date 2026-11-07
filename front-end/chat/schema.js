@@ -326,7 +326,11 @@ function blocksIn(lines, notes) {
     if (BREAK.test(line)) { flush(); out.push({ type: 'pagebreak' }); continue; }
     // Notes on how it should look, written as lines of the document ("Background: Soft snowy white…", "Paper:
     // 5.5x7.5 inches", the 4B's Christmas card): not its words.
-    if (/^\s*(background|paper|page size|paper size|fonts?|font size|typeface|colou?r palette|palette|layout|border|margins?|columns?|orientation|alignment)\s*:\s*\S/i.test(line)) continue;
+    // (As list items too, bold or not: "- Color Palette: Gold, deep red…", "- Font Style: Serif headers…" on the 4B's
+    // last slide, 2026-11-07.)
+    const styleLine = /^\s*([-*•]\s+)?(?:\*\*)?(background|paper|page size|paper size|fonts?|font size|font styles?|typefaces?|typography|colou?r palette|colou?r scheme|palette|layout|border|margins?|columns?|orientation|alignment|visual style|design style)(?:\*\*)?\s*:(?:\*\*)?\s*(\S.*)$/i.exec(line);
+    // (A list item only where its words are about the design: "- Background: ten years in nursing" is a CV's.)
+    if (styleLine && (!styleLine[1] || /\b(colou?rs?|fonts?|serif|sans|pattern|border|columns?|gradient|texture|palette|pastel|gold|navy|cream|white|black|layout|style|decorative|geometric|headers?|body text|margins?|spacing|design|1920s|minimal|bold|italic)\b/i.test(styleLine[3]))) continue;
     // A page size recommended in a sentence ("A page size of A4 is recommended for this chart", the 2B's).
     if (/\b(?:page|paper) size\b[^.]{0,40}\b(?:is |are )?(?:recommended|suggested|best|ideal|works best)\b|\b(?:recommend|suggest)(?:ed)? (?:an? )?(?:A[3-6]|letter)\b[^.]{0,20}\b(?:page|paper|size)\b/i.test(line) && line.length < 220) continue;
     // "Type: Standard Cover Letter", "Size: 11pt": what kind and size it is, as notes under a cover letter.

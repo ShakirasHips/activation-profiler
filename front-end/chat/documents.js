@@ -1688,6 +1688,9 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     if (moves.textSize) doc.meta.textsize = moves.textSize;
     if (moves.title) doc.title = moves.title;
     if (moves.subtitle === 'none') doc.subtitle = '';
+    // Capitals asked for, in the words themselves, so slides and Word have them as the PDF does.
+    if (moves.caps === 'title' && doc.title) doc.title = doc.title.toUpperCase();
+    if (moves.caps === 'headings') for (const b of doc.blocks) if (b.type === 'heading' && b.level <= 2) b.runs = b.runs.map((r) => ({ ...r, t: r.t.toUpperCase() }));
     if (moves.spacing) doc.meta.spacing = moves.spacing;
     if (moves.inkDark) doc.meta.text = '111111';
     // A slide or section taken out: its heading and what follows it, to the next heading of its level.
