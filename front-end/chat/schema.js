@@ -162,9 +162,31 @@ export function menuItems(b, menu = false) {
   }
   return out;
 }
+/** How many of `hs` (heights, in order) go in each of up to `n` columns: as many columns as there are pieces, the
+ *  tallest column as short as can be, then the sum of their squares (the columns as even as can be). A column of one
+ *  piece may be taller than `room`; null where no cut keeps the others within it. */
+export function evenCuts(hs, n, room) {
+  const m = hs.length, k = Math.min(n, m), pre = [0];
+  for (const h of hs) pre.push(pre.at(-1) + h);
+  // best[j][i]: the first i pieces in j columns, as [tallest, sum of squares, where the last column began].
+  const best = Array.from({ length: k + 1 }, () => Array(m + 1).fill(null));
+  best[0][0] = [0, 0, 0];
+  for (let j = 1; j <= k; j++) for (let i = j; i <= m; i++) for (let p = j - 1; p < i; p++) {
+    const b = best[j - 1][p], h = pre[i] - pre[p];
+    if (!b || (h > room + 0.5 && i - p > 1)) continue;
+    const c = [Math.max(b[0], h), b[1] + h * h, p], o = best[j][i];
+    if (!o || c[0] < o[0] - 0.5 || (c[0] <= o[0] + 0.5 && c[1] < o[1])) best[j][i] = c;
+  }
+  if (!best[k][m]) return null;
+  const counts = [];
+  for (let j = k, i = m; j > 0; j--) { const p = best[j][i][2]; counts.unshift(i - p); i = p; }
+  return counts;
+}
 /** An unknown block's name as the model wrote it ("::: Member Attendance": "Member Attendance"), or '' for one of a
  *  word that names no heading ("::: RSVP" kept as "RSVP"). */
 export function unknownLabel(b) {
+  // ("::: Text", "::: Body": the words alone, the 4B's brochure, 2026-11-07; it was headed "Text".)
+  if (!b.title && /^(text|body|content|contents?|paragraphs?|copy|prose|main|blurb|words|para)$/i.test(b.name ?? '')) return '';
   const words = [b.name, b.title].filter(Boolean).join(' ').replace(/[:|]+/g, ' ').trim();
   return /[a-z]/i.test(words) && words.length <= 40 ? (words[0].toUpperCase() + words.slice(1)).replace(/\s+/g, ' ') : '';
 }
@@ -917,7 +939,12 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
       c.rect(0, 0, W, bh, t.band);
       // The picture kept off the title and the lines under it.
       const under = (doc.subtitle ? c.wrap(doc.subtitle, subSize, inner, body.i).length * subSize * 1.3 + S(4) : 0) + (meta.date || meta.author ? 14 : 0);
-      if (t.pictures) c.art(t, 0, 0, W, bh, { x0: M - 6, x1: W - M + 6, y0: bh - M * 0.7 - tl * titleSize * 1.2 - under - 4, y1: bh });
+      // As wide as the title's lines and the lines under it, not the page's (a short title's flowers were pushed into
+      // the margin, three stacked by "Bright Smiles Dental" and the rest of the band empty, 2026-11-07).
+      const by = [meta.author, meta.organisation ?? meta.organization, meta.date].filter(Boolean).map(inl).join('  ·  ');
+      const tw = Math.min(inner, Math.max(...(one ? [doc.title] : c.wrap(doc.title, titleSize, inner, head.b)).map((l) => c.width(l, one || titleSize, head.b) * (t.upper ? 1.15 : 1)), ...(doc.subtitle ? c.wrap(doc.subtitle, subSize, inner, body.i).map((l) => c.width(l, subSize, body.i)) : []), by ? Math.min(inner, c.width(by, S(9.5), body.r)) : 0));
+      const [cx0, cx1] = align === 'centre' ? [(W - tw) / 2, (W + tw) / 2] : [M, M + tw];
+      if (t.pictures) c.art(t, 0, 0, W, bh, { x0: cx0 - 16, x1: cx1 + 16, y0: bh - M * 0.7 - tl * titleSize * 1.2 - under - 4, y1: bh });
       y = M * 0.7;
       titleBlock(M, inner, t.bandInk ?? 'FFFFFF', mix(t.bandInk ?? 'FFFFFF', t.band, 0.2));
       y = bh + S(18);
@@ -1443,6 +1470,13 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   const fmt = (v) => (Math.abs(v) >= 1000 ? `${+(v / 1000).toFixed(1)}k` : `${+v.toFixed(Math.abs(v) < 10 ? 1 : 0)}`);
 
   function pictureAtom(b, w) {
+    // What the picture shows, else what the document is about, else the look's own; a title naming a particular
+    // subject before a picture's long description (pictures.js's PARTICULAR; in a photo's frame too since a dental
+    // brochure's showed its "smiling family", 2026-11-07).
+    const subject = (b) => {
+      const titled = iconFor(doc.title, t.name, false);
+      return (PARTICULAR.has(titled) ? titled : null) ?? iconFor(b.about, t.name, false) ?? titled ?? iconFor(b.about, t.name);
+    };
     // On a design (a poster, an invitation, a card, a menu): no photo, so no empty photo frame; its subject drawn as an
     // emblem in a ring, between two rules (a pale box with a small icon looked unfinished on every one, 2026-11-07).
     if ((piece && !b.size) || b.emblem) {
@@ -1455,10 +1489,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
         c.line(cx + r + S(10), cy, x + ww * 0.92, cy, mix(t.accent, t.paper, 0.4), 0.6);
         c.circle(cx, cy, r, soft(t, 0.12), mix(t.accent, t.paper, 0.35), 1.2);
         const is = r * 1.1;
-        // What the picture shows, else what the document is about, else the look's own; a title naming a particular
-        // subject before a picture's long description (pictures.js's PARTICULAR).
-        const titled = iconFor(doc.title, t.name, false);
-        c.icon((PARTICULAR.has(titled) ? titled : null) ?? iconFor(b.about, t.name, false) ?? titled ?? iconFor(b.about, t.name), cx - is / 2, cy - is / 2, is, t.accent);
+        c.icon(subject(b), cx - is / 2, cy - is / 2, is, t.accent);
         cap.forEach((l, k) => c.text(l, cx, yy + d + S(16) + k * S(11.5), { font: body.i, size: S(8.5), colour: muted(t), align: 'centre' }));
       } };
     }
@@ -1471,7 +1502,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
       const px = side === 'centre' ? x + (ww - pw) / 2 : side === 'right' ? x + ww - pw : x;
       c.rect(px, yy, pw, ph, soft(t, 0.13));
       const is = Math.min(ph * 0.5, pw * 0.35);
-      c.icon(iconFor(b.about, t.name), px + pw / 2 - is / 2, yy + ph / 2 - is / 2, is, mix(t.accent, t.paper, 0.25));
+      c.icon(subject(b), px + pw / 2 - is / 2, yy + ph / 2 - is / 2, is, mix(t.accent, t.paper, 0.25));
       cap.forEach((l, k) => c.text(l, side === 'centre' ? px + pw / 2 : px, yy + ph + S(11) + k * S(11.5), { font: body.i, size: S(8.5), colour: muted(t), align: side === 'centre' ? 'centre' : 'left' }));
     } };
   }
@@ -1551,11 +1582,16 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
       // Taller columns till all of it fits where the page has the room (three items in two columns put the third on
       // a page of its own, and a poster that couldn't be one page was shrunk to nothing, 2026-11-07).
       for (let k = 0; k < atoms.length && at + takes(at, target) < atoms.length && target < room(); k++) target = Math.min(room(), target + Math.min(...atoms.slice(at).map((a) => a.h)));
+      // Where the rest fits, it is cut into as many columns as it has pieces for, the tallest as short as can be and
+      // then the columns as even as can be (filled greedily, a tri-fold's three sections went into two panels and the
+      // third stayed empty, 2026-11-07).
+      const cuts = at + takes(at, target) >= atoms.length ? evenCuts(atoms.slice(at).map((a) => a.h), g.n, room()) : null;
       const top = y;
       let bottom = top;
       for (let col = 0; col < g.n && at < atoms.length; col++) {
         let yy = top;
-        while (at < atoms.length && (yy - top + atoms[at].h <= target + 0.5 || yy === top)) {
+        const end = cuts ? at + cuts[col] : Infinity;
+        while (at < atoms.length && (cuts ? at < end : yy - top + atoms[at].h <= target + 0.5 || yy === top)) {
           if (atoms[at].heading) headings.push({ ...atoms[at].heading, page: pages.length });
           atoms[at].draw(M + col * (w + gap), yy, w);
           yy += atoms[at].h;

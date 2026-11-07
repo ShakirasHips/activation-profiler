@@ -1669,3 +1669,62 @@ test('a brochure (a tri-fold) is three panels across a landscape page, its cover
   const x = (w) => Number(new RegExp(`(-?[\\d.]+) -?[\\d.]+ Td \\(${w}\\)`).exec(pdf)?.[1]);
   assert.ok(x('Bright Smiles Dental') < 280 && x('Our Services') > 280 && x('Find Us') > 560, 'panels across the page, the cover first');
 });
+
+test('a tri-fold\'s sections fill its three panels (the 4B\'s fitted two, the third empty); "::: Text" is its words, not a heading "Text"; a dentist\'s picture is a tooth, and a picture\'s "green background" isn\'t a lightbulb (2026-11-07)', async () => {
+  const { documentTurn } = await import('../../chat/documents.js');
+  const { evenCuts, unknownLabel } = await import('../../chat/schema.js');
+  const { iconFor, PARTICULAR } = await import('../../chat/pictures.js');
+  // The cut: the tallest column as short as can be, then the columns as even as can be, every column used.
+  assert.deepEqual(evenCuts([110, 170, 150, 60, 70], 3, 400), [2, 1, 2]);
+  assert.deepEqual(evenCuts([50, 50], 3, 400), [1, 1]);
+  assert.deepEqual(evenCuts([30, 30, 30, 30], 2, 400), [2, 2]);
+  assert.equal(evenCuts([300, 300], 1, 400), null, 'no cut within the room');
+  assert.equal(unknownLabel({ name: 'text', title: '', blocks: [] }), '');
+  assert.equal(unknownLabel({ name: 'member', title: 'Attendance', blocks: [] }), 'Member Attendance');
+  assert.equal(iconFor('Bright Smiles Dental'), 'tooth');
+  assert.ok(PARTICULAR.has('tooth'));
+  assert.notEqual(iconFor('A bright, sunny garden scene featuring a smiling family, a large sunflower, and a soft green background', 'garden', false), 'lightbulb');
+  assert.equal(iconFor('Project Background'), 'lightbulb');
+  const q = 'Make a tri-fold brochure for Bright Smiles Dental, a family dental clinic in Fitzroy';
+  const md = `---
+type: brochure
+look: garden (spring, flowers)
+---
+# Bright Smiles Dental
+A family dental clinic in Fitzroy
+
+::: picture wide | A bright, sunny garden scene featuring a smiling family, a large sunflower, and a soft green background
+:::
+
+## Your Family's Best Smile
+Welcome to Bright Smiles Dental, a warm and welcoming family dental clinic located in the heart of Fitzroy. We believe that visiting the dentist should be a joyful experience for everyone, from your little ones to your grandparents. Our gentle approach and modern facilities are designed to make your smile as bright as the spring flowers in our garden.
+
+## What We Offer
+- **Comprehensive Family Care**: We provide a full range of dental services tailored for the whole family, ensuring everyone gets the care they need.
+- **Comfortable Environment**: Our clinic is a peaceful sanctuary where you can relax and feel safe, free from the typical dental anxiety.
+- **Expert Team**: Our friendly and skilled dentists are dedicated to providing personalized care with compassion and professionalism.
+
+## How to Find or Reach Us
+::: Fields
+- **Address**: 123 Fitzroy Lane, Fitzroy, VIC 3065
+:::
+
+::: Text
+Bright Smiles Dental is your partner in achieving a healthy, radiant smile. Come visit us today for a friendly consultation.
+:::`;
+  const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, q, documentTurn(q).theme).bytes);
+  assert.equal((pdf.match(/\/Type \/Page\b/g) ?? []).length, 1, 'one page');
+  assert.doesNotMatch(pdf, /\(Text\) Tj/, 'no heading "Text"');
+  const x = (w) => Number(new RegExp(`(-?[\\d.]+) -?[\\d.]+ Td \\(${w}`).exec(pdf)?.[1]);
+  assert.ok(x('Your Family') < 280 && x('What We Offer') > 280 && x('What We Offer') < 560 && x('How to Find') > 560, `three panels: ${x('Your Family')}, ${x('What We Offer')}, ${x('How to Find')}`);
+});
+
+test('a banner\'s picture keeps off its title, not off the whole band: a short title\'s flowers go across the band (three were stacked in the margin by "Bright Smiles Dental", 2026-11-07)', async () => {
+  const { documentTurn } = await import('../../chat/documents.js');
+  const q = 'Make a tri-fold brochure for Bright Smiles Dental, a family dental clinic in Fitzroy';
+  const md = '---\ntype: brochure\nlook: garden\n---\n# Bright Smiles Dental\nA family dental clinic in Fitzroy\n\n## What We Offer\n- Check-ups\n\n## Find Us\n123 Fitzroy Lane';
+  const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, q, documentTurn(q).theme).bytes);
+  // The curves' end points high on the page (the band), between the title's end and the right margin.
+  const ends = [...pdf.matchAll(/(?:-?[\d.]+ ){4}(-?[\d.]+) (-?[\d.]+) c\b/g)].map((m) => [Number(m[1]), Number(m[2])]);
+  assert.ok(ends.filter(([x, y]) => y > 520 && x > 330 && x < 780).length >= 20, 'flowers across the band');
+});

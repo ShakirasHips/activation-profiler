@@ -99,6 +99,8 @@ export const ICONS = {
   flag: [[-1, rect(18, 8, 7, 86, 3.5)], [0, path('M25 12 C42 6 54 22 82 14 L82 52 C54 60 42 44 25 50 Z')]],
   target: [[0, circle(50, 50, 42)], [2, circle(50, 50, 32)], [0, circle(50, 50, 22)], [2, circle(50, 50, 12)], [-1, circle(50, 50, 5)]],
   star: [[0, star(50, 53, 44, 19)]],
+  // (A dentist's: "Bright Smiles Dental" drew a lightbulb, 2026-11-07.)
+  tooth: [[0, path('M30 12 C20 12 14 22 16 36 C18 48 24 54 26 66 C28 80 30 92 36 92 C42 92 42 74 50 74 C58 74 58 92 64 92 C70 92 72 80 74 66 C76 54 82 48 84 36 C86 22 80 12 70 12 C60 12 58 18 50 18 C42 18 40 12 30 12 Z')], [2, ellipse(33, 30, 5, 9)]],
   lightbulb: [[0, path('M50 6 C69 6 82 20 82 38 C82 52 71 58 67 70 L33 70 C29 58 18 52 18 38 C18 20 31 6 50 6 Z')], [-1, join(rect(35, 72, 30, 7, 3), rect(37, 81, 26, 7, 3), rect(43, 90, 14, 5, 2.5))], [2, ellipse(37, 32, 6, 11)]],
   heart: [[0, path('M50 88 C20 66 8 50 8 34 C8 20 20 10 32 10 C41 10 47 16 50 22 C53 16 59 10 68 10 C80 10 92 20 92 34 C92 50 80 66 50 88 Z')], [2, ellipse(29, 32, 6, 9)]],
   money: [[0, rect(6, 26, 88, 48, 7)], [2, circle(50, 50, 13)], [1, join(circle(20, 38, 4), circle(80, 62, 4))], [0, path('M51 41 L49 41 L49 43 C45 44 44 46 44 48 C44 51 47 52 50 53 C52 54 53 54 53 56 C53 57 52 58 50 58 C48 58 46 57 45 56 L44 58 C45 59 47 60 49 60 L49 62 L51 62 L51 60 C55 59 56 57 56 55 C56 52 53 51 50 50 C48 49 47 49 47 47 C47 46 48 45 50 45 C52 45 53 46 54 46 L55 44 C54 43 53 43 51 43 Z')]],
@@ -173,12 +175,13 @@ const EMOJI = [
 ];
 /** The icons of subjects particular enough that a design's title naming one is its emblem, whatever its picture's
  *  description lists ("Community Garage Sale" over "…furniture, kitchenware, toys…": a tag, not a pot). */
-export const PARTICULAR = new Set(['tag', 'dinosaur', 'guitar', 'cookie']);
+export const PARTICULAR = new Set(['tag', 'dinosaur', 'guitar', 'cookie', 'tooth']);
 const WORDS = [
   // (A subject as particular as a dinosaur first: "Dinosaur Adventure" drew a mountain, a dinosaur birthday a cake.)
   ['guitar', /guitar|ukulele|\bbass\b(?![\s-]*(?:fish|ing))/i],
   // (Lowercase in the singular: "Biscuit" and "Cookie" are pets' names, the lost cat's poster.)
   ['laptop', /\bcoding\b|(?<!(?:dress|post|promo|discount|qr|zip|area|bar|voucher|colour|color|access|country|source) )\bcode\b(?! of (?:conduct|practice))|\bprogramm(?:ing|ers?)\b|\blaptops?\b|\bcomputers?\b|\bsoftware\b|\bhackathon|\bweb ?site design|\bapp development|\bdevelopers?\b|\bpython\b|\bjavascript\b|\bscratch club/i],
+  ['tooth', /\bdent(?:al|ists?|istry)\b|\bteeth\b|\btooth\b|orthodont|\bbraces\b(?! and)|\bfloss/i],
   ['lighthouse', /\blighthouses?\b|\blight ?house keeper\b/i],
   ['carrot', /\bcarrots?\b|\bvegetables?\b|\bveggies?\b|\bveg\b|farmers'? market|\bproduce\b|\bharvest box/i],
   ['turtle', /\b(?:sea )?turtles?\b|\btortoises?\b/i],
@@ -199,7 +202,7 @@ const WORDS = [
   ['map', /\bmaps?\b|\broute|navigation|directions/i], ['compass', /compass|navigat|orient|surviv/i], ['pin', /location|address|destination|\bplaces?\b|venue|itinerary|\bstops?\b/i],
   ['calendar', /schedule|calendar|\bdates?\b|\bday \d|\bweek|\bmonth|timeline|deadline/i], ['clock', /\btime\b|\bhours?\b|duration|timing/i],
   ['flag', /final|departure|finish|next steps|conclusion|milestone|getting started|before you (go|leave)/i], ['target', /objective|\baims?\b|target|\bgoals?\b|mission/i],
-  ['lightbulb', /\btips?\b|\bideas?\b|advice|\bhints?\b|insight|introduction|(?<!in the |the )background|\bwhy\b/i], ['heart', /\blove|\bcare\b|wellbeing|wellness|thank|appreciat|\bvalues\b/i],
+  ['lightbulb', /\btips?\b|\bideas?\b|advice|\bhints?\b|insight|introduction|(?<!(?:in the|the|a|an|soft|plain|green|blue|white|black|dark|light|pale|pink|red|yellow|grey|gray|gold|purple|orange|brown|warm|cool|bright|simple|blurred|neutral|textured|gradient|colou?red|sunny|starry|cream) )background|\bwhy\b/i], ['heart', /\blove|\bcare\b|wellbeing|wellness|thank|appreciat|\bvalues\b/i],
   ['money', /budget|\bcosts?\b|price|money|financ|\bpay|salary|expense|fund|income|saving/i], ['chart', /result|report|\bdata\b|statistic|growth|sales|performance|analys|metric|market/i],
   ['briefcase', /\bwork|\bjobs?\b|career|experience|employ|business|professional|company/i], ['gradcap', /educat|school|degree|\bstudy|qualification|training|course|universit|college|graduat|mortarboard|\bcampus|\bopen day|\bdiploma|\bacademic/i],
   ['book', /\bstor(?:y|ies)\b|\bread(?:ing|ers?)?\b|librar|\bbooks?\b|reading|\blearn|literature|chapter|story|reference/i], ['people', /\bteam|family|people|\bkids?\b|children|guests|members|staff|parents|friends|community|attendees/i],

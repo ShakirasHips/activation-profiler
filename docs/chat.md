@@ -1358,6 +1358,16 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       "fold it in three" went unread: a brochure has its own note (a cover, panels, how to reach it) and is three
       panels across a landscape A4, its cover picture in the first panel (across the page it pushed a panel onto a
       second page). A slide's room counts the icon beside its words (`d28`'s hiking fixture).
+    - *A dentist's tri-fold, a school newsletter, a money deck* (`d30`). Every follow-up was the page's and held
+      (teal, bigger headings, two columns, numbered headings, slides 5 and 6 removed, slide 2 renamed, brighter).
+      Looking at the brochure: its three sections went into two panels and the third stayed empty (columns that all
+      fit were filled greedily; they are cut now so the tallest is as short as can be and then the columns as even
+      as can be, `evenCuts`, which also evened a poster's two columns of list items, 4 lines and 1 before, 2 and 3
+      now), the 4B's `::: Text` was printed under a heading "Text" (a block named text, body or content is its
+      words alone), the photo's frame drew a lightbulb from the description's "soft green background" and the
+      family it mentioned rather than the dentist (a tooth icon, the title's particular subject first in a frame
+      too), and the garden look's flowers were stacked in the margin by the title, the rest of the band empty (the
+      art keeps off the title's own width, not the band's).
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
