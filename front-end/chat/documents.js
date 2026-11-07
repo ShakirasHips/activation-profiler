@@ -58,7 +58,7 @@ export function documentKind(question) {
 // Asked to restyle a PDF, the chat took it for an ordinary question, the model wasn't told its reply becomes the
 // file, and it wrote "I cannot directly generate a downloadable .pdf file" (2026-11-06).
 // (A recipe's quantities scaled, "double the quantities", 2026-11-07: answered in the chat, the card's look lost.)
-const REVISE = /\b(bold(?:er)?|underlin(?:e|ed|ing)|italic(?:s|i[sz]e)?|spacing|spaced?|caps|capitals|upper ?case|doubl(?:e|ing)|halv(?:e|ing)|tripl(?:e|ing)|scal(?:e|ing) (?:it|this|the recipe|(?:it |the recipe )?(?:up|down))|(?:to )?serves? \d+|for \d+ (?:people|servings|guests|kids|adults)|move|put|place|centre|center|align|swap|hide|show|enlarge|shrink|resize|bigger|smaller|adjust(?:ing)?|chang(?:e|ing)|edit(?:ing)?|updat(?:e|ing)|revis(?:e|ing)|rewrit(?:e|ing)|redo|re-do|add(?:ing)?|remov(?:e|ing)|delet(?:e|ing)|drop(?:ping)?|includ(?:e|ing)|shorten(?:ing)?|lengthen(?:ing)?|expand(?:ing)?|extend(?:ing)?|cut(?:ting)?|trim(?:ming)?|fix(?:ing)?|turn(?:ing)?|convert(?:ing)?|put(?:ting)?|reformat|format|shorter|longer|simpler|replac(?:e|ing)|swap(?:ping)?|renam(?:e|ing)|translat(?:e|ing)|simplify|tweak|improv(?:e|ing)|modify|reword|rephrase|polish|tailor|reorder|sort|split|merg(?:e|ing)|combin(?:e|ing)|instead|mak(?:e|ing) (?:it|this|that|them|the|these|those|each|every|all|my|a bit|some))\b|\btoo (?:long|short|much|many|plain|boring|busy|wordy|formal|casual|bland|dull)\b/i;
+const REVISE = /\b(number(?:ed)? the|bold(?:er)?|underlin(?:e|ed|ing)|italic(?:s|i[sz]e)?|spacing|spaced?|caps|capitals|upper ?case|doubl(?:e|ing)|halv(?:e|ing)|tripl(?:e|ing)|scal(?:e|ing) (?:it|this|the recipe|(?:it |the recipe )?(?:up|down))|(?:to )?serves? \d+|for \d+ (?:people|servings|guests|kids|adults)|move|put|place|centre|center|align|swap|hide|show|enlarge|shrink|resize|bigger|smaller|adjust(?:ing)?|chang(?:e|ing)|edit(?:ing)?|updat(?:e|ing)|revis(?:e|ing)|rewrit(?:e|ing)|redo|re-do|add(?:ing)?|remov(?:e|ing)|delet(?:e|ing)|drop(?:ping)?|includ(?:e|ing)|shorten(?:ing)?|lengthen(?:ing)?|expand(?:ing)?|extend(?:ing)?|cut(?:ting)?|trim(?:ming)?|fix(?:ing)?|turn(?:ing)?|convert(?:ing)?|put(?:ting)?|reformat|format|shorter|longer|simpler|replac(?:e|ing)|swap(?:ping)?|renam(?:e|ing)|translat(?:e|ing)|simplify|tweak|improv(?:e|ing)|modify|reword|rephrase|polish|tailor|reorder|sort|split|merg(?:e|ing)|combin(?:e|ing)|instead|mak(?:e|ing) (?:it|this|that|them|the|these|those|each|every|all|my|a bit|some))\b|\btoo (?:long|short|much|many|plain|boring|busy|wordy|formal|casual|bland|dull)\b/i;
 // A question about it ("is there anything I've missed?") is answered as one; "what about adding a map?" isn't one.
 const ASKING_BACK = /^\s*(what|how|why|when|where|which|who|is|are|does|do|should)\b(?!\s+about\b)/i;
 // Thanks, which may name the look ("love the colours") without asking for another.
@@ -102,7 +102,7 @@ export function documentTurn(question, prev = null) {
     let said = hasColourAsk(q) ? q.replace(/\b(text|writing|words|fonts?|lettering)\b/gi, '') : q;
     if (/\b(bigger|larger|smaller|enlarge|shrink)\b/i.test(q)) said = said.replace(/\b(?:(?:the|my|our|their|his|her) (?:\w+'s )?|\w+'s )names?\b/gi, '');
     // (A slide taken out or a new title: the page's.)
-    if (layoutAsks(q).drop || layoutAsks(q).title || layoutAsks(q).subtitle) said = '';
+    if (layoutAsks(q).drop || layoutAsks(q).title || layoutAsks(q).subtitle || layoutAsks(q).numbered !== undefined || layoutAsks(q).spacing) said = '';
     // ("Make it fit on one page": the page's.)
     if (layoutAsks(q).fit) said = said.replace(/\b(fit|pages?)\b/gi, '');
     // (An item put at a place in a list, or a signature line: the page's, not new words.)
@@ -507,7 +507,7 @@ function docxStyles(t) {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="${W}">
 <w:docDefaults><w:rPrDefault><w:rPr>${officeFont(themed ? t.bodyFont : 'sans')}${colour(t.ink)}<w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
-<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/>${t.card ? '<w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:sz w:val="26"/></w:rPr>' : ''}</w:style>
+<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/>${t.card ? '<w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:sz w:val="26"/></w:rPr>' : t.spacing ? `<w:pPr><w:spacing w:line="${t.spacing === 'double' ? 480 : 360}" w:lineRule="auto"/></w:pPr>` : ''}</w:style>
 ${title}
 <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/>${rule}<w:spacing w:before="360" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr>${headFont}<w:b/>${caps}${colour(t.head)}<w:sz w:val="36"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/>${rule}<w:spacing w:before="280" w:after="100"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr>${headFont}<w:b/>${caps}${colour(t.head)}<w:sz w:val="${hs(28)}"/></w:rPr></w:style>
@@ -547,6 +547,8 @@ export function docx(markdown, theme = null) {
  * Word's field), its page's size, its running header and footer with page numbers, its footnotes as notes at the end.
  */
 export function docxSchema(doc, t) {
+  // (Line spacing asked for, the Normal style's.)
+  if (doc.meta.spacing === 'double' || doc.meta.spacing === 'onehalf') t = { ...t, spacing: doc.meta.spacing };
   const blocks = [];
   if (doc.title) blocks.push({ type: 'heading', level: 1, runs: [{ t: doc.title }] });
   if (doc.subtitle) blocks.push({ type: 'para', lines: [[{ t: doc.subtitle }]] });
@@ -1678,6 +1680,7 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     if (moves.textSize) doc.meta.textsize = moves.textSize;
     if (moves.title) doc.title = moves.title;
     if (moves.subtitle === 'none') doc.subtitle = '';
+    if (moves.spacing) doc.meta.spacing = moves.spacing;
     // A slide or section taken out: its heading and what follows it, to the next heading of its level.
     // (A deck's slides are counted with its cover as the first, as its view numbers them: "delete slide 2" took out
     // the third, 2026-11-07.) Two swapped: "swap slides 2 and 3".
@@ -1687,6 +1690,16 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       const index = (n) => (n < 0 ? heads.length - 1 : n - off);
       const foot = doc.blocks.findIndex((b, k) => k > (heads.at(-1) ?? 0) && (b.type === 'bottom' || b.type === 'footer'));
       const span = (i) => [heads[i], heads[i + 1] ?? (foot >= 0 ? foot : doc.blocks.length)];
+      if (drop.op === 'move') {
+        const i = index(drop.at);
+        if (i < 0 || heads[i] === undefined) continue;
+        const [a0, a1] = span(i), part = doc.blocks.slice(a0, a1), rest = [...doc.blocks.slice(0, a0), ...doc.blocks.slice(a1)];
+        const left = rest.map((b, k) => (b.type === 'heading' && b.level <= 2 ? k : -1)).filter((k) => k >= 0);
+        const footAt = rest.findIndex((b, k) => k > (left.at(-1) ?? 0) && (b.type === 'bottom' || b.type === 'footer'));
+        const at = drop.to === 'end' ? (footAt >= 0 ? footAt : rest.length) : (left[0] ?? 0);
+        doc.blocks = [...rest.slice(0, at), ...part, ...rest.slice(at)];
+        continue;
+      }
       if (drop.op === 'swap') {
         let [i, j] = [index(drop.at), index(drop.with)].sort((x, y) => x - y);
         if (i < 0 || i === j || heads[i] === undefined || heads[j] === undefined) continue;
@@ -1696,6 +1709,14 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       }
       const at = index(drop.at);
       if (at >= 0 && heads[at] !== undefined) doc.blocks.splice(...(([s0, s1]) => [s0, s1 - s0])(span(at)));
+    }
+    // Numbered headings, after any moved ("number the headings"): "1. Background", their own numbers taken off first.
+    if (moves.numbered !== undefined) {
+      let n = 0;
+      for (const b of doc.blocks) if (b.type === 'heading' && b.level === 2) {
+        const words = plain(b.runs).replace(/^\s*\d+(?:\.\d+)*[.)]?\s+/, '');
+        b.runs = [{ t: moves.numbered ? `${++n}. ${words}` : words }];
+      }
     }
     if (moves.backdrop) { if (moves.backdrop === 'none') delete doc.meta.backdrop; else doc.meta.backdrop = moves.backdrop; }
     // The page's size as asked (the request, or a follow-up's "make it A5 landscape"); one the model chose unasked

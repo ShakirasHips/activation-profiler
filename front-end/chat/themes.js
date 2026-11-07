@@ -31,7 +31,7 @@ export function layoutAsks(text) {
   if (page) out.page = [...new Set(page.map((w) => w.toLowerCase()))].join(' ');
   // The words' size, where things line up, and a border ("make the text bigger", "centre everything", "add a border":
   // nothing changed, 2026-11-07).
-  if (/\b(text|words|writing|fonts?|type|everything|it all)\b[^.]*\b(bigger|larger|smaller)\b|\b(bigger|larger|smaller)\s+(text|font|type|words|writing)\b/i.test(q) && !/\b(title|headline|name)\b/i.test(q)) out.textSize = /smaller/i.test(q) ? 'small' : 'big';
+  if (/\b(text|words|writing|fonts?|type|everything|it all)\b[^.]*\b(bigger|larger|smaller)\b|\b(bigger|larger|smaller)\s+(text|fonts?|type|words|writing|letters)\b/i.test(q) && !/\b(title|headline|name)\b/i.test(q)) out.textSize = /smaller/i.test(q) ? 'small' : 'big';
   if (/\b(left[- ]align(?:ed)?|align(?:ed)?\s+(?:it\s+|everything\s+|the text\s+)?(?:to the\s+)?left|on the left)\b/i.test(q)) out.align = 'left';
   else if (/\b(cent(?:er|re)(?:d)?\s+(?:it|everything|the text|all)|(?:align|put)\s+(?:it\s+|everything\s+)?(?:in the\s+)?(?:cent(?:er|re)|middle))\b/i.test(q)) out.align = 'centre';
   if (/\b(remove|no|without|drop|lose|get rid of)\b[^.]*\b(border|frame)\b/i.test(q)) out.frame = 'none';
@@ -61,6 +61,14 @@ export function layoutAsks(text) {
     const n = (w) => (/^\d+$/.test(w) ? Number(w) : ORD2[w.toLowerCase()]);
     out.drop = [...(out.drop ?? []), { op: 'swap', what: (swap[1] ?? swap[6]).toLowerCase().replace(/s$/, ''), at: n(swap[2] ?? swap[4]), with: n(swap[3] ?? swap[5]) }];
   }
+  // A slide or section moved ("move slide 4 to the end", "move the last slide to the start"): in the same list.
+  const mv = new RegExp(`\\bmove\\s+(?:the\\s+)?(?:(slide|section|page)\\s+(\\d{1,2})|(first|second|third|fourth|fifth|sixth|seventh|eighth|last|final)\\s+(slide|section|page))\\s+to\\s+(?:the\\s+)?(end|start|beginning|front|top|bottom)\\b`, 'i').exec(q);
+  if (mv) out.drop = [...(out.drop ?? []), { op: 'move', what: (mv[1] ?? mv[4]).toLowerCase(), at: mv[2] ? Number(mv[2]) : ORD2[mv[3].toLowerCase()], to: /^(end|bottom)$/i.test(mv[5]) ? 'end' : 'start' }];
+  // Headings numbered ("number the headings", 2026-11-07: answered in the chat), or not.
+  if (/\bnumber(?:ed)?\s+(?:the\s+|all\s+the\s+|my\s+)?(?:headings?|sections?)\b|\b(?:headings?|sections?)\s+numbered\b/i.test(q)) out.numbered = !/\b(?:un-?number|remove the numbers|no numbers|without numbers)\b/i.test(q);
+  // Line spacing ("make it double spaced": an essay's).
+  const spacing = /\b(double|single|1\.5|one and a half)[- ]?(?:line[- ])?spac(?:ed|ing)\b/i.exec(q);
+  if (spacing) out.spacing = /double/i.test(spacing[1]) ? 'double' : /single/i.test(spacing[1]) ? 'single' : 'onehalf';
   const retitle = /\b(?:change|rename|make)\s+(?:the\s+)?(?:main\s+)?title\s+(?:to|into)\s+["“']?(.{2,80}?)["”']?\s*[.!]?\s*$/i.exec(q);
   if (retitle) out.title = retitle[1].trim();
   // "Make it fit on one page": kept to that many pages by the page.
@@ -133,7 +141,7 @@ const SOFT = /\b(calm(?:er|ing)?|serene|peaceful|relax(?:ed|ing)|soothing|tranqu
 const LOUD = /\b(bolder|brighter|vibrant|vivid|louder|punchier|more (?:colou?rful|bold|bright|striking|vibrant))\b/i;
 const MINIMAL = /\b(minimal(?:ist)?|simpler|cleaner|less busy|less cluttered|understated|subtle|pared[- ]back|stripped[- ]back|declutter)\b/i;
 // Asks for a dark version of the look, or a light one again ("use a dark theme": nothing changed, 2026-11-07).
-const DARK = /\b(dark|night|black)[- ](theme|mode|look|style|background|version|design|colou?rs?)\b|\bin dark\b|\bmake it dark(er)?\b/i;
+const DARK = /\b(dark|night|black)[- ](theme|mode|look|style|background|version|design|colou?rs?)\b|\bin dark\b|\bmake it dark(er)?\b|\bbackground (?:to |in |go |be )?(?:dark|black)\b/i;
 const LIGHT = /\b(light|white|bright)[- ](theme|mode|look|style|background|version|design)\b/i;
 // ("Change the font to something fancier", 2026-11-07: the model's; a fancier or more elegant face is the serif.)
 const FONT = /\b(sans[- ]?serif|sans|serif|serifs|monospace|mono|typewriter|courier|times|georgia|helvetica|arial|(?:fancier|fancy|elegant|classy|classic|decorative|formal|script|cursive|handwritten)\s+(?:font|typeface|lettering|writing)|(?:font|typeface|lettering)\s+(?:to\s+)?(?:something\s+)?(?:fancier|more elegant|more formal|more classic|classier))\b/i;
@@ -330,7 +338,8 @@ export function themeFor(question, prev = null, about = '') {
   // Pictures with every look but the elegant one, unless asked for or against.
   const pictures = (name) => (NO_PICTURES.test(q) ? false : PICTURES.test(q) ? true : prev && name === prev.name ? prev.pictures : name !== 'elegant');
   // ("remove the picture": its pictures go too, not only the look's art, 2026-11-07: the picture stayed.)
-  if (NO_PICTURES.test(q) && !/\bbackground\b/i.test(q) && !STYLE.test(q) && !hasColour(asked)) return prev && { ...prev, pictures: false, nopics: true };
+  // (A document with no look of the page's yet, a deck's: one, without pictures; "remove the pictures" went to the model.)
+  if (NO_PICTURES.test(q) && !/\bbackground\b/i.test(q) && !STYLE.test(q) && !hasColour(asked)) return { ...(prev ?? { name: topicOf(about) ?? 'modern', named: false, main: null, accent: null }), pictures: false, nopics: true };
   if (MINIMAL.test(q) && !hasColour(asked) && !topicOf(q.replace(MINIMAL, '')) && !FONT.test(q)) return prev ? { ...prev, pictures: false, nopics: true, minimal: true } : { name: 'plain', named: true, main: null, accent: null, pictures: false, minimal: true };
   // Calmer, and nothing else of a look: the look as it is, softened.
   if (SOFT.test(q) && !hasColour(asked) && !topicOf(q.replace(new RegExp(SOFT.source, 'gi'), '')) && !DARK.test(q) && !FONT.test(q)) {

@@ -1241,3 +1241,26 @@ test('a certificate\'s recipient isn\'t one of its signatories (the 2B\'s netbal
   const d = parseDoc('---\ntype: certificate\nlook: elegant\n---\n# Player of the Season\nPresented to\n\n## Mia Lopez\n\nFor leading the team.\n\n::: signature\n- Mia Lopez, Player of the Season, Under 10s\n- 2026 Netball Association\n:::');
   assert.deepEqual(d.blocks.find((b) => b.type === 'signature').people, ['2026 Netball Association']);
 });
+
+test('deck and report follow-ups the page does: bigger fonts, no pictures on a deck, a dark background, a slide moved to the end, numbered headings (after any move), double spacing (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const deck = 'Make a 6-slide presentation about climate change for year 9';
+  const turn = (first, a) => documentTurns([first, a])[1];
+  assert.equal(turn(deck, 'use bigger fonts').theme.layout.textSize, 'big');
+  assert.ok(turn(deck, 'remove the pictures').restyle && turn(deck, 'remove the pictures').theme.nopics);
+  assert.ok(turn(deck, 'change the background to dark').theme.dark);
+  const dmd = '---\ntype: slides\n---\n# Climate\nYear 9\n\n## One\n- a\n\n## Two\n- b\n\n## Three\n- c\n\n## Four\n- d';
+  const ts = documentTurns([deck, 'move slide 3 to the end']);
+  assert.ok(ts[1].restyle);
+  assert.deepEqual([...makeDocument('pptx', dmd, deck, ts[1].theme, { revise: true }).html.matchAll(/<h2>([^<]*)<\/h2>/g)].map((m) => m[1]), ['Climate', 'One', 'Three', 'Four', 'Two']);
+  const report = 'Write a report on the benefits of urban trees for the council';
+  const rs = documentTurns([report, 'number the headings', 'make it double spaced', 'move the second section to the end']);
+  assert.ok(rs.slice(1).every((t) => t.restyle));
+  const rmd = '---\ntype: report\nlook: modern\n---\n# Urban Trees\nA report\n\n## Shade\nTrees.\n\n## Wildlife\nBirds.\n\n## Cost\nCheap.';
+  const files = unzip(makeDocument('docx', rmd, report, rs[3].theme, { revise: true }).bytes);
+  const text = new TextDecoder().decode(files.find((f) => f.name === 'word/document.xml').data).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.ok(text.includes('1. Shade Trees. 2. Cost Cheap. 3. Wildlife Birds.'), text);
+  assert.ok(new TextDecoder().decode(files.find((f) => f.name === 'word/styles.xml').data).includes('w:line="480"'));
+  const lines = (theme) => { const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', rmd.replace('Trees.', 'Trees cool streets in summer and lower the energy people use to cool their homes, which matters more every single year as the summers grow hotter and longer.'), report, theme, { revise: true }).bytes); const ys = [...pdf.matchAll(/(-?[\d.]+) (-?[\d.]+) Td \(([^)]*)\)/g)].filter((m) => /Trees cool|longer|hotter/.test(m[3])).map((m) => Number(m[2])); return ys[0] - ys[1]; };
+  assert.ok(lines(rs[2].theme) > lines(rs[1].theme) * 1.3, 'lines further apart');
+});

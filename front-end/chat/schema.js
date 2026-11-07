@@ -917,7 +917,9 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   const tooTall = (h) => h > (H - 2 * M) * 0.85;
   // --- Atoms: pieces of a block with their height, drawn at (x, y) in a frame `w` wide ---
   const font = (b) => (b ? body.b : body.r);
-  const lineAtoms = (text, w, { f = body.r, size = S(10.5), colour = t.ink, lead = 1.45, al = align, indent = 0, first = null, after = S(6), just = justify } = {}) => {
+  // Line spacing asked for ("make it double spaced"): an essay's.
+  const LEAD = meta.spacing === 'double' ? 2.1 : meta.spacing === 'onehalf' ? 1.75 : 1.45;
+  const lineAtoms = (text, w, { f = body.r, size = S(10.5), colour = t.ink, lead = LEAD, al = align, indent = 0, first = null, after = S(6), just = justify } = {}) => {
     const ls = c.wrap(text, size, w - indent, f);
     return ls.map((l, k) => ({
       h: size * lead + (k === ls.length - 1 ? after : 0),
@@ -932,7 +934,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   // Runs (md.js) as words in their own styles, wrapped to `w`; each line an atom drawn word by word: bold, italic,
   // code on grey, a link underlined in the accent colour (and clickable), struck through.
   const tidyText = (s2) => [...nearest(s2)].filter((ch) => !pictograph(ch.codePointAt(0))).join('');
-  const richAtoms = (rs, w, { size = S(10.5), colour = t.ink, lead = 1.45, al: a2 = align, indent = 0, first = null, after = S(6), base = body } = {}) => {
+  const richAtoms = (rs, w, { size = S(10.5), colour = t.ink, lead = LEAD, al: a2 = align, indent = 0, first = null, after = S(6), base = body } = {}) => {
     const toks = [];
     for (const r of rs) {
       const f = r.c ? 'F4' : r.b && r.i ? base.bi ?? base.b : r.b ? base.b : r.i ? base.i : base.r;
