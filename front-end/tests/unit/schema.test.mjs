@@ -1547,3 +1547,10 @@ test('an infographic has its own note (points, not an event\'s details), and a l
   const b = new TextDecoder('latin1').decode(makeDocument('pdf', '---\nlook: modern\n---\n# Trivia\n\nWords.', q).bytes);
   assert.equal(a, b);
 });
+
+test('a slot filled after its own words ("<a short line: Made by Nonna Rosa>") is the value, and "[weight placeholder]" is "[weight]" (the 4B\'s jam label, 2026-11-07)', () => {
+  const d = parseDoc('---\ntype: label\nlook: kitchen\n---\n# Nonna Rosa\'s Strawberry Jam\n<a short line: Made by Nonna Rosa>\n\n::: fields\n- Made by: Nonna Rosa\n- Weight: [weight placeholder]\n:::');
+  assert.equal(d.subtitle, 'Made by Nonna Rosa');
+  assert.deepEqual(d.blocks[0].fields, [['Made by', 'Nonna Rosa'], ['Weight', '[weight]']]);
+  assert.deepEqual(parseDoc('# Hi\nThere\n\n<who it is from>').blocks, [], 'an unfilled slot still goes');
+});

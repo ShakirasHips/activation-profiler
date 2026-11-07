@@ -232,7 +232,9 @@ const unslotWords = (l) => {
 const isSlot = (v) => (isSlot.set ??= new Set([...Object.values(SKELETONS).flatMap((k) => [...k.matchAll(/<([^<>]+)>/g)].map((m) => m[1].trim().toLowerCase())), 'price', 'dish', 'title', 'name', 'label', 'number', 'figure', 'value', 'words', 'date', 'time', 'place', 'column', 'heading', 'subtitle', 'the colours named'])).has(String(v).trim().toLowerCase());
 // A value the model filled but left in its brackets ("<Saturday, 6 June 2027>", "<the restaurant's food is…>", the
 // 2B and 4B): its words; a slot left unfilled: nothing; a tag ("<br>"): as it is.
-const unslot = (l) => l.replace(/<([^<>]{2,})>/g, (m, inner, at) => (/^\/?[a-z][a-z0-9]*(\s[^<>]*)?$/.test(inner) && !/\s/.test(inner.trim()) ? m : isSlot(inner) ? '' : !l.slice(0, at).trim() ? inner[0].toUpperCase() + inner.slice(1) : inner)).replace(/(\S) {2,}/g, '$1 ');
+// (A slot filled after its own words, "<a short line: Made by Nonna Rosa>", the 4B's label: the value.)
+const slotValue = (inner) => { const m = /^([a-z][a-z' ,]{3,60}):\s*(\S.*)$/.exec(inner.trim()); return m && SLOT_WORDS().some((w) => w.toLowerCase().startsWith(m[1].toLowerCase())) ? m[2] : inner; };
+const unslot = (l) => l.replace(/<([^<>]{2,})>/g, (m, raw, at, all, inner = slotValue(raw)) => (/^\/?[a-z][a-z0-9]*(\s[^<>]*)?$/.test(inner) && !/\s/.test(inner.trim()) ? m : isSlot(inner) ? '' : !l.slice(0, at).trim() ? inner[0].toUpperCase() + inner.slice(1) : inner)).replace(/(\S) {2,}/g, '$1 ');
 // A line of the note itself copied into the document (the 4B's Christmas card carried the note's rules paragraph,
 // 2026-11-07): not the document's.
 // (With the marks in backticks too: "opens with a `:::` line", the 2B's meal plan, 2026-11-07.)
@@ -240,8 +242,8 @@ const NOTE_ECHO = /opens with a `?:::`? line|closes with a `?:::`? line|slots to
 function blocksIn(lines, notes) {
   // A line of = under a title (Markdown's other heading, "=================" under "# Mia's 7th Birthday") is no text.
   // (A line of slots only where they are the note's: "<Jo>", the 2B's card signed in its slot, 2026-11-07, was dropped.)
-  const unfilled = (l) => [...l.matchAll(/<([^<>]{1,60})>/g)].every((m) => isSlot(m[1]) || SLOT_WORDS().includes(m[1].trim()) || /^[a-z]/.test(m[1].trim()) && /\s/.test(m[1].trim()));
-  lines = tidyLines(lines).filter((l) => !(SLOTS.test(l) && unfilled(l)) && !/^\s*={3,}\s*$/.test(l) && !NOTE_ECHO.test(l) && !/^\s*[-*]\s+\[(?:placeholder|tbd|todo|\.\.\.)\]\s*$/i.test(l)).map((l) => (/<[^<>]{2,}>/.test(l) ? unslot(l) : l)).map(unslotWords).filter((l, i, all) => /\S/.test(l) || /\S/.test(all[i - 1] ?? ''));
+  const unfilled = (l) => [...l.matchAll(/<([^<>]{1,60})>/g)].every((m) => slotValue(m[1]) === m[1] && (isSlot(m[1]) || SLOT_WORDS().includes(m[1].trim()) || /^[a-z]/.test(m[1].trim()) && /\s/.test(m[1].trim())));
+  lines = tidyLines(lines).filter((l) => !(SLOTS.test(l) && unfilled(l)) && !/^\s*={3,}\s*$/.test(l) && !NOTE_ECHO.test(l) && !/^\s*[-*]\s+\[(?:placeholder|tbd|todo|\.\.\.)\]\s*$/i.test(l)).map((l) => (/<[^<>]{2,}>/.test(l) ? unslot(l) : l)).map(unslotWords).map((l) => l.replace(/\[([a-z][a-z ]{1,24}?) placeholder\]/gi, '[$1]')).filter((l, i, all) => /\S/.test(l) || /\S/.test(all[i - 1] ?? ''));
   const out = [];
   let md = [];
   const flush = () => {
@@ -344,7 +346,7 @@ function blocksIn(lines, notes) {
     if (styled && colourAsks(`in ${styled[2]}`).main.length) continue;
     // ("Colors: Black text on White background": the colours it is in, black and white too.)
     if (/^\s*colou?rs?\s*:\s*.*\b(black|white|grey|gray|text|background|on)\b/i.test(line) && line.length < 90) continue;
-    // A footnote's mark as the page shows it ("[1]").
+      // A footnote's mark as the page shows it ("[1]").
     md.push(line.replace(/\[\^(\w+)\](?!:)/g, '[$1]'));
   }
   flush();
