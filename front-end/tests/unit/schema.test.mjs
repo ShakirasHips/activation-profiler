@@ -1346,7 +1346,7 @@ test('printed things the lists missed are designs, each its own shape: a price l
   for (const [q, piece] of Object.entries(want)) { const t = documentTurn(q); assert.equal(t?.kind, 'pdf', q); assert.equal(t.theme.piece, piece, q); }
   assert.equal(whatOf('make a scoresheet for netball'), 'signup');
   assert.equal(whatOf('make a quiz sheet for a pub quiz'), 'signup');
-  assert.equal(whatOf('make a wedding seating chart'), 'chart');
+  assert.equal(whatOf('make a wedding seating chart'), 'seating', 'its own kind since the same evening');
   assert.equal(documentTurn('label the axes on the chart'), null);
   assert.equal(documentTurn('what is a price list?'), null);
 });
@@ -1520,4 +1520,18 @@ test('a book cover is a cover: its own note (title, author, picture, tagline; th
   const note = schemaNoteAlone('cover', 'pdf');
   assert.ok(note.includes('<by the author or artist>') && !note.includes('::: fields'));
   assert.equal(iconFor('The Lighthouse Keeper', 'ocean', false), 'lighthouse');
+});
+
+test('a seating plan is its tables, three to a row on a landscape page, with a line to write on for each empty seat (the 4B\'s was a grid of groups against tables, 2026-11-07)', async () => {
+  const { whatOf, documentTurn } = await import('../../chat/documents.js');
+  const { schemaNoteAlone } = await import('../../chat/schema.js');
+  const q = 'Make a seating plan for my wedding with 6 tables of 8';
+  assert.equal(whatOf(q), 'seating');
+  assert.ok(schemaNoteAlone('seating', 'pdf').includes('## Table 1'));
+  const tables = Array.from({ length: 6 }, (_, k) => `## Table ${k + 1}\n${Array.from({ length: 8 }, () => '- [guest]').join('\n')}`).join('\n\n');
+  const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', `---\ntype: seating plan\nlook: elegant\n---\n# Seating Plan\n\n${tables}`, q, documentTurn(q).theme).bytes);
+  assert.match(pdf, /MediaBox \[0 0 841\.89 595\.28\]/);
+  assert.ok(!pdf.includes('[guest]') && pdf.includes('______'));
+  const x = (w) => Number(new RegExp(`(-?[\\d.]+) -?[\\d.]+ Td \\(${w}\\)`).exec(pdf)?.[1]);
+  assert.ok(x('Table 1') < 300 && x('Table 3') > 300 && x('Table 5') > 550, 'three columns');
 });

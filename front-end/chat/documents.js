@@ -173,6 +173,7 @@ export function judgedTurn(question, kind, form = undefined) {
 
 // The kind of document a request names where it has no form or piece (schema.js's skeletons): a programme.
 const KIND_WORDS = [
+  ['seating', /\b(seating (?:charts?|plans?)|table plans?|seating arrangements?)\b/i],
   ['cover', /\b((?:book|album|magazine|cd|record|novel|ebook|e-book) covers?|covers? (?:for|of) (?:my |our |the |a )?(?:[\w-]+ ){0,2}(?:book|novel|album|magazine|zine))\b/i],
   ['label', /\b(labels?|(?:gift|luggage|bag|party bag|swing|price) tags?|door ?hangers?)\b/i],
   ['essay', /\b(essays?|dissertations?|thesis|theses|assignments?|coursework|term papers?|research papers?|literature reviews?|argumentative|persuasive (?:piece|writing))\b/i],
@@ -1736,6 +1737,13 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     if (doc.meta.look) doc.meta.look = lookFor(doc.meta.look, `${question ?? ''} ${heard ?? ''}`, theme?.name && lookSuits(theme.name, `${question ?? ''}`) ? theme.name : 'modern');
     // No kind of its own (a header lost in a rewrite: the 4B's menu came back as "---" and its title, laid out as a
     // report on an empty page): the kind asked for.
+    // A seating plan: its tables three to a row on a landscape page (the 4B's grid of groups against tables was no plan).
+    if (/\b(seating|table plan)/i.test(`${doc.meta.type ?? ''} ${question ?? ''}`) && doc.blocks.filter((b) => b.type === 'heading').length >= 3) {
+      doc.meta.type = 'seating plan';
+      if (!doc.meta.columns && !theme?.layout?.columns) doc.meta.columns = '3';
+      // (A seat left for a name a line to write it on.)
+      for (const b of doc.blocks) if (b.type === 'list') for (const it of b.items) if (/^\s*\[(?:guest|name|placeholder|seat \d+|empty)\]\s*$|^\s*(?:seat \d+:?)?\s*$/i.test(plain(it.lines[0] ?? []))) it.lines = [[{ t: '______________________' }]];
+    }
     // A look's name as its kind ("type: modern", the 4B's résumé, 2026-11-07, laid out under a banner): no kind.
     if (/^(modern|elegant|outdoors|ocean|kitchen|party|festive|winter|garden|autumn|art ?deco|plain|minimal|classic|professional|business)$/i.test(String(doc.meta.type ?? '').trim())) delete doc.meta.type;
     if (!doc.meta.type && theme?.piece) doc.meta.type = theme.piece;
