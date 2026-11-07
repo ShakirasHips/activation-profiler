@@ -1340,7 +1340,8 @@ const askMessage = (id, chat, spoken, again = false) => ({ type: 'ask', id, chat
   // example and put the whole message in the greeting; without, it filled the header well (forms.js).
   // Nor is a document written again with a change: the 0.8B thought 2,806 tokens (31 s) before writing a checklist
   // again for winter, 43 s before an invitation with its heart moved (2026-11-07).
-  thinking: spoken || current?.doc?.kind === 'svg' || ((current?.doc?.form || current?.doc?.revise) && !alone) ? false : $('think').value === 'on' ? true : $('think').value === 'auto' ? 'auto' : false,
+  // On every model since 2026-11-07: the 4B thought 3,095 tokens (178 s) before adding a school's name to a poster.
+  thinking: spoken || current?.doc?.kind === 'svg' || current?.doc?.revise || (current?.doc?.form && !alone) ? false : $('think').value === 'on' ? true : $('think').value === 'auto' ? 'auto' : false,
   // The most it thinks, in tokens (the settings' menu; a phone starts at 512).
   thinkTokens: Number($('think-tokens').value) || undefined,
   // A question for a document (documents.js): the worker tells the model its reply becomes the file (or, about the

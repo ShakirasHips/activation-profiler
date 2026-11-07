@@ -314,6 +314,27 @@ test('?schema=1 asks for documents in the layout schema (forms too), the page la
   await expect(form.locator('.fname')).toHaveText('jayden-conchita-wedding-invitation.pdf', { timeout: 30000 });
 });
 
+test('a change to a document is written without thinking first, on a model answering alone too (the 4B thought 178 s to add a name)', async ({ page }) => {
+  // What the page asks the worker, kept to look at.
+  await page.addInitScript(() => {
+    window.asks_ = [];
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (m, ...rest) { if (m?.type === 'ask') window.asks_.push({ thinking: m.thinking, revise: !!m.document?.revise }); return send.call(this, m, ...rest); };
+  });
+  // (Think is on by default on a desktop, Auto on a phone: both think first for a new document.)
+  await openChat(page, '/?schema=1', { thinks: true, base: { packages: false } });
+  await page.locator('#input').fill('Make an operations review report as a PDF');
+  await page.locator('#input').press('Enter');
+  if (await page.locator('#load').isVisible().catch(() => false)) await page.locator('#load').click().catch(() => {});
+  await expect(page.locator('.msg.bot .file')).toHaveCount(1, { timeout: 30000 });
+  await page.locator('#input').fill('add a line saying all figures are in Australian dollars');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .file')).toHaveCount(2, { timeout: 30000 });
+  const asks = await page.evaluate(() => window.asks_);
+  expect(asks[0].thinking).not.toBe(false);
+  expect(asks.at(-1)).toEqual({ thinking: false, revise: true });
+});
+
 test('a document with a form (forms.js): the page asks for the form, and the reply\'s header is laid out as one, named from its fields', async ({ page }) => {
   await openChat(page, '/');
   await page.locator('#input').fill('Create me some wedding invitations for Jayden & Conchita');
