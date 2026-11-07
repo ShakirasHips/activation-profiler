@@ -1619,7 +1619,7 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     }
     // A look of an occasion or era the conversation doesn't call for (Christmas for a science-fair certificate, art
     // deco for a primary school assembly, the 4B's, 2026-11-07): the page's pick for the request instead.
-    if (doc.meta.look && !theme?.named) doc.meta.look = lookFor(doc.meta.look, `${question ?? ''} ${heard ?? ''}`, theme?.name && lookSuits(theme.name, `${question ?? ''}`) ? theme.name : 'modern');
+    if (doc.meta.look) doc.meta.look = lookFor(doc.meta.look, `${question ?? ''} ${heard ?? ''}`, theme?.name && lookSuits(theme.name, `${question ?? ''}`) ? theme.name : 'modern');
     // No kind of its own (a header lost in a rewrite: the 4B's menu came back as "---" and its title, laid out as a
     // report on an empty page): the kind asked for.
     if (!doc.meta.type && theme?.piece) doc.meta.type = theme.piece;

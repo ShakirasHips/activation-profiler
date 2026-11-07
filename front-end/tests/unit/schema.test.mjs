@@ -1095,3 +1095,15 @@ test('"make the background light blue" is a pale blue page, not a mid blue (2026
   assert.ok(lum(colourAsks('make the background light blue').parts.page) > 0.8);
   assert.equal(colourAsks('make the headings light blue').parts.headings, '799FCE', 'a heading\'s light blue as before');
 });
+
+test('a dinosaur party: a dinosaur for its emblem, and the party look over the model\'s garden even where "dinosaur theme" named a look (2026-11-07)', async () => {
+  const { iconFor } = await import('../../chat/pictures.js');
+  const { documentTurn } = await import('../../chat/documents.js');
+  assert.equal(iconFor('Dinosaur Adventure'), 'dinosaur');
+  assert.equal(iconFor("Leo's 5th Birthday dinosaur theme"), 'dinosaur');
+  assert.equal(iconFor('birthday party'), 'cake');
+  const q = "Design a birthday party invitation for Leo's 5th birthday, dinosaur theme, Saturday 3 May at 2pm, 4 Oak Lane";
+  const turn = documentTurn(q);
+  const md = (look) => `---\ntype: invitation\nlook: ${look}\n---\n# Leo's 5th Birthday\nDinosaur Adventure\n\nJoin us.\n\n::: fields\n- Date: Saturday 3 May\n:::`;
+  assert.equal(makeDocument('pdf', md('garden (spring, flowers)'), q, turn.theme).html, makeDocument('pdf', md('party'), q, turn.theme).html);
+});

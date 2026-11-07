@@ -128,6 +128,8 @@ export const ICONS = {
   gift: [[0, rect(16, 42, 68, 48, 4)], [0, rect(10, 30, 80, 15, 3)], [2, join(rect(45, 30, 10, 60), path('M50 30 C40 14 22 14 26 26 C28 30 40 30 50 30 Z'), path('M50 30 C60 14 78 14 74 26 C72 30 60 30 50 30 Z'))]],
   cake: [[0, rect(16, 52, 68, 36, 6)], [2, path('M16 60 C22 52 28 64 34 58 C40 52 46 64 50 58 C56 52 62 64 68 58 C74 52 80 64 84 58 L84 54 C84 52 82 50 78 50 L22 50 C18 50 16 52 16 54 Z')], [1, join(rect(33, 30, 6, 20, 2), rect(47, 30, 6, 20, 2), rect(61, 30, 6, 20, 2))], [-1, join(...[36, 50, 64].map((x) => path(`M${x} 18 C${x + 4} 23 ${x + 3} 28 ${x} 28 C${x - 3} 28 ${x - 4} 23 ${x} 18 Z`)))]],
   music: [[0, join(turn(ellipse(34, 74, 14, 10), -20, 34, 74), rect(42, 14, 7, 60, 2), path('M49 14 C62 20 74 28 72 46 C68 36 60 32 49 32 Z'))]],
+  // A long-necked dinosaur (2026-11-07: a dinosaur party's emblem was a clover).
+  dinosaur: [[0, join(ellipse(48, 60, 25, 14), path('M60 52 C70 48 74 30 79 19 L89 20 C83 33 79 52 71 62 Z'), ellipse(86, 19, 8, 5), path('M28 55 C17 57 9 64 1 73 C13 71 22 69 31 67 Z'), rect(31, 66, 7, 20, 3), rect(41, 68, 7, 18, 3), rect(53, 68, 7, 18, 3), rect(63, 65, 7, 21, 3))], [2, circle(88, 18, 1.6)]],
   // A guitar, leaning (2026-11-07: "add a picture of a guitar" drew a music note).
   guitar: [[0, turn(join(circle(50, 72, 18), circle(50, 50, 13), rect(46.5, 10, 7, 44, 2), rect(43.5, 3, 13, 11, 3)), 30, 50, 55)], [2, turn(join(circle(50, 62, 6), rect(42, 78, 16, 4, 1.5)), 30, 50, 55)]],
   camera: [[0, rect(8, 30, 84, 56, 9)], [0, rect(32, 18, 30, 16, 5)], [2, circle(50, 58, 19)], [0, circle(50, 58, 11)], [2, rect(72, 38, 12, 7, 3)]],
@@ -154,10 +156,12 @@ const EMOJI = [
   ['pencil', /✏|\u{1F58A}|\u{1F4DD}|\u{1F58B}/u], ['wrench', /\u{1F527}|\u{1F6E0}|\u{1F528}|⚙/u], ['shield', /\u{1F6E1}|\u{1F512}/u], ['warning', /⚠|\u{1F6AB}|❗/u],
   ['fish', /\u{1F41F}|\u{1F3A3}|\u{1F420}/u], ['leaf', /\u{1F33F}|\u{1F343}|\u{1F342}|\u{1F331}|♻/u], ['flower', /\u{1F338}|\u{1F337}|\u{1F33B}|\u{1F33C}|\u{1F339}|\u{1F490}/u],
   ['paw', /\u{1F43E}|\u{1F436}|\u{1F431}|\u{1F415}|\u{1F408}/u], ['dumbbell', /\u{1F3CB}|\u{1F4AA}|\u{1F3C3}/u], ['gift', /\u{1F381}/u], ['cake', /\u{1F382}|\u{1F370}|\u{1F9C1}|\u{1F389}|\u{1F388}/u],
-  ['guitar', /\u{1F3B8}/u], ['music', /\u{1F3B5}|\u{1F3B6}|\u{1F3A4}/u], ['camera', /\u{1F4F7}|\u{1F4F8}/u], ['cart', /\u{1F6D2}|\u{1F6CD}/u], ['trash', /\u{1F5D1}/u], ['globe', /\u{1F30D}|\u{1F30E}|\u{1F30F}|\u{1F310}/u],
+  ['dinosaur', /\u{1F995}|\u{1F996}/u], ['guitar', /\u{1F3B8}/u], ['music', /\u{1F3B5}|\u{1F3B6}|\u{1F3A4}/u], ['camera', /\u{1F4F7}|\u{1F4F8}/u], ['cart', /\u{1F6D2}|\u{1F6CD}/u], ['trash', /\u{1F5D1}/u], ['globe', /\u{1F30D}|\u{1F30E}|\u{1F30F}|\u{1F310}/u],
   ['snowflake', /❄|⛄/u], ['umbrella', /☔|\u{1F327}|☂|⛈/u], ['wave', /\u{1F30A}|\u{1F3D6}|\u{1F3C4}/u],
 ];
 const WORDS = [
+  // (A subject as particular as a dinosaur first: "Dinosaur Adventure" drew a mountain, a dinosaur birthday a cake.)
+  ['dinosaur', /dinosaurs?|\bdinos?\b|t-?rex|jurassic|prehistoric|triceratops|brontosaur|stegosaur/i],
   ['firstaid', /first.aid|medical|injur|hospital|doctor|emergency kit/i], ['pill', /medication|medicine|\bmeds\b|pills?\b|pharmac|prescription|vitamin/i],
   ['soap', /hygiene|toiletr|cleanli|\bclean\b|wash|soap|shower|bath/i], ['bug', /insect|\bbugs?\b|mosquito|repellent|\bpests?\b|\bticks\b/i],
   ['flashlight', /lighting|flashlight|headlamp|torch|lantern|\blamps?\b/i], ['flame', /\bfire|flame|matches|lighter|\bstoves?\b|\bfuel\b|\bheat/i],
