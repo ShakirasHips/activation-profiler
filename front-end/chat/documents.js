@@ -1581,14 +1581,18 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     if (emails.length === 1) markdown = markdown.replace(EMAIL, (x) => (x.toLowerCase() === emails[0].toLowerCase() ? x : emails[0]));
     // None given anywhere: the model's own are made up (a cover letter's "(555) 123-4567", "mayachen@email.com", "123
     // Creative Avenue", 2026-11-07): placeholders. Only where the whole conversation is known (`heard`).
-    if (heard !== null) {
+    // (Only in a printed piece, a letter or a CV, where the details are the person's own, by its kind or the request: a
+    // report's helplines and sources are real.)
+    const personal = /\b(invitation|invite|card|poster|flyer|ticket|menu|letter|cv|r[eé]sum[eé]|sign|certificate|programme|program|tags|sign-?up|save the date|announcement)s?\b/i.test(`${fm0?.fields.type ?? ''} ${question ?? ''}`);
+    if (heard !== null && personal) {
       if (!phones.length) markdown = markdown.replace(PHONE, (x) => (isPhone(x) ? '[phone]' : x));
       if (!emails.length) markdown = markdown.replace(EMAIL, '[email]');
       // A web address the conversation didn't give ("www.sarahandjameswedding.com", the 4B's invitation, 2026-11-07).
       const WEB = /(?<![@\w.-])(?:https?:\/\/)?(?:www\.)?[a-z0-9][\w-]*(?:\.[\w-]+)*\.(?:com|net|org|co|io|info|biz|au|uk|nz|ca|us|events?|wedding|site|online|shop|store)(?:\.[a-z]{2})?(?:\/(?:[^\s)\]]*[^\s)\].,;:!?])?)?(?![\w@-])/gi;
-      markdown = markdown.replace(WEB, (x) => (said.toLowerCase().includes(x.replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/[/.]+$/, '').toLowerCase()) || !/^(?:https?:\/\/|www\.)|\.(?:com|net|org|io)\b/i.test(x) ? x : '[website]'));
-      const STREET = /\b\d{1,5}\s+(?:[A-Z][a-z]+\s+){1,3}(?:Street|St|Avenue|Ave|Road|Rd|Lane|Ln|Drive|Dr|Boulevard|Blvd|Way|Court|Ct|Place|Pl|Crescent|Cres|Parade|Terrace)\b\.?/g;
-      markdown = markdown.replace(STREET, (x) => (said.includes(x.replace(/\.$/, '')) ? x : '[address]'));
+      markdown = markdown.replace(WEB, (x, at, all) => (all.slice(Math.max(0, at - 2), at) === '](' || said.toLowerCase().includes(x.replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/[/.]+$/, '').toLowerCase()) || !/^(?:https?:\/\/|www\.)|\.(?:com|net|org|io)\b/i.test(x) ? x : '[website]'));
+      const STREET = /\b\d{1,5}\s+(?:[A-Z][a-z]+\s+){1,3}(?:Street|St|Avenue|Ave|Road|Rd|Lane|Ln|Drive|Dr|Boulevard|Blvd|Way|Court|Ct|Place|Pl|Crescent|Cres|Parade|Terrace)\b/g;
+      // (Given as "12 Rose St", written "12 Rose Street": the same street.)
+      markdown = markdown.replace(STREET, (x) => { const [n, w] = x.split(/\s+/); return new RegExp(`\\b${n}\\s+${w}\\b`, 'i').test(said) ? x : '[address]'; });
       // Its town, state and postcode on the line after ("San Francisco, CA 94102"): part of the made-up address.
       markdown = markdown.replace(/^(\s*\[address\][ \t]*\n)[ \t]*[A-Z][A-Za-z .'-]{1,30},\s*[A-Z]{2,3}\s+\d{4,5}(?:-\d{4})?[ \t]*\n/m, (m, a, _o, all) => (said.includes(m.slice(a.length).trim()) ? m : a));
     }

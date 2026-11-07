@@ -919,6 +919,14 @@ test("an invitation's made-up web address is a placeholder unless the conversati
   const words = (heard) => new TextDecoder().decode(unzip(makeDocument('docx', md, 'a wedding invitation', null, { heard }).bytes).find((f) => f.name === 'word/document.xml').data).replace(/<[^>]+>/g, '');
   assert.ok(words('a wedding invitation').includes('RSVP at [website] or [website]. Version 2.0, e.g. this.'));
   assert.ok(words('a wedding invitation\nput www.sarahandjameswedding.com on it').includes('www.sarahandjameswedding.com'));
+  // A report's helplines, sources and links are real: kept.
+  const report = '---\ntype: report\nlook: modern\n---\n# Sleep\n\nCall 1800 123 456 or see www.sleephealth.org.au and [the study](https://www.nih.gov/x), or email info@sleep.org.\n\n::: callout tip | Help\nLifeline 13 11 14\n:::';
+  const rw = new TextDecoder().decode(unzip(makeDocument('docx', report, 'a report on sleep', null, { heard: 'a report on sleep' }).bytes).find((f) => f.name === 'word/document.xml').data).replace(/<[^>]+>/g, '');
+  for (const real of ['1800 123 456', 'www.sleephealth.org.au', 'info@sleep.org']) assert.ok(rw.includes(real), real);
+  // A street the request gave, written out in full: kept.
+  const poster = '---\ntype: poster\nlook: party\n---\n# Garage Sale\n\nAt 12 Rose Street and 99 Fake Avenue.';
+  const pw = new TextDecoder().decode(unzip(makeDocument('docx', poster, 'a garage sale poster, 12 Rose St', null, { heard: 'a garage sale poster, 12 Rose St' }).bytes).find((f) => f.name === 'word/document.xml').data).replace(/<[^>]+>/g, '');
+  assert.ok(pw.includes('At 12 Rose Street and [address].'), pw);
   // Every line of the title inside the page, at every size asked.
   const qs = ['Make a wedding invitation for Sarah and James, 12 June 2027 at 3pm, The Old Mill, Hobart', 'make it navy and gold', 'make the names bigger'];
   const ts = documentTurns(qs);
