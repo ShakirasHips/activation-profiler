@@ -687,3 +687,14 @@ test('a phone number or email the request gives is the one in the document (the 
   const two = latin(makeDocument('pdf', md, 'call 0400 222 333 or 0411 111 111').bytes);
   assert.ok(two.includes('242 334'));
 });
+
+test('"add an interval after the third performance": the page puts it there (the 4B appended a jumble of ::: lines), 2026-11-07', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const ts = documentTurns(['Create a programme for our school concert with 6 performances', 'add an interval after the third performance', 'add a welcome before the first item']);
+  assert.equal(ts[1].restyle, true);
+  assert.deepEqual(ts[1].theme.layout.insert, { text: 'interval', where: 'after', at: 3 });
+  const md = '---\ntype: programme\n---\n# Concert\nTonight\n\n## Programme\n1. Choir\n2. Band\n3. Strings\n4. Drama\n5. Dance\n6. Finale';
+  const items = (theme) => [...latin(makeDocument('pdf', md, ts[0].about, theme, { revise: true }).bytes).matchAll(/\((Choir|Band|Strings|Drama|Dance|Finale|Interval|Welcome)\) Tj/g)].map((m) => m[1]);
+  assert.deepEqual(items(ts[1].theme), ['Choir', 'Band', 'Strings', 'Interval', 'Drama', 'Dance', 'Finale']);
+  assert.equal(documentTurns(['Create a programme for our school concert', 'add a welcome before the first item'])[1].theme.layout.insert.where, 'before');
+});

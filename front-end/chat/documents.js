@@ -100,6 +100,8 @@ export function documentTurn(question, prev = null) {
     // ("Make the name bigger": a size, not a new name.)
     let said = hasColourAsk(q) ? q.replace(/\b(text|writing|words|fonts?|lettering)\b/gi, '') : q;
     if (/\b(bigger|larger|smaller|enlarge|shrink)\b/i.test(q)) said = said.replace(/\b(the|my|their|his|her) names?\b/gi, '');
+    // (An item put at a place in a list: the page's, not new words.)
+    if (layoutAsks(q).insert) said = said.replace(/\b(add(?:ing)?|insert|put)\b/gi, '');
     // (A size, a line-up or a border asked of the text, the title or the name: the page's, not new words.)
     const moved = layoutAsks(q);
     if (moved.textSize || moved.align || moved.frame || moved.titleSize) said = said.replace(/\b(text|words|writing|fonts?|names?|title|border|frame)\b/gi, '');
@@ -1573,6 +1575,14 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     if (moves.icon === 'top' || moves.icon === 'bottom') doc.blocks = moved(doc.blocks, (b) => b.type === 'picture', moves.icon);
     if (moves.details === 'top' || moves.details === 'bottom') doc.blocks = moved(doc.blocks, (b) => b.type === 'fields', moves.details);
     if (moves.iconSize) for (const b of doc.blocks) if (b.type === 'picture') b.size = moves.iconSize === 'big' ? 'whole' : 'third';
+    // An item put in the list at the place asked (the first list with that many items; its own numbering follows).
+    if (moves.insert) {
+      const list = doc.blocks.find((b) => b.type === 'list' && b.items.length >= Math.abs(moves.insert.at));
+      if (list && !list.items.some((it) => plain(it.lines[0]).toLowerCase().includes(moves.insert.text.toLowerCase()))) {
+        const at = moves.insert.at < 0 ? list.items.length : moves.insert.at, k = moves.insert.where === 'after' ? at : at - 1;
+        list.items.splice(Math.max(0, k), 0, { lines: [[{ t: moves.insert.text[0].toUpperCase() + moves.insert.text.slice(1), b: true }]] });
+      }
+    }
     // A section (or all of it) as things to tick: its list, tiles or fields as items with boxes.
     if (moves.checklist) {
       const named = moves.checklist === '*' ? -1 : doc.blocks.findIndex((b) => b.type === 'heading' && new RegExp(moves.checklist.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/s$/, ''), 'i').test(plain(b.runs)));

@@ -40,6 +40,10 @@ export function layoutAsks(text) {
   const behind = /\b(?:picture|photo|image|illustration)\s+of\s+(?:a |an |the |some )?([a-z][a-z' -]{1,40}?)\s+(?:in|as|for)\s+the\s+background\b|\bbackground\s+(?:of|with|showing)\s+(?:a |an )?(?:picture|photo|image)?\s*(?:of\s+)?(?:a |an |the |some )?([a-z][a-z' -]{1,40}?)(?=\s*(?:$|[.,!?]))/i.exec(q);
   if (behind && !/\b(remove|delete|drop|no|without)\b/i.test(q)) out.backdrop = (behind[1] ?? behind[2]).trim();
   else if (/\b(remove|delete|drop|no|without|plain)\b[^.]*\b(background (?:picture|photo|image)|picture behind)\b/i.test(q)) out.backdrop = 'none';
+  // An item put at a place in a list ("add an interval after the third performance": the 4B appended a jumble).
+  const ORD = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10, last: -1 };
+  const ins = /\b(?:add|insert|put)\s+(?:an?\s+|the\s+)?([a-z][\w' -]{1,40}?)\s+(after|before)\s+(?:the\s+)?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|\d{1,2})(?:st|nd|rd|th)?\s*(?:one|item|performance|act|song|piece|talk|session|point|step|speaker|course|stop|day)?\b/i.exec(q);
+  if (ins) out.insert = { text: ins[1].trim(), where: ins[2].toLowerCase(), at: ORD[ins[3].toLowerCase()] ?? Number(ins[3]) };
   const pic = !out.backdrop && PICTURE_OF.exec(q);
   if (pic && !/\b(remove|delete|drop|no|without)\b/i.test(q)) out.picture = pic[1].trim();
   const cols = COLUMNS.exec(q);
