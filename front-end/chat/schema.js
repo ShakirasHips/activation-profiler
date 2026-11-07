@@ -177,6 +177,10 @@ function tidyLines(lines) {
 
 // A line of the note's slots left unfilled ("- <figure> | <what it counts>", "<words>"): not the document's.
 const SLOTS = /^\s*(?:[-*]\s*)?(?:<[^<>]{1,60}>|[|:,\s*_–—-])*<[^<>]{1,60}>(?:<[^<>]{1,60}>|[|:,\s*_–—-])*$/;
+// The skeletons' slot words, copied into the text as words ("A warm message of a few sentences, for the person it is
+// to: I hope…"): taken out.
+const SLOT_WORDS = () => (SLOT_WORDS.list ??= [...new Set(Object.values(SKELETONS).flatMap((k) => [...k.matchAll(/<([^<>]{12,})>/g)].map((m) => m[1])))].sort((a, b) => b.length - a.length));
+const unslotWords = (l) => { for (const w of SLOT_WORDS()) if (l.toLowerCase().includes(w.toLowerCase())) { const at = l.toLowerCase().indexOf(w.toLowerCase()); l = (l.slice(0, at) + l.slice(at + w.length)).replace(/^\s*[:,–—-]\s*/, '').replace(/\s+[:,]\s+/, ' '); } return l; };
 // A slot the model filled but left in its brackets ("<the restaurant's food is simple, fresh…>"): its words.
 const unslot = (l) => l.replace(/<([^<>]{3,})>/g, (m, inner, at) => (/^\s*[a-z/!]|=|"/.test(inner) && inner.length < 25 ? m : !l.slice(0, at).trim() ? inner[0].toUpperCase() + inner.slice(1) : inner));
 // A line of the note itself copied into the document (the 4B's Christmas card carried the note's rules paragraph,
@@ -184,7 +188,7 @@ const unslot = (l) => l.replace(/<([^<>]{3,})>/g, (m, inner, at) => (/^\s*[a-z/!
 const NOTE_ECHO = /opens with a ::: line|slots to fill from the request|copy nothing else from this note|\[placeholder\] instead|this is a printed file|the page lays it out|how to make, style, save or print|set by the page: never write|write the rest in full|never on the ::: line|Say what each part is|can have one of these( in place of points)?:/i;
 function blocksIn(lines, notes) {
   // A line of = under a title (Markdown's other heading, "=================" under "# Mia's 7th Birthday") is no text.
-  lines = tidyLines(lines).filter((l) => !SLOTS.test(l) && !/^\s*={3,}\s*$/.test(l) && !NOTE_ECHO.test(l)).map((l) => (/<[^<>]{25,}>/.test(l) ? unslot(l) : l));
+  lines = tidyLines(lines).filter((l) => !SLOTS.test(l) && !/^\s*={3,}\s*$/.test(l) && !NOTE_ECHO.test(l)).map((l) => (/<[^<>]{25,}>/.test(l) ? unslot(l) : l)).map(unslotWords);
   const out = [];
   let md = [];
   const flush = () => {
@@ -1569,8 +1573,13 @@ A section with numbers can have one of these:
 const SKELETON_OF = { menu: 'menu', flyer: 'poster', poster: 'poster', invitation: 'invitation', card: 'card', certificate: 'certificate', cv: 'cv', businesscard: 'businesscard' };
 /** The note for a model answering alone, for the kind asked for (`what`: forms.js's kind or the printed piece; `kind`:
  *  the file). */
-export function schemaNoteAlone(what, kind) {
+export function schemaNoteAlone(what, kind, { revise = false } = {}) {
   const shape = kind === 'pptx' ? 'slides' : SKELETON_OF[what] ?? 'report';
+  // A change to the document before: no skeleton (it has its document; given one, the 4B rewrote its card along it
+  // and copied a slot's words into it, "A warm message of a few sentences, for the person it is to: …").
+  if (revise) return `(Write the document itself and nothing else, in this format, the same as before: its header between --- lines, then Markdown, other parts between ::: lines with what is in them on the lines between.
+
+Colours, fonts, sizes and where things go are set by the page: never write them into the document's words. Never make up people's names, quotes, phone numbers, emails or web addresses: a short [placeholder] instead. Say nothing about how to make, style, save or print it.)`;
   return `(Write the document itself and nothing else, in this format. The <…> are slots to fill from the request; copy nothing else from this note.
 
 ---

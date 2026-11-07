@@ -444,3 +444,13 @@ test('a line drawn with characters is a rule, and box-drawing characters never p
   assert.deepEqual(d.blocks.map((b) => b.type), ['rule', 'para', 'rule', 'para']);
   assert.ok(!pdfText('a ─ b │ c ┼').includes('?'));
 });
+
+test("a change to a document is asked without a skeleton, and a skeleton's slot words copied as text are taken out (the 4B's card, 2026-11-07)", async () => {
+  const { schemaNoteAlone } = await import('../../chat/schema.js');
+  const n = schemaNoteAlone('card', 'pdf', { revise: true });
+  assert.ok(!n.includes('<') && n.startsWith('(Write the document itself and nothing else, in this format'), 'the opening the worker rewrites with the change');
+  const d = parseDoc("---\ntype: card\nlook: festive\n---\n# Dear Grandma,\n<a line under it>\n\nA warm message of a few sentences, for the person it is to: I hope this holiday brings you warmth.\n\n<who it is from>\n\nFrom Ella");
+  const words = d.subtitle + JSON.stringify(d.blocks);
+  assert.ok(words.includes('I hope this holiday brings you warmth.') && words.includes('From Ella'));
+  assert.ok(!/warm message of a few sentences|who it is from|line under it/.test(words));
+});

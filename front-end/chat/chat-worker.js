@@ -102,7 +102,7 @@ const documentNote = (doc, question = '') => {
   if (doc?.schema && kind !== 'xlsx') {
     // A model answering alone (the 2B and 4B) gets the fuller note (SCHEMA_NOTE_ALONE), the 0.8B the short one its
     // package learnt.
-    let note = base?.packages === false ? schemaNoteAlone(doc.what, kind) : SCHEMA_NOTE;
+    let note = base?.packages === false ? schemaNoteAlone(doc.what, kind, { revise: !!doc.revise }) : SCHEMA_NOTE;
     // A change to the document before: the change said again where the model starts writing, the rest kept (asked to
     // "add a line saying featuring the Sam Okafor Trio", the 4B wrote the poster back unchanged, 2026-11-07).
     if (doc.revise) {
@@ -825,7 +825,7 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
     // A document in the layout schema stops where a second one begins (the 4B wrote its poster five times over, each
     // under a header of its own, 2026-11-07; the page keeps the first, schema.js).
     // Or where it starts writing out the note it was given (the 4B copied its rules under a lemonade sign).
-    shouldStop: () => stop || (document?.kind === 'svg' && runaway(written)) || (!!document?.schema && (againDoc(written) || /opens with a ::: line|copy nothing else from this note|\[placeholder\] instead\. No buttons/i.test(written))),
+    shouldStop: () => stop || (document?.kind === 'svg' && runaway(written)) || (!!document?.schema && (againDoc(written) || /opens with a ::: line|copy nothing else from this note|\[placeholder\] instead\. No buttons/i.test(written) || /(?:\n\s*:::\s*){4,}$/.test(written))),
     onText: (s) => {
       n++;
       firstAt ||= performance.now();

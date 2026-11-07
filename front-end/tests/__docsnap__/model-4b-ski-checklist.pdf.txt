@@ -59,7 +59,7 @@ p2 65,174 F1 10.5 Utilize 8-day pass (Budget: ~$200)
 p2 65,156 F1 10.5 Rent gear if not using own (Budget: ~$100)
 p2 65,138 F1 10.5 Enjoy après-ski activities (Budget: ~$50/day)
 p2 529,28 F1 8.0 2 / 3
-p3 51,686 F1 10.5 What the picture shows: The thrill of Aspen slopes.
+p3 51,686 F1 10.5 The thrill of Aspen slopes.
 p3 51,547 F2 12.5 Slide 3: Local Exploration
 p3 77,516 F2 15.0 DAY 6-7: ASPEN TOWN & CULTURE
 p3 65,494 F1 10.5 Visit the Aspen Art Museum
