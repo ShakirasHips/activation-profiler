@@ -1467,3 +1467,16 @@ test('casual design asks: "too plain" is brighter (not the plain look), "I don\'
   assert.ok(turn('can the title be on one line').restyle && turn('can the title be on one line').theme.layout.titleSize === 'small');
   assert.ok(turn('less text please')?.revise, 'a change, the model\'s');
 });
+
+test('a part rewrite keeps a references list after the conclusion (headed or not) and never takes an addition for a part (the 4B lost an essay\'s references, then its conclusion, 2026-11-07)', async () => {
+  const { partOf, withPart } = await import('../../chat/documents.js');
+  const P = 'Homework costs young children sleep, play and time with their families, and gives little back in learning. ';
+  const essay = `---\ntype: essay\n---\n# Ban Homework\n\n${P.repeat(5)}\n\n## Sleep\n${P.repeat(12)}\n\n## The Objection\n${P.repeat(12)}\n\n## Conclusion\nIn conclusion, ${P.repeat(3)}\n\nReferences\n- [source]`;
+  const end = partOf('make the conclusion stronger', essay);
+  assert.ok(!end.text.includes('References'));
+  const out = withPart(essay, end, '## Conclusion\nHomework should go from primary schools.');
+  assert.match(out, /## Conclusion\nHomework should go from primary schools\.\s*\n\nReferences\n- \[source\]$/);
+  assert.equal(partOf('add a counterargument section before the conclusion', essay), null);
+  // A heading the model wrote that isn't the part's own stays.
+  assert.ok(withPart(essay, end, '## A New Heading\nNew words for the end.').includes('## A New Heading'));
+});

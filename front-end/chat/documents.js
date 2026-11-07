@@ -1598,28 +1598,34 @@ export function formMarkdown(form, f, body) {
 export function partOf(question, previous) {
   const q = String(question ?? ''), text = String(previous ?? '');
   if (text.split(/\s+/).length < 350) return null;
-  const lines = text.split('\n'), heads = lines.map((l, k) => (/^##\s+\S/.test(l) ? k : -1)).filter((k) => k >= 0);
+  // (Something added, "add a counterargument section before the conclusion": the whole, not a part; asked of the
+  // conclusion alone, the 4B wrote the counterargument in its place, 2026-11-07.)
+  if (/\b(?:add|insert|include|put in|write)\b[^.?!]*\b(?:sections?|paragraphs?|parts?|chapters?|counter-?arguments?|subheadings?|headings?)\b/i.test(q)) return null;
+  // (A references list, headed or not, is no part of the section before it: the conclusion's rewrite lost the essay's.)
+  const REFS = /^\s*(?:#{1,6}\s*)?\**(?:references|reference list|bibliography|works cited|sources)\**\s*:?\s*$/i;
+  const lines = text.split('\n'), heads = lines.map((l, k) => (/^##\s+\S/.test(l) || REFS.test(l) ? k : -1)).filter((k) => k >= 0);
   const title = lines.findIndex((l) => /^#\s+\S/.test(l));
   // (Its text, and where it starts in the document: the same words could stand earlier.)
   const offset = (k) => lines.slice(0, k).reduce((n, l) => n + l.length + 1, 0);
   const body = (from, to) => { const raw = lines.slice(from, to).join('\n'), lead = raw.length - raw.replace(/^\s+/, '').length; const t = new String(raw.replace(/^\s+|\s+$/g, '')); t.at0 = offset(from) + lead; return t; };
-  const sectionOf = (re) => { const k = heads.find((h) => re.test(lines[h].replace(/^##\s+/, ''))); return k === undefined ? null : body(k + 1, heads.find((h) => h > k) ?? lines.length); };
+  const sectionOf = (re) => { const k = heads.find((h) => re.test(lines[h].replace(/^##\s+/, ''))); if (k === undefined) return null; const b = body(k + 1, heads.find((h) => h > k) ?? lines.length); b.head = lines[k].replace(/^#+\s+/, '').trim(); return b; };
   // (An essay written as paragraphs with no headings, as the 4B wrote one: its first paragraph, its last.)
   const paras = [];
   for (let k = title + 1, start = -1; k <= lines.length; k++) {
-    const blank = k === lines.length || !lines[k].trim() || /^#{1,6}\s/.test(lines[k]) || /^\s*:{3}/.test(lines[k]);
+    const blank = k === lines.length || !lines[k].trim() || /^#{1,6}\s/.test(lines[k]) || /^\s*:{3}/.test(lines[k]) || REFS.test(lines[k]);
     if (!blank && start < 0) start = k;
     if (blank && start >= 0) { paras.push([start, k]); start = -1; }
   }
   const prose = paras.filter(([a, b]) => lines.slice(a, b).join(' ').split(/\s+/).length >= 20 && !/^\s*([-*]|\d+\.)\s/.test(lines[a]));
-  if (!heads.length && prose.length >= 3) {
+  const sections = heads.filter((k) => /^##\s/.test(lines[k]));
+  if (!sections.length && prose.length >= 3) {
     if (/\b(introduction|intro|opening (?:paragraph|section)|first paragraph)\b/i.test(q)) { const part = body(...prose[0]); return { text: String(part), at: part.at0 }; }
     if (/\b(conclusion|concluding|closing (?:paragraph|section)|last paragraph|summing up)\b/i.test(q)) {
       const last = prose.findLast(([a, b]) => /^(?:in conclusion|to conclude|in summary|ultimately|overall|in short)\b/i.test(lines[a].trim())) ?? prose.at(-1);
       const part = body(...last); return { text: String(part), at: part.at0 };
     }
   }
-  if (/\b(introduction|intro|opening (?:paragraph|section)|first paragraph)\b/i.test(q) && title >= 0 && heads.length) {
+  if (/\b(introduction|intro|opening (?:paragraph|section)|first paragraph)\b/i.test(q) && title >= 0 && sections.length) {
     let from = title + 1;
     // (The line under the title, its subtitle, isn't the introduction.)
     while (from < heads[0] && !lines[from].trim()) from++;
@@ -1629,21 +1635,24 @@ export function partOf(question, previous) {
   }
   if (/\b(conclusion|concluding|closing (?:paragraph|section)|last paragraph|summing up)\b/i.test(q)) {
     const part = sectionOf(/conclu|summary|final thoughts|closing/i);
-    if (part) return { text: String(part), at: part.at0 };
+    if (part) return { text: String(part), at: part.at0, head: part.head };
   }
   const named = /\b(?:the|my)\s+([a-z][\w &'-]{2,40}?)\s+(?:section|part|paragraph)\b|\b(?:section|part)\s+(?:on|about)\s+(?:the\s+)?([a-z][\w &'-]{2,40}?)(?=[.,!?]|\s+(?:and|to|so|more|less|shorter|longer)\b|$)/i.exec(q);
   const name = (named?.[1] ?? named?.[2] ?? '').trim().replace(/^(?:the|my|this)\s+/i, '');
   if (name && !/^(?:this|that|first|second|third|last|whole|each|every|new|another)$/i.test(name)) {
     const part = sectionOf(new RegExp(name.split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/s$/, '')).join('.*'), 'i'));
-    if (part) return { text: String(part), at: part.at0 };
+    if (part) return { text: String(part), at: part.at0, head: part.head };
   }
   return null;
 }
 /** The document with a part rewritten (partOf): the model's reply put where the part was, its header, title or the
  *  part's own heading taken off where it wrote them again. */
 export function withPart(previous, part, reply) {
-  let now = String(reply ?? '').replace(/^\s*---[\s\S]*?\n---\s*\n/, '').replace(/^\s*#\s+.*\n/, '').replace(/^\s*##\s+.*\n/, '').trim();
-  const text = String(previous), { text: was, at } = typeof part === 'string' ? { text: part, at: text.indexOf(part) } : part;
+  const text = String(previous), { text: was, at, head = '' } = typeof part === 'string' ? { text: part, at: text.indexOf(part) } : part;
+  let now = String(reply ?? '').replace(/^\s*---[\s\S]*?\n---\s*\n/, '').replace(/^\s*#\s+.*\n/, '').trim();
+  // (Its own heading written again, "## Conclusion": taken off, as the page keeps it; another is the model's.)
+  const first = /^##\s+(.*)\n/.exec(now);
+  if (first && (!head || first[1].trim().toLowerCase() === head.toLowerCase() || /^(introduction|intro)$/i.test(first[1].trim()))) now = now.slice(first[0].length).trim();
   if (!now || now.split(/\s+/).length < 5 || at < 0 || text.slice(at, at + was.length) !== was) return previous;
   return text.slice(0, at) + now + text.slice(at + was.length);
 }
