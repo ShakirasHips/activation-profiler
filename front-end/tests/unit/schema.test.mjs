@@ -2094,3 +2094,10 @@ test('"put a unicorn picture at the top" is a picture of one where pictures go, 
   assert.ok(t.restyle && t.theme.layout.picture === 'unicorn' && t.theme.layout.icon === 'top' && !t.theme.layout.drop, JSON.stringify(t.theme.layout));
   assert.equal(documentTurns([q, 'put the rules section at the top'])[1].theme.layout.drop[0].at, 'rules');
 });
+
+test('"dark blue" is a colour, not the dark look ("put the title slide in dark blue" made the deck dark, 2026-11-07); "make it dark" still is', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const q = 'Make a 6-slide presentation on climate change for my geography class';
+  for (const a of ['put the title slide in dark blue', 'make it dark blue', 'make it dark green and white']) assert.ok(!documentTurns([q, a])[1].theme.dark, a);
+  for (const a of ['make it dark', 'make it darker', 'use a dark theme', 'show it in dark']) assert.ok(documentTurns([q, a])[1].theme.dark, a);
+});
