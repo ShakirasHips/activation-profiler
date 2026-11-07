@@ -25,7 +25,7 @@ const KINDS = [
 ];
 // Printed pieces (2026-11-06; the user: "Create me some wedding invitations for Jayden & Conchita, this does not result
 // in a pdf"): a PDF unless another kind is named, in the card layout and a look of their own (themes.js's designTheme).
-const DESIGN = /\b((?:concert|event|wedding|school|church|theatre|theater|gala|recital|ceremony|show|play|graduation|awards?) (?:programmes?|programs?)|programmes? for (?:our |the |a |my |his |her |their )?(?:[\w'-]+ )?(?:concert|event|wedding|recital|ceremony|gala|show|play|graduation|service|awards?)|invitations?|invites?|save[- ]the[- ]dates?|(?:greeting|birthday|thank[- ]you|wedding|christmas|holiday|place|get[- ]well|anniversary|valentine'?s?|sympathy|congratulations|name|business|menu|rsvp) ?cards?|postcards?|flyers?|posters?|certificates?|brochures?|leaflets?|order of service|bookmarks?|gift tags?|name tags?|menus?|announcements?|signs?(?!\s+(?:up|in|of|off|out|for me)\b)|printables?|colou?ring (?:pages?|sheets?))\b/i;
+const DESIGN = /\b(tickets?|vouchers?|coupons?|bookmarks?|name (?:tags?|badges?)|(?:concert|event|wedding|school|church|theatre|theater|gala|recital|ceremony|show|play|graduation|awards?) (?:programmes?|programs?)|programmes? for (?:our |the |a |my |his |her |their )?(?:[\w'-]+ )?(?:concert|event|wedding|recital|ceremony|gala|show|play|graduation|service|awards?)|invitations?|invites?|save[- ]the[- ]dates?|(?:greeting|birthday|thank[- ]you|wedding|christmas|holiday|place|get[- ]well|anniversary|valentine'?s?|sympathy|congratulations|name|business|menu|rsvp) ?cards?|postcards?|flyers?|posters?|certificates?|brochures?|leaflets?|order of service|bookmarks?|gift tags?|name tags?|menus?|announcements?|signs?(?!\s+(?:up|in|of|off|out|for me)\b)|printables?|colou?ring (?:pages?|sheets?))\b/i;
 // A printed piece asked for with no verb: the message leads with it ("Christmas card for my grandma", "a flyer for my
 // bake sale"), not someone's news of one ("I got a lovely Christmas card from my grandma").
 const BARE = new RegExp(`^\\s*(?!(?:i|we|she|he|they|you|it|my \\w+ (?:sent|gave|got|made))\\b)(?:(?:a|an|some|the|my)\\s+)?(?:[\\w'&-]+\\s+){0,3}?${DESIGN.source.replace(/^\\b/, '')}`, 'i');
@@ -145,16 +145,19 @@ export function judgedTurn(question, kind, form = undefined) {
 }
 
 // The kind of document a request names where it has no form or piece (schema.js's skeletons): a programme.
-const KIND_WORDS = [['programme', /\b(programmes?|(?:concert|event|wedding|school|church|theatre|theater|gala|recital|ceremony|show|graduation|awards?) programs?|programs? for (?:our|the|a|my) (?:\w+ )?(?:concert|event|wedding|recital|ceremony|show)|running order|order of (?:service|events)|agenda|itinerary|schedule|timetable|line-?up)\b/i]];
+const KIND_WORDS = [
+  ['signup', /\b(sign[- ]?up (?:sheets?|forms?|lists?)|attendance (?:sheets?|registers?)|registration (?:sheets?|forms?)|roll call)\b/i],
+  ['chart', /\b(chore (?:charts?|lists?|rotas?)|rotas?|rosters?|timetables?|(?:weekly|daily|monthly) (?:planners?|charts?|schedules?)|(?:habit|reward|sticker|progress) (?:charts?|trackers?)|trackers?)\b/i],
+  ['programme', /\b(programmes?|(?:concert|event|wedding|school|church|theatre|theater|gala|recital|ceremony|show|graduation|awards?) programs?|programs? for (?:our|the|a|my) (?:\w+ )?(?:concert|event|wedding|recital|ceremony|show)|running order|order of (?:service|events)|agenda|itinerary|schedule|timetable|line-?up)\b/i]];
 /** What a request is for, for the note a model answering alone is given (schema.js's schemaNoteAlone). */
-export const whatOf = (about, form = null) => form ?? KIND_WORDS.find(([, re]) => re.test(String(about ?? '')))?.[0] ?? pieceOf(about) ?? null;
+export const whatOf = (about, form = null) => KIND_WORDS.find(([, re]) => re.test(String(about ?? '')))?.[0] ?? form ?? pieceOf(about) ?? null;
 /** Whether a request is for a printed piece (an invitation, a card, a poster), laid out as a card. */
 export const isPrintPiece = (question) => DESIGN.test(String(question ?? ''));
 // Which kind of printed piece, for what the model is told to write (chat-worker.js's PIECES): a Christmas card for
 // grandma came back as an invitation with [Date], [Time] and [Location] (2026-11-06).
 const PIECES = [
   ['invitation', /\b(invitations?|invites?|save[- ]the[- ]dates?|rsvp)\b/i], ['certificate', /\bcertificates?\b/i], ['menu', /\bmenus?\b/i],
-  ['card', /\b(cards?|postcards?)\b/i], ['poster', /\b(posters?|flyers?|leaflets?|signs?|brochures?|printables?|announcements?)\b/i],
+  ['ticket', /\b(tickets?|vouchers?|coupons?)\b/i], ['card', /\b(cards?|postcards?)\b/i], ['poster', /\b(posters?|flyers?|leaflets?|signs?|brochures?|printables?|announcements?)\b/i],
 ];
 /** The kind of printed piece a request is for ('invitation', 'card', 'poster', 'certificate', 'menu'), or null. */
 export const pieceOf = (question) => (DESIGN.test(String(question ?? '')) ? PIECES.find(([, re]) => re.test(question))?.[0] ?? 'poster' : null);

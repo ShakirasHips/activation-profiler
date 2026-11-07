@@ -572,6 +572,13 @@ export function parseDoc(text) {
     const h = find(blocks);
     if (h) { title = inl(plain(h.runs)); inBlock = true; }
   }
+  // A sign-up sheet or register: its table given blank rows to write in (it had one, or none).
+  if (/sign[- ]?up|register|attendance|roster|roll call|sign[- ]in/i.test(`${meta.type ?? ''} ${title}`)) {
+    for (const b of blocks) if (b.type === 'table' && b.head.length && b.rows.filter((r) => r.some((x) => plain(x).trim())).length < 3) {
+      b.rows = b.rows.filter((r) => r.some((x) => plain(x).trim()));
+      while (b.rows.length < 15) b.rows.push(b.head.map(() => [{ t: '' }]));
+    }
+  }
   return { meta, title, subtitle, blocks, notes, inBlock };
 }
 
@@ -584,7 +591,8 @@ const PAGES = { a4: [595.28, 841.89], a5: [419.53, 595.28], a3: [841.89, 1190.55
 function pageSize(meta) {
   // A card or an invitation is A5 unless a page is named (as the forms make them).
   // A business card is one (85 by 55 mm; it came out on A4).
-  const p = String(meta.page ?? meta.size ?? (/business\s*card/i.test(meta.type ?? '') ? 'business card' : /\b(card|invitation|invite|postcard|save the date)\b/i.test(meta.type ?? '') ? 'A5' : 'A4')).toLowerCase();
+  // A ticket is a long card (A6, landscape), a business card one (85 by 55 mm; it came out on A4).
+  const p = String(meta.page ?? meta.size ?? (/\b(ticket|voucher|coupon)s?\b/i.test(meta.type ?? '') ? 'postcard landscape' : /business\s*card/i.test(meta.type ?? '') ? 'business card' : /\b(card|invitation|invite|postcard|save the date)\b/i.test(meta.type ?? '') ? 'A5' : 'A4')).toLowerCase();
   const px = /(\d{3,5})\s*[x×]\s*(\d{3,5})/.exec(p);
   let [w, h] = px ? (() => { const a = Number(px[1]), b = Number(px[2]), k = 841.89 / Math.max(a, b); return [a * k, b * k]; })()
     : PAGES[Object.keys(PAGES).find((k) => p.includes(k)) ?? 'a4'];
@@ -593,7 +601,8 @@ function pageSize(meta) {
   return [w, h];
 }
 // Kinds of document that are one page, laid out as a piece: centred, large, fitted to the page.
-const PIECE = /\b(poster|flyer|flayer|invitation|invite|card|postcard|certificate|ticket|coupon|label|cover|sign|announcement|save the date|menu)\b/i;
+// (A chore chart or a rota too: on the fridge, filling its page; it sat small at the top of one, 2026-11-07.)
+const PIECE = /\b(poster|flyer|flayer|invitation|invite|card|postcard|certificate|ticket|coupon|label|cover|sign|announcement|save the date|menu|chore chart|chart|rota|roster|tracker|planner)\b/i;
 const yes = (v) => /^(yes|true|on|1)$/i.test(String(v ?? ''));
 const no = (v) => /^(no|false|off|0|none)$/i.test(String(v ?? ''));
 
@@ -1127,7 +1136,8 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     const head = b.head.map((x) => inl(plain(x))), rows = b.rows.map((r) => r.map((x) => inl(plain(x))));
     const n = Math.max(head.length, ...rows.map((r) => r.length));
     const size = S(n > 5 ? 8.2 : 9.5), pad = S(6);
-    const num = Array.from({ length: n }, (_, i) => rows.length > 0 && rows.every((r) => !r[i] || /^[\s£$€¥%+\-−(),.\d]+[kmbKMB%]?\)?$/.test(r[i])));
+    // (A column with nothing in it isn't one of numbers: a sign-up sheet's "Shirt size" was set to the right.)
+    const num = Array.from({ length: n }, (_, i) => rows.some((r) => String(r[i] ?? '').trim()) && rows.every((r) => !r[i] || /^[\s£$€¥%+\-−(),.\d]+[kmbKMB%]?\)?$/.test(r[i])));
     const want = Array.from({ length: n }, (_, i) => Math.max(c.width(head[i] ?? '', size, body.b), ...rows.map((r) => c.width(r[i] ?? '', size, body.r))) + 2 * pad);
     const total = want.reduce((s, v) => s + v, 0);
     const widths = total <= w ? want.map((v) => (v * w) / total) : (() => {
@@ -1141,7 +1151,9 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
       const total = k >= 0 && k === rows.length - 1 && TOTAL_ROW.test(cells[0] ?? ''); // the last row only ("Total revenue" first in the 4B's metrics was no total)
       const fontOf = k < 0 || total ? body.b : body.r;
       const ls = cells.map((s, i) => c.wrap(s ?? '', size, widths[i] - 2 * pad, fontOf));
-      const h = Math.max(1, ...ls.map((l) => l.length)) * size * 1.3 + 2 * pad * 0.8;
+      // A blank row (a sign-up sheet's) tall enough to write in.
+      const blank = k >= 0 && cells.every((x) => !String(x ?? '').trim());
+      const h = blank ? S(24) : Math.max(1, ...ls.map((l) => l.length)) * size * 1.3 + 2 * pad * 0.8;
       return { h, draw: (x, yy) => {
         const all = widths.reduce((s, v) => s + v, 0);
         if (k < 0) c.rect(x, yy, all, h, t.tableHead ?? t.accent);
@@ -1152,7 +1164,13 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
           let colour = k < 0 ? t.tableHeadInk ?? 'FFFFFF' : t.ink;
           if (k >= 0 && statusCol[i] && statusTone(cells[i])) { const tone = TONE[statusTone(cells[i])]; c.rect(cx, yy, widths[i], h, mix(t.paper, tone, 0.14)); colour = mix(tone, '000000', 0.15); }
           else if (k >= 0 && changeCol[i]) { const ch = changeOf(cells[i]); if (ch.dir) colour = TONE[ch.verdict]; }
-          l.forEach((s, j) => c.text(s, num[i] ? cx + widths[i] - pad : cx + pad, yy + pad * 0.8 + size * (1.05 + j * 1.3), { font: fontOf, size, colour, align: num[i] ? 'right' : 'left' }));
+          // A box to tick ("[ ]", "[x]": a chore chart's cells), drawn in the middle of its cell.
+          const box = k >= 0 && /^\s*\[([ xX✓✔]?)\]\s*$/.exec(cells[i] ?? '');
+          if (box) {
+            const bs = size * 0.95, bx = cx + (widths[i] - bs) / 2, by = yy + (h - bs) / 2;
+            c.rect(bx, by, bs, bs, 'FFFFFF', t.box ?? t.ink, 0.8);
+            if (box[1].trim()) c.line(bx + 1.5, by + bs * 0.55, bx + bs * 0.4, by + bs - 1.5, t.accent, 1.2), c.line(bx + bs * 0.4, by + bs - 1.5, bx + bs - 1.2, by + 1.5, t.accent, 1.2);
+          } else l.forEach((s, j) => c.text(s, num[i] ? cx + widths[i] - pad : cx + pad, yy + pad * 0.8 + size * (1.05 + j * 1.3), { font: fontOf, size, colour, align: num[i] ? 'right' : 'left' }));
           cx += widths[i];
         });
         if (k >= 0) c.line(x, yy + h, x + all, yy + h, mix(t.paper, t.line, 0.7), 0.4);
@@ -1679,6 +1697,22 @@ Dear <the person>,
 | Total | | | <the total> |
 
 <how to pay>`,
+  // (A chore chart got a running order, a sign-up sheet a poster's shape, 2026-11-07.)
+  chart: `# <the chart's title>
+<who or what it is for>
+
+| <chore, task or time> | <a column for each day, person or week the request names> |
+|---|---|
+| <a chore> | [ ] |
+| <another> | [ ] |
+
+<a line on how it is used, if it helps>`,
+  signup: `# <the event's name>: sign-up sheet
+<what it is for, and where to hand it in>
+
+| Name | <a column for each thing the request asks for> |
+|---|---|
+| | |`,
   cv: `# <the person's name>
 <the role they want>
 
@@ -1712,7 +1746,7 @@ A section with numbers can have one of these:
 |---|---|
 | <value> | <value> |`,
 };
-const SKELETON_OF = { menu: 'menu', flyer: 'poster', poster: 'poster', invitation: 'invitation', card: 'card', certificate: 'certificate', cv: 'cv', businesscard: 'businesscard', programme: 'programme', agenda: 'programme', itinerary: 'programme', planner: 'programme', recipe: 'recipe', letter: 'letter', invoice: 'invoice' };
+const SKELETON_OF = { chart: 'chart', signup: 'signup', ticket: 'poster', menu: 'menu', flyer: 'poster', poster: 'poster', invitation: 'invitation', card: 'card', certificate: 'certificate', cv: 'cv', businesscard: 'businesscard', programme: 'programme', agenda: 'programme', itinerary: 'programme', planner: 'chart', recipe: 'recipe', letter: 'letter', invoice: 'invoice' };
 /** The note for a model answering alone, for the kind asked for (`what`: forms.js's kind or the printed piece; `kind`:
  *  the file). */
 export function schemaNoteAlone(what, kind, { revise = false } = {}) {

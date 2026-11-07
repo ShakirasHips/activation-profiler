@@ -736,3 +736,21 @@ test('"undo that", "change it back", "go back to how it was": the turn before th
   assert.equal(t('make the title bigger', 'actually make it smaller').theme.layout.titleSize, 'small');
   assert.equal(t('what does undo mean?'), null);
 });
+
+test('a ticket, a chore chart and a sign-up sheet: designs with shapes of their own, boxes drawn in table cells, blank rows to write in (2026-11-07)', async () => {
+  const { documentTurn, whatOf } = await import('../../chat/documents.js');
+  const { schemaNoteAlone } = await import('../../chat/schema.js');
+  const ticket = documentTurn('Design a ticket for our school disco on 28 November at 6pm, entry $5');
+  assert.equal(ticket.kind, 'pdf');
+  assert.equal(whatOf(ticket.about, ticket.form), 'ticket');
+  assert.equal(whatOf(documentTurn('Make a weekly chore chart for my two kids, Mia and Leo').about), 'chart');
+  assert.equal(whatOf(documentTurn('Make a sign-up sheet for our charity fun run').about, 'flyer'), 'signup');
+  assert.equal(documentTurn('what time does the ticket office open?'), null);
+  assert.ok(schemaNoteAlone('chart', 'pdf').includes('| <a chore> | [ ] |') && schemaNoteAlone('signup', 'pdf').includes('| Name |'));
+  const tk = latin(makeDocument('pdf', '---\ntype: ticket\n---\n# School Disco\n28 November, 6pm\n\nEntry $5.', ticket.about).bytes);
+  assert.ok(tk.includes('/MediaBox [0 0 419.53 297.64]'), 'a ticket is a long card');
+  const chores = latin(docPdf(parseDoc('---\ntype: chore chart\n---\n# Chores\n\n| Chore | Mon | Tue |\n|---|---|---|\n| Make bed | [ ] | [x] |')).bytes);
+  assert.ok(!chores.includes('([ ]) Tj') && !chores.includes('([x]) Tj') && /re B/.test(chores), 'boxes, not "[ ]"');
+  const sheet = parseDoc('---\ntype: sign-up sheet\n---\n# Fun Run: sign-up sheet\n\n| Name | Email | Shirt size |\n|---|---|---|\n| | | |');
+  assert.equal(sheet.blocks.find((b) => b.type === 'table').rows.length, 15);
+});
