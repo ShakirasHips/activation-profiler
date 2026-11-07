@@ -1,0 +1,288 @@
+=== 0 Generate annual camping report quick. | ok
+---
+type: report
+look: outdoors
+---
+# Annual Camping Report 2024
+
+## Overview
+The 2024 camping season saw a steady increase in visitor numbers, with a total of 12,500 campers recorded across our three main sites. The season ran from April to October, with peak activity during the summer months.
+
+::: stats
+- 12,500 | Total Campers (2023: 11,200)
+- 3.2 days | Average Stay (2023: 2.9 days)
+- $485,000 | Total Revenue (2023: $432,000)
+:::
+
+## Highlights
+This year's camping season featured several notable events and improvements:
+
+- **New Facilities**: The opening of the Eco Lodge at Site B significantly boosted capacity and comfort.
+- **Environmental Initiatives**: A 30% reduction in waste was achieved through the introduction of reusable containers and better recycling programs.
+- **Safety Improvements**: Enhanced lighting and additional staff patrols led to a 40% decrease in incidents.
+
+## Challenges
+Despite the successes, we faced some challenges:
+
+- **Weather Delays**: Unseasonal rainfall in May and June caused delays in site setup and affected some bookings.
+- **Staffing Shortages**: A shortage of seasonal staff during the peak months led to longer wait times for services.
+
+## Future Plans
+For the upcoming season, we are planning the following:
+
+- **Expanded Accommodation**: Construction of a new camping area at Site C is set to begin in early 2025.
+- **Enhanced Sustainability**: We aim to achieve zero waste by 2026 through further initiatives.
+- **Improved Staffing**: We are investing in training programs and hiring more seasonal staff to ensure better service.
+
+::: chart bar | Monthly Visitor Numbers 2024
+| Item | Value |
+| --- | --- |
+| April | 1,200 |
+| May | 1,500 |
+| June | 2,300 |
+| July | 3,800 |
+| August | 3,400 |
+| September | 2,500 |
+| October | 1,800 |
+:::
+
+## Conclusion
+The 2024 camping season was a successful year marked by growth, improvement, and a commitment to sustainability. We look forward to continuing to provide a safe and enjoyable experience for all campers.
+=== 1 Create product sheet for online course quickly. | ok
+---
+type: one-pager
+look: modern
+---
+# Online Course: Quick Product Sheet
+
+## Course Overview
+This online course is designed to help you create a product sheet quickly and efficiently. Whether you're launching a new product or updating an existing one, this course provides you with the tools, templates, and insights needed to present your product in a professional and compelling way.
+
+## What You'll Learn
+- How to structure a product sheet
+- Key elements to include in your product sheet
+- Design tips for a visually appealing layout
+- Best practices for SEO and marketing
+
+## Key Features
+- Step-by-step guides
+- Downloadable templates
+- Real-life examples
+- Interactive quizzes
+- Community support
+
+::: stats
+- 2 hours | Duration
+- $49 | Price
+:::
+
+::: callout tip | Why Enroll?
+This course is perfect for entrepreneurs, marketers, and product managers who want to streamline their product presentation process and make a strong impact with their product sheets.
+:::
+
+::: columns 2
+## What to Include
+- Product name
+- Description
+- Specifications
+- Pricing
+- Benefits
+- Call to action
+
+## Why It Matters
+- Increases customer engagement
+- Boosts sales
+- Enhances brand credibility
+:::
+
+::: picture wide | a professional product sheet design | A well-structured product sheet with all essential information clearly laid out.
+:::
+
+::: action Enroll Now
+:::
+=== 2 Create a cover letter for a vegan restaurant quickly. | ok
+---
+type: letter
+look: kitchen
+---
+## Green Plate Restaurant
+123 Organic Lane, Eco City
+April 5, 2025
+
+Dear Hiring Manager,
+
+I am writing to express my interest in the position of Executive Chef at Green Plate Restaurant. With over 10 years of experience in the culinary arts, I have developed a passion for creating innovative, plant-based dishes that highlight the natural flavors of fresh, organic ingredients.
+
+My career has been dedicated to sustainability and health, and I have consistently received positive feedback from both customers and industry peers for my ability to craft visually appealing and nutritionally balanced meals. I am particularly proud of my work at The Pure Harvest, where I led the development of a completely plant-based menu that gained national recognition.
+
+I am excited about the opportunity to bring my expertise and creativity to Green Plate Restaurant and contribute to its mission of providing delicious, ethical dining experiences. I would welcome the chance to discuss how my skills and vision align with the restaurant's goals.
+
+Thank you for considering my application. I look forward to the possibility of speaking with you soon.
+
+Sincerely,
+[Your Full Name]
+Executive Chef
+[Phone Number]
+[Email Address]
+[LinkedIn Profile]
+[Website]
+---
+=== 3 Create simple team meeting slides for tech startup—quick and | ok
+---
+type: slides
+look: modern
+---
+# Team Sync-Up
+Staying aligned and moving forward
+
+## Agenda
+- Review of last sprint
+- Key updates from each team
+- Next steps and blockers
+- Q&A
+
+::: stats
+- 2 weeks | Sprint duration
+- 85% | Tasks completed
+- 90% | Issues resolved
+:::
+
+## Progress Overview
+::: chart bar | Sprint Performance
+| Task | Completed |
+| --- | --- |
+| Feature A | 100% |
+| Feature B | 80% |
+| Bug Fixes | 95% |
+| Documentation | 70% |
+:::
+
+## Team Updates
+- **Development**  
+  - Feature A is complete and tested  
+  - Feature B is 80% done  
+  - 2 blockers identified  
+
+- **Design**  
+  - UI mockups finalized  
+  - Feedback from stakeholders  
+  - Next phase: prototyping  
+
+- **Product**  
+  - Product roadmap updated  
+  - Prioritization of next features  
+  - User feedback collected  
+
+## Next Steps
+- Finalize Feature B by [date]
+- Begin prototyping for next sprint
+- Schedule stakeholder demo
+- Address remaining blockers
+
+## Q&A
+Let’s go over any questions or concerns. We’re here to support each other and ensure we’re all aligned.
+
+::: action Ask your questions
+:::
+
+## Thank You
+Thank you for your hard work and dedication. Let’s keep moving forward together.
+=== 4 I need an invoice for a city council consultation, please. | ok
+---
+type: invoice
+look: modern
+colours: #2c3e50, #ecf0f1
+---
+# City Council Consultation Invoice
+
+::: fields
+- **Client Name**: [Client Name]
+- **Service Provided**: City Council Consultation
+- **Date of Service**: [Date of Service]
+- **Total Cost**: [Total Cost]
+- **Payment Due By**: [Payment Due Date]
+- **Invoice Number**: [Invoice Number]
+:::
+
+## Service Description
+
+This invoice is for the consultation services provided by the City Council to [Client Name] on [Date of Service]. The consultation included a detailed review of the proposed development plans, community feedback analysis, and compliance with local regulations.
+
+## Payment Terms
+
+Payment is due within 15 days of the invoice date. Please make payment to the City Council's finance department at the address below.
+=== 5 Create cleaning rota newsletter for shared flat. | ok
+---
+type: newsletter
+look: modern
+---
+# Cleaning Rota for Shared Flat
+
+Keeping our flat clean and tidy is essential for a comfortable living environment. This month's cleaning rota is designed to ensure that all areas are regularly maintained by each flatmate.
+
+## Weekly Tasks
+
+- [ ] Vacuum living room and stairs
+- [ ] Dust surfaces and shelves
+- [ ] Wipe down kitchen counters and appliances
+- [ ] Empty trash bins
+- [ ] Clean bathroom fixtures and mirrors
+
+## Monthly Tasks
+
+- [ ] Deep clean kitchen (floors, oven, fridge)
+- [ ] Clean windows and glass surfaces
+- [ ] Wash bedding and curtains
+- [ ] Organize storage areas
+
+## Notes
+
+- Please make sure to complete your tasks by the end of the week.
+- If you're unable to complete your task, kindly inform the group in advance.
+- All cleaning supplies are shared and should be replenished as needed.
+
+| Weekly Tasks | Monthly Tasks |
+|--------------|----------------|
+| Vacuum living room and stairs | Deep clean kitchen |
+| Dust surfaces and shelves | Clean windows and glass surfaces |
+| Wipe down kitchen counters and appliances | Wash bedding and curtains |
+| Empty trash bins | Organize storage areas |
+
+::: sidebar
+**Next Meeting:** Friday, 15th April, 7pm
+**Location:** Living Room
+**Agenda:** Review cleaning rota, discuss shared expenses
+:::
+
+::: action
+**Confirm Your Task**
+:::
+=== 6 Help me write a formal letter for a Christmas market invitat | ok
+---
+type: letter
+look: festive
+---
+# Invitation to the Annual Christmas Market
+
+Dear [Name],
+
+We are delighted to invite you to the Annual Christmas Market, a magical celebration of holiday spirit, craftsmanship, and community. This year's event promises to be one of the most enchanting yet, featuring a wide array of festive stalls, live music, and a variety of seasonal treats.
+
+## Event Details
+
+- **Date:** December 15th, 2023
+- **Time:** 10:00 AM - 8:00 PM
+- **Location:** Riverside Park, Main Pavilion
+- **Admission:** Free for all guests
+
+## What to Expect
+
+The Christmas Market will be a vibrant hub of holiday cheer, with artisans showcasing their handmade crafts, local food vendors offering seasonal delicacies, and entertainment that will keep you entertained throughout the day. Don't miss the special performances by the local choir and the festive ice sculpture display.
+
+We hope you can join us for this wonderful occasion and make it a memorable holiday experience.
+
+Warm regards,
+
+[Your Name]
+Event Coordinator
+Riverside Park Committee

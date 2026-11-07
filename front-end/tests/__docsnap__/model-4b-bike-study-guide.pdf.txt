@@ -1,0 +1,85 @@
+p1 51,778 F2 26.0 Bike Maintenance & Repair Basics
+p1 51,761 F3 12.0 Your Essential Guide to Assisting Customers
+p1 77,691 F2 15.0 Getting Started
+p1 51,669 F1 10.5 Welcome to the team! This guide covers the fundamentals you need to help your customers with their
+p1 51,654 F1 10.5 bicycles.
+p1 63,631 F1 10.0 Safety First
+p1 63,613 F1 10.0 Tools Required
+p1 63,595 F1 10.0 Common Issues
+p1 51,566 F2 12.5 Essential Tools
+p1 51,549 F1 10.5 You will need these basic tools for most repairs:
+p1 65,526 F1 10.5 Adjustable wrench
+p1 65,509 F1 10.5 Hex keys (Allen wrenches)
+p1 65,491 F1 10.5 Bike pump
+p1 65,473 F1 10.5 Tire levers
+p1 65,455 F1 10.5 Chain whip
+p1 65,438 F1 10.5 Chain breaker
+p1 65,420 F1 10.5 Multi-bit screwdriver set
+p1 51,120 F3 8.5 A complete toolkit setup on a workbench
+p1 529,28 F1 8.0 1 / 3
+p2 77,766 F2 15.0 Safety First
+p2 51,744 F1 10.5 Always wear appropriate safety gear when working on bikes.
+p2 65,722 F1 10.5 Wear closed-toe shoes to protect feet from tools and parts.
+p2 65,704 F1 10.5 Use eye protection when removing spokes or working with chains.
+p2 65,687 F1 10.5 Keep the work area clear of trip hazards.
+p2 65,657 F2 10.0 Safety Check
+p2 51,624 F1 10.5 Remember: If a customer is unsure about a repair, recommend they bring it to a professional mechanic.
+p2 77,587 F2 15.0 Common Maintenance Tasks
+p2 51,553 F2 12.5 Tire Maintenance
+p2 51,536 F1 10.5 Check tire pressure weekly.
+p2 65,514 F1 10.5 Use a gauge to measure PSI.
+p2 65,496 F1 10.5 Inflate to the recommended range on the tire sidewall.
+p2 65,479 F1 10.5 Look for cuts, punctures, or embedded objects.
+p2 63,436 F2 22.0 25 PSI
+p2 63,421 F1 8.5 Typical Road Bike Pressure
+p2 51,382 F2 10.5 Tire Pressure Guide (Low, Ideal, High)
+p2 72,223 F1 7.5 0
+p2 72,261 F1 7.5 0
+p2 72,298 F1 7.5 0
+p2 72,336 F1 7.5 0
+p2 72,373 F1 7.5 0
+p2 51,174 F2 12.5 Chain Care
+p2 51,157 F1 10.5 A clean chain extends the life of your bike.
+p2 52,132 F2 10.5 1.
+p2 65,134 F1 10.5 Clean the chain with a degreaser.
+p2 52,115 F2 10.5 2.
+p2 65,117 F1 10.5 Dry it thoroughly.
+p2 52,97 F2 10.5 3.
+p2 65,99 F1 10.5 Apply lubricant to the rollers.
+p2 52,79 F2 10.5 4.
+p2 65,81 F1 10.5 Wipe off excess oil.
+p2 529,28 F1 8.0 2 / 3
+p3 51,769 F2 12.5 Brake Adjustments
+p3 51,751 F1 10.5 Ensure brakes stop the bike effectively.
+p3 65,729 F1 10.5 Check cable tension.
+p3 65,712 F1 10.5 Adjust pads for proper clearance.
+p3 65,694 F1 10.5 Test stopping power before letting the customer ride.
+p3 77,656 F2 15.0 Troubleshooting Common Issues
+p3 57,631 F2 9.5 Symptom
+p3 178,631 F2 9.5 Possible Cause
+p3 333,631 F2 9.5 Quick Fix
+p3 57,609 F1 9.5 Bike won't start
+p3 178,609 F1 9.5 Chain too tight or loose
+p3 333,609 F1 9.5 Adjust derailleur or tensioner
+p3 57,587 F1 9.5 Wobbly handlebars
+p3 178,587 F1 9.5 Loose stem bolts
+p3 333,587 F1 9.5 Tighten stem bolts with wrench
+p3 57,565 F1 9.5 No brakes
+p3 178,565 F1 9.5 Worn pads or loose cable
+p3 333,565 F1 9.5 Replace pads or adjust cable tension
+p3 57,543 F1 9.5 Hard to pedal
+p3 178,543 F1 9.5 Low tire pressure
+p3 333,543 F1 9.5 Inflate tires to correct PSI
+p3 77,500 F2 15.0 Customer Service Tips
+p3 65,479 F1 10.5 Ask the customer what they are experiencing.
+p3 65,461 F1 10.5 Explain the fix clearly in simple terms.
+p3 65,443 F1 10.5 Provide a quote before starting work.
+p3 65,426 F1 10.5 Get a signature on any work orders.
+p3 51,366 F1 9.0 [Employee Name], Bike Repair Technician
+p3 77,330 F2 15.0 Next Steps
+p3 65,309 F1 10.5 Practice on a spare bike.
+p3 65,291 F1 10.5 Review this guide weekly.
+p3 65,273 F1 10.5 Ask senior staff for clarification on complex issues.
+p3 71,235 F2 13.0 Start your first repair today
+p3 51,76 F1 10.5 This guide is a starting point. Always refer to manufacturer manuals for specific bike models.
+p3 529,28 F1 8.0 3 / 3

@@ -1,0 +1,29 @@
+p1 50,778 F2 20.0 Happy Paws Walking
+p1 50,765 F1 9.5 3 Park View
+p1 50,752 F1 9.5 York
+p1 420,776 F2 26.0 INVOICE
+p1 425,754 F1 9.5 Invoice no.
+p1 524,754 F2 9.5 0107
+p1 425,739 F1 9.5 Date
+p1 509,739 F2 9.5 3 March
+p1 425,724 F1 9.5 Due
+p1 504,724 F2 9.5 17 March
+p1 50,681 F2 8.5 BILL TO
+p1 50,665 F2 12.0 Mrs Shaw
+p1 50,652 F1 9.5 9 Elm Close
+p1 50,639 F1 9.5 York
+p1 60,593 F2 9.5 Description
+p1 319,593 F2 9.5 Qty
+p1 432,593 F2 9.5 Price
+p1 499,593 F2 9.5 Amount
+p1 60,569 F1 10.0 One-hour dog walk
+p1 330,569 F1 10.0 5
+p1 425,569 F1 10.0 £12.00
+p1 505,569 F1 10.0 £60.00
+p1 355,539 F1 10.0 Subtotal
+p1 505,539 F1 10.0 £60.00
+p1 355,512 F2 12.0 Total
+p1 499,512 F2 12.0 £60.00
+p1 50,461 F2 8.5 PAYMENT
+p1 50,445 F1 10.0 Bank transfer, sort code 11-22-33, account 44556677
+p1 233,46 F3 10.0 Thank you for your business.

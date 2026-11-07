@@ -15,6 +15,9 @@ const WEB = 'Here is a page:\n\n```html\n<!DOCTYPE html>\n<html>\n<head>\n  <lin
 // A question asking for options gets three versions of a page, each its own HTML block.
 const OPTIONS = [1, 2, 3].map((n) => `Option ${n}:\n\n\`\`\`html\n<p id="v">Version ${n}</p>\n\`\`\``).join('\n\n');
 // A document (documents.js): a question for a letter gets one, with a heading, a list and a table.
+// A reply in the layout schema (schema.js), for a request about an operations review: tiles with changes, a table
+// that says how things stand, inline styles and a link.
+const SCHEMA = '---\ntype: report\nlook: modern\n---\n# Halcyon Q3 Review\nA record quarter\n\n::: stats\n- A$4.56M | Revenue | ▲ A$0.16M vs target\n- 58.6% | Gross margin | ▼ 3.4 pts\n:::\n\n## Summary\n\nRevenue reached **A$4.56M**, see [the data](https://example.com).\n\n| KPI | Change | Status |\n|---|---|---|\n| Revenue | +18.8% | On track |\n| Margin | −1.4 pts | Off track |\n';
 const LETTER = '# Cover letter\n\nDear **Ms Lee**,\n\nI am writing to apply for the gardener role.\n\n- Five years of planting\n- A clean licence\n\n| Year | Role |\n| --- | --- |\n| 2024 | Head gardener |\n\nYours sincerely,\nSam';
 // The model the worker said it runs (base.json's entry): `packages: false`, it answers alone.
 let baseSent = null;
@@ -110,7 +113,7 @@ self.onmessage = async ({ data: m }) => {
     // A picture (the svg kind): an SVG in a code block, redrawn blue when asked to change ("nothing": no SVG at all).
     // A picture is asked of the drawing package by name, without thinking: otherwise no picture comes.
     const drawable = m.pin === 'svg' && !m.thinking;
-    let reply = formed ?? (m.document?.kind === 'svg' && (/\bnothing\b/i.test(m.chat.at(-1)) || !drawable) ? "I can't draw that." : m.document?.kind === 'svg' ? `Here it is:\n\n\`\`\`svg\n<svg viewBox="0 0 200 120"><rect width="200" height="120" fill="#9cd"/><circle cx="100" cy="60" r="40" fill="${m.document.revise ? '#33f' : '#fa0'}"/></svg>\n\`\`\`` : m.document?.revise ? `# Camp checklist ${m.document.kind}\n\nOne week outdoors\n\n- [ ] Tent\n- [x] Stove` : /remember/i.test(m.chat.at(-1)) ? `Remembered (${m.memo?.upTo}): ${m.memo?.summary}` : long ? LONG : /\bweb page\b/i.test(m.chat.at(-1)) ? WEB : /\boptions\b/i.test(m.chat.at(-1)) ? OPTIONS : /\bcode\b/i.test(m.chat.at(-1)) ? CODE : /\bletter\b/i.test(m.chat.at(-1)) ? LETTER : times > 1 ? AGAIN : REPLY);
+    let reply = formed ?? (m.document?.kind === 'svg' && (/\bnothing\b/i.test(m.chat.at(-1)) || !drawable) ? "I can't draw that." : m.document?.kind === 'svg' ? `Here it is:\n\n\`\`\`svg\n<svg viewBox="0 0 200 120"><rect width="200" height="120" fill="#9cd"/><circle cx="100" cy="60" r="40" fill="${m.document.revise ? '#33f' : '#fa0'}"/></svg>\n\`\`\`` : m.document?.revise ? `# Camp checklist ${m.document.kind}\n\nOne week outdoors\n\n- [ ] Tent\n- [x] Stove` : /remember/i.test(m.chat.at(-1)) ? `Remembered (${m.memo?.upTo}): ${m.memo?.summary}` : long ? LONG : /\bweb page\b/i.test(m.chat.at(-1)) ? WEB : /\boptions\b/i.test(m.chat.at(-1)) ? OPTIONS : /\bcode\b/i.test(m.chat.at(-1)) ? CODE : /\bletter\b/i.test(m.chat.at(-1)) ? LETTER : /operations review/i.test(m.chat.at(-1)) ? SCHEMA : times > 1 ? AGAIN : REPLY);
     // Asked to think first: its thoughts, a few words at a time, before the reply.
     // (Auto: it "decides" by the question: a greeting or thanks needs none.)
     const auto = m.thinking === 'auto' && !/^(hi|hello|hey|thanks)\b/i.test(m.chat.at(-1));

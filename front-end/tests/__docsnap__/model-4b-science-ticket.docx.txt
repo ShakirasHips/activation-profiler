@@ -1,0 +1,33 @@
+[Title] Greenfield High School Science Fair
+[Subtitle] Annual Showcase of Student Innovation
+[Banner] 
+Join us for an inspiring celebration of curiosity and discovery.
+Date
+April 5th, 2025
+Location
+School Gymnasium
+Student Tickets
+$10
+Adult Tickets
+$15
+[Heading3] Event Details
+The annual Science Fair brings together the brightest minds at Greenfield High. Attendees will explore groundbreaking experiments, hear from expert judges, and witness the future of science firsthand.
+100% Student-Led
+Value
+Community Engagement
+Label
+Student Entry
+Adult Entry
+$10
+$15
+[Heading3] Attendees
+[ListParagraph] ☐	Students (Under 18)
+[ListParagraph] ☐	Adults (18+)
+[ListParagraph] ☐	Teachers/Guests
+[Heading3] Important Notes
+[ListParagraph] Tickets must be purchased at the door.
+[ListParagraph] No outside food or drinks allowed in the gymnasium.
+[ListParagraph] Please bring a camera to capture the moments.
+Buy tickets at the school office
+Greenfield High School Administration
+Sarah Jenkins, Science Department Head

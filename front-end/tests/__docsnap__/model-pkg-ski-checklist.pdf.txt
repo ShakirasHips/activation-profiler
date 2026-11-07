@@ -1,0 +1,29 @@
+p1 51,778 F2 26.0 ASPEN SKI TRIP CHECKLIST
+p1 51,761 F3 12.0 December 20th to 28th, 2025
+p1 77,635 F2 15.0 SKI PASSES
+p1 65,613 F1 10.5 Purchase a ski pass for the entire season
+p1 65,596 F1 10.5 Select a pass that covers the entire ski resort area
+p1 65,578 F1 10.5 Confirm the ski pass includes all necessary passes (e.g., Snow Mountain, Aspen Mountain, Snowy
+p1 65,563 F1 10.5 Peak)
+p1 65,545 F1 10.5 Ensure the pass is valid for the departure date and return date
+p1 77,507 F2 15.0 RENTAL EQUIPMENT
+p1 65,486 F1 10.5 Rent a pair of skis (preferably a pair of skis for the day)
+p1 65,468 F1 10.5 Check the rental company's availability and pricing
+p1 65,450 F1 10.5 Confirm that the rental company offers a return policy
+p1 65,433 F1 10.5 Verify the rental company's insurance coverage
+p1 77,395 F2 15.0 TRAVEL INSURANCE
+p1 65,374 F1 10.5 Purchase travel insurance with a minimum of $1,000
+p1 65,356 F1 10.5 Choose an insurance provider that offers coverage for ski trips
+p1 65,338 F1 10.5 Review the insurance policy to ensure it includes:
+p1 79,321 F1 10.5 Medical coverage
+p1 79,303 F1 10.5 Emergency assistance
+p1 79,285 F1 10.5 Trip cancellation
+p1 79,267 F1 10.5 Lost luggage
+p1 65,250 F1 10.5 Confirm that the insurance policy is valid for the entire trip
+p1 77,212 F2 15.0 BUDGET
+p1 65,191 F1 10.5 Allocate $3,500 for lodging and meals
+p1 65,173 F1 10.5 Include $100 for a ski lodge or inn
+p1 65,155 F1 10.5 Allocate $200 for meals at local restaurants
+p1 65,137 F1 10.5 Include $50 for transportation (private car or rental)
+p1 65,120 F1 10.5 Add $50 for a day trip or excursion
+p1 65,102 F1 10.5 Ensure all expenses are within the $3,500 budget

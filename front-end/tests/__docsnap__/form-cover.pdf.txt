@@ -1,0 +1,25 @@
+p1 67,747 F2 24.0 B
+p1 108,747 F2 20.0 Brightwater Trust
+p1 56,471 F2 92.0 2025
+p1 56,365 F2 46.0 Annual Report
+p1 56,338 F1 15.0 Clean water for 40,000 more families
+p1 56,52 F2 8.5 WATER CHANGES EVERYTHING
+p2 64,768 F2 9.0 CONTENTS
+p2 64,734 F2 28.0 Annual Report 2025
+p2 64,662 F2 13.0 01
+p2 104,662 F2 13.0 Chair's welcome
+p2 532,662 F2 13.0 3
+p2 64,632 F2 13.0 02
+p2 104,632 F2 13.0 Our year in numbers
+p2 532,632 F2 13.0 5
+p2 64,602 F2 13.0 03
+p2 104,602 F2 13.0 Where we work
+p2 532,602 F2 13.0 8
+p2 64,572 F2 13.0 04
+p2 104,572 F2 13.0 Financial statements
+p2 525,572 F2 13.0 14
+p2 84,178 F2 8.5 AT A GLANCE
+p2 84,124 F2 30.0 40,000
+p2 84,103 F1 9.5 families reached
+p2 302,124 F2 30.0 312
+p2 302,103 F1 9.5 wells built

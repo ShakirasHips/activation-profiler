@@ -1,0 +1,43 @@
+slide 1 (3 shapes)
+  Verdant Palate
+  Seasonal Plant-Based Cuisine
+slide 2 (4 shapes)
+  Appetizers
+  Savory Tofu Tempura
+  ☐ Gluten-Free
+  ☐ Nut-Free
+  Roasted Lentil & Herb Crostini
+  ☐ Vegan
+  ☐ Gluten-Free Option Available (Rice Crust)
+  Seasonal Grilled Portobello
+  ☐ Gluten-Free
+slide 3 (4 shapes)
+  Main Courses
+  Miso Glazed Chickpea Curry
+  ☐ High Protein
+  ☐ Nut-Free
+  Pan-Seared Tofu with Wild Rice
+  ☐ Gluten-Free (Check sauce for soy)
+  ☐ Nut-Free
+  Stuffed Bell Peppers
+  ☐ Vegetarian
+  ☐ Gluten-Free
+slide 4 (10 shapes)
+  100% Plant-Based
+  Value
+  Seasonal & Sustainable
+  Label
+  Desserts
+  Dark Chocolate Avocado Mousse
+  ☐ Nut-Free (Check for almond extract)
+  ☐ Gluten-Free
+  Seasonal Fruit Tart
+  ☐ Fresh Ingredients
+  ☐ Gluten-Free Crust Available
+slide 5 (7 shapes)
+  Chef's Note
+  Our kitchen is committed to using locally sourced, seasonal ingredients to ensure the freshest taste. Please inform us of any allergies or dietary restrictions when ordering.
+  Desserts
+  Gluten-Free Options: Clearly marked on the menu
+  Nut-Free Guarantee: Yes, for all items except specific toppings
+  Signed: Elena Vance, Head Chef

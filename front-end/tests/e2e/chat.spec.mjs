@@ -258,6 +258,25 @@ test('a request the word lists miss is judged by the model ("make me a handout")
   await expect(page.locator('.msg.bot .file')).toHaveCount(1);
 });
 
+test('a reply in the layout schema (schema.js) becomes its laid-out PDF and its own slides: tiles, a coloured table, inline styles, a link', async ({ page }) => {
+  await openChat(page, '/');
+  await page.locator('#input').fill('Make an operations review report as a PDF');
+  await page.locator('#input').press('Enter');
+  if (await page.locator('#load').isVisible().catch(() => false)) await page.locator('#load').click().catch(() => {});
+  const card = page.locator('.msg.bot .file');
+  await expect(card).toBeVisible({ timeout: 30000 });
+  await expect(card.locator('.kind')).toHaveText('PDF');
+  await expect(card.locator('.fname')).toHaveText('halcyon-q3-review.pdf');
+  const pdf = await card.locator('a.save').evaluate(async (a) => new TextDecoder('latin1').decode(new Uint8Array(await (await fetch(a.href)).arrayBuffer())));
+  expect(pdf).toContain('(A$4.56M) Tj');
+  expect(pdf).toContain('/Subtype /Link');
+  expect(pdf).toContain('/F2 ');
+  await page.locator('#input').fill('Make the operations review as slides');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .file')).toHaveCount(2, { timeout: 30000 });
+  await expect(page.locator('.msg.bot .file .kind').nth(1)).toHaveText('PPTX');
+});
+
 test('a document with a form (forms.js): the page asks for the form, and the reply\'s header is laid out as one, named from its fields', async ({ page }) => {
   await openChat(page, '/');
   await page.locator('#input').fill('Create me some wedding invitations for Jayden & Conchita');

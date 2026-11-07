@@ -1,0 +1,18 @@
+p1 46,776 F2 9.0 FOOD & DRINK
+p1 46,724 F6 42.0 The Bakery at the End of
+p1 46,680 F6 42.0 the Pier
+p1 46,654 F7 15.0 In a Cornish fishing town, one family has baked the same loaf every morning
+p1 46,634 F7 15.0 for ninety years.
+p1 46,613 F2 8.0 WORDS BY HANNAH MOORE
+p1 46,387 F7 8.5 Morning light over the bakery counter
+p1 45,331 F6 48.0 T
+p1 84,360 F5 10.2 he first loaves come out at four, long before the
+p1 84,345 F5 10.2 boats go out. Jen Treloar has worked these ovens
+p1 84,331 F5 10.2 since she was twelve.
+p1 46,288 F7 16.0 We bake for the fishermen first.
+p1 46,267 F7 16.0 Everyone else can wait.
+p1 46,221 F6 12.0 A family recipe
+p1 46,206 F5 10.2 The sourdough starter is older than the pier itself.
+p1 46,63 F7 8.5 Jen Treloar shaping loaves at dawn
+p1 46,22 F2 7.5 FOOD & DRINK
+p1 545,22 F5 9.0 1

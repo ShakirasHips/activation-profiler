@@ -1,0 +1,64 @@
+p1 51,778 F8 26.0 HIKING CLUB LESSON SLIDES
+p1 51,761 F3 12.0 Safety, Gear, and Exploration
+p1 77,635 F8 15.0 SAFETY FIRST
+p1 51,613 F1 10.5 Always prioritize safety on trails.
+p1 65,591 F1 10.5 Always check the weather forecast before heading out.
+p1 65,573 F1 10.5 Wear appropriate clothing and sturdy footwear.
+p1 65,556 F1 10.5 Stay on marked trails and avoid off-trail sections.
+p1 65,538 F1 10.5 Inform someone of your route and expected return time.
+p1 51,238 F3 8.5 A group of hikers exploring a mountain trail
+p1 77,200 F8 15.0 ESSENTIAL GEAR
+p1 51,179 F1 10.5 What to bring for your hike.
+p1 65,156 F1 10.5 Water and snacks
+p1 65,139 F1 10.5 First aid kit
+p1 65,121 F1 10.5 Headlamp or flashlight
+p1 65,103 F1 10.5 Navigation device (GPS or map)
+p1 65,86 F1 10.5 Extra layers for weather changes
+p1 529,28 F1 8.0 1 / 3
+p2 65,781 F1 10.5 Emergency whistle and flare
+p2 57,754 F2 9.5 Item
+p2 327,754 F2 9.5 Required
+p2 57,732 F1 9.5 Water
+p2 327,732 F1 9.5 Yes
+p2 57,710 F1 9.5 First aid kit
+p2 327,710 F1 9.5 Yes
+p2 57,688 F1 9.5 Headlamp
+p2 327,688 F1 9.5 Yes
+p2 57,666 F1 9.5 GPS or map
+p2 327,666 F1 9.5 Yes
+p2 57,644 F1 9.5 Extra layers
+p2 327,644 F1 9.5 Yes
+p2 65,609 F2 10.0 Fun Fact
+p2 65,592 F1 10.5 Local trails often feature unique flora and fauna that can be found only on these routes.
+p2 77,539 F8 15.0 READING A TOPOGRAPHIC MAP
+p2 51,518 F1 10.5 Understanding the map is crucial for safety and navigation.
+p2 65,496 F1 10.5 Understand the scale of the map (usually 1/5000 or 1/10,000).
+p2 65,478 F1 10.5 Learn the difference between contour lines and isobars.
+p2 65,460 F1 10.5 Identify the direction of the map (N, S, E, W).
+p2 65,442 F1 10.5 Use the legend to understand elevation and terrain features.
+p2 51,143 F3 8.5 A topographic map showing elevation and contour lines
+p2 77,105 F8 15.0 FUN FACTS ABOUT LOCAL TRAILS
+p2 51,83 F1 10.5 Discover the beauty and history of our local trails.
+p2 529,28 F1 8.0 2 / 3
+p3 65,781 F1 10.5 Our trail system has over 500 miles of hiking paths.
+p3 65,763 F1 10.5 Many trails are part of the National Park and Preserve.
+p3 65,745 F1 10.5 The trails offer stunning views of the surrounding mountains.
+p3 65,728 F1 10.5 Some trails are suitable for all skill levels.
+p3 65,697 F2 10.0 Tips for Exploring Local Trails
+p3 65,681 F1 10.5 Always check the trail conditions before heading out. Some trails may be closed or dangerous.
+p3 77,628 F8 15.0 QUIZ TIME!
+p3 51,606 F1 10.5 Let's test your knowledge with a quick quiz.
+p3 52,582 F2 10.5 1.
+p3 65,584 F1 10.5 What is the scale of a standard topographic map?
+p3 52,564 F2 10.5 2.
+p3 65,566 F1 10.5 Which of the following is NOT part of the essential gear checklist?
+p3 52,547 F2 10.5 3.
+p3 65,549 F1 10.5 What does the direction of a map indicate?
+p3 52,529 F2 10.5 4.
+p3 65,531 F1 10.5 What should you do if you encounter a steep slope?
+p3 71,493 F2 13.0 Test Your Knowledge
+p3 77,449 F8 15.0 FINAL THOUGHTS
+p3 51,428 F1 10.5 Remember, safety and preparation are key to a successful hike.
+p3 51,413 F1 10.5 Stay safe, explore, and enjoy the outdoors!
+p3 51,76 F1 10.5 Hiking Club · [email] · [website]
+p3 529,28 F1 8.0 3 / 3

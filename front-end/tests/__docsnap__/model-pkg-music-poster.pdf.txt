@@ -1,0 +1,20 @@
+p1 122,756 F2 46.9 Sunburst Music
+p1 210,705 F2 46.9 Festival
+p1 100,674 F3 21.9 Join us for a night of vibrant rhythms and
+p1 216,645 F3 21.9 community spirit!
+p1 116,484 F3 13.3 A vibrant scene of people dancing under a sunburst stripe sky
+p1 61,448 F1 16.4 Experience the perfect blend of music, fun, and connection at the
+p1 69,425 F1 16.4 Sunburst Music Festival. From 7:00 PM to 10:00 PM, enjoy live
+p1 55,401 F1 16.4 performances by local and international artists, along with a variety
+p1 159,377 F1 16.4 of live music, comedy, and food stalls.
+p1 51,341 F2 14.9 When
+p1 115,341 F1 15.6 Saturday, [date], 7:00 PM  10:00 PM
+p1 51,313 F2 14.9 Where
+p1 115,313 F1 15.6 [venue], [address]
+p1 51,285 F2 14.9 Cost
+p1 115,285 F1 15.6 [price] per person
+p1 73,246 F2 15.6 What to Bring
+p1 94,220 F1 16.4 Comfortable shoes
+p1 94,192 F1 16.4 A positive attitude
+p1 94,165 F1 16.4 A good time to spend with friends and family
+p1 237,81 F2 20.3 Join the fun!

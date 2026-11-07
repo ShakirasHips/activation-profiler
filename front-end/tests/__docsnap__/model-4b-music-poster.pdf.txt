@@ -1,0 +1,31 @@
+p1 56,764 F2 39.2 Sunburst Sounds Festival
+p1 167,738 F3 18.3 A Community Music Celebration
+p1 51,540 F1 13.7 Join the neighborhood for a weekend of live music, vintage vibes, and great food.
+p1 51,510 F2 12.4 Date
+p1 118,510 F1 13.1 Saturday 14 July
+p1 51,487 F2 12.4 Time
+p1 118,487 F1 13.1 12pm  8pm
+p1 51,463 F2 12.4 Location
+p1 118,463 F1 13.1 Town Green Plaza
+p1 51,440 F2 12.4 Entry
+p1 118,440 F1 13.1 Free for residents, £5 for visitors
+p1 69,417 F2 13.7 Live Bands
+p1 142,417 F1 13.7 : The Velvet Echoes,
+p1 69,397 F1 13.7 Funky Brass Band, The Midnight
+p1 69,377 F1 13.7 Groove
+p1 69,354 F2 13.7 Activities
+p1 130,354 F1 13.7 : Face painting, retro
+p1 326,417 F1 13.7 games, live DJ sets
+p1 326,394 F2 13.7 Food Stalls
+p1 400,394 F1 13.7 : BBQ, ice cream,
+p1 326,374 F1 13.7 artisan coffee
+p1 69,316 F2 13.1 Don't miss the 70s costume contest!
+p1 66,248 F2 28.8 3 Days
+p1 66,228 F1 11.1 Festival Duration
+p1 235,248 F2 28.8 20 Bands
+p1 235,228 F1 11.1 Local Artists
+p1 404,254 F2 22.8 500+ Guests
+p1 404,234 F1 11.1 Expected Attendance
+p1 81,153 F3 19.6 Music brings us all together, one beat at a time.
+p1 223,130 F1 12.4  Local Community Leader
+p1 207,76 F2 17.0 Save Your Spot Today

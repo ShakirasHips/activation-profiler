@@ -1,0 +1,9 @@
+p1 198,728 F2 40.0 LOST CAT
+p1 214,701 F1 16.0 Have you seen Biscuit?
+p1 90,424 F2 12.5 since Monday 2 June
+p1 350,424 F2 12.5 around Mill Lane
+p1 66,352 F1 13.0 Ginger tom with a white chest
+p1 66,326 F1 13.0 Very friendly
+p1 66,299 F1 13.0 Wearing a blue collar
+p1 114,54 F2 22.0 PLEASE CALL IF YOU SEE HIM
+p1 256,26 F1 13.0 07700 900222

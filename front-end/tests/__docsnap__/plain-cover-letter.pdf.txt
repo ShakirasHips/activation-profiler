@@ -1,0 +1,12 @@
+p1 56,753 F2 18.0 Cover letter
+p1 56,731 F1 11.0 Dear Ms Lee,
+p1 56,710 F1 11.0 I am writing to apply for the gardener role at Green Thumbs. I have three years' experience looking
+p1 56,694 F1 11.0 after public parks, and I hold an RHS Level 2 certificate.
+p1 60,673 F2 10.0 Skill
+p1 302,673 F2 10.0 Years
+p1 60,651 F1 10.0 Pruning
+p1 302,651 F1 10.0 3
+p1 60,629 F1 10.0 Planting design
+p1 302,629 F1 10.0 2
+p1 56,599 F1 11.0 Yours sincerely,
+p1 56,578 F1 11.0 Sam Taylor

@@ -1,0 +1,25 @@
+[Title] Happy New Month!
+[Subtitle] A Friendly Welcome to Our Nursery
+[Banner] 
+A sweet moment captured in our nursery
+It's time to welcome our new members and share some fun tips, cute photos, and more!
+[Heading2] Tips for New Parents
+[ListParagraph] Start with a warm hug – Your baby is going to love you!
+[ListParagraph] Read a bedtime story to help your baby calm down.
+[ListParagraph] Stay hydrated – Water is the best friend of your little one.
+[Heading2] Cute Photos of Our Babies
+[ListParagraph] [Picture 1] - A baby with a happy smile and a sippy cup
+[ListParagraph] [Picture 2] - A baby sleeping peacefully in a crib
+[ListParagraph] [Picture 3] - A baby learning to crawl with a toy
+[ListParagraph] [Picture 4] - A baby playing with a stuffed animal
+From
+[Your Name]
+To
+[Recipient's Name]
+Date
+[Date]
+Location
+[Your Nursery Address]
+Contact
+[Your Email] | [Your Phone Number]
+Join the Newsletter!

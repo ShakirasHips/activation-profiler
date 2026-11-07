@@ -1113,6 +1113,26 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     missing for that level: stacked bars with totals and annotations, a Gantt-style timeline, a flowchart, date and
     @mention chips, kept code indentation, and a serif-over-sans look. The models can't write that much consistent
     content: the 4B might manage a two-to-three-page version.
+    **Regression tests** (2026-11-07, the user: "build in regression testing for everything up to this point"):
+    `front-end/tests/unit/docs-regression.test.mjs` makes every fixture (`front-end/tests/fixtures/docs`: the Halcyon
+    review, the Ledgerly report, thirty real replies of the 0.8B's package and the 4B as written, plain Markdown, every
+    form's example, the report in eight looks, two DocLayNet pages and two Crello designs through the converters, the
+    teacher's raw documents through `tidy`) into PDF, Word and slides, checks every PDF (text inside its page, no two
+    pieces of text overlapping on a line, no "?" the source lacked, at least 95% of the words it means to show on the
+    page) and Word (its parts, its words), and compares each with a snapshot of what it made (`__docsnap__`: a PDF's
+    strings with page, place, face and size; a Word file's paragraphs; a deck's slides). Writing them found eight
+    faults, fixed: a schema reply whose type was a form's ("invitation", "menu", "itinerary") went to the form's
+    layout, which knows none of its blocks (now a form only where the reply fills its fields or uses none of the
+    schema's keys, and has no ::: blocks); a chart left unclosed swallowed the rest of a deck (a block that holds no
+    blocks now ends at the next block or heading); boxes taller than a page ran off it (they now flow their blocks);
+    a foot block nested in another was dropped; a long callout title ran past its box (wrapped); Word lost `::: caption`;
+    "Make an operations review report as a PDF" wasn't a document ("review" read as the verb; now a noun after an
+    article or a subject, and operations, annual or quarterly reviews are documents); a sentence after ":::" was read
+    as a block of that name. A page test covers a schema reply becoming its PDF and its slides. Cards and invitations
+    in the schema are A5 unless a page is named. `node scripts/docs_regress.mjs` runs the heavy checks against
+    `scripts/baselines/docs.json`: the round trip (DocLayNet words 90.9%, moved 13.1%, order 0.703, one page 97.15%;
+    Crello 93.1%, 15.2%, 0.935, 99%) and the held-out answers fit to use (the package 234 of 235, the base 111, the 2B
+    alone 165, the 4B alone 198).
   - *Pictures* (2026-11-06; the user: "can we add 2d images?", then "both": pictures in documents and in the chat).
     **In documents** (`pictures.js`): a themed document gets an icon by each section heading and its banner's
     picture in every kind of file, not only the PDF. The icons are 61 of our own (tent, mountain, pot, first aid,

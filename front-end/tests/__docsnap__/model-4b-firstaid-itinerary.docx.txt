@@ -1,0 +1,65 @@
+[Title] First Aid Basics Workshop
+[Subtitle] A comprehensive guide to emergency response and immediate care.
+[Banner] 
+[Heading2] Day 1 Schedule
+[Heading3] 09:00 – 09:30 | Emergency Contact Procedures
+Learn the critical steps for calling for help and ensuring scene safety before anyone else arrives.
+[ListParagraph] ☐	Identify the emergency
+[ListParagraph] ☐	Activate emergency services
+[ListParagraph] ☐	Provide clear location details
+[ListParagraph] ☐	Manage the scene until help arrives
+[Heading3] 09:30 – 10:30 | CPR Workshop (2 Hours)
+An intensive session on Cardiopulmonary Resuscitation techniques.
+[ListParagraph] ☐	Understanding CPR mechanics
+[ListParagraph] ☐	Chest compression depth and rate
+[ListParagraph] ☐	Rescue breathing techniques
+[ListParagraph] ☐	When to switch compressors
+[Heading3] 10:30 – 11:30 | Wound Care Session (1 Hour)
+Practical skills for managing common injuries and preventing infection.
+[ListParagraph] ☐	Treating minor cuts and scrapes
+[ListParagraph] ☐	Dealing with bleeding wounds
+[ListParagraph] ☐	Managing burns and frostbite
+[ListParagraph] ☐	Bandaging techniques
+[Heading3] 11:30 – 12:00 | AED Demo (30 Minutes)
+A demonstration on using an Automated External Defibrillator.
+[ListParagraph] ☐	Safety checks before use
+[ListParagraph] ☐	Placing pads correctly
+[ListParagraph] ☐	Initiating the device
+[ListParagraph] ☐	Post-shock procedures
+[Heading3] 12:00 – 13:00 | Hands-On Practice
+Apply all learned skills in a controlled environment.
+[ListParagraph] ☐	CPR simulation on mannequin
+[ListParagraph] ☐	Wound dressing exercises
+[ListParagraph] ☐	AED pad placement drill
+[ListParagraph] ☐	Scenario-based decision making
+4 hours
+Duration
+All ages
+Participants
+Immediate life support
+Focus
+Component
+Duration
+Key Focus
+Emergency Contact
+30 min
+Scene safety & calling
+CPR
+60 min
+Chest compressions & rescue breaths
+Wound Care
+60 min
+Bleeding control & dressing
+AED Demo
+30 min
+Pad placement & activation
+Practice
+60 min
+Skill application
+Emergency First Aid is vital for saving lives.
+Emergency protocols
+CPR guidelines
+Wound management
+(- John Doe, First Aid Instructor)
+Register for the workshop
+Please bring your own water bottle and comfortable clothing for the hands-on session.

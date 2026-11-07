@@ -20,7 +20,7 @@ const KINDS = [
   ['xlsx', /\b(spreadsheet|excel|xlsx|csv|workbook|budget sheet|timesheet|budgets?|(?:expense|spending|habit|workout|savings|bill) trackers?|trackers?|rotas?)\b/i],
   ['pptx', /\b(slides?|slide deck|deck|presentation|powerpoint|pptx|pitch deck)\b/i],
   ['pdf', /\b(pdf)\b/i],
-  ['docx', /\b(letter|cover letter|resume|r[eé]sum[eé]|cv|curriculum vitae|report|essay|memo|minutes|contract|agreement|invoice|proposal|document|agendas?|magazines?|articles?|(?:event |conference )?program(?:me)?s?|(?:artist )?bios?|bio pages?|biograph(?:y|ies)|one-?pagers?|white ?papers?|case[- ]stud(?:y|ies)|portfolios?|newsletters?|cheat ?sheets?|fact ?sheets?|brochures?|tri-?folds?|leaflets?|design systems?|letterheads?|(?:in|as) (?:\d+|two|three|four|five|six) (?:themes|styles|designs|looks|versions)|features? (?:on|about)|editorials?|zines?|timetables?|planners?|chore (?:charts?|rotas?)|(?:workout|training|study|revision) (?:plans?|schedules?)|word (doc|document|file)|(?:in|as a|into) word\b(?! of)|docx|statement|notice|press release|job description|lesson plan|itinerary|recipe card|meal plan|checklist|template)\b/i],
+  ['docx', /\b(letter|cover letter|resume|r[eé]sum[eé]|cv|curriculum vitae|report|essay|memo|minutes|contract|agreement|invoice|proposal|document|agendas?|magazines?|articles?|(?:event |conference )?program(?:me)?s?|(?:artist )?bios?|bio pages?|biograph(?:y|ies)|one-?pagers?|white ?papers?|case[- ]stud(?:y|ies)|portfolios?|newsletters?|cheat ?sheets?|fact ?sheets?|brochures?|tri-?folds?|leaflets?|design systems?|letterheads?|(?:in|as) (?:\d+|two|three|four|five|six) (?:themes|styles|designs|looks|versions)|features? (?:on|about)|editorials?|zines?|timetables?|planners?|chore (?:charts?|rotas?)|(?:workout|training|study|revision) (?:plans?|schedules?)|(?:operations|performance|annual|quarterly|monthly|year[- ]end|business|product|project|board|strategy|strategic|sales|marketing|financial|budget|post[- ]mortem) reviews?|word (doc|document|file)|(?:in|as a|into) word\b(?! of)|docx|statement|notice|press release|job description|lesson plan|itinerary|recipe card|meal plan|checklist|template)\b/i],
 ];
 // Printed pieces (2026-11-06; the user: "Create me some wedding invitations for Jayden & Conchita, this does not result
 // in a pdf"): a PDF unless another kind is named, in the card layout and a look of their own (themes.js's designTheme).
@@ -32,7 +32,9 @@ const BARE = new RegExp(`^\\s*(?!(?:i|we|she|he|they|you|it|my \\w+ (?:sent|gave
 // CV?" is for one.
 const ASKING = /^\s*(what|how|why|when|where|which|who|is|are|does|do|should)\b/i;
 // Work on text the person has (pasted, or theirs already): answered in the chat ("make my essay intro better: …").
-const EDITING = /\b(better|improve|proofread|check|fix|correct|rewrite|reword|rephrase|shorten|feedback on|review)\b/i;
+// ("review" as a verb only: "review my CV", not "an operations review", "the quarterly review": the page test of
+// 2026-11-07 found "Make an operations review report as a PDF" answered in the chat.)
+const EDITING = /\b(better|improve|proofread|check|fix|correct|rewrite|reword|rephrase|shorten|feedback on)\b|(?<!\b(?:an?|the|this|our|my|your|operations|performance|annual|quarterly|monthly|weekly|year[- ]end|mid[- ]year|business|product|project|board|post[- ]mortem|strategy|strategic|literature|book|film|movie|restaurant|peer|code|design|safety|budget|sales|marketing|financial)\s+)\breview\b(?!\s+(?:report|document|deck|slides|pack|paper))/i;
 
 // A request for a picture ("draw a cat", "make me a logo for my bakery"): the model draws it as SVG (the user: "can
 // we add 2d images?"). Not "draw up a contract" or "draw conclusions".
@@ -327,7 +329,7 @@ function docxBody(blocks, t, ids, nested = false) {
 
 // --- The layout schema's blocks in Word (schema.js; 2026-11-07, the user: "Does this extend to slides and docx?") ---
 
-const SCHEMA_BLOCKS = new Set(['stats', 'chart', 'callout', 'columns', 'sidebar', 'picture', 'fields', 'signature', 'contents', 'action', 'cover', 'pagebreak', 'centre', 'quote', 'split', 'panel', 'bottom', 'group', 'unknown']);
+const SCHEMA_BLOCKS = new Set(['stats', 'chart', 'callout', 'columns', 'sidebar', 'picture', 'fields', 'signature', 'contents', 'action', 'cover', 'pagebreak', 'centre', 'quote', 'split', 'panel', 'bottom', 'group', 'unknown', 'caption']);
 // The text's width on the page, in twentieths of a point (A4 with inch margins; set for the document being written).
 let WORD_TEXT = 9026;
 const wRun = (text, { b = false, i = false, sz = 0, colour = null, caps = false } = {}) => `<w:r><w:rPr>${b ? '<w:b/>' : ''}${i ? '<w:i/>' : ''}${caps ? '<w:caps/>' : ''}${colour ? `<w:color w:val="${colour}"/>` : ''}${sz ? `<w:sz w:val="${sz}"/>` : ''}</w:rPr><w:t xml:space="preserve">${esc(text)}</w:t></w:r>`;
@@ -400,6 +402,7 @@ function docxSchemaBlock(b, t, ids) {
     case 'action': return [wPara(wRun(` ${b.text} `, { b: true, sz: 26, colour: wReadable(t.accent) }), { jc: 'center', shd: t.accent, before: 200, after: b.more ? 60 : 240 }), ...(b.more ? [wPara(wRun(b.more, { sz: 18, colour: muted }), { jc: 'center' })] : [])];
     case 'contents': return [docxPara(docxRuns([{ t: b.title || 'Contents' }]), 'Heading1'), `<w:p><w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \\o "1-2" \\h \\z \\u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${wRun('The contents are filled in when Word updates the document.', { i: true, colour: muted })}<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>`];
     case 'pagebreak': return ['<w:p><w:r><w:br w:type="page"/></w:r></w:p>'];
+    case 'caption': return b.text ? [wPara(wRun(b.text, { i: true, sz: 18, colour: muted }), { jc: 'center' })] : [];
     case 'cover': return [inner(b.blocks), '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'];
     case 'columns': return [wSection(1), inner(b.blocks), wSection(b.n)];
     case 'bottom': case 'centre': case 'group': case 'unknown': return [inner(b.blocks)];
@@ -805,6 +808,7 @@ export function schemaSlides(doc) {
       else if (b.type === 'split') { visual({ kind: 'picture', about: b.about, side: b.side, caption: '' }); walk(b.blocks); }
       else if (b.type === 'callout') visual({ kind: 'callout', title: b.title || (b.tone !== 'box' ? b.tone[0].toUpperCase() + b.tone.slice(1) : ''), lines: linesOf(b.blocks) });
       else if (b.type === 'action') visual({ kind: 'action', text: b.text });
+      else if (b.type === 'caption') bullet(b.text);
       else if (b.blocks) walk(b.blocks);
     }
   };
@@ -1405,8 +1409,12 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
   // A reply in the layout schema (schema.js: a header of its kind and look, ::: blocks), not a form: laid out from what
   // each part is as a PDF, its words as plain Markdown for the rest. Its header's look unless the page's was asked for
   // (colours, a part's colour, where something goes) or the document is being changed.
+  // A form only where the reply is one: its type a form's, at least two of that form's fields filled, and no ::: blocks
+  // (a schema reply of type "invitation" or "menu" went to the form's layout, which knows none of its blocks).
   const fm0 = frontMatter(markdown), type0 = String(fm0?.fields.type ?? '').toLowerCase().replace(/[^a-z]/g, '');
-  if (isSchema(markdown) && !FORMS[type0] && (kind === 'pdf' || kind === 'docx' || kind === 'pptx' || kind === 'xlsx')) {
+  const schemaKeys = fm0 && Object.keys(fm0.fields).some((k) => /^(look|style|theme|colou?rs?|backdrop|page|columns|banner|font|align|fit|background)$/.test(k));
+  const formLike = FORMS[type0] && !/^\s*:{3,}\s*[A-Za-z]/m.test(markdown) && (FORMS[type0].fields.filter(([k]) => fm0.fields[k] !== undefined && String(fm0.fields[k]).trim()).length >= 2 || !schemaKeys);
+  if (isSchema(markdown) && !formLike && (kind === 'pdf' || kind === 'docx' || kind === 'pptx' || kind === 'xlsx')) {
     const doc = parseDoc(markdown);
     const plainMd = schemaMarkdown(markdown);
     // A sheet takes its tables from the words alone.
@@ -1422,7 +1430,7 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
   // A reply with a form's header (forms.js): its own layout as a PDF, or its fields set out as Markdown for the rest.
   const fm = frontMatter(markdown);
   const type = String(fm?.fields.type ?? '').toLowerCase().replace(/[^a-z]/g, '');
-  const form = fm && FORMS[type] ? type : null;
+  const form = fm && FORMS[type] && (formLike || !isSchema(markdown)) ? type : null;
   if (form) {
     const name = `${slug(formTitle(form, fm.fields) || documentName(kind, fm.body, question).replace(/\.\w+$/, ''))}.${kind}`;
     const title = name.replace(/\.\w+$/, '').replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase());

@@ -1,0 +1,11 @@
+[Heading1] Volcanoes
+[Heading2] What is a volcano?
+[ListParagraph] An opening in the Earth's crust
+[ListParagraph] Magma rises and erupts as lava
+[Heading2] Famous eruptions
+[ListParagraph] Vesuvius, AD 79
+[ListParagraph] Krakatoa, 1883
+[ListParagraph] Mount St Helens, 1980
+[Heading2] Staying safe
+[ListParagraph] Follow evacuation orders
+[ListParagraph] Keep away from ash clouds

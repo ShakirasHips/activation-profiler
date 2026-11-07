@@ -1,0 +1,6 @@
+p1 64,97 F2 28.0 Happy Birthday, Tom!
+p2 56,339 F7 13.5 Another year older and still my favourite brother! I hope
+p2 59,319 F7 13.5 today is full of good food, good friends and a very large
+p2 196,298 F7 13.5 cake.
+p2 177,256 F7 13.5 Lots of love,
+p2 196,235 F7 13.5 Anna

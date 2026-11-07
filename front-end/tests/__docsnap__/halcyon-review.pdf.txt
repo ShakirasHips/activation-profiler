@@ -1,0 +1,375 @@
+p1 51,747 F2 26.0 Halcyon Coffee Roasters  Q3 2026
+p1 51,719 F2 26.0 Operations Review
+p1 51,706 F1 9.5 @Jayden · Nov 7, 2026
+p1 65,662 F1 10.5 HALCYON COFFEE ROASTERS · Q3 2026
+p1 91,625 F2 15.0 A record quarter, with margin to defend
+p1 65,604 F1 10.5 Revenue beat target again; green-bean costs are the story for Q4.
+p1 77,562 F2 22.0 A$4.56M
+p1 77,546 F1 8.5 Revenue
+p1 86,534 F2 8.0 A$0.16M vs target
+p1 196,562 F2 22.0 8,115
+p1 196,546 F1 8.5 Active subscribers
+p1 206,534 F2 8.0 615 vs target
+p1 315,562 F2 22.0 58.6%
+p1 315,546 F1 8.5 Gross margin
+p1 325,534 F2 8.0 3.4 pts vs target
+p1 434,562 F2 22.0 61
+p1 434,546 F1 8.5 Net Promoter Score
+p1 444,534 F2 8.0 6 vs target
+p1 51,475 F3 10.5 Q3 2026 at a glance · actuals against target, fictional data
+p1 77,439 F2 15.0 Executive summary
+p1 51,417 F1 10.5 Q3 revenue reached
+p1 149,417 F2 10.5 A$4.56M
+p1 192,417 F1 10.5 , 3.6% above the A$4.40M target and 18% higher than Q3 2025. Online
+p1 51,402 F1 10.5 subscriptions drove most of the growth, rising 31% quarter on quarter, while gross margin slipped 1.4
+p1 51,387 F1 10.5 points as green-bean costs climbed.
+p1 65,364 F3 10.5 "We grew faster than planned without adding a single roasting shift. Q4 is about protecting margin, not
+p1 65,349 F3 10.5 chasing volume."  Mara Ellison, Head of Operations (fictional)
+p1 51,316 F2 12.5 What changed this quarter
+p1 52,297 F2 10.5 1.
+p1 65,299 F2 10.5 Subscriptions scaled.
+p1 176,299 F1 10.5 Active subscribers grew from 6,240 to 8,115.
+p1 79,281 F1 10.5 Churn held at 3.9% a month, under the 4.5% ceiling.
+p1 79,263 F1 10.5 The new "Roaster's Choice" tier made up 22% of sign-ups.
+p1 52,243 F2 10.5 2.
+p1 65,245 F2 10.5 Wholesale held steady.
+p1 183,245 F1 10.5 Three new café groups signed; one regional account was lost.
+p1 52,226 F2 10.5 3.
+p1 65,228 F2 10.5 Costs rose.
+p1 125,228 F1 10.5 Arabica futures averaged US$3.12/lb, up 14% on Q2.
+p1 79,210 F1 10.5 Freight costs from Colombia rose 9%.
+p1 79,192 F1 10.5 Packaging costs fell 6% after the switch to compostable bags.
+p1 51,157 F2 12.5 Decisions needed by the board
+p1 65,140 F1 10.5 Approve a 4% wholesale price rise from January.
+p1 65,123 F1 10.5 Fund the second roaster (A$380k capex) or defer to Q2 2027.
+p1 65,105 F1 10.5 Confirm the Brisbane café lease before 30 November.
+p1 346,808 F1 8.0 Halcyon Coffee Roasters  Q3 2026 Operations Review
+p1 529,28 F1 8.0 1 / 6
+p2 77,750 F2 15.0 KPI scorecard
+p2 51,728 F1 10.5 Six of eight KPIs hit target; gross margin is the one clearly off track.
+p2 57,703 F2 8.2 KPI
+p2 181,703 F2 8.2 Q3 actual
+p2 230,703 F2 8.2 Q3 target
+p2 302,703 F2 8.2 Q2 actual
+p2 351,703 F2 8.2 Change vs Q2
+p2 433,703 F2 8.2 Status
+p2 487,703 F2 8.2 Owner
+p2 57,683 F1 8.2 Revenue (A$M)
+p2 202,683 F1 8.2 4.56
+p2 230,683 F1 8.2 4.40
+p2 323,683 F1 8.2 3.84
+p2 351,683 F1 8.2 +18.8%
+p2 433,683 F1 8.2 On track
+p2 487,683 F1 8.2 Finance
+p2 57,663 F1 8.2 Active subscribers
+p2 197,663 F1 8.2 8,115
+p2 230,663 F1 8.2 7,500
+p2 318,663 F1 8.2 6,240
+p2 351,663 F1 8.2 +30.0%
+p2 433,663 F1 8.2 On track
+p2 487,663 F1 8.2 Growth
+p2 57,643 F1 8.2 Monthly churn (%)
+p2 207,643 F1 8.2 3.9
+p2 230,643 F1 8.2 <= 4.5
+p2 327,643 F1 8.2 4.1
+p2 351,643 F1 8.2 0.2 pts
+p2 433,643 F1 8.2 At risk
+p2 487,643 F1 8.2 Growth
+p2 57,622 F1 8.2 Wholesale accounts
+p2 204,622 F1 8.2 142
+p2 230,622 F1 8.2 140
+p2 325,622 F1 8.2 140
+p2 351,622 F1 8.2 +2
+p2 433,622 F1 8.2 On track
+p2 487,622 F1 8.2 Sales
+p2 57,602 F1 8.2 Gross margin (%)
+p2 202,602 F1 8.2 58.6
+p2 230,602 F1 8.2 62.0
+p2 323,602 F1 8.2 60.0
+p2 351,602 F1 8.2 1.4 pts
+p2 433,602 F1 8.2 Off track
+p2 487,602 F1 8.2 Finance
+p2 57,582 F1 8.2 On-time dispatch (%)
+p2 202,582 F1 8.2 96.2
+p2 230,582 F1 8.2 97.0
+p2 323,582 F1 8.2 97.8
+p2 351,582 F1 8.2 1.6 pts
+p2 433,582 F1 8.2 At risk
+p2 487,582 F1 8.2 Logistics
+p2 57,562 F1 8.2 Roast batches / week
+p2 209,562 F1 8.2 64
+p2 230,562 F1 8.2 60
+p2 329,562 F1 8.2 58
+p2 351,562 F1 8.2 +10.3%
+p2 433,562 F1 8.2 On track
+p2 487,562 F1 8.2 Production
+p2 57,541 F1 8.2 NPS
+p2 209,541 F1 8.2 61
+p2 230,541 F1 8.2 55
+p2 329,541 F1 8.2 57
+p2 351,541 F1 8.2 +4
+p2 433,541 F1 8.2 On track
+p2 487,541 F1 8.2 CX
+p2 77,499 F2 15.0 Revenue
+p2 51,478 F1 10.5 Monthly revenue rose 35% from April to September, and online's share grew from 21% to 26%.
+p2 51,454 F2 10.5 Online subscriptions drove the climb in monthly revenue
+p2 72,295 F1 7.5 0
+p2 64,332 F1 7.5 173
+p2 64,370 F1 7.5 345
+p2 64,407 F1 7.5 518
+p2 64,445 F1 7.5 690
+p2 113,286 F1 8.0 Apr
+p2 188,286 F1 8.0 May
+p2 266,286 F1 8.0 Jun
+p2 344,286 F1 8.0 Jul
+p2 419,286 F1 8.0 Aug
+p2 495,286 F1 8.0 Sep
+p2 93,271 F1 8.0 Wholesale
+p2 183,271 F1 8.0 Cafés
+p2 273,271 F1 8.0 Online subscriptions
+p2 51,243 F3 10.5 Fictional test data · AprilSeptember 2026, A$k by channel
+p2 51,221 F1 10.5 Wholesale and café sales grew steadily, but the step-up after the August subscription campaign is almost
+p2 51,206 F1 10.5 all online. September was the first month above A$1.6M.
+p2 77,169 F2 15.0 Regional performance
+p2 51,147 F1 10.5 Melbourne and Sydney delivered 59% of revenue; Brisbane grew fastest at 27% after its second café
+p2 51,132 F1 10.5 opened in August.
+p2 346,808 F1 8.0 Halcyon Coffee Roasters  Q3 2026 Operations Review
+p2 529,28 F1 8.0 2 / 6
+p3 57,762 F2 8.2 Region
+p3 125,762 F2 8.2 Revenue (A$k)
+p3 196,762 F2 8.2 Share
+p3 230,762 F2 8.2 YoY growth
+p3 289,762 F2 8.2 Cafés
+p3 324,762 F2 8.2 Wholesale accounts
+p3 418,762 F2 8.2 Avg order (A$)
+p3 487,762 F2 8.2 Lead contact
+p3 57,742 F1 8.2 Melbourne
+p3 162,742 F1 8.2 1,480
+p3 195,742 F1 8.2 32.5%
+p3 230,742 F1 8.2 +14%
+p3 289,742 F1 8.2 4
+p3 324,742 F1 8.2 58
+p3 454,742 F1 8.2 41.20
+p3 487,742 F1 8.2 J. Tran
+p3 57,721 F1 8.2 Sydney
+p3 162,721 F1 8.2 1,210
+p3 195,721 F1 8.2 26.5%
+p3 230,721 F1 8.2 +16%
+p3 289,721 F1 8.2 3
+p3 324,721 F1 8.2 44
+p3 454,721 F1 8.2 43.75
+p3 487,721 F1 8.2 R. Okafor
+p3 57,701 F1 8.2 Brisbane
+p3 169,701 F1 8.2 640
+p3 195,701 F1 8.2 14.0%
+p3 230,701 F1 8.2 +27%
+p3 289,701 F1 8.2 2
+p3 324,701 F1 8.2 19
+p3 454,701 F1 8.2 38.90
+p3 487,701 F1 8.2 L. Moretti
+p3 57,681 F1 8.2 National online
+p3 169,681 F1 8.2 540
+p3 195,681 F1 8.2 11.8%
+p3 230,681 F1 8.2 +31%
+p3 289,681 F1 8.2 
+p3 324,681 F1 8.2 
+p3 454,681 F1 8.2 52.10
+p3 487,681 F1 8.2 S. Kaur
+p3 57,661 F1 8.2 Adelaide
+p3 169,661 F1 8.2 390
+p3 200,661 F1 8.2 8.6%
+p3 230,661 F1 8.2 +9%
+p3 289,661 F1 8.2 1
+p3 324,661 F1 8.2 13
+p3 454,661 F1 8.2 36.40
+p3 487,661 F1 8.2 D. Fischer
+p3 57,640 F1 8.2 Perth
+p3 169,640 F1 8.2 300
+p3 200,640 F1 8.2 6.6%
+p3 230,640 F1 8.2 3%
+p3 289,640 F1 8.2 1
+p3 324,640 F1 8.2 8
+p3 454,640 F1 8.2 35.80
+p3 487,640 F1 8.2 A. Nguyen
+p3 57,620 F2 8.2 Total
+p3 162,620 F2 8.2 4,560
+p3 197,620 F2 8.2 100%
+p3 230,620 F2 8.2 +18%
+p3 289,620 F2 8.2 11
+p3 324,620 F2 8.2 142
+p3 454,620 F2 8.2 42.30
+p3 51,580 F2 12.5 Regional notes
+p3 65,563 F2 10.5 Melbourne
+p3 79,546 F1 10.5 Fitzroy café closed for 9 days in July for a fit-out.
+p3 79,528 F1 10.5 Two hotel groups trialling the single-origin range.
+p3 65,510 F2 10.5 Brisbane
+p3 79,493 F1 10.5 New Fortitude Valley site averaging 410 cups a day.
+p3 79,475 F1 10.5 Lease decision on a third site due 30 November.
+p3 65,457 F2 10.5 Perth
+p3 79,439 F1 10.5 Lost the Harbourside account (A$62k a year) to a local roaster.
+p3 79,422 F1 10.5 Recovery plan: tasting roadshow in October, two new prospects in negotiation.
+p3 65,391 F2 10.0 Note
+p3 65,375 F1 10.5 "National online" covers subscription and web-shop orders shipped from the Melbourne roastery, so
+p3 65,360 F1 10.5 it has no cafés or wholesale accounts.
+p3 77,307 F2 15.0 Supply chain
+p3 51,285 F1 10.5 All coffee passes one quality gate in Melbourne; 7% of Q3 lots scored under 84 and went into the house
+p3 51,270 F1 10.5 blend.
+p3 51,99 F3 8.5 Bean-to-cup flow · 6 steps, 1 quality gate, 3 channels
+p3 346,808 F1 8.0 Halcyon Coffee Roasters  Q3 2026 Operations Review
+p3 529,28 F1 8.0 3 / 6
+p4 51,765 F1 10.5 Online subscriptions are the fastest-growing channel and ship straight from the roastery.
+p4 57,738 F2 9.5 Origin
+p4 182,738 F2 9.5 Share of volume
+p4 268,738 F2 9.5 Avg price (US$/lb)
+p4 362,738 F2 9.5 Avg cupping score
+p4 459,738 F2 9.5 Certification
+p4 57,716 F1 9.5 Colombia, Huila
+p4 237,716 F1 9.5 38%
+p4 331,716 F1 9.5 3.05
+p4 429,716 F1 9.5 85.5
+p4 459,716 F1 9.5 Rainforest Alliance
+p4 57,694 F1 9.5 Ethiopia, Yirgacheffe
+p4 237,694 F1 9.5 27%
+p4 331,694 F1 9.5 3.40
+p4 429,694 F1 9.5 87.0
+p4 459,694 F1 9.5 Organic
+p4 57,672 F1 9.5 Brazil, Cerrado
+p4 237,672 F1 9.5 22%
+p4 331,672 F1 9.5 2.70
+p4 429,672 F1 9.5 83.5
+p4 459,672 F1 9.5 
+p4 57,650 F1 9.5 Papua New Guinea,
+p4 57,638 F1 9.5 Eastern Highlands
+p4 237,650 F1 9.5 13%
+p4 331,650 F1 9.5 3.15
+p4 429,650 F1 9.5 84.5
+p4 459,650 F1 9.5 Fairtrade
+p4 77,596 F2 15.0 Roadmap
+p4 51,574 F1 10.5 Three board decisions fall in the next five weeks; the price rise on 15 January is the one that protects Q1
+p4 51,559 F1 10.5 margin.
+p4 57,532 F2 9.5 Item
+p4 347,532 F2 9.5 When
+p4 57,510 F1 9.5 Board: hedging plan
+p4 347,510 F1 9.5 Nov 20
+p4 57,489 F1 9.5 Holiday gift-box campaign
+p4 347,489 F1 9.5 Nov 23 to Dec 22
+p4 57,467 F1 9.5 Brisbane lease signed
+p4 347,467 F1 9.5 Nov 30
+p4 57,445 F1 9.5 Second roaster decision
+p4 347,445 F1 9.5 Dec 12
+p4 57,423 F1 9.5 Wholesale price rise
+p4 347,423 F1 9.5 Jan 15
+p4 57,401 F1 9.5 Brisbane site 3 fit-out
+p4 347,401 F1 9.5 Jan 11 to Mar 5
+p4 57,379 F1 9.5 Roaster install and trials
+p4 347,379 F1 9.5 Feb 1 to Feb 26
+p4 57,357 F1 9.5 Brisbane site 3 opens
+p4 347,357 F1 9.5 Mar 8
+p4 51,329 F1 10.5 If the second roaster is deferred, the install row drops out and Brisbane site 3 opens on the existing
+p4 51,314 F1 10.5 roasting capacity.
+p4 77,277 F2 15.0 Risks and actions
+p4 51,255 F1 10.5 Green-bean cost is the critical risk: every US$0.10/lb rise in arabica futures cuts annual gross margin by
+p4 51,240 F1 10.5 about 0.6 points.
+p4 57,215 F2 8.2 #
+p4 79,215 F2 8.2 Risk
+p4 214,215 F2 8.2 Likelihood
+p4 267,215 F2 8.2 Impact (A$k / yr)
+p4 343,215 F2 8.2 Severity
+p4 387,215 F2 8.2 Mitigation
+p4 57,195 F1 8.2 R1
+p4 79,195 F1 8.2 Arabica futures stay above
+p4 79,184 F1 8.2 US$3.00/lb
+p4 214,195 F1 8.2 High
+p4 317,195 F1 8.2 310
+p4 343,195 F1 8.2 Critical
+p4 387,195 F1 8.2 Hedge 40% of 2027 volume; 4%
+p4 387,184 F1 8.2 wholesale price rise
+p4 57,164 F1 8.2 R2
+p4 79,164 F1 8.2 Single roaster fails during peak
+p4 214,164 F1 8.2 Medium
+p4 317,164 F1 8.2 220
+p4 343,164 F1 8.2 High
+p4 387,164 F1 8.2 Fund second roaster or contract
+p4 387,153 F1 8.2 co-roasting
+p4 57,133 F1 8.2 R3
+p4 79,133 F1 8.2 Subscription churn rises after
+p4 79,122 F1 8.2 price change
+p4 214,133 F1 8.2 Medium
+p4 317,133 F1 8.2 140
+p4 343,133 F1 8.2 High
+p4 387,133 F1 8.2 Grandfather existing subscribers for 3
+p4 387,122 F1 8.2 months
+p4 57,102 F1 8.2 R4
+p4 79,102 F1 8.2 Brisbane lease terms worsen
+p4 214,102 F1 8.2 Low
+p4 322,102 F1 8.2 85
+p4 343,102 F1 8.2 Medium
+p4 387,102 F1 8.2 Shortlist two backup sites
+p4 57,82 F1 8.2 R5
+p4 79,82 F1 8.2 Compostable bag supplier delays
+p4 214,82 F1 8.2 Low
+p4 322,82 F1 8.2 30
+p4 343,82 F1 8.2 Low
+p4 387,82 F1 8.2 Keep 6 weeks of buffer stock
+p4 346,808 F1 8.0 Halcyon Coffee Roasters  Q3 2026 Operations Review
+p4 529,28 F1 8.0 4 / 6
+p5 51,753 F2 12.5 Action checklist
+p5 65,735 F1 10.5 Sign three new café groups in Sydney and Brisbane
+p5 65,718 F1 10.5 Launch the Roaster's Choice subscription tier
+p5 65,700 F1 10.5 Present the hedging proposal to the board  due Nov 20, 2026
+p5 65,682 F1 10.5 Confirm the Brisbane lease  due Nov 30, 2026, owner @Jayden
+p5 65,665 F1 10.5 Decide on the second roaster  due Dec 12, 2026
+p5 65,647 F1 10.5 Roll out the wholesale price rise  from Jan 15, 2027
+p5 77,609 F2 15.0 Appendix
+p5 51,588 F1 10.5 All figures are fictional test data, in Australian dollars, for calendar Q3 2026 (JulySeptember).
+p5 51,553 F2 12.5 A. How gross margin is calculated
+p5 58,537 F4 8.8 Gross margin = (Revenue  COGS) ÷ Revenue × 100
+p5 51,516 F1 10.5 Q3 example: (4,560  1,888) ÷ 4,560 × 100 = 58.6%.
+p5 51,481 F2 12.5 B. Glossary
+p5 57,460 F2 9.5 Term
+p5 144,460 F2 9.5 Meaning
+p5 57,438 F1 9.5 COGS
+p5 144,438 F1 9.5 Cost of goods sold: green beans, packaging, roasting energy, freight in
+p5 57,416 F1 9.5 Churn
+p5 144,416 F1 9.5 Share of subscribers who cancel in a month
+p5 57,394 F1 9.5 Green beans
+p5 144,394 F1 9.5 Unroasted coffee as bought from farms and importers
+p5 57,372 F1 9.5 NPS
+p5 144,372 F1 9.5 Net Promoter Score, from 100 to +100
+p5 57,350 F1 9.5 Single origin
+p5 144,350 F1 9.5 Coffee from one farm or region, not blended
+p5 51,310 F2 12.5 C. Raw monthly data (CSV)
+p5 58,294 F4 8.8 month,wholesale,cafes,online,total
+p5 58,281 F4 8.8 2026-04,540,420,250,1210
+p5 58,269 F4 8.8 2026-05,560,440,280,1280
+p5 58,256 F4 8.8 2026-06,590,460,300,1350
+p5 58,243 F4 8.8 2026-07,620,480,320,1420
+p5 58,230 F4 8.8 2026-08,650,500,360,1510
+p5 58,218 F4 8.8 2026-09,690,520,420,1630
+p5 51,184 F2 12.5 D. Churn query used by the Growth team
+p5 58,168 F4 8.8 SELECT date_trunc('month', cancelled_at) AS month,
+p5 58,155 F4 8.8 COUNT(*)::float / NULLIF(SUM(active_at_start), 0) AS churn_rate
+p5 58,142 F4 8.8 FROM subscriptions
+p5 58,129 F4 8.8 WHERE cancelled_at BETWEEN '2026-07-01' AND '2026-09-30'
+p5 58,117 F4 8.8 GROUP BY 1
+p5 58,104 F4 8.8 ORDER BY 1;
+p5 346,808 F1 8.0 Halcyon Coffee Roasters  Q3 2026 Operations Review
+p5 529,28 F1 8.0 5 / 6
+p6 51,753 F2 12.5 E. Inline formatting test
+p6 51,735 F1 10.5 This line mixes
+p6 123,735 F2 10.5 bold
+p6 145,735 F1 10.5 ,
+p6 151,735 F3 10.5 italic
+p6 172,735 F1 10.5 ,
+p6 178,735 F10 10.5 bold italic
+p6 227,735 F1 10.5 ,
+p6 233,735 F1 10.5 strikethrough
+p6 293,735 F1 10.5 ,
+p6 299,735 F4 9.7 inline code
+p6 363,735 F1 10.5 , and a
+p6 398,735 F1 10.5 link to an example site
+p6 502,735 F1 10.5 .
+p6 51,720 F1 10.5 Footnote-style marker[1] for testing.
+p6 346,808 F1 8.0 Halcyon Coffee Roasters  Q3 2026 Operations Review
+p6 529,28 F1 8.0 6 / 6
+p6 51,69 F1 8.0 [1] Footnote: Halcyon Coffee Roasters is a fictional company.

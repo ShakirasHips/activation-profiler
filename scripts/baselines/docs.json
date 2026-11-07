@@ -1,0 +1,35 @@
+{
+  "written": "2026-11-07",
+  "roundTrip": {
+    "doclaynet": {
+      "words": 90.9,
+      "place": 13.1,
+      "order": 0.703,
+      "onePage": 97.15
+    },
+    "crello": {
+      "words": 93.1,
+      "place": 15.2,
+      "order": 0.935,
+      "onePage": 99
+    }
+  },
+  "answers": {
+    "pack": {
+      "valid": 234,
+      "of": 235
+    },
+    "base": {
+      "valid": 111,
+      "of": 235
+    },
+    "base-2b": {
+      "valid": 165,
+      "of": 235
+    },
+    "base-4b": {
+      "valid": 198,
+      "of": 235
+    }
+  }
+}

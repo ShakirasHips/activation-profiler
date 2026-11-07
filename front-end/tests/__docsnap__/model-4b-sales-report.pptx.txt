@@ -1,0 +1,40 @@
+slide 1 (6 shapes)
+  Q4 Sales Performance Report
+  Fiscal Year 2023 | November – December
+slide 2 (15 shapes)
+  £1,245,000
+  Total Revenue
+  3,450
+  New Customers
+  £89.50
+  Average Order Value
+  4.2%
+  Conversion Rate
+  Q4 Sales Performance Report
+slide 3 (11 shapes)
+  Q4 Revenue Trend
+  £420,000
+  November
+  £825,000
+  December
+  Q4 Sales Performance Report
+slide 4 (9 shapes)
+  Q4 Sales Performance Report
+slide 5 (7 shapes)
+  Q4 Sales Performance Report
+  Background: Light Grey
+  Text: Dark Slate
+slide 6 (7 shapes)
+  “Q4 exceeded our targets by 15% due to the holiday surge.”
+  Q4 Sales Performance Report
+  Region: North West
+  Manager: Sarah Jenkins
+  Period: 1st Nov – 31st Dec
+  Signed: Alex Morgan, Sales Director
+slide 7 (6 shapes)
+  Download Full Report
+  Q4 Sales Performance Report
+  Generated on 20th January 2024
+  ☐ Review regional variance
+  ☐ Schedule team meeting
+  ☐ Update budget forecast

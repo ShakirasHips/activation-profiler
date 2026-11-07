@@ -1,0 +1,32 @@
+p1 105,510 F6 41.8 The Golden
+p1 128,465 F6 41.8 Era Gala
+p1 151,455 F7 7.5 An Evening of Elegance and Symmetry
+p1 171,431 F6 9.6 EVENT DETAILS
+p1 36,421 F6 5.1 Date
+p1 56,421 F5 5.4 [Insert Date]
+p1 36,411 F6 5.1 Time
+p1 56,411 F5 5.4 7:00 PM  Late Night
+p1 36,402 F6 5.1 Venue
+p1 56,402 F5 5.4 The Grand Ballroom
+p1 169,383 F6 9.6 THE INVITATION
+p1 90,362 F7 8.0 Beauty is not in the eye of the beholder, but in the mind of the observer.
+p1 194,353 F5 5.1  Walter Crane
+p1 151,339 F5 5.6 Welcome to an unforgettable night of sophistication.
+p1 62,330 F5 5.6 Our gala will feature a symmetrical layout adorned with geometric ornaments in gold and black, celebrating the spirit of the 1920s.
+p1 185,240 F7 4.6 The invitation frame design
+p1 189,218 F6 9.6 AGENDA
+p1 169,209 F5 5.6 7:00 PM: Arrival and Cocktail Hour
+p1 182,199 F5 5.6 8:00 PM: Formal Dinner
+p1 171,190 F5 5.6 10:00 PM: Live Jazz Performance
+p1 176,180 F5 5.6 11:00 PM: Awards Ceremony
+p1 197,158 F6 9.6 RSVP
+p1 36,148 F6 5.1 Name
+p1 90,148 F5 5.4 [Your Name]
+p1 36,139 F6 5.1 Guest List
+p1 90,139 F5 5.4 [Number of Guests]
+p1 36,129 F6 5.1 Dietary Requirements
+p1 90,129 F5 5.4 [None / Vegetarian / Other]
+p1 193,112 F6 7.0 RSVP Now
+p1 188,87 F6 9.6 CLOSING
+p1 184,57 F5 4.8 Host, The Gala Committee
+p1 161,42 F5 5.6 Thank you for your distinguished presence.

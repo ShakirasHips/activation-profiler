@@ -345,6 +345,11 @@ function report({ kept, lost }) {
   console.log(`  left out: ${Object.entries(lost).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`);
 }
 
+// For the regression tests (front-end/tests/unit/docs-regression.test.mjs): the converters, run on their own.
+export { doclaynetToSchema, crelloToSchema, convert, words };
+
 const [cmd, dir = 'runs/build/docschema', source = 'doclaynet', ...rest] = process.argv.slice(2);
-if (['convert', 'render', 'score', 'sheet'].includes(cmd)) await run(cmd, dir, source, ...rest);
+// (Imported, it runs nothing.)
+if (import.meta.url !== `file://${process.argv[1]}`) {}
+else if (['convert', 'render', 'score', 'sheet'].includes(cmd)) await run(cmd, dir, source, ...rest);
 else console.log('node scripts/doc_schema.mjs convert|render|score|sheet <dir> doclaynet|crello');

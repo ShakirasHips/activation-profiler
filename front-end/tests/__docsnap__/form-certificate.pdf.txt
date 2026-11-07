@@ -1,0 +1,9 @@
+p1 324,511 F5 11.0 HILLSIDE PRIMARY SCHOOL
+p1 203,465 F6 30.0 SWIMMING CERTIFICATE
+p1 313,399 F7 14.0 This certificate is proudly presented to
+p1 329,343 F9 42.0 Ella Jones
+p1 320,292 F7 14.0 for swimming 25 metres on her own
+p1 210,100 F5 12.0 6 June
+p1 211,76 F5 8.5 DATE
+p1 589,100 F7 13.0 Mr Davies
+p1 562,76 F5 8.5 SWIMMING TEACHER

@@ -1,0 +1,39 @@
+slide 1 (5 shapes)
+  Plant-Based Delights
+  Seasonal Vegan Cuisine
+slide 2 (7 shapes)
+  A colorful selection of vegan dishes
+  Plant-Based Delights
+slide 3 (11 shapes)
+  Appetizers
+  Start your meal with these fresh and flavorful appetizers.
+  Avocado Toast with Berries
+  Tofu Tacos with Cilantro Lime Crema
+  Chickpea Stuffed Peppers
+  Miso Soup with Tofu and Noodles
+slide 4 (8 shapes)
+  Main Courses
+  Delicious and hearty main dishes that celebrate the power of plant-based proteins.
+  Lentil Curry with Tofu
+  Grilled Chicken with Quinoa and Asparagus
+  Baked Veggie Burgers with Tofu Pansers
+  Lentil and Tomato Stew
+  Tofu and Lentil Curry
+slide 5 (9 shapes)
+  Desserts
+  Sweet treats made with plant-based ingredients and seasonal flavors.
+  Mango Sticky Rice with Coconut Milk
+  Mint Chocolate Cake
+  Berry Tart with Vanilla Ice Cream
+  Banana Bread with Meringue
+  Mango and Coconut Smoothie
+slide 6 (7 shapes)
+  Dietary Notes
+  Gluten-Free: Check the menu for gluten-free options.
+  Nut-Free: We offer nut-free options for those with nut allergies.
+  Vegetarian: All dishes are vegetarian and suitable for vegetarians.
+  Dietary Options
+  We offer a variety of dishes to suit all dietary needs.
+  Gluten-Free Options
+  Nut-Free Options
+  Vegetarian Options

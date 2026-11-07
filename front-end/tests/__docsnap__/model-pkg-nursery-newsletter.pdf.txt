@@ -1,0 +1,29 @@
+p1 51,778 F2 26.0 Happy New Month!
+p1 51,761 F3 12.0 A Friendly Welcome to Our Nursery
+p1 51,428 F3 8.5 A sweet moment captured in our nursery
+p1 51,405 F1 10.5 It's time to welcome our new members and share some fun tips, cute photos, and more!
+p1 77,368 F2 15.0 Tips for New Parents
+p1 65,347 F2 10.5 Start with a warm hug
+p1 177,347 F1 10.5  Your baby is going to love you!
+p1 65,329 F2 10.5 Read a bedtime story
+p1 174,329 F1 10.5 to help your baby calm down.
+p1 65,311 F2 10.5 Stay hydrated
+p1 137,311 F1 10.5  Water is the best friend of your little one.
+p1 77,274 F2 15.0 Cute Photos of Our Babies
+p1 65,252 F1 10.5 [Picture 1] - A baby with a happy smile and a sippy cup
+p1 65,235 F1 10.5 [Picture 2] - A baby sleeping peacefully in a crib
+p1 65,217 F1 10.5 [Picture 3] - A baby learning to crawl with a toy
+p1 65,199 F1 10.5 [Picture 4] - A baby playing with a stuffed animal
+p1 51,176 F2 9.5 From
+p1 102,176 F1 10.0 [Your Name]
+p1 51,158 F2 9.5 To
+p1 102,158 F1 10.0 [Recipient's Name]
+p1 51,140 F2 9.5 Date
+p1 102,140 F1 10.0 [Date]
+p1 51,122 F2 9.5 Location
+p1 102,122 F1 10.0 [Your Nursery Address]
+p1 51,104 F2 9.5 Contact
+p1 102,104 F1 10.0 [Your Email] | [Your Phone Number]
+p1 529,28 F1 8.0 1 / 2
+p2 71,766 F2 13.0 Join the Newsletter!
+p2 529,28 F1 8.0 2 / 2

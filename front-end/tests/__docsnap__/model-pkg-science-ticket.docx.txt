@@ -1,0 +1,13 @@
+[Title] Science Fair Ticket
+[Subtitle] Annual Science Fair 2025
+[Banner] 
+A vibrant science lab with students and teachers working on experiments
+Event
+Annual Science Fair
+Date
+April 5th, 2025
+Location
+Greenfield High School, School Gymnasium
+Price
+$10 for students | $15 for adults
+Purchase Ticket

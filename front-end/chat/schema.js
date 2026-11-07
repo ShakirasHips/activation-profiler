@@ -77,7 +77,9 @@ export const BLOCKS = {
   panel: ['panel', 'band', 'block', 'card'],
   bottom: ['bottom', 'foot', 'footer-block'],
   // A grouping with nothing of its own (a column inside ::: columns, a section): its blocks as they are.
-  group: ['column', 'col', 'section', 'div', 'group', 'row', 'left', 'right', 'table', 'checklist', 'list', 'caption'],
+  group: ['column', 'col', 'section', 'div', 'group', 'row', 'left', 'right', 'table', 'checklist', 'list'],
+  // A picture's caption written as a block of its own (the 4B's "::: caption | Live data…").
+  caption: ['caption', 'figcaption'],
 };
 const ALIAS = Object.fromEntries(Object.entries(BLOCKS).flatMap(([k, names]) => names.map((n) => [n, k])));
 
@@ -98,6 +100,8 @@ function front(text) {
   return { meta, body: lines.slice(i).join('\n') };
 }
 
+// The blocks that hold no blocks of their own.
+const LEAF = new Set(['stats', 'chart', 'picture', 'fields', 'signature', 'contents', 'action', 'pagebreak', 'quote', 'caption', 'footer', 'header']);
 // "::: name args" opens a block, ":::" alone closes the innermost; the args after the name, split at " | ".
 const OPEN = /^\s*:{3,}\s*\{?\s*\.?([A-Za-z][\w-]*)\s*\}?\s*(.*?)\s*$/, CLOSE = /^\s*:{3,}\s*$/;
 const PICTURE = /^\s*!\[([^\]]*)\]\(([^)]*)\)\s*$/, NOTE = /^\s*\[\^([^\]]+)\]:\s*(.*)$/, BREAK = /^\s*(\\pagebreak|\\newpage|<!--\s*page ?break\s*-->)\s*$/i;
@@ -110,6 +114,9 @@ function tidyLines(lines) {
     const tail = /^(.*\S)\s+:{3,}\s*$/.exec(l);
     if (tail) { out.push(tail[1], ':::'); continue; }
     const lead = /^\s*:{3,}\s*([^A-Za-z{.\s].*)$/.exec(l);
+    // A sentence after the marks ("::: What to bring is on the back", "::: The end"): text, not a block of that name.
+    const said = /^\s*:{3,}\s*([A-Za-z][\w'-]*)\s+([^|]+)$/.exec(l);
+    if (said && !ALIAS[said[1].toLowerCase()] && said[2].trim().split(/\s+/).length >= 2) { out.push(`${said[1]} ${said[2].trim()}`); continue; }
     out.push(lead ? lead[1] : l);
   }
   return out;
@@ -143,7 +150,19 @@ function blocksIn(lines, notes) {
         inner.push(lines[j]);
       }
       const name = open[1].toLowerCase(), args = open[2].replace(/^\|\s*/, '').split(/\s+\|\s+/).map((s) => s.trim()).filter(Boolean);
-      out.push(block(ALIAS[name] ?? 'unknown', name, args, inner, notes));
+      const type = ALIAS[name] ?? 'unknown';
+      // A block that holds no blocks (tiles, a chart, fields, a picture, a button…) ends at the next block or heading
+      // where its close was left out (the 0.8B's chart swallowed the rest of its deck; the 4B nested a caption in a
+      // picture in a split, none closed).
+      if (LEAF.has(type)) {
+        const stop = inner.findIndex((l) => (OPEN.exec(l) && !CLOSE.test(l)) || /^\s*#{1,6}\s/.test(l));
+        if (stop >= 0) {
+          out.push(block(type, name, args, inner.slice(0, stop), notes));
+          i += stop;
+          continue;
+        }
+      }
+      out.push(block(type, name, args, inner, notes));
       i = j;
       continue;
     }
@@ -238,6 +257,8 @@ function block(type, name, args, inner, notes) {
       for (let k = 0; k < list.length; k++) {
         const key = /^key\s*:\s*(.+)$/i.exec(list[k]), value = /^value\s*:\s*(.+)$/i.exec(list[k + 1] ?? '');
         if (key && value) { fields.push([key[1].trim(), value[1].trim()]); k++; continue; }
+        // "- Key: Automated lead scoring" with no value: the words alone.
+        if (key) { fields.push(['', key[1].trim()]); continue; }
         const m = /^([^:]{1,40}):\s*(.*)$/.exec(list[k]);
         fields.push(m ? [m[1].trim(), m[2].trim()] : ['', list[k]]);
       }
@@ -263,6 +284,7 @@ function block(type, name, args, inner, notes) {
       return { type, text, more: args.length && lines.length ? lines.join(' ') : lines.slice(1).join(' ') };
     }
     case 'pagebreak': return { type };
+    case 'caption': return { type, text: inl([args.join(' — '), ...inner].join(' ').trim()) };
     case 'split': {
       const side = /^(left|right)\b/i.exec(args[0] ?? '')?.[1].toLowerCase() ?? 'left';
       if (/^(left|right)\b/i.test(args[0] ?? '')) args.shift();
@@ -321,7 +343,8 @@ export const isSchema = (text) => /^\s*:{3,}\s*\w/m.test(String(text ?? '')) || 
 
 const PAGES = { a4: [595.28, 841.89], a5: [419.53, 595.28], a3: [841.89, 1190.55], letter: [612, 792], legal: [612, 1008], square: [595.28, 595.28], 'business card': [255.12, 155.91], postcard: [419.53, 297.64], dl: [283.46, 595.28] };
 function pageSize(meta) {
-  const p = String(meta.page ?? meta.size ?? 'A4').toLowerCase();
+  // A card or an invitation is A5 unless a page is named (as the forms make them).
+  const p = String(meta.page ?? meta.size ?? (/\b(card|invitation|invite|postcard|save the date)\b/i.test(meta.type ?? '') && !/business/i.test(meta.type ?? '') ? 'A5' : 'A4')).toLowerCase();
   const px = /(\d{3,5})\s*[x×]\s*(\d{3,5})/.exec(p);
   let [w, h] = px ? (() => { const a = Number(px[1]), b = Number(px[2]), k = 841.89 / Math.max(a, b); return [a * k, b * k]; })()
     : PAGES[Object.keys(PAGES).find((k) => p.includes(k)) ?? 'a4'];
@@ -510,6 +533,10 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   }
   const startY = y;
 
+  const footBlocks = doc.blocks.filter((b) => b.type === 'bottom');
+  // A box taller than most of a page can't be drawn whole: its blocks flow as they are instead (a split of the 4B's
+  // with everything after it inside ran off its page).
+  const tooTall = (h) => h > (H - 2 * M) * 0.85;
   // --- Atoms: pieces of a block with their height, drawn at (x, y) in a frame `w` wide ---
   const font = (b) => (b ? body.b : body.r);
   const lineAtoms = (text, w, { f = body.r, size = S(10.5), colour = t.ink, lead = 1.45, al = align, indent = 0, first = null, after = S(6), just = justify } = {}) => {
@@ -677,11 +704,14 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
         const inner = b.blocks.flatMap((x) => atomsOf(x, w - S(26), 'left'));
         const label = b.title || (b.tone !== 'box' ? b.tone[0].toUpperCase() + b.tone.slice(1) : '');
         const tone = { warning: 'C0392B', caution: 'C0392B', important: 'B5652B', tip: '2E7D32' }[b.tone] ?? t.accent;
-        const lh = label ? S(16) : 0, h = S(10) + lh + inner.reduce((s, a) => s + a.h, 0) + S(6);
+        // Its title wrapped to the box (a long one ran past its edge).
+        const titleLines = label ? c.wrap(label, S(10), w - S(26), body.b) : [];
+        const lh = titleLines.length ? titleLines.length * S(13) + S(3) : 0, h = S(10) + lh + inner.reduce((s, a) => s + a.h, 0) + S(6);
+        if (tooTall(h)) return [...(label ? atomsOf({ type: 'heading', level: 3, runs: [{ t: label }] }, w, al) : []), ...b.blocks.flatMap((x) => atomsOf(x, w, al))];
         return [{ h: h + S(8), draw: (x, yy, ww) => {
           c.rect(x, yy, ww, h, mix(t.paper, tone, 0.09));
           c.rect(x, yy, S(3), h, tone);
-          if (label) c.text(label, x + S(14), yy + S(8) + S(10), { font: body.b, size: S(10), colour: tone });
+          titleLines.forEach((l, k) => c.text(l, x + S(14), yy + S(8) + S(10) + k * S(13), { font: body.b, size: S(10), colour: tone }));
           let by = yy + S(8) + lh;
           for (const a of inner) { a.draw(x + S(14), by, ww - S(26)); by += a.h; }
         } }];
@@ -730,10 +760,12 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
         } }];
       }
       case 'centre': return b.blocks.flatMap((x) => atomsOf(x, w, 'centre'));
+      case 'caption': return b.text ? lineAtoms(b.text, w, { f: body.i, size: S(8.5), colour: muted(t), al: 'centre', after: S(8) }) : [];
       case 'split': {
         // The picture on its side, the blocks beside it, as tall as the taller.
         const half = (w - S(14)) / 2, inner = b.blocks.flatMap((x) => atomsOf(x, half, al === 'centre' ? 'centre' : 'left'));
         const ih = inner.reduce((s2, a) => s2 + a.h, 0), ph = Math.max(ih, half * 1.1 * (piece ? pics : 0.8));
+        if (tooTall(ph)) return [pictureAtom({ shape: 'wide', size: 'half', side: b.side, about: b.about, caption: '' }, w), ...b.blocks.flatMap((x) => atomsOf(x, w, al))];
         return [{ h: ph + S(10), draw: (x, yy, ww) => {
           const px = b.side === 'right' ? x + ww - half : x, tx = b.side === 'right' ? x : x + half + S(14);
           c.rect(px, yy, half, ph, soft(t, 0.13));
@@ -751,6 +783,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
         const inner = b.blocks.flatMap((x) => atomsOf(x, w - S(28), al));
         Object.assign(t, keep);
         const h = inner.reduce((s2, a) => s2 + a.h, 0) + S(24);
+        if (tooTall(h)) return b.blocks.flatMap((x) => atomsOf(x, w, al));
         return [{ h: h + S(8), draw: (x, yy, ww) => {
           c.rect(x, yy, ww, h, named);
           Object.assign(t, { ink: on, head: on, accent: on });
@@ -759,7 +792,8 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
           Object.assign(t, keep);
         } }];
       }
-      case 'bottom': return [];
+      // A foot block at the top level goes to the page's foot (below); one left inside another block, in its place.
+      case 'bottom': return footBlocks.includes(b) ? [] : b.blocks.flatMap((x) => atomsOf(x, w, al));
       case 'group': return b.blocks.flatMap((x) => atomsOf(x, w, al));
       case 'columns': return [{ columns: true, n: b.n, blocks: b.blocks, h: 0, draw: () => {} }];
       case 'pagebreak': return [{ h: 0, breakAfter: true, draw: () => {} }];
@@ -1024,6 +1058,7 @@ export function schemaMarkdown(text) {
       if ((name === 'callout' || name === 'chart' || name === 'sidebar') && args.length) out.push(`**${args.filter((a) => !/^(note|tip|warning|info|important|caution|bar|line|pie|column|donut)$/i.test(a)).join(' — ') || args[0]}**`, '');
       else if (name === 'picture') { const words = args.filter((a) => !/^(wide|tall|square|full|small|banner|icon|quarter|third|half|whole|left|right|centre|center|\s)+$/i.test(a)); if (words.length) out.push(`*${words.at(-1)}*`, ''); }
       else if (name === 'action' && args.length) out.push(`**${args.join(' — ')}**`, '');
+      else if (name === 'caption' && args.length) out.push(`*${args.join(' — ')}*`, '');
       else if (name === 'quote' && args.length) stack[stack.length - 1] = `quote|${args[0]}`;
       continue;
     }

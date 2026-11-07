@@ -1,0 +1,30 @@
+p1 51,778 F2 26.0 Quarterly Sales Report
+p1 77,710 F2 15.0 Key Performance Indicators
+p1 65,689 F1 10.5 125% increase in total sales
+p1 65,671 F1 10.5 25% rise in revenue
+p1 65,653 F1 10.5 30% increase in customer satisfaction
+p1 65,635 F1 10.5 15% reduction in operational costs
+p1 51,611 F2 10.5 Sales Growth Trend
+p1 72,452 F1 7.5 0
+p1 68,490 F1 7.5 60
+p1 64,527 F1 7.5 120
+p1 64,565 F1 7.5 180
+p1 64,602 F1 7.5 240
+p1 132,552 F1 7.5 150
+p1 247,571 F1 7.5 180
+p1 362,589 F1 7.5 210
+p1 477,608 F1 7.5 240
+p1 133,443 F1 8.0 Q1
+p1 248,443 F1 8.0 Q2
+p1 363,443 F1 8.0 Q3
+p1 478,443 F1 8.0 Q4
+p1 57,410 F2 9.5 Sales Metric
+p1 513,410 F2 9.5 Value
+p1 57,388 F2 9.5 Total Sales
+p1 518,388 F2 9.5 2400
+p1 57,366 F1 9.5 Revenue Growth
+p1 514,366 F1 9.5 125%
+p1 57,345 F1 9.5 Customer Satisfaction
+p1 520,345 F1 9.5 30%
+p1 57,323 F1 9.5 Operational Costs
+p1 520,323 F1 9.5 15%

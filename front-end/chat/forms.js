@@ -139,7 +139,7 @@ export function formOf(question, kind) {
 
 // An example of each form (a header filled in, then a body) shown to the model: small models copy an empty header as
 // it is (the 0.8B wrote the template back, every value empty, 2026-11-06), but follow an example.
-const EXAMPLES = {
+export const EXAMPLES = {
   card: ['a birthday card from Anna to her brother Tom', 'occasion: birthday\nto: Tom\nfrom: Anna\ngreeting: Happy Birthday, Tom!', 'Another year older and still my favourite brother! I hope today is full of good food, good friends and a very large cake.\n\nLots of love,\nAnna'],
   invitation: ["an invitation to Ruth's 40th birthday dinner", 'event: birthday dinner\nnames: Ruth is turning 40\nheadline: Please join us to celebrate\ndate: Friday 9 May\ntime: 7.30pm\nplace: The Olive Tree\naddress: 4 Station Road, Bath\nrsvp: to Mark by 1 May\ndress: Smart casual', 'for an evening of food, wine and good company'],
   cv: ['a CV for a junior web developer', 'name: Leo Grant\ntitle: Junior Web Developer\nemail: leo.grant@example.com\nphone: 07700 900111\nlocation: Leeds\nwebsite: github.com/leogrant', '## Profile\nSelf-taught web developer who builds fast, accessible sites.\n\n## Experience\n### Web Developer — Pixel Co\n2023 – Present · Leeds\n- Built 12 client websites in HTML, CSS and JavaScript\n\n## Education\n### Coding Bootcamp — Northcoders\n2022\n\n## Skills\n- HTML and CSS\n- JavaScript'],

@@ -1,0 +1,15 @@
+p1 64,772 F6 17.0 Joe Bloggs
+p1 64,759 F5 9.5 12 Oak Street
+p1 64,746 F5 9.5 Bristol
+p1 64,733 F5 9.5 BS1 2AB
+p1 494,685 F5 11.0 2 March
+p1 64,659 F5 11.0 Highways Team
+p1 64,645 F5 11.0 Bristol City Council
+p1 64,631 F5 11.0 College Green
+p1 64,617 F5 11.0 Bristol
+p1 64,603 F5 11.0 BS1 5TR
+p1 64,571 F6 11.5 Broken street light on Oak Street
+p1 64,533 F5 11.0 Dear Highways Team,
+p1 64,508 F5 11.0 The street light outside 12 Oak Street has not worked for three weeks. Please could you repair it.
+p1 64,482 F5 11.0 Yours faithfully,
+p1 64,467 F5 11.0 Joe Bloggs

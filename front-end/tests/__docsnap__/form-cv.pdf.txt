@@ -1,0 +1,20 @@
+p1 44,792 F2 26.0 Leo Grant
+p1 44,770 F1 13.0 Junior Web Developer
+p1 59,745 F1 9.0 leo.grant@example.com
+p1 188,745 F1 9.0 07700 900111
+p1 276,745 F1 9.0 Leeds
+p1 332,745 F1 9.0 github.com/leogrant
+p1 44,692 F2 10.0 PROFILE
+p1 44,659 F1 10.5 Self-taught web developer who builds fast, accessible sites.
+p1 44,635 F2 10.0 EXPERIENCE
+p1 44,601 F2 11.5 Web Developer
+p1 302,601 F1 9.5 2023  Present
+p1 44,587 F3 10.0 Pixel Co · Leeds
+p1 56,571 F1 10.0 Built 12 client websites in HTML, CSS and JavaScript
+p1 44,547 F2 10.0 EDUCATION
+p1 44,513 F2 11.5 Coding Bootcamp
+p1 346,513 F1 9.5 2022
+p1 44,499 F3 10.0 Northcoders
+p1 393,692 F2 10.0 SKILLS
+p1 405,659 F1 9.5 HTML and CSS
+p1 405,643 F1 9.5 JavaScript

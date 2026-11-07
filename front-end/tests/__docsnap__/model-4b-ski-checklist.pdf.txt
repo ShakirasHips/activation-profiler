@@ -1,0 +1,79 @@
+p1 51,778 F2 26.0 ASPEN WINTER ESCAPE
+p1 51,761 F3 12.0 December 20th  28th, 2025
+p1 63,630 F2 22.0 8 Days
+p1 63,615 F1 8.5 [ ] Duration
+p1 231,634 F2 17.8 Aspen, Colorado
+p1 231,619 F1 8.5 [ ] Location
+p1 399,630 F2 22.0 $3,500
+p1 399,615 F1 8.5 [ ] Budget Cap
+p1 51,565 F2 12.5 Pre-Trip Essentials
+p1 51,548 F2 9.5 [ ] Ski Pass
+p1 128,548 F1 10.0 8-Day Aspen Mountain Pass (or local equivalent)
+p1 51,530 F2 9.5 [ ] Rental Gear
+p1 128,530 F1 10.0 Skis, Boots, Poles, Helmet
+p1 51,512 F2 9.5 [ ] Clothing
+p1 128,512 F1 10.0 Insulated jacket, snow pants, gloves, wool socks
+p1 51,494 F2 9.5 [ ] Footwear
+p1 128,494 F1 10.0 Warm boots for walking, closed-toe shoes
+p1 51,476 F2 9.5 [ ] Documents
+p1 128,476 F1 10.0 Driver's license, ID, credit card
+p1 51,446 F2 12.5 Packing Checklist
+p1 65,429 F1 10.5 Ski pass purchased and activated
+p1 65,411 F1 10.5 Rental equipment reserved or purchased
+p1 65,394 F1 10.5 Winter clothing layered (base, mid, outer)
+p1 65,376 F1 10.5 Sun protection (lip balm, sunglasses, sunscreen)
+p1 65,358 F1 10.5 Travel insurance policy active
+p1 65,340 F1 10.5 Emergency contact list saved
+p1 65,323 F1 10.5 Cash and digital payment methods ready
+p1 51,288 F2 12.5 Financial Overview
+p1 51,269 F2 10.5 Winter Trip Budget
+p1 72,110 F1 7.5 0
+p1 64,148 F1 7.5 875
+p1 62,185 F1 7.5 1.8k
+p1 62,223 F1 7.5 2.6k
+p1 62,260 F1 7.5 3.5k
+p1 120,176 F1 7.5 1.4k
+p1 212,163 F1 7.5 1.1k
+p1 304,142 F1 7.5 600
+p1 396,133 F1 7.5 400
+p1 488,266 F1 7.5 3.5k
+p1 112,101 F1 8.0 Lodging
+p1 208,101 F1 8.0 Meals
+p1 286,101 F1 8.0 Skiing & Gear
+p1 378,101 F1 8.0 Travel & Misc
+p1 486,101 F1 8.0 Total
+p1 529,28 F1 8.0 1 / 4
+p2 51,769 F2 12.5 Travel Insurance
+p2 177,732 F3 15.0 - [ ] Who: Adventure Safety Board
+p2 178,714 F1 9.5  "Travel insurance is non-negotiable for mountain trips."
+p2 51,675 F2 12.5 Slide 1: Arrival & Check-in
+p2 77,643 F2 15.0 DAY 1-2: ARRIVAL & SETTLE IN
+p2 65,622 F1 10.5 Fly into Aspen-Pitkin County Airport
+p2 65,604 F1 10.5 Pick up rental car or use shuttle
+p2 65,586 F1 10.5 Check into lodge (Budget: ~$700/night)
+p2 65,569 F1 10.5 Dinner: Local dining experience (Budget: ~$150/day)
+p2 51,245 F2 12.5 Slide 2: On the Mountain
+p2 77,213 F2 15.0 DAY 3-5: FULL DAY SKIING
+p2 65,192 F1 10.5 Head to Aspen Mountain or Snowmass
+p2 65,174 F1 10.5 Utilize 8-day pass (Budget: ~$200)
+p2 65,156 F1 10.5 Rent gear if not using own (Budget: ~$100)
+p2 65,138 F1 10.5 Enjoy après-ski activities (Budget: ~$50/day)
+p2 529,28 F1 8.0 2 / 4
+p3 51,686 F1 10.5 What the picture shows: The thrill of Aspen slopes.
+p3 51,547 F2 12.5 Slide 3: Local Exploration
+p3 77,516 F2 15.0 DAY 6-7: ASPEN TOWN & CULTURE
+p3 65,494 F1 10.5 Visit the Aspen Art Museum
+p3 65,476 F1 10.5 Explore the Old Main Street
+p3 65,459 F1 10.5 Book a dinner reservation (Budget: ~$120/night)
+p3 65,441 F1 10.5 Shop for souvenirs (Budget: ~$100 total)
+p3 51,374 F2 12.5 Slide 4: Departure
+p3 77,342 F2 15.0 DAY 8: RETURN HOME
+p3 65,321 F1 10.5 Final ski session or town stroll
+p3 65,303 F1 10.5 Return rental car/equipment
+p3 320,418 F1 10.5 Pack and fly out
+p3 320,400 F1 10.5 Review expenses against $3,500 cap
+p3 326,363 F2 13.0 Download full itinerary PDF
+p3 529,28 F1 8.0 3 / 4
+p4 51,744 F1 9.0 [ ] Name: Travel Planner
+p4 182,744 F1 9.0 [ ] Role: Winter Trip Coordinator
+p4 529,28 F1 8.0 4 / 4

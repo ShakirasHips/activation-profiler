@@ -1,0 +1,22 @@
+p1 50,790 F2 10.0 AGENDA
+p1 50,760 F2 24.0 Book Club
+p1 70,734 F1 10.0 Thursday 5 June
+p1 188,734 F1 10.0 19:00
+p1 258,734 F1 10.0 The Library Café
+p1 376,734 F1 10.0 Sue
+p1 50,678 F2 10.5 19:00
+p1 113,677 F2 9.5 1
+p1 136,678 F2 11.5 Welcome
+p1 136,663 F1 9.5 Sue
+p1 521,678 F1 10.0 5 min
+p1 50,630 F2 10.5 19:05
+p1 113,629 F2 9.5 2
+p1 136,630 F2 11.5 Discussion of this month's book
+p1 136,615 F1 9.5 everyone
+p1 515,630 F1 10.0 40 min
+p1 50,582 F2 10.5 19:45
+p1 113,581 F2 9.5 3
+p1 136,582 F2 11.5 Choose next month's book
+p1 136,567 F1 9.5 Sue
+p1 515,582 F1 10.0 10 min
+p1 422,538 F3 10.0 55 minutes, ending at 19:55

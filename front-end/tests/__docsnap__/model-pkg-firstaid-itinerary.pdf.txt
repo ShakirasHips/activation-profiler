@@ -1,0 +1,41 @@
+p1 51,778 F2 26.0 First Aid Basics Workshop Itinerary
+p1 77,710 F2 15.0 Overview
+p1 51,689 F1 10.5 This itinerary is designed to provide a comprehensive and engaging experience for participants who are
+p1 51,673 F1 10.5 interested in first aid. It includes a 2-hour CPR workshop, a 1-hour wound care session, a 30-minute
+p1 51,658 F1 10.5 defibrillator demo, emergency contact procedures, and hands-on practice.
+p1 77,621 F2 15.0 Workshop 1: CPR Basics (2 Hours)
+p1 51,600 F1 10.5 This session is designed to teach essential life-saving techniques for CPR, including chest compressions,
+p1 51,584 F1 10.5 rescue breaths, and the use of an automated external defibrillator (AED).
+p1 51,285 F3 8.5 A demonstration of CPR techniques
+p1 77,247 F2 15.0 Workshop 2: Wound Care (1 Hour)
+p1 51,226 F1 10.5 This session focuses on the care and treatment of wounds, including cleaning, packing, and monitoring for
+p1 51,210 F1 10.5 complications.
+p1 529,28 F1 8.0 1 / 4
+p2 51,504 F3 8.5 A demonstration of wound care techniques
+p2 77,466 F2 15.0 Workshop 3: Automated External Defibrillator (AED) Demo (30
+p2 77,448 F2 15.0 Minutes)
+p2 51,426 F1 10.5 This session includes a live demonstration of how to use an AED, including checking the device,
+p2 51,411 F1 10.5 administering CPR, and recognizing shock.
+p2 51,111 F3 8.5 A live demonstration of AED usage
+p2 529,28 F1 8.0 2 / 4
+p3 77,766 F2 15.0 Emergency Contact Procedures (30 Minutes)
+p3 51,744 F1 10.5 This session covers the steps to take in case of an emergency, including contacting local emergency
+p3 51,729 F1 10.5 services, ensuring safety, and documenting the incident.
+p3 51,430 F3 8.5 A demonstration of emergency contact procedures
+p3 77,392 F2 15.0 Hands-On Practice Component
+p3 51,371 F1 10.5 This session includes hands-on practice with CPR, wound care, and AED use to ensure participants are
+p3 51,355 F1 10.5 comfortable and confident in their skills.
+p3 529,28 F1 8.0 3 / 4
+p4 51,504 F3 8.5 Hands-on practice with first aid
+p4 77,466 F2 15.0 Additional Resources
+p4 51,444 F1 10.5 Participants are encouraged to consult with local emergency services and healthcare professionals for
+p4 51,429 F1 10.5 more detailed information.
+p4 51,406 F2 9.5 Date
+p4 98,406 F1 10.0 [Insert Date]
+p4 51,388 F2 9.5 Time
+p4 98,388 F1 10.0 [Insert Time]
+p4 51,370 F2 9.5 Venue
+p4 98,370 F1 10.0 [Insert Venue]
+p4 51,352 F2 9.5 Contact
+p4 98,352 F1 10.0 [Insert Contact Information]
+p4 529,28 F1 8.0 4 / 4

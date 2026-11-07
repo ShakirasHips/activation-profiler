@@ -1,0 +1,13 @@
+[Heading1] School Camp Checklist
+For Year 6 camp at Lake Hollow, 12–14 March.
+[Heading2] Sleeping
+[ListParagraph] ☐	Sleeping bag
+[ListParagraph] ☐	Pillow
+[ListParagraph] ☐	Torch and spare batteries
+[Heading2] Clothes
+[ListParagraph] ☐	Waterproof jacket
+[ListParagraph] ☐	2 warm jumpers
+[ListParagraph] ☐	Hiking boots
+[Heading2] Please do not bring
+[ListParagraph] Phones or tablets
+[ListParagraph] Sweets

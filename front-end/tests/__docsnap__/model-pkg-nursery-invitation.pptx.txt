@@ -1,0 +1,11 @@
+slide 1 (7 shapes)
+  Tiny Explorers Welcome
+  Join Us for a Day of Fun, Learning, and Growth
+slide 2 (8 shapes)
+  A day of fun and discovery
+  Tiny Explorers Welcome
+  Date: [date]
+  Time: [time]
+  Location: [location]
+  RSVP: [RSVP link]
+  RSVP Note: Let's make this day a journey into the world of learning! We're excited to welcome our new little explorers.

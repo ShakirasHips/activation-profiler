@@ -1,0 +1,9 @@
+p1 193,518 F9 32.0 Sunday Brunch
+p1 268,498 F7 12.0 10am  1pm
+p1 269,440 F6 12.0 PLATES
+p1 258,410 F6 13.0 Eggs Benedict
+p1 197,396 F7 10.5 poached eggs, ham and hollandaise on a muffin
+p1 272,370 F6 13.0 Pancakes
+p1 246,356 F7 10.5 maple syrup and berries
+p1 269,328 F6 12.0 DRINKS
+p1 246,298 F6 13.0 Fresh orange juice

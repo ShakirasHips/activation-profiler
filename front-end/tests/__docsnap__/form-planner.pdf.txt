@@ -1,0 +1,18 @@
+p1 36,545 F2 24.0 Our Week of Dinners
+p1 36,525 F3 11.5 Week of 3 March
+p1 46,486 F2 10.0 Day
+p1 248,486 F2 10.0 Breakfast
+p1 469,486 F2 10.0 Lunch
+p1 681,486 F2 10.0 Dinner
+p1 46,460 F2 10.5 Monday
+p1 174,461 F1 9.5 Porridge
+p1 387,461 F1 9.5 Soup and bread
+p1 601,461 F1 9.5 Chicken stir fry
+p1 46,396 F2 10.5 Tuesday
+p1 174,397 F1 9.5 Yoghurt and fruit
+p1 387,397 F1 9.5 Leftover stir fry
+p1 601,397 F1 9.5 Spaghetti bolognese
+p1 46,331 F2 10.5 Wednesday
+p1 174,332 F1 9.5 Toast
+p1 387,332 F1 9.5 Jacket potatoes
+p1 601,332 F1 9.5 Fish pie

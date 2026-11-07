@@ -1,0 +1,39 @@
+[Title] Verdant Palate
+[Subtitle] Seasonal Plant-Based Cuisine
+[Heading2] Appetizers
+[ListParagraph] Savory Tofu Tempura Crispy battered tofu served with miso ponzu and seasonal bok choy.
+[ListParagraph] ☐	Gluten-Free
+[ListParagraph] ☐	Nut-Free
+[ListParagraph] Roasted Lentil & Herb Crostini Toasted sourdough topped with creamy roasted lentils, fresh herbs, and a lemon-tahini drizzle.
+[ListParagraph] ☐	Vegan
+[ListParagraph] ☐	Gluten-Free Option Available (Rice Crust)
+[ListParagraph] Seasonal Grilled Portobello Smoky mushroom caps stuffed with quinoa, roasted red peppers, and sun-dried tomatoes.
+[ListParagraph] ☐	Gluten-Free
+[Heading2] Main Courses
+[ListParagraph] Miso Glazed Chickpea Curry Rich coconut milk curry featuring crispy chickpeas, spinach, and turmeric, served over jasmine rice.
+[ListParagraph] ☐	High Protein
+[ListParagraph] ☐	Nut-Free
+[ListParagraph] Pan-Seared Tofu with Wild Rice Golden tofu cubes in a ginger-soy glaze, accompanied by wild rice pilaf and steamed broccoli.
+[ListParagraph] ☐	Gluten-Free (Check sauce for soy)
+[ListParagraph] ☐	Nut-Free
+[ListParagraph] Stuffed Bell Peppers Large bell peppers filled with a hearty mixture of black beans, corn, kale, and spices, topped with a vegan mozzarella.
+[ListParagraph] ☐	Vegetarian
+[ListParagraph] ☐	Gluten-Free
+[Heading2] Desserts
+[ListParagraph] Dark Chocolate Avocado Mousse Silky chocolate mousse made with ripe avocados, topped with fresh raspberries.
+[ListParagraph] ☐	Nut-Free (Check for almond extract)
+[ListParagraph] ☐	Gluten-Free
+[ListParagraph] Seasonal Fruit Tart Fresh seasonal berries and melon on a crisp almond crust (nut-free option available).
+[ListParagraph] ☐	Fresh Ingredients
+[ListParagraph] ☐	Gluten-Free Crust Available
+100% Plant-Based
+Value
+Seasonal & Sustainable
+Label
+Chef's Note
+Our kitchen is committed to using locally sourced, seasonal ingredients to ensure the freshest taste. Please inform us of any allergies or dietary restrictions when ordering.
+Gluten-Free Options
+Clearly marked on the menu
+Nut-Free Guarantee
+Yes, for all items except specific toppings
+Elena Vance, Head Chef

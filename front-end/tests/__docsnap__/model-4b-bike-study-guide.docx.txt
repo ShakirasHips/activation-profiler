@@ -1,0 +1,73 @@
+[Title] Bike Maintenance & Repair Basics
+[Subtitle] Your Essential Guide to Assisting Customers
+[Banner] 
+[Heading2] Getting Started
+Welcome to the team! This guide covers the fundamentals you need to help your customers with their bicycles.
+Safety First
+Tools Required
+Common Issues
+[Heading3] Essential Tools
+You will need these basic tools for most repairs:
+[ListParagraph] Adjustable wrench
+[ListParagraph] Hex keys (Allen wrenches)
+[ListParagraph] Bike pump
+[ListParagraph] Tire levers
+[ListParagraph] Chain whip
+[ListParagraph] Chain breaker
+[ListParagraph] Multi-bit screwdriver set
+A complete toolkit setup on a workbench
+[Heading2] Safety First
+Always wear appropriate safety gear when working on bikes.
+[ListParagraph] Wear closed-toe shoes to protect feet from tools and parts.
+[ListParagraph] Use eye protection when removing spokes or working with chains.
+[ListParagraph] Keep the work area clear of trip hazards.
+Safety Check
+Remember: If a customer is unsure about a repair, recommend they bring it to a professional mechanic.
+[Heading2] Common Maintenance Tasks
+[Heading3] Tire Maintenance
+Check tire pressure weekly.
+[ListParagraph] Use a gauge to measure PSI.
+[ListParagraph] Inflate to the recommended range on the tire sidewall.
+[ListParagraph] Look for cuts, punctures, or embedded objects.
+25 PSI
+Typical Road Bike Pressure
+Tire Pressure Guide (Low, Ideal, High)
+[Heading3] Chain Care
+A clean chain extends the life of your bike.
+[ListParagraph] Clean the chain with a degreaser.
+[ListParagraph] Dry it thoroughly.
+[ListParagraph] Apply lubricant to the rollers.
+[ListParagraph] Wipe off excess oil.
+[Heading3] Brake Adjustments
+Ensure brakes stop the bike effectively.
+[ListParagraph] Check cable tension.
+[ListParagraph] Adjust pads for proper clearance.
+[ListParagraph] Test stopping power before letting the customer ride.
+[Heading2] Troubleshooting Common Issues
+Symptom
+Possible Cause
+Quick Fix
+Bike won't start
+Chain too tight or loose
+Adjust derailleur or tensioner
+Wobbly handlebars
+Loose stem bolts
+Tighten stem bolts with wrench
+No brakes
+Worn pads or loose cable
+Replace pads or adjust cable tension
+Hard to pedal
+Low tire pressure
+Inflate tires to correct PSI
+[Heading2] Customer Service Tips
+[ListParagraph] Ask the customer what they are experiencing.
+[ListParagraph] Explain the fix clearly in simple terms.
+[ListParagraph] Provide a quote before starting work.
+[ListParagraph] Get a signature on any work orders.
+[Employee Name], Bike Repair Technician
+[Heading2] Next Steps
+[ListParagraph] Practice on a spare bike.
+[ListParagraph] Review this guide weekly.
+[ListParagraph] Ask senior staff for clarification on complex issues.
+Start your first repair today
+This guide is a starting point. Always refer to manufacturer manuals for specific bike models.

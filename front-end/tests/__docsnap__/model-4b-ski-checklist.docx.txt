@@ -1,0 +1,70 @@
+[Title] Aspen Winter Escape
+[Subtitle] December 20th – 28th, 2025
+[Banner] 
+8 Days
+[ ] Duration
+Aspen, Colorado
+[ ] Location
+$3,500
+[ ] Budget Cap
+[Heading3] Pre-Trip Essentials
+[ ] Ski Pass
+8-Day Aspen Mountain Pass (or local equivalent)
+[ ] Rental Gear
+Skis, Boots, Poles, Helmet
+[ ] Clothing
+Insulated jacket, snow pants, gloves, wool socks
+[ ] Footwear
+Warm boots for walking, closed-toe shoes
+[ ] Documents
+Driver's license, ID, credit card
+[Heading3] Packing Checklist
+[ListParagraph] ☐	Ski pass purchased and activated
+[ListParagraph] ☐	Rental equipment reserved or purchased
+[ListParagraph] ☐	Winter clothing layered (base, mid, outer)
+[ListParagraph] ☐	Sun protection (lip balm, sunglasses, sunscreen)
+[ListParagraph] ☐	Travel insurance policy active
+[ListParagraph] ☐	Emergency contact list saved
+[ListParagraph] ☐	Cash and digital payment methods ready
+[Heading3] Financial Overview
+Winter Trip Budget
+Lodging
+$1,400
+Meals
+$1,100
+Skiing & Gear
+$600
+Travel & Misc
+$400
+Total
+$3,500
+[Heading3] Travel Insurance
+“- [ ] Who: Adventure Safety Board” — "Travel insurance is non-negotiable for mountain trips."
+[Heading3] Slide 1: Arrival & Check-in
+[Heading2] Day 1-2: Arrival & Settle In
+[ListParagraph] ☐	Fly into Aspen-Pitkin County Airport
+[ListParagraph] ☐	Pick up rental car or use shuttle
+[ListParagraph] ☐	Check into lodge (Budget: ~$700/night)
+[ListParagraph] ☐	Dinner: Local dining experience (Budget: ~$150/day)
+[Heading3] Slide 2: On the Mountain
+[Heading2] Day 3-5: Full Day Skiing
+[ListParagraph] ☐	Head to Aspen Mountain or Snowmass
+[ListParagraph] ☐	Utilize 8-day pass (Budget: ~$200)
+[ListParagraph] ☐	Rent gear if not using own (Budget: ~$100)
+[ListParagraph] ☐	Enjoy après-ski activities (Budget: ~$50/day)
+What the picture shows: The thrill of Aspen slopes.
+[Heading3] Slide 3: Local Exploration
+[Heading2] Day 6-7: Aspen Town & Culture
+[ListParagraph] ☐	Visit the Aspen Art Museum
+[ListParagraph] ☐	Explore the Old Main Street
+[ListParagraph] ☐	Book a dinner reservation (Budget: ~$120/night)
+[ListParagraph] ☐	Shop for souvenirs (Budget: ~$100 total)
+[Heading3] Slide 4: Departure
+[Heading2] Day 8: Return Home
+[ListParagraph] ☐	Final ski session or town stroll
+[ListParagraph] ☐	Return rental car/equipment
+[ListParagraph] ☐	Pack and fly out
+[ListParagraph] ☐	Review expenses against $3,500 cap
+Download full itinerary PDF
+[ ] Name: Travel Planner
+[ ] Role: Winter Trip Coordinator

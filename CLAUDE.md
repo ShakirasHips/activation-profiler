@@ -481,7 +481,16 @@ ordinary text doesn't read, that a fact's write makes the memory's output exactl
 smallest change that does, and that the KL, top-1 and task metrics behave as expected.
 
 The pages' tests are in `front-end/tests/`: `npm run unit` (Node's test runner, `unit/*.test.mjs`) and `npx playwright
-test` (the pages in Chromium, with a stand-in for the model and voice; `SITE=dist` runs them on the Vite build). The
+test` (the pages in Chromium, with a stand-in for the model and voice; `SITE=dist` runs them on the Vite build).
+Documents have regression tests (2026-11-07, the user: "build in regression testing for everything up to this point"):
+`unit/docs-regression.test.mjs` (in `npm run unit`) makes every fixture in `tests/fixtures/docs` (the Halcyon review,
+a report using every block, 30 real replies of the 0.8B's documents package and the 4B, plain Markdown, every form's
+example, every look, DocLayNet and Crello records, the teacher's raw documents) into PDF, Word and slides, checks every
+PDF's invariants (text inside its page, no two pieces of text overlapping on a line, no "?" the source lacked, the
+source's words kept) and compares what each made with its snapshot in `tests/__docsnap__` (`UPDATE_DOCSNAP=1 npm run
+unit` after an intended change; read the diff). The heavy checks run by hand: `node scripts/docs_regress.mjs` (the
+4,000-document round trip and the package's held-out answers against `scripts/baselines/docs.json`; `--update` after an
+intended change). The
 self-tests check the page's models against Rust's or PyTorch's: `node front-end/chat/chat-selftest.mjs`,
 `front-end/guesser/selftest.mjs`, `front-end/chat/voice-selftest.mjs`, `stt-selftest.mjs` and `vad-selftest.mjs`.
 

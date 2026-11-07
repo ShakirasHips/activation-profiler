@@ -1,0 +1,37 @@
+p1 51,778 F2 26.0 Q4 Sales Performance Report
+p1 51,761 F3 12.0 Fiscal Year 2023 | November  December
+p1 63,688 F2 20.0 £1,245,000
+p1 63,673 F1 8.5 Total Revenue
+p1 189,686 F2 22.0 3,450
+p1 189,671 F1 8.5 New Customers
+p1 315,686 F2 22.0 £89.50
+p1 315,671 F1 8.5 Average Order Value
+p1 441,686 F2 22.0 4.2%
+p1 441,671 F1 8.5 Conversion Rate
+p1 51,632 F2 10.5 Q4 Revenue Trend
+p1 72,473 F1 7.5 0
+p1 54,511 F1 7.5 206.3k
+p1 54,548 F1 7.5 412.5k
+p1 54,586 F1 7.5 618.8k
+p1 60,623 F1 7.5 825k
+p1 187,556 F1 7.5 420k
+p1 418,629 F1 7.5 825k
+p1 177,464 F1 8.0 November
+p1 407,464 F1 8.0 December
+p1 529,28 F1 8.0 1 / 2
+p2 65,548 F1 10.5 Background: Light Grey
+p2 65,532 F1 10.5 Text: Dark Slate
+p2 95,470 F3 15.0 Q4 exceeded our targets by 15% due to the holiday surge.
+p2 51,441 F2 9.5 Region
+p2 102,441 F1 10.0 North West
+p2 51,423 F2 9.5 Manager
+p2 102,423 F1 10.0 Sarah Jenkins
+p2 51,405 F2 9.5 Period
+p2 102,405 F1 10.0 1st Nov  31st Dec
+p2 51,351 F1 9.0 Alex Morgan, Sales Director
+p2 71,315 F2 13.0 Download Full Report
+p2 65,286 F1 10.5 Review regional variance
+p2 65,268 F1 10.5 Schedule team meeting
+p2 65,250 F1 10.5 Update budget forecast
+p2 51,76 F1 10.5 Generated on 20th January 2024
+p2 529,28 F1 8.0 2 / 2

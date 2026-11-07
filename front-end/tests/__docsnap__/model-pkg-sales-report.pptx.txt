@@ -1,0 +1,22 @@
+slide 1 (6 shapes)
+  Quarterly Sales Report
+slide 2 (18 shapes)
+  Sales Growth Trend
+  150
+  Q1
+  180
+  Q2
+  210
+  Q3
+  240
+  Q4
+  Key Performance Indicators
+  125% increase in total sales
+  25% rise in revenue
+  30% increase in customer satisfaction
+  15% reduction in operational costs
+  Sales Metric · Value
+  Total Sales · 2400
+  Revenue Growth · 125%
+  Customer Satisfaction · 30%
+  Operational Costs · 15%

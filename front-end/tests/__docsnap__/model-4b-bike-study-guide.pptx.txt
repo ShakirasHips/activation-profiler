@@ -1,0 +1,71 @@
+slide 1 (6 shapes)
+  Bike Maintenance & Repair Basics
+  Your Essential Guide to Assisting Customers
+slide 2 (7 shapes)
+  A complete toolkit setup on a workbench
+  Getting Started
+  Welcome to the team! This guide covers the fundamentals you need to help your customers with their bicycles.
+  Safety First
+  Tools Required
+  Common Issues
+  Essential Tools
+  You will need these basic tools for most repairs:
+  Adjustable wrench
+  Hex keys (Allen wrenches)
+  Bike pump
+  Tire levers
+  Chain whip
+  Chain breaker
+  Multi-bit screwdriver set
+slide 3 (7 shapes)
+  Safety Check
+  Safety First
+  Always wear appropriate safety gear when working on bikes.
+  Wear closed-toe shoes to protect feet from tools and parts.
+  Use eye protection when removing spokes or working with chains.
+  Keep the work area clear of trip hazards.
+  Remember: If a customer is unsure about a repair, recommend they bring it to a professional mechanic.
+slide 4 (7 shapes)
+  25 PSI
+  Typical Road Bike Pressure
+  Common Maintenance Tasks
+  Tire Maintenance
+  Check tire pressure weekly.
+  Use a gauge to measure PSI.
+  Inflate to the recommended range on the tire sidewall.
+  Look for cuts, punctures, or embedded objects.
+slide 5 (6 shapes)
+  Tire Pressure Guide (Low, Ideal, High)
+  Common Maintenance Tasks
+  Chain Care
+  A clean chain extends the life of your bike.
+  Clean the chain with a degreaser.
+  Dry it thoroughly.
+  Apply lubricant to the rollers.
+  Wipe off excess oil.
+  Brake Adjustments
+  Ensure brakes stop the bike effectively.
+  Check cable tension.
+  Adjust pads for proper clearance.
+  Test stopping power before letting the customer ride.
+slide 6 (6 shapes)
+  Troubleshooting Common Issues
+  Symptom · Possible Cause · Quick Fix
+  Bike won't start · Chain too tight or loose · Adjust derailleur or tensioner
+  Wobbly handlebars · Loose stem bolts · Tighten stem bolts with wrench
+  No brakes · Worn pads or loose cable · Replace pads or adjust cable tension
+  Hard to pedal · Low tire pressure · Inflate tires to correct PSI
+slide 7 (8 shapes)
+  Customer Service Tips
+  Ask the customer what they are experiencing.
+  Explain the fix clearly in simple terms.
+  Provide a quote before starting work.
+  Get a signature on any work orders.
+  Signed: [Employee Name], Bike Repair Technician
+slide 8 (6 shapes)
+  Start your first repair today
+  Next Steps
+  Practice on a spare bike.
+  Review this guide weekly.
+  Ask senior staff for clarification on complex issues.
+  This guide is a starting point. Always refer to manufacturer manuals for specific bike models.

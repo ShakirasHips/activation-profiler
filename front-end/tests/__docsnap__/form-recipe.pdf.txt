@@ -1,0 +1,21 @@
+p1 44,780 F6 28.0 Fluffy Pancakes
+p1 74,696 F2 7.5 SERVES
+p1 74,683 F2 11.0 4
+p1 184,696 F2 7.5 PREP
+p1 184,683 F2 11.0 10 minutes
+p1 301,696 F2 7.5 COOK
+p1 301,683 F2 11.0 15 minutes
+p1 419,696 F2 7.5 DIFFICULTY
+p1 419,683 F2 11.0 easy
+p1 60,634 F2 10.0 INGREDIENTS
+p1 74,614 F1 10.0 200g self-raising flour
+p1 74,597 F1 10.0 2 eggs
+p1 74,579 F1 10.0 300ml milk
+p1 270,634 F2 10.0 METHOD
+p1 278,607 F2 10.0 1
+p1 298,608 F1 10.5 Whisk everything into a smooth batter.
+p1 278,581 F2 10.0 2
+p1 298,582 F1 10.5 Cook spoonfuls in a hot pan until golden on both
+p1 298,567 F1 10.5 sides.
+p1 90,513 F2 9.5 TIPS
+p1 90,497 F3 10.0 Rest the batter for 10 minutes.

@@ -1,0 +1,33 @@
+[Title] Plant-Based Delights
+[Subtitle] Seasonal Vegan Cuisine
+[Banner] 
+A colorful selection of vegan dishes
+[Heading2] Appetizers
+Start your meal with these fresh and flavorful appetizers.
+[ListParagraph] Avocado Toast with Berries Sliced avocado, fresh berries, and a drizzle of honey.
+[ListParagraph] Tofu Tacos with Cilantro Lime Crema Tofu, cilantro, lime, and a creamy herb mixture.
+[ListParagraph] Chickpea Stuffed Peppers Stuffed with a variety of vegetables and topped with a spicy chili sauce.
+[ListParagraph] Miso Soup with Tofu and Noodles A comforting soup made with miso, tofu, and noodles.
+[Heading2] Main Courses
+Delicious and hearty main dishes that celebrate the power of plant-based proteins.
+[ListParagraph] Lentil Curry with Tofu A rich curry with lentils, tofu, and aromatic spices.
+[ListParagraph] Grilled Chicken with Quinoa and Asparagus A healthy and flavorful grilled dish with quinoa and asparagus.
+[ListParagraph] Baked Veggie Burgers with Tofu Pansers A hearty burger made with baked vegetables and tofu.
+[ListParagraph] Lentil and Tomato Stew A hearty stew made with lentils, tomatoes, and herbs.
+[ListParagraph] Tofu and Lentil Curry A flavorful curry with a mix of tofu and lentils.
+[Heading2] Desserts
+Sweet treats made with plant-based ingredients and seasonal flavors.
+[ListParagraph] Mango Sticky Rice with Coconut Milk A sweet sticky rice dish made with mango, coconut, and milk.
+[ListParagraph] Mint Chocolate Cake A classic chocolate cake infused with mint and vanilla.
+[ListParagraph] Berry Tart with Vanilla Ice Cream A refreshing tart made with berries and vanilla ice cream.
+[ListParagraph] Banana Bread with Meringue A fluffy banana bread with a light meringue topping.
+[ListParagraph] Mango and Coconut Smoothie A refreshing smoothie made with mango, coconut milk, and fresh fruit.
+[Heading2] Dietary Options
+We offer a variety of dishes to suit all dietary needs.
+[ListParagraph] Gluten-Free Options Our menu includes gluten-free versions of many dishes.
+[ListParagraph] Nut-Free Options We offer nut-free versions of many dishes, including almond-based desserts.
+[ListParagraph] Vegetarian Options All dishes are plant-based and suitable for vegetarian diets.
+Dietary Notes
+[ListParagraph] Gluten-Free: Check the menu for gluten-free options.
+[ListParagraph] Nut-Free: We offer nut-free options for those with nut allergies.
+[ListParagraph] Vegetarian: All dishes are vegetarian and suitable for vegetarians.

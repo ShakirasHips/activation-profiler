@@ -1,0 +1,18 @@
+p1 56,753 F2 18.0 Volcanoes
+p1 56,720 F2 13.5 What is a volcano?
+p1 56,698 F1 11.0 
+p1 72,698 F1 11.0 An opening in the Earth's crust
+p1 56,680 F1 11.0 
+p1 72,680 F1 11.0 Magma rises and erupts as lava
+p1 56,647 F2 13.5 Famous eruptions
+p1 56,626 F1 11.0 
+p1 72,626 F1 11.0 Vesuvius, AD 79
+p1 56,607 F1 11.0 
+p1 72,607 F1 11.0 Krakatoa, 1883
+p1 56,589 F1 11.0 
+p1 72,589 F1 11.0 Mount St Helens, 1980
+p1 56,556 F2 13.5 Staying safe
+p1 56,535 F1 11.0 
+p1 72,535 F1 11.0 Follow evacuation orders
+p1 56,516 F1 11.0 
+p1 72,516 F1 11.0 Keep away from ash clouds
