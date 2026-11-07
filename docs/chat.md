@@ -1341,6 +1341,13 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       emphasis), reads a header of type and look lines without its `---` (it was printed), treats a slot "filled"
       with its own description as unfilled, and says when a reply is the note's outline written back unfilled.
       The 2B needs the documents package for these kinds.
+    - *A cover letter, a tutorial deck and a CV again* (`d28`). The letter kept the given phone, put placeholders for
+      the invented street and email and dated itself today, but its made-up "London, SW1A 1AA" and "United Kingdom"
+      stayed under [address] (a made-up address's town, postcode and country go with it now, UK and Australian
+      ones too). The CV printed "Header: Minimalist, dark grey" and "Footer: Contact details placeholder" (design
+      notes, left out now). The deck's slides of six two-line bullets were split with half the slide empty, two of
+      them onto a slide holding one bullet (room for 12 lines where no icon stands by the words, and never a slide
+      for one bullet; the hiking fixture showed a slide with an icon needs the narrower width counted).
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
