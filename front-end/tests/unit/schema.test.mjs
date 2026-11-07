@@ -1264,3 +1264,12 @@ test('deck and report follow-ups the page does: bigger fonts, no pictures on a d
   const lines = (theme) => { const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', rmd.replace('Trees.', 'Trees cool streets in summer and lower the energy people use to cool their homes, which matters more every single year as the summers grow hotter and longer.'), report, theme, { revise: true }).bytes); const ys = [...pdf.matchAll(/(-?[\d.]+) (-?[\d.]+) Td \(([^)]*)\)/g)].filter((m) => /Trees cool|longer|hotter/.test(m[3])).map((m) => Number(m[2])); return ys[0] - ys[1]; };
   assert.ok(lines(rs[2].theme) > lines(rs[1].theme) * 1.3, 'lines further apart');
 });
+
+test('"use Times New Roman" keeps the look (its "New" isn\'t a new look); "give it a new look" is one, skipping occasions the request doesn\'t call for (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const essay = documentTurns(['Write a 1000-word university essay on whether social media harms democracy', 'number the headings', 'use Times New Roman']);
+  assert.equal(essay[2].theme.name, essay[1].theme.name);
+  assert.equal(essay[2].theme.font, 'serif');
+  const looks = documentTurns(['Design a poster for a charity fun run', 'give it a new look', 'try another look']).slice(1).map((t) => t.theme.name);
+  assert.ok(looks.every((l) => !['festive', 'winter', 'autumn', 'artdeco'].includes(l)) && looks[0] !== looks[1], looks.join(' '));
+});

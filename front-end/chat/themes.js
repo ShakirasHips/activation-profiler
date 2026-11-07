@@ -6,7 +6,7 @@
 // and design tips for Word or Canva).
 
 // Asks for a look. Not "looks great" (thanks), "fun" alone or "more" alone (asking for more of the content).
-export const STYLE = /\b(look(?:s|ing)?\s+(?:more\s+|less\s+|a bit\s+|really\s+|very\s+)?(?:vintage|retro|classic|old[- ]fashioned|antique|rustic|modern|elegant|fancy|fun|playful|professional|minimal|festive|wintry|autumnal|tropical|nautical|floral|colou?rful|bright|cute|sleek|formal|cosy|cozy)|themes?|themed|styles?|styled|styling|restyle|redesign|(?:new|different|the|a nicer|a better) design|design it|colou?rs?|colou?rful|colou?red|fonts?|typefaces?|decorat\w*|aesthetic|vibes?|feel|feeling|mood|atmosphere|pretty|prettier|fancy|fancier|cute|cuter|nicer|beautiful|look (?:like|more|nicer|better|prettier|fun|good|great|professional|modern|elegant|festive)|more (?:fun|festive|elegant|professional|modern|playful|colou?rful|stylish)|less (?:plain|boring|bland|dull))\b/i;
+export const STYLE = /\b(look(?:s|ing)?\s+(?:more\s+|less\s+|a bit\s+|really\s+|very\s+)?(?:vintage|retro|classic|old[- ]fashioned|antique|rustic|modern|elegant|fancy|fun|playful|professional|minimal|festive|wintry|autumnal|tropical|nautical|floral|colou?rful|bright|cute|sleek|formal|cosy|cozy)|themes?|themed|styles?|styled|styling|restyle|redesign|(?:new|different|the|a nicer|a better) design|(?:a\s+)?(?:new|different|fresh|another) (?:look|style|vibe)|design it|colou?rs?|colou?rful|colou?red|fonts?|typefaces?|decorat\w*|aesthetic|vibes?|feel|feeling|mood|atmosphere|pretty|prettier|fancy|fancier|cute|cuter|nicer|beautiful|look (?:like|more|nicer|better|prettier|fun|good|great|professional|modern|elegant|festive)|more (?:fun|festive|elegant|professional|modern|playful|colou?rful|stylish)|less (?:plain|boring|bland|dull))\b/i;
 /** Whether a request asks for a look: a style, a colour by name, where something goes, or none ("plain"). */
 export const asksForLook = (text) => STYLE.test(text) || SOFT.test(text) || LOUD.test(text) || DARK.test(text) || LIGHT.test(text) || MINIMAL.test(text) || FONT.test(text) || PLAIN.test(text) || PICTURES.test(text) || hasColour(colourAsks(text)) || Object.keys(layoutAsks(text)).length > 0;
 
@@ -353,7 +353,13 @@ export function themeFor(question, prev = null, about = '') {
   // A colour for a part keeps the look ("make the sea purple" on a camping document isn't the ocean look).
   let name = partly && prev ? prev.name : topicOf(q), cycled = false;
   if (!name) {
-    if (prev && OTHER.test(q) && !colours.length) { name = CYCLE[(CYCLE.indexOf(prev.name) + 1) % CYCLE.length]; cycled = true; }
+    // ("Times New Roman" isn't a new look: the essay went to the garden look, 2026-11-07.)
+    // (The next look that suits it: a fun run's "new look" was Christmas.)
+    if (prev && OTHER.test(q.replace(/\btimes new roman\b|\bnew york\b/gi, '')) && !colours.length) {
+      let k = CYCLE.indexOf(prev.name);
+      do k = (k + 1) % CYCLE.length; while (!lookSuits(CYCLE[k], `${about} ${q}`) && CYCLE[k] !== prev.name);
+      name = CYCLE[k]; cycled = true;
+    }
     else name = prev?.name ?? topicOf(about) ?? 'modern';
   }
   // Whether the person asked for this look ("make it look elegant", "a winter theme", "a different style"), not the
