@@ -193,7 +193,7 @@ const WORDS = [
   ['firstaid', /first.aid|medical|injur|hospital|doctor|emergency kit/i], ['pill', /medication|medicine|\bmeds\b|pills?\b|pharmac|prescription|vitamin/i],
   ['soap', /hygiene|toiletr|cleanli|\bclean\b|wash|soap|shower|bath/i], ['bug', /insect|\bbugs?\b|mosquito|repellent|\bpests?\b|\bticks\b/i],
   ['flashlight', /lighting|flashlight|headlamp|torch|lantern|\blamps?\b/i], ['flame', /\bfire|flame|matches|lighter|\bstoves?\b|\bfuel\b|\bheat/i],
-  ['umbrella', /\brain|weather|forecast|\bstorm|\bclouds?\b|condens|precipitat/i], ['snowflake', /\bsnow|winter|\bcold\b|\bice\b|freez/i], ['drop', /water|hydrat|drink|filter|evaporat|vapou?r|\bwet\b|\btaps?\b(?!\s+(?:dance|dancing|to pay|and go))|faucet|shower|\bbath(?:s|tub)?\b/i],
+  ['umbrella', /\brain|weather|forecast|\bstorm|\bclouds?\b|condens|precipitat/i], ['snowflake', /\bsnow|winter|\bcold\b|\bice\b|freez/i], ['drop', /water|absorb|\bpaper towels?\b|\bspills?\b|hydrat|drink|filter|evaporat|vapou?r|\bwet\b|\btaps?\b(?!\s+(?:dance|dancing|to pay|and go))|faucet|shower|\bbath(?:s|tub)?\b/i],
   ['tent', /shelter|\btents?\b|\bcamp(?!fire|us(?:es)?\b)|campsite/i], ['mountain', /mountain|\bhik|\btrails?\b|climb|summit|\bpeaks?\b|trek|adventure/i], ['tree', /forest|\btrees?\b|nature|woods|outdoor|wild/i],
 
   ['backpack', /backpack|\bpack\b|\bbags?\b|\bgear\b|equipment|essentials/i], ['shirt', /cloth|\bwear|layers?\b|\bdress|outfit|apparel|wardrobe|shirt|jacket|uniform|footwear|shoes|boots/i],
@@ -215,7 +215,8 @@ const WORDS = [
   ['cake', /cake|dessert|celebrat|\bpart(y|ies)\b|birthday|muffin|\bbak(?:e|ed|ing)\b|bake sale|pastr|cookie|brownie|biscuit|treats?\b/i], ['music', /music|\bsongs?\b|playlist|\bdanc|entertainment|\bjazz|\bband\b|concert|\bgig\b|saxophon|guitar|piano|orchestra|choir|singer|\bdj\b|karaoke|festival/i], ['camera', /photo|camera|picture|memories/i],
   ['cart', /shopping|grocer|\bbuy|purchase|supplies|\bstores?\b/i], ['trash', /trash|waste|garbage|recycl|rubbish|litter/i], ['globe', /\bworld|global|international|language|culture|countr/i],
   ['star', /highlight|feature|\bkey\b|\bbest\b|overview|summary/i], ['clipboard', /checklist|instruction|\blists?\b|requirement|\btasks?\b|to-?do|\bsteps?\b|agenda|\bplan\b|prepar/i],
-  ['flask', /scien(ce|tific|tist)|experiment|\blab\b|laborator|chemi(stry|cal)|physics|\bstem\b|biology/i],
+  // (A research poster's "Methods": the kitchen look's pot, 2026-11-07. A recipe's "Method" stays the pot's.)
+  ['flask', /scien(ce|tific|tist)|experiment|\blab\b|laborator|chemi(stry|cal)|physics|\bstem\b|biology|\bmethods\b|methodology|hypothes[ie]s|\bprocedures?\b(?! for)/i],
   ['fruit', /\blemons?\b|\blimes?\b|citrus|\bfruits?\b|\boranges?\b|grapefruit|\bapples?\b|\bpeach(es)?\b/i],
   // Times of day and rooms last: words a subject's picture mentions in passing ("a dimly lit room… a crowd enjoying
   // music" drew a bed on a jazz poster, 2026-11-07).

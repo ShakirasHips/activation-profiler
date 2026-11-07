@@ -19,6 +19,5 @@ p1 379,442 F3 15.0 TechVenture
 p1 340,398 F2 13.0 Book a Demo Today
 p1 320,369 F1 10.5 contact@innovateflow.io | @InnovateFlow |
 p1 320,354 F1 10.5 Founded in 2024
-p1 320,295 F1 9.0 Alex Morgan
-p1 438,295 F1 9.0 Founder & CEO
+p1 320,295 F1 9.0 Alex Morgan, Founder & CEO
 p1 340,259 F2 13.0 Start Your Free Trial

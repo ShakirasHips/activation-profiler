@@ -1907,3 +1907,53 @@ test('"add a signature line for the instructor" (a role, no name) is a line with
   assert.ok(more.restyle && more.theme.vivid && more.theme.name !== 'party', JSON.stringify(more.theme));
   assert.equal(documentTurns([sq, 'make it a party theme'])[1].theme.name, 'party');
 });
+
+test('a report\'s parts asked for are the page\'s: a table of contents, a cover page, page numbers, the references on a new page, justified text, the title centred; the details in a box (each went to the model or was missed, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const q = 'Write a report on the impact of social media on teenagers for my psychology class';
+  const para = 'Social media shapes how teenagers see themselves and each other, and the research on it is mixed. '.repeat(4);
+  const md = `---\ntype: report\nlook: modern\n---\n# Social Media and Teenagers\nA report for Psychology 101\n\n## Introduction\n${para}\n\n## Findings\n${para}\n\n## Conclusion\n${para}\n\n## References\n- Twenge, J. (2017). iGen.`;
+  const pdfOf = (a) => new TextDecoder('latin1').decode(makeDocument('pdf', md, q, documentTurns([q, a])[1].theme).bytes);
+  const pageCount = (pdf) => (pdf.match(/\/Type \/Page\b/g) ?? []).length;
+  const base = new TextDecoder('latin1').decode(makeDocument('pdf', md, q, documentTurns([q])[0].theme).bytes);
+  for (const a of ['add a table of contents', 'add a cover page', 'add page numbers', 'put the references on a new page', 'justify the text', 'centre the title']) assert.ok(documentTurns([q, a])[1].restyle, a);
+  assert.match(pdfOf('add a table of contents'), /\(Contents\) Tj/);
+  assert.equal(pageCount(pdfOf('add a cover page')), pageCount(base) + 1, 'a page of its own for the cover');
+  assert.equal(pageCount(pdfOf('put the references on a new page')), pageCount(base) + 1, 'the references begin a page');
+  assert.match(pdfOf('justify the text'), /[1-9][\d.]* Tw/, 'words spaced to the line');
+  const x = (pdf) => Number(/(-?[\d.]+) -?[\d.]+ Td \(Social Media and Teenagers\)/.exec(pdf)?.[1]);
+  assert.ok(x(pdfOf('centre the title')) > x(base) + 40, `centred: ${x(pdfOf('centre the title'))} against ${x(base)}`);
+  // A poster's details in a box: its fields in a panel.
+  const pq = 'Make a poster for our book club';
+  const poster = '---\ntype: poster\n---\n# Book Club\n\n::: fields\n- When: 3 December\n- Where: The library\n:::';
+  const boxed = makeDocument('pdf', poster, pq, documentTurns([pq, 'put the details in a box'])[1].theme);
+  const rects = (b) => (new TextDecoder('latin1').decode(b).match(/ re\s+f\b/g) ?? []).length;
+  assert.equal(rects(boxed.bytes), rects(makeDocument('pdf', poster, pq, documentTurns([pq])[0].theme).bytes) + 1);
+});
+
+test('round d33 in the page: a research poster\'s invented author becomes placeholders, it fills an A1 page, a picture added sits in its columns; "Methods" is a flask; "more colourful" in the conversation doesn\'t make the model\'s look a party\'s; a certificate\'s role written as its own item goes with the name, and a signer the person never named is left off (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const { iconFor } = await import('../../chat/pictures.js');
+  const { lookFor } = await import('../../chat/themes.js');
+  const q = 'Make an academic research poster for my honours thesis on microplastics in Sydney Harbour, with introduction, methods, results and conclusion';
+  const para = 'Microplastics settle in the harbour and are taken up by what lives there. '.repeat(3);
+  const md = `---\ntype: plain\nlook: plain\n---\n# Microplastics in Sydney Harbour\n**Dr. Sarah Chen; University of Sydney**\n\n## Introduction\n${para}\n\n## Methods\n- Samples from four stations\n\n## Results\n${para}\n\n## Conclusion\n${para}`;
+  assert.match(makeDocument('pdf', md, q, null, { heard: q }).words, /^\[Your Name\], \[University\]$/m);
+  assert.match(makeDocument('pdf', md.replace('Dr. Sarah Chen', 'Mia Tran'), `${q}, by Mia Tran`, null, { heard: `${q}, by Mia Tran` }).words, /Mia Tran/);
+  const a1 = makeDocument('pdf', md, q, documentTurns([q, 'make it A1 portrait'])[1].theme, { heard: q });
+  const size = Number(/\/F\d+ ([\d.]+) Tf[^]{0,60}\(Microplastics settle/.exec(new TextDecoder('latin1').decode(a1.bytes))?.[1]);
+  assert.ok(size > 30, `its words grown to fill A1: ${size}`);
+  // A picture added: in the first column, not across the page above them.
+  const pic = makeDocument('pdf', md, q, documentTurns([q, 'add a picture of a microscope'])[1].theme, { heard: q });
+  const pdf = new TextDecoder('latin1').decode(pic.bytes);
+  const intro = /(-?[\d.]+) (-?[\d.]+) Td \(Introduction\)/.exec(pdf), concl = /(-?[\d.]+) (-?[\d.]+) Td \(Conclusion\)/.exec(pdf);
+  assert.ok(Number(intro[2]) < Number(concl[2]) && Number(intro[1]) < Number(concl[1]), 'the picture above the introduction in its column');
+  assert.equal(iconFor('Methods', 'kitchen', false), 'flask');
+  assert.equal(iconFor('Method', 'kitchen', false), 'pot', "a recipe's method");
+  assert.equal(lookFor('kitchen', 'Make a poster for my science fair project on paper towels make it more colourful'), 'kitchen');
+  const cq = 'Make a certificate of completion for a first aid course for Priya Sharma';
+  const cert = '---\ntype: certificate\n---\n# Certificate of Completion\n\n## Priya Sharma\n\nCompleted the First Aid Course.\n\n::: signature\n- Dr. Aris Thorne\n- Chief Instructor, Emergency Response Academy\n:::';
+  assert.match(makeDocument('pdf', cert, cq, null, { heard: cq }).words, /—+\s+Chief Instructor\n/);
+  assert.doesNotMatch(makeDocument('pdf', cert, cq, null, { heard: cq }).words, /Thorne|Academy/);
+  assert.match(makeDocument('pdf', cert, cq).words, /Dr\. Aris Thorne, Chief Instructor/, 'outside the page, the name and role as one line');
+});

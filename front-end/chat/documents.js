@@ -129,6 +129,7 @@ export function documentTurn(question, prev = null) {
     // ("Move the date to the top": where the details go, the page's, where the message gives no new value.)
     if ((moved.details === 'top' || moved.details === 'bottom') && !/\d/.test(q)) said = said.replace(/\b(move|put|place|bring|date|time|venue|address|details|info(?:rmation)?|location|number|phone|contact)\b/gi, '');
     // ("Put the prices on the right": where a menu's prices go, the page's.)
+    if (moved.justify !== undefined || moved.contents || moved.cover || moved.numbers || moved.breakBefore || moved.titleAlign) said = said.replace(/\b(text|table of contents|contents|cover|title|pages?|numbers?|sections?|put|move|start|begin|add(?:ing)?|insert|include)\b/gi, '').replace(moved.breakBefore ? new RegExp(moved.breakBefore.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi') : /$^/, '');
     if (moved.standOut) said = said.replace(/\b(sections?|parts?|box|highlight(?:ed)?|stand out)\b/gi, '').replace(new RegExp(moved.standOut.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '');
     if (moved.prices) said = said.replace(/\b(prices?|costs?|put|move|place|line|align(?:ed)?|names?|dish(?:es)?|items?)\b/gi, '');
     // ("Make the price stand out": the page's.)
@@ -1759,6 +1760,11 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     if (research) {
       if (!/\b(research|academic|scientific|conference|science|thesis|honours) posters?\b/i.test(doc.meta.type ?? '')) doc.meta.type = 'research poster';
       if (!doc.meta.columns) doc.meta.columns = '3';
+      // Its author line naming no one the person did ("Dr. Sarah Chen; University of Sydney" on an honours poster,
+      // the 4B's, 2026-11-07): placeholders for them to fill. Only in the page, where the conversation is known.
+      const said = `${question ?? ''} ${heard ?? ''}`.toLowerCase();
+      const people = [...String(doc.subtitle ?? '').matchAll(/\b(?:(?:Dr|Prof|Professor|Mr|Mrs|Ms)\.?\s+)?[A-Z][a-z]+(?:\s+[A-Z]\.)?\s+[A-Z][a-z'-]+\b/g)].map((m) => m[0]);
+      if (heard !== null && people.length && !people.some((p) => said.includes(p.replace(/^(?:Dr|Prof|Professor|Mr|Mrs|Ms)\.?\s+/, '').toLowerCase()))) doc.subtitle = '[Your Name], [University]';
     }
     if (!research && /\b(essays?|dissertations?|thesis|assignments?|coursework|term papers?|research papers?|literature reviews?)\b/i.test(String(question ?? '')) && kind !== 'pptx' && (!doc.meta.type || /^(report|document|paper|article|essay|assignment)$/i.test(doc.meta.type))) {
       doc.meta.type = 'essay';
@@ -1834,6 +1840,31 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       };
       for (const b of doc.blocks) if (b.type === 'para') b.lines = b.lines.map(redate);
     }
+    // Signature lines: a role written as an item of its own goes with the name before it ("- Dr. Aris Thorne",
+    // "- Chief Instructor, …" were two lines to sign); and in the page, a name the person never gave is left off, the
+    // role kept under the line (the 4B's first aid certificate, 2026-11-07, signed by an instructor it made up).
+    const ROLE = /\b(instructor|director|manager|principal|coach|teacher|tutor|chair(?:person)?|president|secretary|officer|head|coordinator|organi[sz]er|trainer|supervisor|lecturer|professor|dean|captain|leader|founder|owner|ceo|registrar|examiner|assessor|judge|mayor|minister|treasurer)\b/i;
+    const isName = (p) => /^(?:(?:Dr|Prof|Mr|Mrs|Ms|Miss|Rev|Coach)\.?\s+)?[A-Z][a-z'-]+(?:\s+[A-Z]\.?)?(?:\s+[A-Z][a-z'-]+){1,2}$/.test(String(p).trim());
+    const signed = `${question ?? ''} ${heard ?? ''}`.toLowerCase();
+    const walkSig = (bs) => { for (const b of bs ?? []) {
+      if (b.type === 'signature' && Array.isArray(b.people)) {
+        const out = [];
+        for (const p of b.people) {
+          const s2 = String(p).trim(), prev = out.at(-1);
+          if (prev && isName(prev) && !isName(s2) && ROLE.test(s2.split(',')[0])) out[out.length - 1] = `${prev}, ${s2}`;
+          else out.push(s2);
+        }
+        b.people = heard === null ? out : out.map((p) => {
+          const [who, ...rest] = p.split(/,\s*/);
+          if (!isName(who) || signed.includes(who.replace(/^(?:Dr|Prof|Mr|Mrs|Ms|Miss|Rev|Coach)\.?\s+/, '').toLowerCase())) return p;
+          const kept = rest.filter((r) => ROLE.test(r) || signed.includes(r.toLowerCase()));
+          // (The role up to its word: "Instructor at an academy it made up" is "Instructor".)
+          return kept.length ? kept.join(', ').replace(new RegExp(`^(.*?${ROLE.source})\\b.*$`, 'i'), '$1') : 'Signature';
+        });
+      }
+      walkSig(b.blocks);
+    } };
+    walkSig(doc.blocks);
     // An event's date in a year gone by that the person didn't give ("June 15th, 2024" for this year's end-of-year
     // concert, the 4B's, 2026-11-07): the day and month kept, the year left off.
     if (heard !== null && !letter && /\b(programme|program|poster|flyer|invitation|invite|ticket|card|save the date|announcement|agenda|itinerary|menu|sign|brochure|newsletter)s?\b/i.test(`${doc.meta.type ?? ''}`)) {
@@ -1968,8 +1999,26 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     }
     // An item put in the list at the place asked (the first list with that many items; its own numbering follows).
     // (After or before an item named, "after the welcome": that item's list, where the model didn't put it there.)
-    // A section asked to stand out: it, heading and all, in a tinted panel.
-    if (moves.standOut) {
+    // A report's parts asked for: justified, a table of contents after the title, a cover page, page numbers, a
+    // section on a new page, the title's line-up.
+    if (moves.justify !== undefined) doc.meta.justify = moves.justify ? 'yes' : 'no';
+    if (moves.numbers) doc.meta.numbers = 'yes';
+    if (moves.titleAlign) doc.meta.title_align = moves.titleAlign;
+    if (moves.contents && !doc.blocks.some((b) => b.type === 'contents')) {
+      const first = doc.blocks.findIndex((b) => b.type === 'heading');
+      doc.blocks.splice(first < 0 ? 0 : first, 0, { type: 'contents', title: 'Contents' });
+    }
+    if (moves.cover && !doc.blocks.some((b) => b.type === 'cover')) doc.blocks.unshift({ type: 'cover', blocks: [] });
+    if (moves.breakBefore) {
+      const at = doc.blocks.findIndex((b) => b.type === 'heading' && plain(b.runs).toLowerCase().includes(moves.breakBefore));
+      if (at > 0 && doc.blocks[at - 1].type !== 'pagebreak') doc.blocks.splice(at, 0, { type: 'pagebreak' });
+      else if (at < 0) (doc.unmatched ??= []).push(moves.breakBefore);
+    }
+    // A section asked to stand out: it, heading and all, in a tinted panel; the details, where those are named.
+    if (moves.standOut && /^(?:the\s+)?(?:details|info(?:rmation)?|fields|key details|event details)$/i.test(moves.standOut)) {
+      const k = doc.blocks.findIndex((b) => b.type === 'fields');
+      if (k >= 0) doc.blocks.splice(k, 1, { type: 'panel', colour: '', soft: true, standOut: true, blocks: [doc.blocks[k]] });
+    } else if (moves.standOut) {
       const at = doc.blocks.findIndex((b) => b.type === 'heading' && plain(b.runs).toLowerCase().includes(moves.standOut));
       if (at >= 0 && !doc.blocks.some((b) => b.type === 'panel' && b.standOut)) {
         let end = at + 1;

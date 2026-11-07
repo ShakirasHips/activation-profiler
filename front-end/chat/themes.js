@@ -34,6 +34,16 @@ export function layoutAsks(text) {
   // nothing changed, 2026-11-07).
   if (/\b(text|words|writing|fonts?|type|everything|it all)\b[^.]*\b(bigger|larger|smaller)\b|\b(bigger|larger|smaller)\s+(text|fonts?|type|words|writing|letters)\b|\b(text|words|writing|letters|fonts?)\s+(?:really\s+)?(huge|massive|enormous|giant|big)\b/i.test(q) && !/\b(title|headline|name)\b/i.test(q)) out.textSize = /smaller/i.test(q) ? 'small' : 'big';
   // Where a menu's prices go ("put the prices on the right": the 4B wrote its menu again, 2026-11-07).
+  // What a report's pages have, asked for (2026-11-07, each went to the model): justified text, a table of contents,
+  // a cover page, page numbers, a section begun on a new page, the title centred or to the left.
+  if (/\bjustif(?:y|ied)\b/i.test(q)) out.justify = !/\b(?:don'?t|do not|un-?|no longer|not|stop)\s*justif/i.test(q);
+  if (/\b(?:add|include|put in|insert|give it|with|need)\b[^.]*\b(?:table of contents|contents page|contents)\b/i.test(q)) out.contents = true;
+  if (/\b(?:add|include|put in|insert|give it|with|need)\b[^.]*\b(?:cover page|title page|cover sheet|front page)\b/i.test(q)) out.cover = true;
+  if (/\b(?:add|include|put in|insert|need|number)\b[^.]*\bpage numbers?\b|\bnumber the pages\b/i.test(q)) out.numbers = true;
+  const nb = /\b(?:put|start|move|begin|have)\s+(?:the\s+|my\s+)?([a-z][\w' ]{1,30}?)(?:\s+section)?\s+(?:on|onto|at the top of)\s+(?:a\s+|the\s+)?(?:new|separate|its own|next|fresh)\s+page\b/i.exec(q);
+  if (nb && !/^(?:it|this|everything|all|each|every)$/i.test(nb[1])) out.breakBefore = nb[1].toLowerCase();
+  const ta = /\b(?:cent(?:er|re)|middle)\b[^.]{0,20}\btitle\b|\btitle\b[^.]{0,20}\b(?:cent(?:er|re)d?|in the middle)\b/i.test(q) ? 'centre' : /\btitle\b[^.]{0,20}\b(?:on the |to the )?left\b|\bleft[- ]align(?:ed)?\s+the\s+title\b/i.test(q) ? 'left' : null;
+  if (ta) out.titleAlign = ta;
   // A section asked to stand out ("make the results section stand out", "highlight the methods section"): in a
   // tinted panel (the 4B's research poster, 2026-11-07, went to the model).
   const so = /\b(?:the\s+)?([a-z][\w' -]{1,30}?)\s+(?:section|part|box)\s+(?:really\s+|more\s+)?(?:stand\s+out|pop|more\s+(?:visible|prominent|noticeable)|highlighted|in a box)\b|\bhighlight\s+(?:the\s+)?([a-z][\w' -]{1,30}?)\s+(?:section|part)\b|\b(?:put|box)\s+(?:the\s+)?([a-z][\w' -]{1,30}?)\s+(?:section\s+)?in a box\b/i.exec(q);
@@ -243,7 +253,8 @@ export function lookFor(look, text, fallback = 'modern') {
   const name = lookName(look);
   if (name in OCCASION) return lookCalledFor(name, text) ? look : fallback;
   if (['garden', 'ocean', 'outdoors', 'kitchen'].includes(name) && !lookCalledFor(name, text)) {
-    const own = topicOf(text);
+    // (Words for how it should look aren't what it is about: "make it more colourful" made a science poster a party's.)
+    const own = topicOf(String(text ?? '').replace(/\b(?:more\s+|very\s+|really\s+|a bit\s+)?(?:colou?rful|bright(?:er)?|fun(?:ner)?|playful|vibrant)\b/gi, ' '));
     if (own && own !== name) return own;
   }
   return look;

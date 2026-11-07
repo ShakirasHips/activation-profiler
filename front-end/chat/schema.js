@@ -809,8 +809,9 @@ export function docPdf(doc, theme = null) {
   // A research poster fills its one page: its columns at the largest scale that keeps it to one (at A3 its words
   // filled the top third, 2026-11-07); one too long for a page at half size flows on as a document.
   if (/\b(research|academic|scientific|conference|science|thesis|honours) posters?\b/i.test(doc.meta.type ?? '') && !(parseInt(doc.meta.fit, 10) > 0)) {
-    let lo = 0.5, hi = 2.4, best = null;
-    for (let k = 0; k < 9; k++) {
+    // (Up to more on a larger page: on A1 it stopped at the top half.)
+    let lo = 0.5, hi = 2.4 * Math.max(1, Math.sqrt((W * H) / (841.89 * 1190.55))), best = null;
+    for (let k = 0; k < 10; k++) {
       const s = (lo + hi) / 2;
       if (layout(doc, t, W, H, { piece: false, scale: s }).pages === 1) { best = s; lo = s; } else hi = s;
     }
@@ -920,6 +921,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     }
     return best;
   };
+  const titleAlign = /^(centre|center|left)$/i.test(meta.title_align ?? '') ? meta.title_align.toLowerCase().replace('center', 'centre') : align;
   const titleBlock = (x, width, ink, sub) => {
     const big = piece && doc.title && !banner ? display(width) : null;
     // (A long title whose lines fit only below the usual size is wrapped at that size, in more lines: forced up to it,
@@ -931,11 +933,13 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     let yy = y;
     // (Capitals asked for, or none: "make the title all caps".)
     const upper = t.layout?.caps === 'title' || (t.upper && !piece && t.layout?.caps !== 'none');
-    for (const l of tl) { yy += ts * 1.08; c.text(upper ? l.toUpperCase() : l, align === 'centre' ? x + width / 2 : x, yy, { font: head.b, size: ts, colour: ink, align }); }
+    // (Its own line-up where asked: "centre the title" on a report, 2026-11-07.)
+    const ta = titleAlign;
+    for (const l of tl) { yy += ts * 1.08; c.text(upper ? l.toUpperCase() : l, ta === 'centre' ? x + width / 2 : x, yy, { font: head.b, size: ts, colour: ink, align: ta }); }
     // The line under it clear of a large title's descenders (it touched "Birthday"'s y).
-    if (doc.subtitle) yy = c.para(doc.subtitle, x, yy + Math.max(S(4), ts * 0.22), width, { font: body.i, size: subSize, colour: sub, align, leading: 1.3 });
+    if (doc.subtitle) yy = c.para(doc.subtitle, x, yy + Math.max(S(4), ts * 0.22), width, { font: body.i, size: subSize, colour: sub, align: ta, leading: 1.3 });
     const by = [meta.author, meta.organisation ?? meta.organization, meta.date].filter(Boolean).map(inl).join('  ·  ');
-    if (by) yy = c.para(by, x, yy + S(2), width, { font: body.r, size: S(9.5), colour: sub, align, leading: 1.3 });
+    if (by) yy = c.para(by, x, yy + S(2), width, { font: body.r, size: S(9.5), colour: sub, align: ta, leading: 1.3 });
     return yy;
   };
   if (doc.title && !doc.inBlock) {
@@ -954,7 +958,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
       // the margin, three stacked by "Bright Smiles Dental" and the rest of the band empty, 2026-11-07).
       const by = [meta.author, meta.organisation ?? meta.organization, meta.date].filter(Boolean).map(inl).join('  ·  ');
       const tw = Math.min(inner, Math.max(...(one ? [doc.title] : c.wrap(doc.title, titleSize, inner, head.b)).map((l) => c.width(l, one || titleSize, head.b) * (t.upper ? 1.15 : 1)), ...(doc.subtitle ? c.wrap(doc.subtitle, subSize, inner, body.i).map((l) => c.width(l, subSize, body.i)) : []), by ? Math.min(inner, c.width(by, S(9.5), body.r)) : 0));
-      const [cx0, cx1] = align === 'centre' ? [(W - tw) / 2, (W + tw) / 2] : [M, M + tw];
+      const [cx0, cx1] = titleAlign === 'centre' ? [(W - tw) / 2, (W + tw) / 2] : [M, M + tw];
       if (t.pictures) c.art(t, 0, 0, W, bh, { x0: cx0 - 16, x1: cx1 + 16, y0: bh - M * 0.7 - tl * titleSize * 1.2 - under - 4, y1: bh });
       y = M * 0.7;
       titleBlock(M, inner, t.bandInk ?? 'FFFFFF', mix(t.bandInk ?? 'FFFFFF', t.band, 0.2));
@@ -1640,7 +1644,8 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   const balance = cols > 1 && !sideW && !doc.blocks.some((b) => b.type === 'columns' || b.type === 'pagebreak') && (piece || doc.blocks.flatMap((b) => atomsOf(b, colW(cols))).reduce((n, a) => n + a.h, 0) <= room() * cols);
   if (balance) {
     // (A brochure's cover is a panel, its picture in the first column: across the page it pushed a panel off it.)
-    const lead = firstHead > 0 && !/brochure/i.test(meta.type ?? '') ? doc.blocks.slice(0, firstHead) : [];
+    // (A research poster's too: a picture asked for above its columns took half an A3 page, 2026-11-07.)
+    const lead = firstHead > 0 && !/brochure|\b(research|academic|scientific|conference|science|thesis|honours) posters?\b/i.test(meta.type ?? '') ? doc.blocks.slice(0, firstHead) : [];
     frame = { ...frame, n: 1 };
     flow(lead.flatMap((b) => atomsOf(b, colW(1))));
     columnsGroup({ n: cols, blocks: doc.blocks.slice(lead.length), al: align, sections: true });
