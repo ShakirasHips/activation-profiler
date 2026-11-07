@@ -42,7 +42,7 @@ const NO_PICTURES = /\b(?:no|without|remove|drop|lose|fewer|less)\b(?:\s+\w+){0,
 // Asks for no look.
 const PLAIN = /\b(plain|no theme|without (?:the |a |any )?(?:theme|style|colou?rs?)|remove the (?:theme|style|colou?rs?)|black and white|monochrome|default (?:look|style))\b/i;
 // Words that ask for a look, beside the subject that names one.
-const NAMES_LOOK = /\b(theme[sd]?|look(?:s|ing)?|styles?|styled|feel|vibe|aesthetic|modern|elegant|outdoorsy|rustic|festive|wintery|wintry|snowy|autumnal|art ?deco|vintage|sophisticated|classy|playful|tropical|nautical|floral)\b/i;
+const NAMES_LOOK = /\b(theme[sd]?|look(?:s|ing)?|styles?|styled|feel|vibe|aesthetic|colou?rful|vibrant|bright|playful|fun|modern|elegant|outdoorsy|rustic|festive|wintery|wintry|snowy|autumnal|art ?deco|vintage|sophisticated|classy|playful|tropical|nautical|floral)\b/i;
 // Asks for less of it ("make it more minimal"): the same look, without its pictures and ornaments (it turned an
 // elegant wedding invitation into the modern look's blue banner, 2026-11-07).
 const MINIMAL = /\b(minimal(?:ist)?|simpler|cleaner|less busy|less cluttered|understated|subtle|pared[- ]back|stripped[- ]back|declutter)\b/i;

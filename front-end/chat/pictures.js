@@ -155,12 +155,12 @@ const WORDS = [
   ['firstaid', /first.aid|medical|injur|hospital|doctor|emergency kit/i], ['pill', /medication|medicine|\bmeds\b|pills?\b|pharmac|prescription|vitamin/i],
   ['soap', /hygiene|toiletr|cleanli|\bclean\b|wash|soap|shower|bath/i], ['bug', /insect|\bbugs?\b|mosquito|repellent|\bpests?\b|\bticks\b/i],
   ['flashlight', /lighting|flashlight|headlamp|torch|lantern|\blamps?\b/i], ['flame', /\bfire|flame|matches|lighter|\bstoves?\b|\bfuel\b|\bheat/i],
-  ['umbrella', /\brain|weather|forecast|\bstorm/i], ['snowflake', /\bsnow|winter|\bcold\b|\bice\b|freez/i], ['drop', /water|hydrat|drink|filter/i],
+  ['umbrella', /\brain|weather|forecast|\bstorm|\bclouds?\b|condens|precipitat/i], ['snowflake', /\bsnow|winter|\bcold\b|\bice\b|freez/i], ['drop', /water|hydrat|drink|filter|evaporat|vapou?r|\bwet\b/i],
   ['tent', /shelter|\btents?\b|\bcamp(?!fire)|campsite/i], ['mountain', /mountain|\bhik|\btrails?\b|climb|summit|\bpeaks?\b|trek|adventure/i], ['tree', /forest|\btrees?\b|nature|woods|outdoor|wild/i],
 
   ['backpack', /backpack|\bpack\b|\bbags?\b|\bgear\b|equipment|essentials/i], ['shirt', /cloth|\bwear|layers?\b|\bdress|outfit|apparel|wardrobe|shirt|jacket|uniform|footwear|shoes|boots/i],
   ['pot', /\bcook|kitchen|recipe|\bpots?\b|\bpans?\b|ingredient|\bmethod\b/i], ['cutlery', /\bfood|\bmeals?\b|\beat|dinner|lunch|breakfast|\bmenu|snack|nutrition|feast|\bdiet/i],
-  ['cup', /coffee|\btea\b|beverage|\bcaf[eé]/i], ['phone', /phone|mobile|contact|\bcall|communicat|connect|electronic|device/i], ['battery', /batter|charg|\bpower/i],
+  ['cup', /coffee|\btea\b|beverage|\bcaf[eé]|lemonade|juice|\bdrinks?\b|smoothie|cocoa|hot chocolate|milkshake/i], ['phone', /phone|mobile|contact|\bcall|communicat|connect|electronic|device/i], ['battery', /batter|charg|\bpower/i],
   ['map', /\bmaps?\b|\broute|navigation|directions/i], ['compass', /compass|navigat|orient|surviv/i], ['pin', /location|address|destination|\bplaces?\b|venue|itinerary|\bstops?\b/i],
   ['calendar', /schedule|calendar|\bdates?\b|\bday \d|\bweek|\bmonth|timeline|deadline/i], ['clock', /\btime\b|\bhours?\b|duration|timing/i],
   ['flag', /final|departure|finish|next steps|conclusion|milestone|getting started|before you (go|leave)/i], ['target', /objective|\baims?\b|target|\bgoals?\b|mission/i],
@@ -185,11 +185,12 @@ const WORDS = [
 const DEFAULT_ICON = { winter: 'tree', outdoors: 'tree', ocean: 'wave', kitchen: 'pot', party: 'gift', festive: 'star', elegant: 'star', modern: 'star', garden: 'flower', autumn: 'leaf', plain: 'star' };
 
 /** The icon for a heading (or a slide's title): by its emoji, its words, else the look's. */
-export function iconFor(text, look = 'plain') {
+export function iconFor(text, look = 'plain', fallback = true) {
   const s = String(text ?? '');
   for (const [name, re] of EMOJI) if (re.test(s)) return name;
   for (const [name, re] of WORDS) if (re.test(s)) return name;
-  return DEFAULT_ICON[look] ?? 'star';
+  // `fallback` false: none rather than the look's own (a gift by "Cloud Formation" on a party-look deck, 2026-11-07).
+  return fallback ? DEFAULT_ICON[look] ?? 'star' : null;
 }
 
 /** An icon's shapes in its 100 box, in `colour` (its tones mixed from it). */

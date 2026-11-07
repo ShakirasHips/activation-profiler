@@ -287,31 +287,31 @@ slide 26 (4 shapes)
   A. How gross margin is calculated
   Gross margin = (Revenue − COGS) ÷ Revenue × 100
   Q3 example: (4,560 − 1,888) ÷ 4,560 × 100 = 58.6%.
-slide 27 (6 shapes)
+slide 27 (8 shapes)
   Appendix
   B. Glossary
   C. Raw monthly data (CSV)
   month,wholesale,cafes,online,total
   2026-04,540,420,250,1210
-slide 28 (6 shapes)
+slide 28 (4 shapes)
   Appendix
   2026-05,560,440,280,1280
   2026-06,590,460,300,1350
   2026-07,620,480,320,1420
   2026-08,650,500,360,1510
-slide 29 (6 shapes)
+slide 29 (9 shapes)
   Appendix
   2026-09,690,520,420,1630
   D. Churn query used by the Growth team
   SELECT date_trunc('month', cancelled_at) AS month,
   COUNT(*)::float / NULLIF(SUM(active_at_start), 0) AS churn_rate
-slide 30 (6 shapes)
+slide 30 (4 shapes)
   Appendix
   FROM subscriptions
   WHERE cancelled_at BETWEEN '2026-07-01' AND '2026-09-30'
   GROUP BY 1
   ORDER BY 1;
-slide 31 (6 shapes)
+slide 31 (4 shapes)
   Appendix
   E. Inline formatting test
   This line mixes bold, italic, bold italic, strikethrough, inline code, and a link to an example site. Footnote-style marker[1] for testing.

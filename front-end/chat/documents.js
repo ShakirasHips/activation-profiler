@@ -909,7 +909,8 @@ function slideVisual(v, t, ids, hasText) {
       const x = X + k * (tw + 16);
       out += rect(x, Y, tw, th, mix(t.paper, t.accent, 0.12)) + rect(x, Y, 5, th, t.accent);
       const ch = tile.change ? changeOf(tile.change) : null;
-      out += text(x + 12, Y + 8, tw - 18, th - 16, para(tile.value, 3200, t.head, { b: true, font: t.headFont }) + para(tile.label, 1400, muted) + (ch ? para(`${ch.dir === 'up' ? '▲ ' : ch.dir === 'down' ? '▼ ' : ''}${ch.text}`, 1200, ch.verdict ? TONE[ch.verdict] : muted, { b: true }) : ''), { anchor: 't' });
+      // A long value (a sentence, as the 4B wrote some) at the words' size, not a figure's.
+      out += text(x + 12, Y + 8, tw - 18, th - 16, para(tile.value, tile.value.length > 20 ? 1800 : 3200, t.head, { b: true, font: t.headFont }) + para(tile.label, 1400, muted) + (ch ? para(`${ch.dir === 'up' ? '▲ ' : ch.dir === 'down' ? '▼ ' : ''}${ch.text}`, 1200, ch.verdict ? TONE[ch.verdict] : muted, { b: true }) : ''), { anchor: 't' });
     });
     return { shapes: out, text: [emu(X), emu(Y + th + 18), emu(CW), emu(CH - th - 18)] };
   }
@@ -978,7 +979,7 @@ function slideXml(sl, n, t, cover = false) {
   } else {
     // A themed slide: a band of the look's colour along its top, a thin line of its accent under it, and its icon on
     // a soft circle at the right, the text beside it (not where the slide has a block of its own to show).
-    const icon = themed && t.pictures && !sl.visual ? iconFor(sl.title, t.name) : null;
+    const icon = themed && t.pictures && !sl.visual ? iconFor(sl.title, t.name, false) ?? iconFor(sl.bullets.map((b) => b.text).join(' '), t.name, false) : null;
     if (themed) shapes = rectSp('Band', 0, 0, SW, 228600, t.band ?? t.head) + rectSp('Accent', 0, 228600, SW, 45720, t.accent);
     if (icon) {
       const d = 190, cx = SLIDE_PT.w - 66 - d / 2, cy = 315, is = 118;
@@ -1056,7 +1057,7 @@ export const slidesHtmlSchema = (doc, t) => slidesPage(schemaSlides(doc), doc.ti
 // A slide's block in the page's view: tiles, bars, a quote, a picture's place, a callout, a button.
 function visualHtml(v, t) {
   const muted = mix(t.ink, t.paper, 0.4);
-  if (v.kind === 'stats') return `<div class="tiles">${v.tiles.slice(0, 4).map((x) => `<div class="tile" style="background:#${mix(t.paper, t.accent, 0.12)};border-left:4px solid #${t.accent}"><b style="color:#${t.head}">${esc(x.value)}</b><span style="color:#${muted}">${esc(x.label)}</span></div>`).join('')}</div>`;
+  if (v.kind === 'stats') return `<div class="tiles">${v.tiles.slice(0, 4).map((x) => `<div class="tile" style="background:#${mix(t.paper, t.accent, 0.12)};border-left:4px solid #${t.accent}"><b style="color:#${t.head}${x.value.length > 20 ? ';font-size:1.05em' : ''}">${esc(x.value)}</b><span style="color:#${muted}">${esc(x.label)}</span></div>`).join('')}</div>`;
   if (v.kind === 'chart') {
     const vals = v.chart.rows.map((r) => Number(String(r[1] ?? '').replace(/[^\d.\-]/g, '')) || 0), max = Math.max(1e-9, ...vals);
     return `<figure class="chart">${v.chart.title ? `<figcaption style="color:#${t.head}">${esc(v.chart.title)}</figcaption>` : ''}<div class="bars">${vals.map((x, k) => `<div class="bar"><span>${esc(v.chart.rows[k][1] ?? '')}</span><i style="height:${Math.max(2, (100 * x) / max).toFixed(0)}%;background:#${k % 2 ? mix(t.accent, t.paper, 0.35) : t.accent}"></i><em>${esc(v.chart.rows[k][0] ?? '')}</em></div>`).join('')}</div></figure>`;
@@ -1079,7 +1080,7 @@ function slidesPage(ss, title, t) {
       const art = t.pictures ? `<svg class="art" viewBox="0 0 ${SLIDE_PT.w} ${SLIDE_PT.band}" preserveAspectRatio="none" aria-hidden="true">${svgShapes(shapes, map)}</svg>` : '';
       return `<section class="slide cover"><div class="band">${art}<h2>${heading(sl)}</h2>${sl.bullets.map((b) => `<p>${esc(b.text)}</p>`).join('')}</div>${n}</section>`;
     }
-    const icon = themed && t.pictures && !sl.visual ? iconFor(sl.title, t.name) : null;
+    const icon = themed && t.pictures && !sl.visual ? iconFor(sl.title, t.name, false) ?? iconFor(sl.bullets.map((b) => b.text).join(' '), t.name, false) : null;
     const list = sl.bullets.length ? `<ul${sl.scale && sl.scale < 1 ? ` style="font-size:${(1.05 * sl.scale).toFixed(2)}em"` : ''}>${sl.bullets.map((b) => `<li style="margin-left:${b.level * 1.4}em">${esc(b.text)}</li>`).join('')}</ul>` : '';
     const vis = sl.visual ? visualHtml(sl.visual, t) : '';
     return `<section class="slide${icon ? ' pictured' : ''}${sl.visual ? ` has-${sl.visual.kind}` : ''}"><h2>${heading(sl)}</h2>${sl.visual && (sl.visual.kind === 'picture' || sl.visual.kind === 'chart') && list ? `<div class="pair">${list}${vis}</div>` : `${vis}${list}`}${icon ? `<div class="pic">${iconSvg(icon, t.icon)}</div>` : ''}${n}</section>`;

@@ -410,3 +410,20 @@ test("the 4B's business card, 2026-11-07: its own shape and size, black and whit
   assert.equal(ts[2].theme.layout.titleSize, 'big');
   assert.ok(ts[3].revise && !ts[3].restyle, 'a new name is new words');
 });
+
+test("the 4B's deck and sign, 2026-11-07: \"more colourful\" a look asked for, a figure out of a sentence tile, a slide's icon only where its words name one, a drink's cup", async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const { tileOf } = await import('../../chat/schema.js');
+  const { iconFor } = await import('../../chat/pictures.js');
+  const ts = documentTurns(['Make a 5-slide presentation about the water cycle for year 5 students', 'make it more colourful']);
+  assert.equal(ts[1].theme.name, 'party');
+  assert.equal(ts[1].theme.named, true);
+  assert.deepEqual(tileOf('Earth has about 71% of its surface covered by water'), { value: '71%', label: 'Earth has about 71% of its surface covered by water' });
+  assert.equal(tileOf('It takes about 40 to 60 days for water to cycle').value, '40 to 60 days');
+  assert.equal(iconFor('Quarterly review', 'party', false), null);
+  assert.equal(iconFor('Cloud Formation', 'party', false), 'umbrella');
+  assert.equal(iconFor('A glass of bright yellow lemonade with a slice of lemon'), 'cup');
+  const deck = makeDocument('pptx', '---\ntype: slides\nlook: party\n---\n# T\n\n## Quarterly review\n- One\n- Two\n\n## Cloud Formation\n- Vapour cools', 'slides');
+  assert.ok(/<section class="slide"><h2>Quarterly review/.test(deck.html), 'no gift by a heading that names nothing');
+  assert.ok(/<section class="slide pictured"><h2>Cloud Formation/.test(deck.html));
+});

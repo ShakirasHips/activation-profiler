@@ -27,7 +27,7 @@ slide 3 (18 shapes)
   Instant payouts in all markets
   A new fraud model
   “We built the bank we wanted to use.” — Mara Ellis, CEO
-slide 4 (6 shapes)
+slide 4 (9 shapes)
   Products
   Our payments product now handles more than a billion pounds a month. Merchants can take card, bank and wallet payments through one account.
 slide 5 (4 shapes)

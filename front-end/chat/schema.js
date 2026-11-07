@@ -360,6 +360,10 @@ export function tileOf(s) {
   const lead = /^([£$€¥]?\s?[\d.,]+(?:[-–](?:hours?|days?|weeks?|months?|years?|minutes?|seconds?|steps?|stars?|points?|pages?|person|seats?))?\s*(?:%|[kKmMbB]n?\b|x\b|\+)?)\s+(.+)$/i.exec(a);
   if (lead) return { value: lead[1].trim(), label: lead[2].trim() };
   if (kv) return { value: kv[2].trim(), label: kv[1].trim() };
+  // A sentence with a figure in it ("Earth has about 71% of its surface covered by water", the 4B's tile): the figure
+  // large, the sentence under it.
+  const fig = a.length > 18 && /([£$€]?\d[\d,.]*(?:\s*(?:to|-|–)\s*\d[\d,.]*)?\s*(?:%|percent\b|days?\b|hours?\b|years?\b|months?\b|weeks?\b|minutes?\b|km\b|kg\b|°[CF]|million\b|billion\b|thousand\b)?)/i.exec(a);
+  if (fig && /\d/.test(fig[1])) return { value: fig[1].trim(), label: a };
   return { value: a, label: '' };
 }
 // A list's items as plain lines.

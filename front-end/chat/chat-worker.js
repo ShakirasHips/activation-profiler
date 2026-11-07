@@ -824,7 +824,8 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
     // sky and sun): the page keeps what came before it (documents.js's svgFrom).
     // A document in the layout schema stops where a second one begins (the 4B wrote its poster five times over, each
     // under a header of its own, 2026-11-07; the page keeps the first, schema.js).
-    shouldStop: () => stop || (document?.kind === 'svg' && runaway(written)) || (!!document?.schema && againDoc(written)),
+    // Or where it starts writing out the note it was given (the 4B copied its rules under a lemonade sign).
+    shouldStop: () => stop || (document?.kind === 'svg' && runaway(written)) || (!!document?.schema && (againDoc(written) || /opens with a ::: line|copy nothing else from this note|\[placeholder\] instead\. No buttons/i.test(written))),
     onText: (s) => {
       n++;
       firstAt ||= performance.now();
