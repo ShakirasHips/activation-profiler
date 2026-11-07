@@ -14,7 +14,7 @@ const hasColourAsk = (q) => { const c = colourAsks(q); return c.main.length > 0 
 import { FORMS, formLook, formOf, frontMatter } from './forms.js';
 import { formPdf, invoiceSums } from './layouts.js';
 import { CHANGE_HEAD, STATUS_HEAD, TONE, TOTAL_ROW, changeOf, docMarkdown, docPdf, docSpec, docTheme, isSchema, menuItems, parseDoc, schemaMarkdown, statusTone, unknownLabel } from './schema.js';
-import { ART_ROOM, WORD_PICTURE_NS, artShapes, circle as circlePath, dmlShapes, iconFor, iconShapes, iconSvg, pdfShapes, svgShapes, wordPicture } from './pictures.js';
+import { ART_ROOM, WORD_PICTURE_NS, artShapes, circle as circlePath, dmlShapes, iconFor, iconShapes, iconSvg, pdfShapes, pictureIcon, svgShapes, wordPicture } from './pictures.js';
 
 const WRITE = /\b(write|draft|make|create|generate|prepare|produce|put together|compose|type up|give me|need|want|design|lay out|layout|typeset|style|render|redesign|do (?:me |us )?(?:a|an|some)|(?:can|could|may) (?:i|we) (?:have|get)|i'?d (?:like|love)|i would (?:like|love)|how about)\b/i;
 const KINDS = [
@@ -393,7 +393,7 @@ function docxBody(blocks, t, ids, nested = false) {
       // Dishes with prices (schema.js's menuItems): the name bold, the price at the right margin on a dotted
       // leader, what is in it in italics under them (the menu as Word was run-on lines, "[£6.50]" and all).
       for (const d of menuItems(b)) {
-        out.push(`<w:p><w:pPr><w:keepNext/><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${WORD_TEXT}"/></w:tabs><w:spacing w:before="120" w:after="0"/></w:pPr>${wRun(d.name, { b: true, colour: themed ? t.head : null })}<w:r><w:tab/></w:r>${wRun(d.price, { b: true, colour: themed ? t.parts?.prices ?? t.accent : null, sz: /^(price|cost|fee)$/.test(t.layout?.stress ?? '') ? 30 : 0 })}</w:p>`);
+        out.push(`<w:p><w:pPr><w:keepNext/><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${WORD_TEXT}"/></w:tabs><w:spacing w:before="120" w:after="0"/></w:pPr>${wRun(d.name, { b: true, colour: themed ? t.dish ?? t.head : null })}<w:r><w:tab/></w:r>${wRun(d.price, { b: true, colour: themed ? t.parts?.prices ?? t.accent : null, sz: /^(price|cost|fee)$/.test(t.layout?.stress ?? '') ? 30 : 0 })}</w:p>`);
         if (d.desc) out.push(wPara(wRun(d.desc, { i: true, sz: 19, colour: mix(t.ink, t.paper, 0.35) }), { after: 60 }));
       }
     } else if (b.type === 'list') docxList(b, 0, out, t);
@@ -432,9 +432,9 @@ const wCell = (inner, w, { fill = null, left = null, pad = 140 } = {}) => `<w:tc
 // A table of cells without lines (and a paragraph after it, so the next table isn't joined to it).
 const wTable = (rows, widths, gap = 0) => `<w:tbl><w:tblPr><w:tblW w:w="${Math.round(widths.reduce((a, b) => a + b, 0))}" w:type="dxa"/>${NO_BORDERS}<w:tblLayout w:type="fixed"/>${gap ? `<w:tblCellSpacing w:w="${gap}" w:type="dxa"/>` : ''}</w:tblPr><w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${Math.round(w)}"/>`).join('')}</w:tblGrid>${rows.map((r) => `<w:tr><w:trPr><w:cantSplit/></w:trPr>${r.join('')}</w:tr>`).join('')}</w:tbl>${wPara('', { after: 120 })}`;
 // A picture's place: a soft box with the icon of what it shows, `w` by `h` points.
-function wPicture(t, about, w, h, ids) {
+function wPicture(t, about, w, h, ids, chosen = null) {
   const is = Math.min(w, h) * 0.45, ox = (w - is) / 2, oy = (h - is) / 2;
-  const shapes = [{ cmds: [['M', 0, 0], ['L', w, 0], ['L', w, h], ['L', 0, h], ['Z']], fill: mix(t.paper, t.accent, 0.13) }, ...iconShapes(iconFor(about, t.name), mix(t.accent, t.paper, 0.25)).map((sh) => ({ ...sh, cmds: sh.cmds.map(([c, ...n]) => [c, ...n.map((v, k) => (k % 2 ? oy + (v * is) / 100 : ox + (v * is) / 100))]) }))];
+  const shapes = [{ cmds: [['M', 0, 0], ['L', w, 0], ['L', w, h], ['L', 0, h], ['Z']], fill: mix(t.paper, t.accent, 0.13) }, ...iconShapes(chosen ?? iconFor(about, t.name), mix(t.accent, t.paper, 0.25)).map((sh) => ({ ...sh, cmds: sh.cmds.map(([c, ...n]) => [c, ...n.map((v, k) => (k % 2 ? oy + (v * is) / 100 : ox + (v * is) / 100))]) }))];
   return wordPicture(shapes, (pt) => pt, w, h, ids());
 }
 const wReadable = (hex) => { const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255); return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.55 ? '1A1A1A' : 'FFFFFF'; };
@@ -476,10 +476,10 @@ function docxSchemaBlock(b, t, ids) {
     case 'picture': {
       const share = { icon: 0.15, quarter: 0.25, third: 0.34, half: 0.5, whole: 1 }[b.size] ?? (b.shape === 'small' ? 0.5 : 1), w = (W0 / 20) * share;
       const h = w * ({ tall: 1.25, square: 1, small: 0.75, banner: 0.3, full: 0.75, wide: 0.56 }[b.shape] ?? 0.56);
-      return [wPara(wPicture(t, b.about, w, Math.min(h, 420), ids), { jc: b.side === 'right' ? 'right' : b.side === 'left' ? 'left' : 'center', after: b.caption ? 40 : 160 }), ...(b.caption ? [wPara(wRun(b.caption, { i: true, sz: 18, colour: muted }), { jc: 'center' })] : [])];
+      return [wPara(wPicture(t, b.about, w, Math.min(h, 420), ids, b.icon), { jc: b.side === 'right' ? 'right' : b.side === 'left' ? 'left' : 'center', after: b.caption ? 40 : 160 }), ...(b.caption ? [wPara(wRun(b.caption, { i: true, sz: 18, colour: muted }), { jc: 'center' })] : [])];
     }
     case 'split': {
-      const half = W0 / 2, pic = wCell(wPara(wPicture(t, b.about, half / 20 - 16, (half / 20) * 0.8, ids), { after: 0 }), half, { pad: 40 });
+      const half = W0 / 2, pic = wCell(wPara(wPicture(t, b.about, half / 20 - 16, (half / 20) * 0.8, ids, b.icon), { after: 0 }), half, { pad: 40 });
       const text = wCell(inner(b.blocks), half, { pad: 120 });
       return [wTable([b.side === 'right' ? [text, pic] : [pic, text]], [half, half])];
     }
@@ -969,8 +969,8 @@ export function schemaSlides(doc) {
       else if (b.type === 'quote') visual({ kind: 'quote', text: b.text, by: b.by });
       else if (b.type === 'stats') visual({ kind: 'stats', tiles: b.tiles });
       else if (b.type === 'chart') visual({ kind: 'chart', chart: b });
-      else if (b.type === 'picture') visual({ kind: 'picture', about: b.about, caption: b.caption, side: b.side === 'left' ? 'left' : 'right' });
-      else if (b.type === 'split') { visual({ kind: 'picture', about: b.about, side: b.side, caption: '' }); walk(b.blocks); }
+      else if (b.type === 'picture') visual({ kind: 'picture', about: b.about, icon: b.icon, caption: b.caption, side: b.side === 'left' ? 'left' : 'right' });
+      else if (b.type === 'split') { visual({ kind: 'picture', about: b.about, icon: b.icon, side: b.side, caption: '' }); walk(b.blocks); }
       else if (b.type === 'callout') visual({ kind: 'callout', title: b.title || (b.tone !== 'box' ? b.tone[0].toUpperCase() + b.tone.slice(1) : ''), lines: linesOf(b.blocks) });
       else if (b.type === 'action') visual({ kind: 'action', text: b.text });
       else if (b.type === 'caption') bullet(b.text);
@@ -1042,7 +1042,7 @@ function slideVisual(v, t, ids, hasText) {
   const rect = (x, y, w, h, colour, round = false) => `<p:sp><p:nvSpPr><p:cNvPr id="${ids()}" name="Shape"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${emu(x)}" y="${emu(y)}"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm><a:prstGeom prst="${round ? 'roundRect' : 'rect'}"><a:avLst/></a:prstGeom>${fill(colour)}<a:ln><a:noFill/></a:ln></p:spPr></p:sp>`;
   const text = (x, y, w, h, paras, { anchor = 'ctr', bg = null } = {}) => `<p:sp><p:nvSpPr><p:cNvPr id="${ids()}" name="Text"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${emu(x)}" y="${emu(y)}"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${bg ? fill(bg) : '<a:noFill/>'}</p:spPr><p:txBody><a:bodyPr wrap="square" lIns="91440" rIns="91440" anchor="${anchor}"><a:normAutofit/></a:bodyPr><a:lstStyle/>${paras}</p:txBody></p:sp>`;
   const para = (s, sz, colour, { b = false, i = false, algn = 'l', font = t.bodyFont } = {}) => `<a:p><a:pPr algn="${algn}"/><a:r><a:rPr lang="en-US" sz="${sz}"${b ? ' b="1"' : ''}${i ? ' i="1"' : ''}>${fill(colour)}<a:latin typeface="${OFFICE_FONTS[font]}"/></a:rPr><a:t>${esc(s)}</a:t></a:r></a:p>`;
-  const icon = (about, x, y, size) => dmlShapes(iconShapes(iconFor(about, t.name), mix(t.accent, t.paper, 0.25)), ([px, py]) => [x + (px * size) / 100, y + (py * size) / 100], 'p', ids);
+  const icon = (about, x, y, size) => dmlShapes(iconShapes(v.icon ?? iconFor(about, t.name), mix(t.accent, t.paper, 0.25)), ([px, py]) => [x + (px * size) / 100, y + (py * size) / 100], 'p', ids);
   if (v.kind === 'stats') {
     const n = Math.min(4, v.tiles.length), tw = (CW - (n - 1) * 16) / n, th = 104;
     let out = '';
@@ -1204,7 +1204,7 @@ function visualHtml(v, t) {
     return `<figure class="chart">${v.chart.title ? `<figcaption style="color:#${t.head}">${esc(v.chart.title)}</figcaption>` : ''}<div class="bars">${vals.map((x, k) => `<div class="bar"><span>${esc(v.chart.rows[k][1] ?? '')}</span><i style="height:${Math.max(2, (100 * x) / max).toFixed(0)}%;background:#${k % 2 ? mix(t.accent, t.paper, 0.35) : t.accent}"></i><em>${esc(v.chart.rows[k][0] ?? '')}</em></div>`).join('')}</div></figure>`;
   }
   if (v.kind === 'quote') return `<blockquote class="pull" style="color:#${t.head};border-color:#${t.accent}">“${esc(v.text)}”${v.by ? `<cite style="color:#${muted}">— ${esc(v.by)}</cite>` : ''}</blockquote>`;
-  if (v.kind === 'picture') return `<figure class="ph ${v.side === 'left' ? 'left' : ''}" style="background:#${mix(t.paper, t.accent, 0.13)}">${iconSvg(iconFor(v.about, t.name), mix(t.accent, t.paper, 0.25))}${v.caption ? `<figcaption style="color:#${muted}">${esc(v.caption)}</figcaption>` : ''}</figure>`;
+  if (v.kind === 'picture') return `<figure class="ph ${v.side === 'left' ? 'left' : ''}" style="background:#${mix(t.paper, t.accent, 0.13)}">${iconSvg(v.icon ?? iconFor(v.about, t.name), mix(t.accent, t.paper, 0.25))}${v.caption ? `<figcaption style="color:#${muted}">${esc(v.caption)}</figcaption>` : ''}</figure>`;
   if (v.kind === 'callout') return `<aside class="callout" style="background:#${mix(t.paper, t.accent, 0.1)};border-left:5px solid #${t.accent}">${v.title ? `<b style="color:#${t.accent}">${esc(v.title)}</b>` : ''}${v.lines.map((l) => `<p>${esc(l)}</p>`).join('')}</aside>`;
   if (v.kind === 'table') return `<table class="tbl"><thead><tr>${v.head.map((h) => `<th style="background:#${t.tableHead ?? t.head};color:#${t.tableHeadInk ?? 'FFFFFF'}">${esc(h)}</th>`).join('')}</tr></thead><tbody>${v.rows.map((r, k) => `<tr${k % 2 ? ` style="background:#${mix(t.paper, t.accent, 0.08)}"` : ''}>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   if (v.kind === 'action') return `<div class="action"><span style="background:#${t.accent}">${esc(v.text)}</span></div>`;
@@ -1822,6 +1822,23 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       };
       for (const b of doc.blocks) if (b.type === 'para') b.lines = b.lines.map(redate);
     }
+    // An event's date in a year gone by that the person didn't give ("June 15th, 2024" for this year's end-of-year
+    // concert, the 4B's, 2026-11-07): the day and month kept, the year left off.
+    if (heard !== null && !letter && /\b(programme|program|poster|flyer|invitation|invite|ticket|card|save the date|announcement|agenda|itinerary|menu|sign|brochure|newsletter)s?\b/i.test(`${doc.meta.type ?? ''}`)) {
+      const year = new Date().getFullYear();
+      const PAST = /\b((?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\s+)?(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?)),?\s+((?:19|20)\d\d)\b/gi;
+      const undate = (text) => String(text ?? '').replace(PAST, (m, day, y) => (Number(y) < year && !said.includes(y) ? day : m));
+      const runs = (rs) => rs.map((r) => ({ ...r, t: undate(r.t) }));
+      if (doc.subtitle) doc.subtitle = undate(doc.subtitle);
+      for (const b of doc.blocks) {
+        if (b.type === 'para') b.lines = b.lines.map(runs);
+        if (b.type === 'fields') b.fields = b.fields.map(([k, v]) => [k, undate(v)]);
+        for (const x of b.blocks ?? []) {
+          if (x.type === 'para') x.lines = x.lines.map(runs);
+          if (x.type === 'fields') x.fields = x.fields.map(([k, v]) => [k, undate(v)]);
+        }
+      }
+    }
     if (letter && /^(?:(?:a|my|the)\s+)?(?:(?:cover|application|formal|job|covering)\s+)?letter(?:\s+(?:of\s+)?application)?$|^(?:job\s+)?application(?:\s+letter)?$/i.test(String(doc.title ?? '').trim())) doc.title = '';
     // No title of its own (the 4B's Brewbox deck began at "## Slide 1: …", its cover said "Slides"): what was asked for.
     if (!doc.title && !letter) {
@@ -1950,8 +1967,14 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       const list = doc.blocks.find((b) => b.type === 'list' && b.items.length >= Math.abs(moves.insert.at));
       const said = moves.insert.text[0].toUpperCase() + moves.insert.text.slice(1);
       if (list && !list.items.some((it) => plain(it.lines[0]).toLowerCase().includes(moves.insert.text.toLowerCase()))) {
-        const at = moves.insert.at < 0 ? list.items.length : moves.insert.at, k = moves.insert.where === 'after' ? at : at - 1;
-        list.items.splice(Math.max(0, k), 0, { lines: [[{ t: said, b: true }]] });
+        const at = moves.insert.at < 0 ? list.items.length : moves.insert.at, k = Math.max(0, moves.insert.where === 'after' ? at : at - 1);
+        // A break in a numbered running order isn't an act: the list split round it, the acts after it numbered on
+        // ("add an interval after the third item" made the interval number 4 and the drama 5, 2026-11-07).
+        if (list.ordered && /^(?:an?\s+)?(?:interval|intermission|break|short break|comfort break|half[- ]time|refreshments?|tea break|coffee break|lunch(?: break)?|recess)$/i.test(moves.insert.text.trim()) && k > 0 && k < list.items.length) {
+          const i = doc.blocks.indexOf(list), start = list.start ?? 1;
+          // (Both halves measured as the whole, so a centred programme's line up.)
+          doc.blocks.splice(i, 1, { ...list, items: list.items.slice(0, k), measure: list.items }, { type: 'para', lines: [[{ t: said, b: true }]] }, { ...list, start: start + k, items: list.items.slice(k), measure: list.items });
+        } else list.items.splice(k, 0, { lines: [[{ t: said, b: true }]] });
       } else if (!list) {
         // A running order written as a table (time, item): a row, its words in the first column that isn't a time.
         const table = doc.blocks.find((b) => b.type === 'table' && b.rows.length >= Math.abs(moves.insert.at));
@@ -1998,6 +2021,9 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     const spec = asked ? { ...docSpec(doc), ...Object.fromEntries(Object.entries(theme).filter(([k, v]) => v !== null && v !== undefined && (theme.named || !doc.meta.look || (k !== 'name' && k !== 'pictures')))) } : null;
     if (spec && theme?.nopics) spec.pictures = false;
     const name = documentName(kind, plainMd, question), t = docTheme(doc, spec), title = name.replace(/\.\w+$/, '').replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase());
+    // Each picture's icon chosen as the PDF chooses it (a dentist's tooth in Word and on slides too).
+    const pick = (bs) => { for (const b of bs ?? []) { if ((b.type === 'picture' || b.type === 'split') && !b.icon) b.icon = pictureIcon(b.about, doc.title); pick(b.blocks); } };
+    pick(doc.blocks);
     // Word and slides with the blocks as their own (docxSchema, pptxSchema); the PDF laid out (schema.js).
     if (kind === 'docx') {
       // (Its view in the columns the file has, from the first heading on.)

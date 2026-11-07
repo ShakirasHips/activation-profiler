@@ -508,7 +508,11 @@ export function palette(spec) {
   // readable on a colour changed under them.
   const P = spec?.parts ?? {};
   const FIRST = { banner: 'band', title: 'bandInk', headings: 'head', text: 'ink', page: 'paper', table: 'tableHead', lines: 'accent', frame: 'line' };
+  // (A menu's dish names keep the look's heading colour when only the section headings are given one: "make the
+  // section headings gold" turned every dish gold, 2026-11-07.)
+  const headBefore = look.head;
   for (const [part, field] of Object.entries(FIRST)) if (P[part] && (field !== 'band' || look.band)) look[field] = P[part];
+  look.dish = P.headings ? headBefore : null;
   if (P.banner && look.band && !P.title) look.bandInk = readableOn(look.band);
   // The title's colour where it has no banner to be on ("make the title red" on a plain poster did nothing, 2026-11-07).
   look.titleInk = P.title ?? null;

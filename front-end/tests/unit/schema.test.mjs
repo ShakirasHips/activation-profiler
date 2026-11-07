@@ -1763,3 +1763,61 @@ test('a menu\'s follow-ups, the page\'s: "make the section headings gold" and "m
   const doc = makeDocument('pdf', prog, pq, ins.theme);
   assert.match(doc.words, /Jazz Band \|\s*\n\|\s*\|\s*\*\*Interval\*\*\s*\|\s*\n\|\s*6:50/, doc.words);
 });
+
+test('a detail\'s key longer than its column wraps in it ("Number of Employers" ran over "Over 60" once "make the date bigger" made the details bigger); "representatives" and "presentation" aren\'t presents (the careers fair\'s picture was a gift, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const { iconFor } = await import('../../chat/pictures.js');
+  assert.notEqual(iconFor('A diverse group of students engaging with representatives from various corporate booths in a modern hall', 'modern', false), 'gift');
+  assert.notEqual(iconFor('Presentation Skills', 'modern', false), 'gift');
+  assert.equal(iconFor('Christmas presents', 'modern', false), 'gift');
+  const q = 'Make a poster for the university careers fair on 12 March in the Great Hall, 10am to 3pm, over 60 employers';
+  const md = '---\ntype: flyer\nlook: modern\n---\n# University Careers Fair\nA day of discovery and connection for students and professionals\n\nExplore over 60 top employers and shape your future.\n\n::: picture wide | A diverse group of students engaging with representatives from various corporate booths in a modern hall\n:::\n\n::: fields\n- When: 12 March, 10am to 3pm\n- Where: The Great Hall\n- Number of Employers: Over 60\n:::\n\n::: bottom\nSimply walk in to visit the booths and register your interest.\n:::';
+  const turns = documentTurns([q, 'use navy and gold', 'make the date bigger']);
+  const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, q, turns[2].theme).bytes);
+  const at = (w) => /(-?[\d.]+) (-?[\d.]+) Td \(([^)]*)\)/g;
+  const texts = [...pdf.matchAll(at())].map((m) => ({ x: Number(m[1]), y: Number(m[2]), s: m[3] }));
+  const key = texts.find((t) => t.s.startsWith('Number of')), value = texts.find((t) => t.s === 'Over 60');
+  assert.ok(key && value && key.s !== 'Number of Employers', `the key wrapped: ${key?.s}`);
+  // Its first line ends before the value begins (Helvetica Bold's widths, about 0.6 of the size a letter at most).
+  const size = Number(new RegExp(`/F\\d+ ([\\d.]+) Tf[^]{0,60}\\(${key.s}\\)`).exec(pdf)?.[1] ?? 12);
+  assert.ok(key.x + key.s.length * size * 0.62 < value.x, `${key.s} at ${key.x} against the value at ${value.x}`);
+});
+
+test('an interval put in a numbered running order isn\'t an act: the list is split round it and the acts after it numbered on ("add an interval after the third item" made the interval 4, the 4B\'s concert programme, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const q = "Make a programme for our school's end-of-year concert: choir, year 5 recorders, the jazz band, a drama piece and the staff band";
+  const md = '---\ntype: programme\n---\n# School End-of-Year Concert\n\n## Concert Programme\n1. Choir - 6:00 PM\n2. Year 5 Recorders - 6:15 PM\n3. Jazz Band - 6:30 PM\n4. Drama Piece - 6:45 PM\n5. Staff Band - 7:15 PM\n';
+  const t = documentTurns([q, 'add an interval after the third item'])[1];
+  const d = makeDocument('pdf', md, q, t.theme);
+  assert.match(d.words, /3\. Jazz Band - 6:30 PM\n\n\*\*Interval\*\*\n\n4\. Drama Piece/);
+  const pdf = new TextDecoder('latin1').decode(d.bytes);
+  assert.match(pdf, /\(4\.\) Tj[^]{0,200}\(Drama Piece/, 'the drama still number 4 in the PDF');
+  // An act put in is one: numbered with the rest.
+  const act = makeDocument('pdf', md, q, documentTurns([q, 'add a magic show after the third item'])[1].theme);
+  assert.match(act.words, /4\. \*\*Magic show\*\*\n5\. Drama Piece/);
+});
+
+test('an event\'s date in a year gone by that the person didn\'t give loses its year ("June 15th, 2024" on this year\'s end-of-year concert, the 4B\'s, 2026-11-07); one they gave, or a report\'s, is kept', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const q = "Make a programme for our school's end-of-year concert";
+  const md = '---\ntype: programme\n---\n# School End-of-Year Concert\nJune 15th, 2024, 6:00 PM, School Hall\n\n::: fields\n- Date: Saturday, 14 June 2025\n:::\n\n## Programme\n1. Choir\n2. Band\n';
+  const theme = documentTurns([q])[0].theme;
+  const words = (question, heard) => makeDocument('pdf', md, question, theme, { heard }).words;
+  assert.match(words(q, q), /^June 15th, 6:00 PM, School Hall$/m);
+  assert.match(words(q, q), /Date:\*\* Saturday, 14 June\s*$/m);
+  assert.match(words(`${q} on June 15th, 2024`, `${q} on June 15th, 2024`), /June 15th, 2024, 6:00 PM/);
+  assert.match(words(q, null), /June 15th, 2024/, 'outside the page, as written');
+  const report = '---\ntype: report\n---\n# Sales\nFigures from June 15th, 2024\n\nSales rose.';
+  assert.match(makeDocument('pdf', report, 'Write a sales report', null, { heard: 'Write a sales report' }).words, /June 15th, 2024/);
+});
+
+test('"make the section headings gold" on a menu colours its section headings, not every dish name (the 4B\'s Thai menu, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const q = 'Create a menu for a Thai restaurant called Lotus, with starters, curries, noodles and desserts';
+  const md = '---\ntype: menu\nlook: kitchen\n---\n# Lotus\nThai kitchen\n\n## Curries\n- **Green Curry** - Chicken, Thai basil, coconut $18.50\n- **Massaman** - Beef, potato, peanuts $21.00\n';
+  const t = documentTurns([q, 'make it dark', 'make the section headings gold'])[2];
+  const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, q, t.theme).bytes);
+  const colourOf = (w) => new RegExp(`([\\d.]+ [\\d.]+ [\\d.]+) rg[^]{0,80}\\(${w}\\)`).exec(pdf)?.[1];
+  assert.equal(colourOf('Curries'), '0.788 0.635 0.153');
+  assert.notEqual(colourOf('Green Curry'), '0.788 0.635 0.153', 'the dish names their own colour');
+});

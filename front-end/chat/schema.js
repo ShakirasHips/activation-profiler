@@ -47,7 +47,7 @@
 import { parse, plain } from './md.js';
 import { canvas } from './layouts.js';
 import { FACES, clean, n2, nearest, pictograph, rg, widthOf } from './pdf-kit.js';
-import { artShapes, iconFor, iconShapes, pdfShapes, ART_ROOM, PARTICULAR } from './pictures.js';
+import { artShapes, iconFor, iconShapes, pdfShapes, pictureIcon, ART_ROOM } from './pictures.js';
 import { colourAsks, mix, palette, stressed, themeFor } from './themes.js';
 
 // --- Reading ---
@@ -1084,7 +1084,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
             nl.forEach((l, i) => {
               const last = i === nl.length - 1, lw = c.width(l, ns, head.b);
               const x0 = centre ? x + (ww - lw - (last ? gap + pw : 0)) / 2 : x;
-              c.text(l, x0, yy + ns + i * ns * 1.25, { font: head.b, size: ns, colour: t.head });
+              c.text(l, x0, yy + ns + i * ns * 1.25, { font: head.b, size: ns, colour: t.dish ?? t.head });
               if (last && price) c.text(price, beside ? x0 + lw + gap : x + ww, yy + ns + i * ns * 1.25, { font: body.b, size: ps, colour: t.parts?.prices ?? t.accent, align: beside ? 'left' : 'right' });
             });
             dl.forEach((l, i) => c.text(l, centre ? x + ww / 2 : x, yy + nh + (i + 0.8) * ds * 1.3, { font: body.i, size: ds, colour: muted(t), align: centre ? 'centre' : 'left' }));
@@ -1095,7 +1095,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
         // and boxes stay (a recipe card's checklist and method lost them, 2026-11-07); other lists stay centred.
         const marked = al === 'centre' && (b.ordered || b.items.some((it) => /^\s*\[[ xX✓✔]?\]/.test(plain(it.lines[0]))));
         const la = marked ? 'left' : al;
-        const wide = marked ? Math.min(w, Math.max(...b.items.map((it) => c.width(it.lines.map((x) => plain(x)).join(' '), S(10.5), body.r))) + S(30)) : w;
+        const wide = marked ? Math.min(w, Math.max(...(b.measure ?? b.items).map((it) => c.width(it.lines.map((x) => plain(x)).join(' '), S(10.5), body.r))) + S(30)) : w;
         const shift = marked ? (w - wide) / 2 : 0;
         const walk = (l, level) => {
           let n = l.start;
@@ -1200,11 +1200,14 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
           const hot = stressed(t.layout?.stress, k, v), vs = hot ? 1.6 : 1, vf = hot ? body.b : body.r, vc = hot ? t.accent : t.ink;
           const ls = c.wrap(v || ' ', F(10) * vs, w - kw, vf);
           const lh = F(14) * vs, top = F(11) * (hot ? 1.35 : 1);
-          return [{ h: ls.length * lh + F(4), draw: (x, yy, ww) => {
+          // A key longer than its column wrapped in it ("Number of Employers" ran over "Over 60" once the details were
+          // made bigger, 2026-11-07).
+          const kl = k ? c.wrap(k, F(9.5), kw - F(8), body.b) : [], rh = Math.max(ls.length * lh, kl.length * F(12) + (lh - F(12)));
+          return [{ h: rh + F(4), draw: (x, yy, ww) => {
             if (al === 'centre' && !k) { c.para(v, x, yy, ww, { font: vf, size: F(10) * vs, colour: vc, align: 'centre' }); return; }
-            c.text(k, x, yy + top, { font: body.b, size: F(9.5), colour: muted(t) });
+            kl.forEach((l, i) => c.text(l, x, yy + top + i * F(12), { font: body.b, size: F(9.5), colour: muted(t) }));
             ls.forEach((l, i) => c.text(l, x + kw, yy + top + i * lh, { font: vf, size: F(10) * vs, colour: vc }));
-            c.line(x, yy + ls.length * lh + F(2), x + ww, yy + ls.length * lh + F(2), mix(t.paper, t.line, 0.6), 0.4);
+            c.line(x, yy + rh + F(2), x + ww, yy + rh + F(2), mix(t.paper, t.line, 0.6), 0.4);
           } }];
         // A space under them, as under a paragraph (a CV's details touched the words under them, 2026-11-07).
         }).concat(b.fields.length ? [{ h: S(8), draw: () => {} }] : []);
@@ -1474,10 +1477,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     // What the picture shows, else what the document is about, else the look's own; a title naming a particular
     // subject before a picture's long description (pictures.js's PARTICULAR; in a photo's frame too since a dental
     // brochure's showed its "smiling family", 2026-11-07).
-    const subject = (b) => {
-      const titled = iconFor(doc.title, t.name, false);
-      return (PARTICULAR.has(titled) ? titled : null) ?? iconFor(b.about, t.name, false) ?? titled ?? iconFor(b.about, t.name);
-    };
+    const subject = (b) => b.icon ?? pictureIcon(b.about, doc.title) ?? iconFor(b.about, t.name);
     // On a design (a poster, an invitation, a card, a menu): no photo, so no empty photo frame; its subject drawn as an
     // emblem in a ring, between two rules (a pale box with a small icon looked unfinished on every one, 2026-11-07).
     if ((piece && !b.size) || b.emblem) {

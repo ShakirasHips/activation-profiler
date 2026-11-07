@@ -1368,6 +1368,16 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       family it mentioned rather than the dentist (a tooth icon, the title's particular subject first in a frame
       too), and the garden look's flowers were stacked in the margin by the title, the rest of the band empty (the
       art keeps off the title's own width, not the band's).
+    - *A careers fair poster, a concert programme, a Thai menu* (`d31`). Read first: "make the section headings gold"
+      and "put the prices on the right" went to the model, "make the prices gold" recoloured the whole look, "use a
+      more elegant font" swapped the look for the elegant one (its colours and pictures gone), and an interval asked
+      for in a running order written as a table was lost. In the real page afterwards: once the details were bigger
+      the key "Number of Employers" ran over its value (a key longer than its column wraps in it), the fair's
+      picture was a gift ("representatives" holds "present"), the interval was numbered 4 with the acts after it
+      renumbered (a break in a numbered running order splits the list, the acts numbered on, both halves set at the
+      whole list's width), the programme was dated "June 15th, 2024" (an event's year gone by that the person didn't
+      give is left off), and the gold section headings turned every dish name gold (dish names keep the look's
+      heading colour). A picture's icon is chosen the same way in the PDF, Word and slides now (`pictureIcon`).
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,

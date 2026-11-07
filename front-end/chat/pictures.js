@@ -211,7 +211,7 @@ const WORDS = [
   ['pencil', /writing|\bwrite|\bnotes?\b|draft|\bedit|signature/i], ['wrench', /\btools?\b|repair|maintenance|\bfix|\bdiy\b|setup|install/i],
   ['shield', /safety|secur|protect|insurance|emergenc|\bsafe\b/i], ['warning', /warning|caution|hazard|danger|\bavoid|don'?t|mistake|\brisks?\b|\bbears?\b|wildlife/i],
   ['fish', /\bfish|seafood|aquarium/i], ['leaf', /garden|yoga|meditat|mindful|\bplants?\b|\bleaf|leaves|environment|\beco|sustainab|leave no trace|trace/i], ['flower', /flower|bloom|floral|spring|bouquet/i],
-  ['paw', /\bpets?\b|\bdogs?\b|\bcats?\b|animal|pupp|kitten|\bvet\b/i], ['dumbbell', /fitness|exercise|workout|\bgym|strength|\bsports?\b/i], ['gift', /\bgifts?\b|present|surprise/i],
+  ['paw', /\bpets?\b|\bdogs?\b|\bcats?\b|animal|pupp|kitten|\bvet\b/i], ['dumbbell', /fitness|exercise|workout|\bgym|strength|\bsports?\b/i], ['gift', /\bgifts?\b|\bpresents\b|\ba present\b|\bsurprise/i],
   ['cake', /cake|dessert|celebrat|\bpart(y|ies)\b|birthday|muffin|\bbak(?:e|ed|ing)\b|bake sale|pastr|cookie|brownie|biscuit|treats?\b/i], ['music', /music|\bsongs?\b|playlist|\bdanc|entertainment|\bjazz|\bband\b|concert|\bgig\b|saxophon|guitar|piano|orchestra|choir|singer|\bdj\b|karaoke|festival/i], ['camera', /photo|camera|picture|memories/i],
   ['cart', /shopping|grocer|\bbuy|purchase|supplies|\bstores?\b/i], ['trash', /trash|waste|garbage|recycl|rubbish|litter/i], ['globe', /\bworld|global|international|language|culture|countr/i],
   ['star', /highlight|feature|\bkey\b|\bbest\b|overview|summary/i], ['clipboard', /checklist|instruction|\blists?\b|requirement|\btasks?\b|to-?do|\bsteps?\b|agenda|\bplan\b|prepar/i],
@@ -231,6 +231,14 @@ export function iconFor(text, look = 'plain', fallback = true) {
   for (const [name, re] of WORDS) if (re.test(s)) return name;
   // `fallback` false: none rather than the look's own (a gift by "Cloud Formation" on a party-look deck, 2026-11-07).
   return fallback ? DEFAULT_ICON[look] ?? 'star' : null;
+}
+
+/** A picture's icon: a title naming a particular subject first ("Bright Smiles Dental": a tooth, whatever the
+ *  picture's long description mentions), then what the picture shows, then what the title is about; null for none
+ *  (the look's own then). The same in the PDF, Word and slides. */
+export function pictureIcon(about, title) {
+  const titled = iconFor(title, 'plain', false);
+  return (PARTICULAR.has(titled) ? titled : null) ?? iconFor(about, 'plain', false) ?? titled;
 }
 
 /** An icon's shapes in its 100 box, in `colour` (its tones mixed from it). */
