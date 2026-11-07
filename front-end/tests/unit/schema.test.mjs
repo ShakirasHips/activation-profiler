@@ -1431,3 +1431,13 @@ test('"remove slides 5 and 6" and "change slide 2 title to …" are the page\'s 
   assert.deepEqual(titles('delete slides 2-3'), ['Climate', 'Three', 'Four', 'Five']);
   assert.deepEqual(titles('change slide 2 title to Why it matters'), ['Climate', 'Why it matters', 'Two', 'Three', 'Four', 'Five']);
 });
+
+test('an essay written as paragraphs with no headings: its introduction is the first, its conclusion the one that concludes (the 4B\'s car-free essay, 2026-11-07)', async () => {
+  const { partOf, withPart } = await import('../../chat/documents.js');
+  const P = (w) => `${w} cities should give their centres back to people, because cars crowd out walking, cycling and public life in them. `.repeat(4);
+  const essay = `---\ntype: essay\n---\n# The Case for Car-Free Centres\n\n${P('Opening:')}\n\n${P('First,')}\n\n${P('Second,')}\n\n${P('Third,')}\n\nIn conclusion, ${P('so')}\n\nReferences\n- Jacobs (1961)`;
+  assert.ok(partOf('make the introduction state the argument more clearly', essay).text.startsWith('Opening:'));
+  const end = partOf('make the conclusion stronger', essay);
+  assert.ok(end.text.startsWith('In conclusion,'));
+  assert.match(withPart(essay, end, 'In conclusion, the centre belongs to people.'), /In conclusion, the centre belongs to people\.\s*\n\nReferences/);
+});

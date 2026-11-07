@@ -1601,6 +1601,21 @@ export function partOf(question, previous) {
   const offset = (k) => lines.slice(0, k).reduce((n, l) => n + l.length + 1, 0);
   const body = (from, to) => { const raw = lines.slice(from, to).join('\n'), lead = raw.length - raw.replace(/^\s+/, '').length; const t = new String(raw.replace(/^\s+|\s+$/g, '')); t.at0 = offset(from) + lead; return t; };
   const sectionOf = (re) => { const k = heads.find((h) => re.test(lines[h].replace(/^##\s+/, ''))); return k === undefined ? null : body(k + 1, heads.find((h) => h > k) ?? lines.length); };
+  // (An essay written as paragraphs with no headings, as the 4B wrote one: its first paragraph, its last.)
+  const paras = [];
+  for (let k = title + 1, start = -1; k <= lines.length; k++) {
+    const blank = k === lines.length || !lines[k].trim() || /^#{1,6}\s/.test(lines[k]) || /^\s*:{3}/.test(lines[k]);
+    if (!blank && start < 0) start = k;
+    if (blank && start >= 0) { paras.push([start, k]); start = -1; }
+  }
+  const prose = paras.filter(([a, b]) => lines.slice(a, b).join(' ').split(/\s+/).length >= 20 && !/^\s*([-*]|\d+\.)\s/.test(lines[a]));
+  if (!heads.length && prose.length >= 3) {
+    if (/\b(introduction|intro|opening (?:paragraph|section)|first paragraph)\b/i.test(q)) { const part = body(...prose[0]); return { text: String(part), at: part.at0 }; }
+    if (/\b(conclusion|concluding|closing (?:paragraph|section)|last paragraph|summing up)\b/i.test(q)) {
+      const last = prose.findLast(([a, b]) => /^(?:in conclusion|to conclude|in summary|ultimately|overall|in short)\b/i.test(lines[a].trim())) ?? prose.at(-1);
+      const part = body(...last); return { text: String(part), at: part.at0 };
+    }
+  }
   if (/\b(introduction|intro|opening (?:paragraph|section)|first paragraph)\b/i.test(q) && title >= 0 && heads.length) {
     let from = title + 1;
     // (The line under the title, its subtitle, isn't the introduction.)
