@@ -2106,6 +2106,8 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       const n = Math.min(3, parseInt(doc.meta.columns, 10) || 1);
       let html = documentHtml(docMarkdown(doc), title, spec ?? docSpec(doc));
       if (n > 1 && /<h2\b/.test(html)) html = html.replace(/<h2\b/, `<div style="column-count:${n};column-gap:28px">$&`).replace(/<\/div><\/body>/, '</div></div></body>');
+      // (Justified, where asked.)
+      if (/^(yes|true|on)$/i.test(doc.meta.justify ?? '')) html = html.replace('</style>', '.page p, .page li { text-align: justify; hyphens: auto; }</style>');
       // (And its line spacing.)
       if (doc.meta.spacing === 'double' || doc.meta.spacing === 'onehalf') html = html.replace('</style>', `.page p, .page li { line-height: ${doc.meta.spacing === 'double' ? 2 : 1.5}; }</style>`);
       return { name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: docxSchema(doc, t), html, schema: true, words: docMarkdown(doc), short: shortOf(doc, question), unmatched: doc.unmatched ?? [], outline: outlineOnly(markdown, doc) };

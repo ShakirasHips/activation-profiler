@@ -1996,3 +1996,25 @@ test('"make it sage green and cream" is sage green with a cream page (it was sag
   const script = documentTurns([q, 'use a script font for the names'])[1];
   assert.ok(script.restyle && script.theme.font === 'serif', JSON.stringify(script));
 });
+
+test('the worker\'s note for a document (schemaDocNote): references asked for are asked of the model ("a report… with references" came back with none, the 4B, 2026-11-07); a change restated; a part alone', async () => {
+  const { schemaDocNote } = await import('../../chat/schema.js');
+  const q = 'Write a report on the effects of sleep deprivation on university students, with references';
+  const note = schemaDocNote({ kind: 'docx', schema: true, what: null }, q, true);
+  assert.match(note, /end with ## References, each an author, year and title you know exactly, else \[source\]\.\)$/);
+  assert.doesNotMatch(schemaDocNote({ kind: 'docx', schema: true, what: null }, 'Write a report on sleep', true), /The request asks for references/);
+  assert.equal((schemaDocNote({ kind: 'pdf', schema: true, what: 'essay' }, 'Write an essay on sleep with references', true).match(/## References/g) ?? []).length, 1, "the essay's own, not twice");
+  assert.match(schemaDocNote({ kind: 'pdf', schema: true, revise: true }, 'add a section on caffeine', true), /^\n\n\(Write the whole document again with this change made: "add a section on caffeine"/);
+  assert.match(schemaDocNote({ kind: 'pdf', schema: true, revise: true, part: 'The intro.' }, 'make the introduction shorter', true), /^\n\n\(Rewrite only this part of the document/);
+});
+
+test('a Word report\'s view and words show what was asked: its table of contents (the headings, numbered), a page begun anew (a rule), justified text (the view showed none of them, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const q = 'Write a report on sleep deprivation with references';
+  const md = '---\ntype: report\n---\n# Sleep\n\nAn opening.\n\n## Memory\nWords.\n\n## Mood\nWords.\n\n## Conclusion\nWords.';
+  const t = documentTurns([q, 'make it a word document', 'add a table of contents', 'justify the text', 'start the conclusion on a new page']).at(-1);
+  const d = makeDocument('docx', md, q, t.theme);
+  assert.match(d.words, /\*\*Contents\*\*\n\n1\. Memory\n2\. Mood\n3\. Conclusion/);
+  assert.match(d.words, /Words\.\n\n---\n\n## Conclusion/);
+  assert.match(d.html, /text-align: justify/);
+});

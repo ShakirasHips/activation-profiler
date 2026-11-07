@@ -1743,7 +1743,14 @@ export function docMarkdown(doc) {
       case 'picture': if (b.caption) out.push(`*${b.caption}*`, ''); break;
       case 'caption': if (b.text) out.push(`*${b.text}*`, ''); break;
       case 'rule': out.push('---', ''); break;
-      case 'pagebreak': case 'contents': case 'header': case 'footer': case 'cover': break;
+      // (A table of contents asked for, and where a new page begins: in the Word view and the words too, 2026-11-07.)
+      case 'contents': {
+        const heads = doc.blocks.filter((x) => x.type === 'heading' && x.level <= 2).map((x) => md(x.runs));
+        if (heads.length) out.push(`**${b.title || 'Contents'}**`, '', ...heads.map((h, k) => `${k + 1}. ${h}`), '');
+        break;
+      }
+      case 'pagebreak': out.push('---', ''); break;
+      case 'header': case 'footer': case 'cover': break;
       default: {
         const label = b.type === 'unknown' ? unknownLabel(b) : b.title;
         if (label && b.blocks?.length) out.push(`**${label}**`, '');
@@ -2167,6 +2174,33 @@ Colours, fonts, sizes and where things go are set by the page: never write them 
 }
 /** The note for a document of no known kind (a report), as tests and the page's checks read it. */
 export const SCHEMA_NOTE_ALONE = schemaNoteAlone(null, 'pdf');
+
+/** The note the worker adds to a request for a document in the layout schema (`doc`: the page's document info; `alone`:
+ *  a model answering without packages, the 2B and 4B, which gets the fuller note; the 0.8B the short one its package
+ *  learnt). */
+export function schemaDocNote(doc, question = '', alone = false) {
+  const kind = doc?.kind;
+  // A model answering alone (the 2B and 4B) gets the fuller note (SCHEMA_NOTE_ALONE), the 0.8B the short one its
+  // package learnt.
+  let note = alone ? schemaNoteAlone(doc.what, kind, { revise: !!doc.revise }) : SCHEMA_NOTE;
+  // References asked for where the shape has none ("a report on sleep deprivation… with references": the 4B wrote
+  // none, 2026-11-07): a section of them at the end.
+  if (!doc.revise && /\b(references?|sources|citations?|bibliography|cite|cited|works cited|reference list)\b/i.test(String(question ?? '')) && !/## References/.test(note)) note = note.replace(/\)\s*$/, ' The request asks for references: end with ## References, each an author, year and title you know exactly, else [source].)');
+  // A change to the document before: the change said again where the model starts writing, the rest kept (asked to
+  // "add a line saying featuring the Sam Okafor Trio", the 4B wrote the poster back unchanged, 2026-11-07).
+  // A change to one part of a long document: that part alone, rewritten, which the page puts back (2026-11-07: asked
+  // to change an essay's introduction, the 4B wrote all of it again, unchanged, in three minutes).
+  if (doc.revise && doc.part) {
+    const asked = String(question ?? '').trim().replace(/\s+/g, ' ').slice(0, 400);
+    return `\n\n(Rewrite only this part of the document, with this change made: "${asked}". Reply with the new part alone, in Markdown, as it will stand in the document: no title, no header, no heading of its own, nothing before or after it.\n\nThe part as it is now:\n\n${doc.part})`;
+  }
+  if (doc.revise) {
+    const asked = String(question ?? '').trim().replace(/\s+/g, ' ').slice(0, 400);
+    note = note.replace(/^\(Write the document itself( and nothing else)?, in this format|^\(Write the document itself in this format/, `(Write the whole document again with this change made: "${asked}". Make that change in the document itself (a list as - lines, a line as its own line), never by writing the request into it, and keep everything else as it was. Write it$1, in this format`);
+  }
+  return `\n\n${note}`;
+}
+
 
 /** The teacher's guide to the schema (Qwen3-8B writes the training documents with it). */
 export const SCHEMA_GUIDE = `You write documents in a layout format. Your whole reply is the document: a header between --- lines, then the document in Markdown with a few extra blocks. The page is laid out for you from what each part is.

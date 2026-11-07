@@ -35,7 +35,7 @@ import { cacheReadable, dropOtherModels, modelFile } from './model-file.js';
 import { canGunzip, gunzipped } from './unzip.js';
 import { pictureNote } from './picture-note.js';
 import { formNote, forcer } from './forms.js';
-import { SCHEMA_NOTE, schemaNoteAlone } from './schema.js';
+import { schemaDocNote } from './schema.js';
 import { CHECKS } from './model-checks.js';
 
 const CACHE = 'tiny-ai-chat-v1';
@@ -99,24 +99,7 @@ const documentNote = (doc, question = '') => {
   // The layout schema (schema.js; `?schema=1` on the page, 2026-11-07): the document written in it, laid out by the
   // page. A model answering alone is told the looks there are (the 0.8B's package learnt them; the 2B and 4B made
   // their own up).
-  if (doc?.schema && kind !== 'xlsx') {
-    // A model answering alone (the 2B and 4B) gets the fuller note (SCHEMA_NOTE_ALONE), the 0.8B the short one its
-    // package learnt.
-    let note = base?.packages === false ? schemaNoteAlone(doc.what, kind, { revise: !!doc.revise }) : SCHEMA_NOTE;
-    // A change to the document before: the change said again where the model starts writing, the rest kept (asked to
-    // "add a line saying featuring the Sam Okafor Trio", the 4B wrote the poster back unchanged, 2026-11-07).
-    // A change to one part of a long document: that part alone, rewritten, which the page puts back (2026-11-07: asked
-    // to change an essay's introduction, the 4B wrote all of it again, unchanged, in three minutes).
-    if (doc.revise && doc.part) {
-      const asked = String(question ?? '').trim().replace(/\s+/g, ' ').slice(0, 400);
-      return `\n\n(Rewrite only this part of the document, with this change made: "${asked}". Reply with the new part alone, in Markdown, as it will stand in the document: no title, no header, no heading of its own, nothing before or after it.\n\nThe part as it is now:\n\n${doc.part})`;
-    }
-    if (doc.revise) {
-      const asked = String(question ?? '').trim().replace(/\s+/g, ' ').slice(0, 400);
-      note = note.replace(/^\(Write the document itself( and nothing else)?, in this format|^\(Write the document itself in this format/, `(Write the whole document again with this change made: "${asked}". Make that change in the document itself (a list as - lines, a line as its own line), never by writing the request into it, and keep everything else as it was. Write it$1, in this format`);
-    }
-    return `\n\n${note}`;
-  }
+  if (doc?.schema && kind !== 'xlsx') return schemaDocNote(doc, question, base?.packages === false);
   // A document with a form (forms.js: a card, an invitation, a CV, an invoice…): the header of fields to fill, then its body.
   if (doc?.form && (kind === 'pdf' || kind === 'docx')) return formNote(doc.form, kind, !!doc.revise);
   if (!SHAPES[kind]) return '';
