@@ -5,7 +5,7 @@ import { blocksOf, groupsOf, handOver, idOf } from '../code/web-code.js';
 import { headDuck } from '../guesser/head-duck.js';
 import { pickScene } from './duck.js';
 import { intro } from './intro.js';
-import { isSchema } from './schema.js';
+import { isSchema, schemaMarkdown } from './schema.js';
 import { documentTurns, isChecklist, isPrintPiece, judgedTurn, makeDocument, mightWantFile, pieceOf, svgSize, writingText } from './documents.js';
 import { render } from './md.js';
 import { Meter, meterElement } from './meter.js';
@@ -1005,6 +1005,8 @@ function documentCard(reply, turn, text, question) {
   const save = Object.assign(document.createElement('a'), { className: 'save', textContent: 'Save', href: url, download: d.name, title: 'Save the file to this device' });
   const textB = Object.assign(document.createElement('button'), { type: 'button', className: 'text', textContent: 'Text', title: 'Show or hide the reply as text' });
   textB.onclick = () => reply.classList.toggle('text');
+  // A document in the layout schema shows its words as Markdown, not its header and ::: lines (2026-11-07).
+  if (d.schema) { const md = reply.querySelector('.md'); if (md) md.innerHTML = render(schemaMarkdown(text)).join(''); }
   acts.append(view, save);
   if (kind === 'svg') acts.append(pngButton(url, d));
   acts.append(textB);

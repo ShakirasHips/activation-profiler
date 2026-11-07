@@ -271,6 +271,13 @@ test('a reply in the layout schema (schema.js) becomes its laid-out PDF and its 
   expect(pdf).toContain('(A$4.56M) Tj');
   expect(pdf).toContain('/Subtype /Link');
   expect(pdf).toContain('/F2 ');
+  // Text shows its words, not the schema's header and ::: lines.
+  await card.locator('button.text').click();
+  await expect(page.locator('.msg.bot .md').first()).toBeVisible();
+  await expect(page.locator('.msg.bot .md').first()).toContainText('Revenue reached');
+  await expect(page.locator('.msg.bot .md').first()).not.toContainText(':::');
+  await expect(page.locator('.msg.bot .md').first()).not.toContainText('look: modern');
+  await card.locator('button.text').click();
   await page.locator('#input').fill('Make the operations review as slides');
   await page.locator('#input').press('Enter');
   await expect(page.locator('.msg.bot .file')).toHaveCount(2, { timeout: 30000 });
