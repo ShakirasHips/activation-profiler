@@ -1589,6 +1589,5 @@ test('"bigger pic" on a printed piece makes its emblem bigger, not a pale box wi
   const ring = (p) => { const m = [...p.matchAll(/([\d.]+) ([\d.]+) m ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) c/g)]; return m.length; };
   const a = pdf(ts[0].theme), b = pdf(ts[1].theme);
   assert.ok(ring(b) > 0, 'drawn as an emblem (curves), not a box');
-  assert.ok(!/re f\n[^\n]*\n?[^\n]*re f/.test(b.slice(0, 0)) );
   assert.notEqual(a, b);
 });
