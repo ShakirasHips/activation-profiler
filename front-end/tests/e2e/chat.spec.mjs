@@ -1399,3 +1399,16 @@ test('asked in the schema, a reply written without its header is laid out as the
   expect(words).not.toContain('Guest 1');
   expect(words).toContain('——————');
 });
+
+test('a document that cites sources says to check them, once, not on each change of look (the 4B made up a report\'s references, 2026-11-07)', async ({ page }) => {
+  await openChat(page, '/?schema=1', { base: { packages: false } });
+  await page.locator('#input').fill('Write an essay on the causes of the First World War');
+  await page.locator('#input').press('Enter');
+  if (await page.locator('#load').isVisible().catch(() => false)) await page.locator('#load').click().catch(() => {});
+  await expect(page.locator('.msg.bot .file')).toHaveCount(1, { timeout: 30000 });
+  await expect(page.locator('.msg.bot .nochange').filter({ hasText: 'Check its reference before you rely on it' })).toHaveCount(1);
+  await page.locator('#input').fill('make it dark');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .file')).toHaveCount(2, { timeout: 30000 });
+  await expect(page.locator('.msg.bot .nochange').filter({ hasText: 'Check its reference' })).toHaveCount(1);
+});

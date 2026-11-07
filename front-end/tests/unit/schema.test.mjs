@@ -2046,3 +2046,12 @@ test('every follow-up the page lays out itself changes the document, asked first
   }
   assert.deepEqual(bad, [], `laid out again, unchanged: ${bad.join(', ')}`);
 });
+
+test('a document\'s cited sources are counted (citedOf) so the page can say to check them: a year in each, placeholders not counted (the 4B\'s report "with references" made them up, 2026-11-07)', async () => {
+  const { citedOf } = await import('../../chat/documents.js');
+  const { parseDoc } = await import('../../chat/schema.js');
+  const md = '---\ntype: report\n---\n# Sleep\n\n## Findings\nIn 2021 sleep fell.\n\n## References\n\nSmith, J. (2023). *Sleep*. Journal, 15(2).\n\nLee, S. (2021). *Rhythms*. Journal, 9(3).\n\n- [source]\n';
+  assert.equal(citedOf(parseDoc(md)), 2);
+  assert.equal(makeDocument('pdf', md, 'Write a report with references').sources, 2);
+  assert.equal(citedOf(parseDoc('---\ntype: report\n---\n# Sleep\n\n## Findings\nIn 2021 sleep fell.')), 0, 'none without a references section');
+});

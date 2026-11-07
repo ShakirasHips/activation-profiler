@@ -1024,6 +1024,9 @@ function documentCard(reply, turn, text, question, before = null, asked = '') {
   // said, rather than nothing happening.
   const said = String(question ?? '').toLowerCase(), missing = (d.unmatched ?? []).filter((n) => said.includes(n.toLowerCase()));
   if (missing.length) card.after(Object.assign(document.createElement('p'), { className: 'nochange', textContent: `It has no section called “${missing[0]}”: nothing was moved or taken out. Its sections are its headings.` }));
+  // Sources cited, which the page can't check (the 4B's report "with references" made them up, 2026-11-07): said, when
+  // the document is written or its sources are asked about, not again on each change.
+  if (d.sources && (!turn.revise || /\b(references?|sources|citations?|bibliography|cite)\b/i.test(String(question ?? '')))) card.after(Object.assign(document.createElement('p'), { className: 'nochange', textContent: `Check its ${d.sources === 1 ? 'reference' : `${d.sources} references`} before you rely on ${d.sources === 1 ? 'it' : 'them'}: a small model can make up sources that look real.` }));
   // The note's outline written back unfilled (the 2B's book cover): said, with what to do.
   if (d.outline) card.after(Object.assign(document.createElement('p'), { className: 'nochange', textContent: 'The model wrote back the outline it was given, unfilled. Retry, or choose a bigger model in Settings.' }));
   // A length asked for and not reached ("a 1500-word essay" of about 1,070): said, with the way to more.

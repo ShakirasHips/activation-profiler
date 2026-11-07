@@ -438,6 +438,20 @@ const wCell = (inner, w, { fill = null, left = null, pad = 140 } = {}) => `<w:tc
 // A table of cells without lines (and a paragraph after it, so the next table isn't joined to it).
 const wTable = (rows, widths, gap = 0) => `<w:tbl><w:tblPr><w:tblW w:w="${Math.round(widths.reduce((a, b) => a + b, 0))}" w:type="dxa"/>${NO_BORDERS}<w:tblLayout w:type="fixed"/>${gap ? `<w:tblCellSpacing w:w="${gap}" w:type="dxa"/>` : ''}</w:tblPr><w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${Math.round(w)}"/>`).join('')}</w:tblGrid>${rows.map((r) => `<w:tr><w:trPr><w:cantSplit/></w:trPr>${r.join('')}</w:tr>`).join('')}</w:tbl>${wPara('', { after: 120 })}`;
 // A picture's place: a soft box with the icon of what it shows, `w` by `h` points.
+// The sources a document cites: the items under its References (or Bibliography, Sources, Works Cited) with a year in
+// them, not a [source] left to fill. The page can't check them (the 4B's report "with references" cited "Smith, J.
+// (2023)" in a journal that may not exist, 2026-11-07), so it says to.
+export function citedOf(doc) {
+  const at = doc.blocks.findIndex((b) => b.type === 'heading' && /^(?:\d+\.\s*)?(references|bibliography|sources|works cited|reference list|further reading)\s*$/i.test(plain(b.runs).trim()));
+  if (at < 0) return 0;
+  let n = 0;
+  for (let k = at + 1; k < doc.blocks.length && doc.blocks[k].type !== 'heading'; k++) {
+    const b = doc.blocks[k];
+    const lines = b.type === 'list' ? b.items.map((it) => it.lines.map(plain).join(' ')) : b.type === 'para' ? b.lines.map(plain) : [];
+    n += lines.filter((l) => /\b(1[6-9]|20)\d{2}\b/.test(l) && !/\[(?:source|author|year|title)[^\]]*\]/i.test(l)).length;
+  }
+  return n;
+}
 // A size asked for ("make the titles bigger" on a deck, 2026-11-07: slides kept theirs) as a factor.
 const sizeOf = (asked, big) => (asked === 'big' ? big : asked === 'small' ? 0.82 : 1);
 function wPicture(t, about, w, h, ids, chosen = null) {
@@ -2115,10 +2129,10 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       if (/^(yes|true|on)$/i.test(doc.meta.justify ?? '')) html = html.replace('</style>', '.page p, .page li { text-align: justify; hyphens: auto; }</style>');
       // (And its line spacing.)
       if (doc.meta.spacing === 'double' || doc.meta.spacing === 'onehalf') html = html.replace('</style>', `.page p, .page li { line-height: ${doc.meta.spacing === 'double' ? 2 : 1.5}; }</style>`);
-      return { name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: docxSchema(doc, t), html, schema: true, words: docMarkdown(doc), short: shortOf(doc, question), unmatched: doc.unmatched ?? [], outline: outlineOnly(markdown, doc) };
+      return { name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: docxSchema(doc, t), html, schema: true, words: docMarkdown(doc), short: shortOf(doc, question), unmatched: doc.unmatched ?? [], outline: outlineOnly(markdown, doc), sources: citedOf(doc) };
     }
-    if (kind === 'pptx') return { name, mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', bytes: pptxSchema(doc, t), html: slidesHtmlSchema(doc, t), schema: true, words: docMarkdown(doc), unmatched: doc.unmatched ?? [], outline: outlineOnly(markdown, doc) };
-    return { name, mime: 'application/pdf', bytes: docPdf(doc, spec).bytes, html: null, schema: true, words: docMarkdown(doc), short: shortOf(doc, question), unmatched: doc.unmatched ?? [], outline: outlineOnly(markdown, doc) };
+    if (kind === 'pptx') return { name, mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', bytes: pptxSchema(doc, t), html: slidesHtmlSchema(doc, t), schema: true, words: docMarkdown(doc), unmatched: doc.unmatched ?? [], outline: outlineOnly(markdown, doc), sources: citedOf(doc) };
+    return { name, mime: 'application/pdf', bytes: docPdf(doc, spec).bytes, html: null, schema: true, words: docMarkdown(doc), short: shortOf(doc, question), unmatched: doc.unmatched ?? [], outline: outlineOnly(markdown, doc), sources: citedOf(doc) };
   }
   // A reply with a form's header (forms.js): its own layout as a PDF, or its fields set out as Markdown for the rest.
   const fm = frontMatter(markdown);
