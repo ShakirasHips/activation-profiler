@@ -4,8 +4,8 @@ p1 54,351 F3 15.0 Every child is a tiny explorer ready to discover
 p1 173,331 F3 15.0 the world.
 p1 177,303 F2 10.5 Event Details
 p1 47,288 F1 10.5 We are thrilled to invite you to celebrate the arrival of our new nursery!
-p1 135,266 F2 10.5 Date:
-p1 164,266 F1 10.5 Saturday, 24th June 2024
+p1 138,266 F2 10.5 Date:
+p1 167,266 F1 10.5 Monday, 24th June 2024
 p1 144,248 F2 10.5 Time:
 p1 175,248 F1 10.5 10:00 AM  12:00 PM
 p1 42,230 F2 10.5 Location:

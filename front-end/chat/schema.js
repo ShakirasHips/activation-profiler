@@ -187,6 +187,9 @@ export function evenCuts(hs, n, room) {
 export function unknownLabel(b) {
   // ("::: Text", "::: Body": the words alone, the 4B's brochure, 2026-11-07; it was headed "Text".)
   if (!b.title && /^(text|body|content|contents?|paragraphs?|copy|prose|main|blurb|words|para)$/i.test(b.name ?? '')) return '';
+  // (An acronym kept as one: "::: RSVP" was headed "Rsvp", 2026-11-07.)
+  const ACRONYM = { rsvp: 'RSVP', faq: 'FAQ', faqs: 'FAQs', bbq: 'BBQ', diy: 'DIY', qa: 'Q&A', 'q-a': 'Q&A', tldr: 'TL;DR', ps: 'P.S.' };
+  if (!b.title && ACRONYM[String(b.name ?? '').toLowerCase()]) return ACRONYM[String(b.name).toLowerCase()];
   const words = [b.name, b.title].filter(Boolean).join(' ').replace(/[:|]+/g, ' ').trim();
   return /[a-z]/i.test(words) && words.length <= 40 ? (words[0].toUpperCase() + words.slice(1)).replace(/\s+/g, ' ') : '';
 }

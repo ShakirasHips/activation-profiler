@@ -4,7 +4,7 @@ p1 60,395 F6 50.8 their wedding
 p1 38,345 F5 13.6 We cordially invite you to share in our joy as we tie the knot in
 p1 79,325 F5 13.6 a beautiful celebration of love and commitment.
 p1 36,209 F6 12.3 Date
-p1 79,209 F5 13.0 Saturday 6 June 2027
+p1 79,209 F5 13.0 Sunday 6 June 2027
 p1 36,185 F6 12.3 Time
 p1 79,185 F5 13.0 3pm
 p1 36,162 F6 12.3 Place

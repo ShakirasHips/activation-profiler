@@ -2055,3 +2055,15 @@ test('a document\'s cited sources are counted (citedOf) so the page can say to c
   assert.equal(makeDocument('pdf', md, 'Write a report with references').sources, 2);
   assert.equal(citedOf(parseDoc('---\ntype: report\n---\n# Sleep\n\n## Findings\nIn 2021 sleep fell.')), 0, 'none without a references section');
 });
+
+test('a weekday written beside a full date is the calendar\'s ("Sunday, 12 April 2027" on the 4B\'s wedding invitation was a Monday); "::: RSVP" is headed RSVP, not "Rsvp"; a wedding\'s emblem is a heart (2026-11-07)', async () => {
+  const { iconFor } = await import('../../chat/pictures.js');
+  const md = '---\ntype: invitation\nlook: elegant\n---\n# Sam & Alex\nSaturday, April 12th, 2027\n\n::: fields\n- Date: Sunday, 12 April 2027\n:::\n\n- Rehearsal on Friday, 9 April 2027\n\n::: RSVP\nReply by Monday 1 March 2027.\n:::';
+  const d = makeDocument('pdf', md, 'Make a wedding invitation for Sam and Alex on 12 April 2027 at Brook Farm');
+  assert.match(d.words, /^Monday, April 12th, 2027$/m);
+  assert.match(d.words, /Date:\*\* Monday, 12 April 2027/);
+  assert.match(d.words, /Rehearsal on Friday, 9 April 2027/, 'a right one kept');
+  assert.match(d.words, /Reply by Monday 1 March 2027/);
+  assert.match(new TextDecoder('latin1').decode(d.bytes), /\(RSVP\) Tj/);
+  assert.equal(iconFor('An elegant couple in white wedding attire on a lawn', 'elegant', false), 'heart');
+});

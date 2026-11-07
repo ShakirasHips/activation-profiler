@@ -1887,6 +1887,28 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       walkSig(b.blocks);
     } };
     walkSig(doc.blocks);
+    // A date's weekday as the calendar has it ("Sunday, 12 April 2027" on the 4B's wedding invitation, a Monday,
+    // 2026-11-07): a weekday written beside a full date is put right.
+    {
+      const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'], DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      const WD = /\b(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day(,?\s+)(?:(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([A-Z][a-z]+)|([A-Z][a-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?)(,?\s+)((?:19|20)\d{2})\b/g;
+      const fix = (text) => String(text ?? '').replace(WD, (m, wd, sep, d1, m1, m2, d2, sep2, y) => {
+        const mi = MON.indexOf(String(m1 ?? m2).slice(0, 3).toLowerCase()), d = Number(d1 ?? d2);
+        if (mi < 0 || !(d >= 1 && d <= 31)) return m;
+        const real = DAYS[new Date(Date.UTC(Number(y), mi, d)).getUTCDay()];
+        return `${real}${m.slice(`${wd}day`.length)}`;
+      });
+      const runs = (rs) => rs.map((r) => ({ ...r, t: fix(r.t) }));
+      const walkDates = (bs) => { for (const b of bs ?? []) {
+        if (b.type === 'para') b.lines = b.lines.map(runs);
+        if (b.type === 'fields') b.fields = b.fields.map(([k, v]) => [k, fix(v)]);
+        if (b.type === 'list') b.items = b.items.map((it) => ({ ...it, lines: it.lines.map(runs) }));
+        if (b.type === 'heading') b.runs = runs(b.runs);
+        walkDates(b.blocks);
+      } };
+      if (doc.subtitle) doc.subtitle = fix(doc.subtitle);
+      walkDates(doc.blocks);
+    }
     // An event's date in a year gone by that the person didn't give ("June 15th, 2024" for this year's end-of-year
     // concert, the 4B's, 2026-11-07): the day and month kept, the year left off.
     if (heard !== null && !letter && /\b(programme|program|poster|flyer|invitation|invite|ticket|card|save the date|announcement|agenda|itinerary|menu|sign|brochure|newsletter)s?\b/i.test(`${doc.meta.type ?? ''}`)) {

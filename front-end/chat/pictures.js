@@ -182,6 +182,8 @@ const WORDS = [
   // (Lowercase in the singular: "Biscuit" and "Cookie" are pets' names, the lost cat's poster.)
   ['laptop', /\bcoding\b|(?<!(?:dress|post|promo|discount|qr|zip|area|bar|voucher|colour|color|access|country|source) )\bcode\b(?! of (?:conduct|practice))|\bprogramm(?:ing|ers?)\b|\blaptops?\b|\bcomputers?\b|\bsoftware\b|\bhackathon|\bweb ?site design|\bapp development|\bdevelopers?\b|\bpython\b|\bjavascript\b|\bscratch club/i],
   ['tooth', /\bdent(?:al|ists?|istry)\b|\bteeth\b|\btooth\b|orthodont|\bbraces\b(?! and)|\bfloss/i],
+  // (A wedding's emblem was the elegant look's star, 2026-11-07.)
+  ['heart', /\bweddings?\b|\bcouple\b|\bbrides?\b|\bgrooms?\b|\bmarriage\b|\bengage(?:d|ment)\b|\bvalentine|\banniversar|\bvow renewal/i],
   ['lighthouse', /\blighthouses?\b|\blight ?house keeper\b/i],
   ['carrot', /\bcarrots?\b|\bvegetables?\b|\bveggies?\b|\bveg\b|farmers'? market|\bproduce\b|\bharvest box/i],
   ['turtle', /\b(?:sea )?turtles?\b|\btortoises?\b/i],
