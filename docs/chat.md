@@ -1451,6 +1451,33 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       newsletter turned it into a deck (a slide named isn't asking for slides). Last phrasings read: "make the
       prices bigger" (the prices larger, as standing out) and "put the date under the title" (the title went to the
       bottom; the details go to the top now, the title stays). The heavy check at the end: nothing got worse.
+    - *Fonts of their own, and three arrangements* (2026-11-07, after the user asked whether the style was improving
+      and I said the documents still read as one template in different colours: "do 1 and 2").
+      **Fonts** (`chat/doc-fonts.js`, `chat/fonts/`): DM Serif Display, a high-contrast display serif, for the titles
+      and headings of the elegant, festive, art deco, garden, autumn and kitchen looks, and Great Vibes, a formal
+      script, for names (a certificate's recipient, set larger, and the title of a short card or invitation in the
+      elegant look: "Sam & Alex", "Thank You") and wherever a script, cursive or handwritten font is asked for (for
+      headings only; "a fancier font" is the display serif). Both are SIL OFL, subset with fontTools to the
+      Windows-1252 characters the PDF writer uses (21 and 35 KB), their licences shipped beside them. The PDF embeds
+      a font only where a page uses it: `pdf-kit.js` reads a TrueType file's widths (cmap format 4, hmtx), writes it
+      as a FontFile2 stream with a WinAnsi TrueType font over it, and until the fonts are loaded (`loadDocFonts`,
+      started with the chat; the build makes them assets the offline cache keeps) Times stands in. Word files embed
+      the ones they use (fontTable, obfuscated .odttf, embedTrueTypeFonts); slides name them; the Word and slides
+      views load them by @font-face. A script is never set in capitals, and its narrow space is widened.
+      **Arrangements** (`schema.js`'s `arrangementOf`): a poster, flyer, invitation or card is centred under a band
+      (as every piece was), *side* (its title on a panel of the look's colour, or a tint where the look has no band,
+      down the left, the first picture's subject in a ring at the panel's foot, the rest beside it, left-aligned, in
+      the middle of its room; A4 and larger) or *bold* (a large title to the left with a short accent rule under it,
+      a bar of colour down the page's edge, the subject in a ring at the top right). Chosen by the title, so documents
+      differ and one keeps its arrangement through its changes; art deco stays centred (symmetry is the look);
+      "try a different layout" (counted, so a later colour change doesn't move it on), "put the title on the side",
+      "make it look like a magazine cover", "use a centred layout", "back to the original layout" pick one. Faults
+      found on the way, each tested: a long first word ran off the panel at the usual title size (a narrow title
+      takes the size its longest word fits, over up to five lines), the line under it came out larger than the
+      title, the words beside the panel were scaled nearly to the title's size (the fit stops at 1.7 for side, 2 for
+      bold), a picture's caption was lost with the picture (kept in the flow), "make the title red" was ignored on
+      the panel (a pale panel then), "remove the pictures" left the ring, and a centred pull quote sat in a
+      left-aligned page.
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,

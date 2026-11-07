@@ -252,7 +252,9 @@ file's "Current state" if that changes.
   that part alone and puts it back (`partOf`, `withPart`), Word's and the Text view are written from the document as
   the page has it (`docMarkdown`), and essays, research posters, brochures, labels, covers, seating plans and
   infographics have notes of their own (the worker's note is `schemaDocNote`). Dry-running `documentTurns` over a
-  list of follow-ups finds most misreadings with no model time.
+  list of follow-ups finds most misreadings with no model time. Documents have fonts of their own (DM Serif Display
+  and Great Vibes, OFL, embedded in the PDF and Word where used: `chat/doc-fonts.js`) and a printed piece one of
+  three arrangements (centred, side panel, bold; `arrangementOf`), all since the evening of 2026-11-07.
 - **The code page** (2026-11-02, `front-end/code/`, `docs/chat.md`): Run under a reply's HTML, CSS and JavaScript (one
   Run per page they make) opens them in a panel that slides in on the chat's right (a sheet over the chat on a phone): the
   code in an editor, coloured, beside the page it makes in a sandboxed frame, with its console; the chat's code
