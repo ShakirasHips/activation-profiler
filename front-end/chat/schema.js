@@ -866,7 +866,9 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
       case 'heading': {
         // A certificate's first heading is who it is for: set large, in the title's italic face (the name was barely
         // bigger than the words, 2026-11-07).
-        const named = piece && /certificate|award|diploma/i.test(meta.type ?? '') && b === doc.blocks.find((x) => x.type === 'heading');
+        // (Only after "Presented to" or the like: the yoga certificate's first heading was "Annual Membership Certificate".)
+        const before = doc.blocks[doc.blocks.indexOf(b) - 1], to = /\b(presented|awarded|given) to\b|\bthis (?:is to )?certif(?:y|ies) that\b|\bin recognition of\b/i;
+        const named = piece && /certificate|award|diploma/i.test(meta.type ?? '') && b === doc.blocks.find((x) => x.type === 'heading') && (to.test(doc.subtitle ?? '') || (before?.type === 'para' && to.test(plain(before.lines.flat()))));
         const lvl = Math.min(3, b.level), size = S(named ? 30 : [20, 15, 12.5][lvl - 1] * (piece ? 1.2 : 1)), text = inl(plain(b.runs));
         const icon = t.pictures && lvl <= 2 && !piece ? iconFor(text, t.name) : null, is = size * 1.35;
         const tx = icon && al !== 'centre' ? is + 6 : 0;

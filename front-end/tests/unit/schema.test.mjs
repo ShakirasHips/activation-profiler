@@ -648,3 +648,8 @@ test("a certificate's name, its first heading, is set large in the title's itali
   const size = Number(/\/F9 ([\d.]+) Tf[^(]*\(Jordan Lee\) Tj/.exec(pdf)?.[1]);
   assert.ok(size > 30, `large (${size})`);
 });
+
+test('a certificate heading is its name only after "Presented to" (not "Annual Membership Certificate")', () => {
+  const pdf = latin(docPdf(parseDoc('---\ntype: certificate\nlook: elegant\n---\n# Green Leaf Yoga\nCongratulations\n\n## Annual Membership Certificate\n\nWords.')).bytes);
+  assert.ok(!/\/F9 [\d.]+ Tf[^(]*\(Annual Membership Certificate\) Tj/.test(pdf));
+});
