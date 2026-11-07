@@ -2031,12 +2031,15 @@ test('every follow-up the page lays out itself changes the document, asked first
   const ASKS = ['make it dark', 'make it elegant', 'make it calmer', 'use pastel colours', 'make it more colourful', 'use a serif font', 'make it minimal', 'remove the pictures', 'make it less blue', 'make it blue', 'make the title bigger', 'make the text smaller', 'make it landscape', 'add a border', 'make the headings red', 'make it brighter'];
   const cases = [
     ['pdf', 'Make a poster for our book club', '---\ntype: poster\nlook: modern\n---\n# Book Club\nMonthly meeting\n\n## What we read\nA novel a month.'],
-    ['pdf', 'Write a report on our book club', '---\ntype: report\nlook: modern\n---\n# Book Club\nA report\n\n## Members\nTwenty people.\n\n## Books\nTwelve a year.'],
+    ['pdf', 'Write a PDF report on our book club', '---\ntype: report\nlook: modern\n---\n# Book Club\nA report\n\n## Members\nTwenty people.\n\n## Books\nTwelve a year.'],
     ['pptx', 'Make a 3-slide presentation on our book club', '---\ntype: slides\nlook: modern\n---\n# Book Club\nAn overview\n\n## Members\n- Twenty people\n\n## Books\n- Twelve a year'],
+    // (A Word report: "make the title bigger" and "make the text smaller" changed nothing in Word.)
+    ['docx', 'Write a Word document report on our book club', '---\ntype: report\nlook: modern\n---\n# Book Club\nA report\n\n## Members\nTwenty people.\n\n## Books\nTwelve a year.'],
   ];
   const bad = [];
   for (const [kind, q, md] of cases) {
     const out = (theme) => { const d = makeDocument(kind, md, q, theme); return new TextDecoder('latin1').decode(d.bytes) + (d.html ?? ''); };
+    assert.equal(documentTurns([q])[0].kind, kind, q);
     const base = out(documentTurns([q])[0].theme);
     for (const a of ASKS) {
       const t = documentTurns([q, a])[1];
