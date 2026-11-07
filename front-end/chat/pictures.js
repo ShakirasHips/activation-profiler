@@ -163,7 +163,7 @@ const WORDS = [
   ['tent', /shelter|\btents?\b|\bcamp(?!fire)|campsite/i], ['mountain', /mountain|\bhik|\btrails?\b|climb|summit|\bpeaks?\b|trek|adventure/i], ['tree', /forest|\btrees?\b|nature|woods|outdoor|wild/i],
 
   ['backpack', /backpack|\bpack\b|\bbags?\b|\bgear\b|equipment|essentials/i], ['shirt', /cloth|\bwear|layers?\b|\bdress|outfit|apparel|wardrobe|shirt|jacket|uniform|footwear|shoes|boots/i],
-  ['pot', /\bcook|kitchen|recipe|\bpots?\b|\bpans?\b|ingredient|\bmethod\b/i], ['cutlery', /\bfood|\bmeals?\b|\beat|dinner|lunch|breakfast|\bmenu|snack|nutrition|feast|\bdiet/i],
+  ['pot', /\bcook(?!ies?\b)|kitchen|recipe|\bpots?\b|\bpans?\b|ingredient|\bmethod\b/i], ['cutlery', /\bfood|\bmeals?\b|\beat|dinner|lunch|breakfast|\bmenu|snack|nutrition|feast|\bdiet/i],
   ['cup', /coffee|\btea\b|beverage|\bcaf[eé]|lemonade|juice|\bdrinks?\b|smoothie|cocoa|hot chocolate|milkshake/i], ['phone', /phone|mobile|contact|\bcall|communicat|connect|electronic|device/i], ['battery', /batter|charg|\bpower/i],
   ['map', /\bmaps?\b|\broute|navigation|directions/i], ['compass', /compass|navigat|orient|surviv/i], ['pin', /location|address|destination|\bplaces?\b|venue|itinerary|\bstops?\b/i],
   ['calendar', /schedule|calendar|\bdates?\b|\bday \d|\bweek|\bmonth|timeline|deadline/i], ['clock', /\btime\b|\bhours?\b|duration|timing/i],
@@ -178,7 +178,7 @@ const WORDS = [
   ['shield', /safety|secur|protect|insurance|emergenc|\bsafe\b/i], ['warning', /warning|caution|hazard|danger|\bavoid|don'?t|mistake|\brisks?\b|\bbears?\b|wildlife/i],
   ['fish', /\bfish|seafood|aquarium/i], ['leaf', /garden|yoga|meditat|mindful|\bplants?\b|\bleaf|leaves|environment|\beco|sustainab|leave no trace|trace/i], ['flower', /flower|bloom|floral|spring|bouquet/i],
   ['paw', /\bpets?\b|\bdogs?\b|\bcats?\b|animal|pupp|kitten|\bvet\b/i], ['dumbbell', /fitness|exercise|workout|\bgym|strength|\bsports?\b/i], ['gift', /\bgifts?\b|present|surprise/i],
-  ['cake', /\bcake|dessert|celebrat|\bpart(y|ies)\b|birthday/i], ['music', /music|\bsongs?\b|playlist|\bdanc|entertainment|\bjazz|\bband\b|concert|\bgig\b|saxophon|guitar|piano|orchestra|choir|singer|\bdj\b|karaoke|festival/i], ['camera', /photo|camera|picture|memories/i],
+  ['cake', /cake|dessert|celebrat|\bpart(y|ies)\b|birthday|muffin|\bbak(?:e|ed|ing)\b|bake sale|pastr|cookie|brownie|biscuit|treats?\b/i], ['music', /music|\bsongs?\b|playlist|\bdanc|entertainment|\bjazz|\bband\b|concert|\bgig\b|saxophon|guitar|piano|orchestra|choir|singer|\bdj\b|karaoke|festival/i], ['camera', /photo|camera|picture|memories/i],
   ['cart', /shopping|grocer|\bbuy|purchase|supplies|\bstores?\b/i], ['trash', /trash|waste|garbage|recycl|rubbish|litter/i], ['globe', /\bworld|global|international|language|culture|countr/i],
   ['star', /highlight|feature|\bkey\b|\bbest\b|overview|summary/i], ['clipboard', /checklist|instruction|\blists?\b|requirement|\btasks?\b|to-?do|\bsteps?\b|agenda|\bplan\b|prepar/i],
   ['flask', /scien(ce|tific|tist)|experiment|\blab\b|laborator|chemi(stry|cal)|physics|\bstem\b|biology/i],

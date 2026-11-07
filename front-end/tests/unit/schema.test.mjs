@@ -714,3 +714,8 @@ test('"add a signature line for the instructor, Dana Wu": the page puts it in, i
   const pdf = latin(makeDocument('pdf', md, ts[0].about, ts[3].theme, { revise: true }).bytes);
   assert.ok(pdf.includes('(Dana Wu, Instructor) Tj') && pdf.includes('(Principal Ms Ortiz) Tj') && !pdf.includes('[Name]'));
 });
+
+test('a cupcake, a bake sale or cookies draw the cake (a cupcake had no picture, 2026-11-07)', async () => {
+  const { iconFor } = await import('../../chat/pictures.js');
+  for (const s of ['cupcake', 'a bake sale', 'cookies and brownies']) assert.equal(iconFor(s), 'cake', s);
+});
