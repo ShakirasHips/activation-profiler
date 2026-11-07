@@ -171,8 +171,14 @@ export function layoutAsks(text) {
   if (/\btri-?fold\b|\bfold(?:ed)? (?:it )?(?:in|into) (?:three|3)\b/i.test(q)) { out.columns = 3; out.page = 'a4 landscape'; }
   const cols = COLUMNS.exec(q);
   if (cols) out.columns = { one: 1, single: 1, two: 2, three: 3 }[cols[1].toLowerCase()] ?? Number(cols[1]);
+  // ("Put the date under the title": the title is where it goes, not what moves; the title went to the bottom, 2026-11-07.)
+  const under = /\b(?:under|below|beneath|after|beside|next to)\s+(?:the\s+|my\s+|our\s+)?(?:title|heading|headline|name)\b/i;
   for (const [part, re] of PLACES) {
     if (!re.test(q)) continue;
+    if (under.test(q)) {
+      if (part === 'title' && !re.test(q.replace(under, ' '))) continue;
+      if (part !== 'title' && /\b(move|put|place|bring|show|add)\b/i.test(q) && !/\b(remove|delete|drop|hide|bigger|larger|smaller)\b/i.test(q)) { out[part] = 'top'; continue; }
+    }
     // (Only the details as a whole: "remove the date" is that line, the model's, not every detail, 2026-11-07.)
     if (/\b(remove|delete|drop|hide|get rid of|take (?:out|away)|without|no)\b/i.test(q)) { if (part !== 'details' || /\b(details|info(?:rmation)?|fields)\b/i.test(q)) out[part] = 'none'; }
     else if (/\b(bottom|foot|end|below|under(?:neath)?|lower)\b/i.test(q)) out[part] = 'bottom';

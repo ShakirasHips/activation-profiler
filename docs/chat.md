@@ -1448,7 +1448,9 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       far: the person wrote "Saturday 14 March 2027", a Sunday, and the page corrected their own words; now their
       words stay and the clash is said under the file ("14 March 2027 is a Sunday, not a Saturday: say which you
       meant"); the model's own wrong weekdays are still put right. "Put the title slide in dark blue" on the Word
-      newsletter turned it into a deck (a slide named isn't asking for slides).
+      newsletter turned it into a deck (a slide named isn't asking for slides). Last phrasings read: "make the
+      prices bigger" (the prices larger, as standing out) and "put the date under the title" (the title went to the
+      bottom; the details go to the top now, the title stays). The heavy check at the end: nothing got worse.
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,

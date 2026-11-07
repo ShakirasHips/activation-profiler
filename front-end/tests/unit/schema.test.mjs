@@ -2151,3 +2151,11 @@ test('"make the prices bigger" on a menu sets its prices larger, the page\'s (it
   const size = (theme) => Number(/\/F\d+ ([\d.]+) Tf[^]{0,60}\(\$2\.50\)/.exec(new TextDecoder('latin1').decode(makeDocument('pdf', md, q, theme).bytes))?.[1]);
   assert.ok(size(t.theme) > size(documentTurns([q])[0].theme), `${size(t.theme)} against ${size(documentTurns([q])[0].theme)}`);
 });
+
+test('"put the date under the title" puts the details at the top, under it; the title stays (it went to the bottom with them, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const q = 'Make an agenda for our team meeting on Monday at 10am';
+  assert.deepEqual(documentTurns([q, 'put the date under the title'])[1].theme.layout, { details: 'top' });
+  assert.deepEqual(documentTurns([q, 'move the title to the bottom'])[1].theme.layout, { title: 'bottom' });
+  assert.deepEqual(documentTurns([q, 'move the date to the bottom'])[1].theme.layout, { details: 'bottom' });
+});
