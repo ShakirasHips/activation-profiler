@@ -69,6 +69,12 @@ export function layoutAsks(text) {
   // A signature line for someone ("add a signature line for the instructor, Dana Wu": the 4B sent it back unchanged).
   const sig = /\b(?:add|put|include)\s+(?:a\s+|another\s+)?signature(?:\s+line)?s?\s+for\s+(?:the\s+|our\s+|my\s+)?(?:([a-z][\w ]{1,30}?),?\s+)?((?:(?:Dr|Mr|Mrs|Ms|Miss|Prof)\.?\s+)?[A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+)*)/.exec(q);
   if (sig) out.sign = [`${sig[2].trim()}${sig[1] ? `, ${sig[1].trim()[0].toUpperCase()}${sig[1].trim().slice(1)}` : ''}`];
+  // ("Add the coach's signature line, Coach Dana Wu", 2026-11-07: went to the model.)
+  const sig2 = !sig && /\b(?:add|put|include)\s+(?:a\s+|the\s+|another\s+)?([a-z]+)'s\s+signature(?:\s+line)?s?\s*(?:[,:–—-]|for)?\s*((?:(?:Dr|Mr|Mrs|Ms|Miss|Prof|Coach|Captain|Principal)\.?\s+)?[A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+)*)/.exec(q);
+  if (sig2) {
+    const role = sig2[1][0].toUpperCase() + sig2[1].slice(1), name = sig2[2].trim().replace(new RegExp(`^${role}\\s+`, 'i'), '');
+    out.sign = [`${name}, ${role}`];
+  }
   const pic = !out.backdrop && PICTURE_OF.exec(q);
   if (pic && !/\b(remove|delete|drop|no|without)\b/i.test(q)) out.picture = pic[1].trim();
   // Words added "in small text" ("add No early birds please at the bottom in small text": the 4B added them at the
@@ -89,6 +95,8 @@ export function layoutAsks(text) {
     else if (/\b(top|above|start|head|upper|back)\b/i.test(q) && /\b(move|put|place|bring|show|add)\b/i.test(q)) out[part] = 'top';
     if (/\b(bigger|larger|enlarge|big|huge)\b/i.test(q)) out[`${part}Size`] = 'big';
     else if (/\b(smaller|shrink|small|tiny|subtle)\b/i.test(q)) out[`${part}Size`] = 'small';
+    // (Said of a name, not the title: a certificate's recipient, schema.js.)
+    if (part === 'title' && out.titleSize && /\bnames?\b/i.test(q) && !/\b(title|headline|heading)\b/i.test(q)) out.byName = true;
   }
   return out;
 }

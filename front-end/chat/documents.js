@@ -550,7 +550,8 @@ export function docxSchema(doc, t) {
   blocks.push(...doc.blocks.filter((b) => b.type !== 'header' && b.type !== 'footer'));
   if (doc.notes.length) blocks.push({ type: 'heading', level: 3, runs: [{ t: 'Notes' }] }, ...doc.notes.map((n) => ({ type: 'para', lines: [[{ t: `[${n.id}] ${n.text}` }]] })));
   const m = doc.meta, p = String(m.page ?? '').toLowerCase();
-  let page = /a5/.test(p) ? [8391, 11906] : /letter/.test(p) ? [12240, 15840] : /a3/.test(p) ? [16838, 23811] : [11906, 16838];
+  // (A6 too: "make it A6" was set on A4, 2026-11-07.)
+  let page = /a5/.test(p) ? [8391, 11906] : /a6/.test(p) ? [5953, 8391] : /letter/.test(p) ? [12240, 15840] : /a3/.test(p) ? [16838, 23811] : [11906, 16838];
   if (/landscape/.test(`${p} ${m.orientation ?? ''}`)) page = [page[1], page[0]];
   const words = (bs) => bs.map((b) => (b.type === 'para' ? b.lines.map(plain).join(' ') : '')).join(' ').trim();
   const header = m.header ?? words(doc.blocks.find((b) => b.type === 'header')?.blocks ?? []);
@@ -566,13 +567,15 @@ function docxFile(blocks, t, { page = [11906, 16838], header = '', footer = '', 
   const themed = t.name !== 'plain';
   let pictures = 0;
   WORD_LINKS = [];
-  WORD_TEXT = page[0] - 2880;
+  // (Half-inch margins on a small page, A6 or A5 landscape's height.)
+  const margin = Math.min(...page) < 8000 ? 720 : 1440;
+  WORD_TEXT = page[0] - 2 * margin;
   // A running header, and a footer with the page's number (named by every section: the columns' too).
   const muted = mix(t.ink, t.paper, 0.4);
   const hdr = header ? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:hdr xmlns:w="${W}">${wPara(wRun(header, { sz: 16, colour: muted }), { jc: 'right', after: 0 })}</w:hdr>` : null;
   const ftr = footer || numbers ? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:ftr xmlns:w="${W}"><w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="${WORD_TEXT}"/></w:tabs><w:spacing w:after="0"/></w:pPr>${footer ? wRun(footer, { sz: 16, colour: muted }) : ''}${numbers ? `<w:r><w:tab/></w:r><w:r><w:rPr><w:color w:val="${muted}"/><w:sz w:val="16"/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:rPr><w:color w:val="${muted}"/><w:sz w:val="16"/></w:rPr><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:rPr><w:color w:val="${muted}"/><w:sz w:val="16"/></w:rPr><w:fldChar w:fldCharType="end"/></w:r>` : ''}</w:p></w:ftr>` : null;
   const refs = `${hdr ? '<w:headerReference w:type="default" r:id="rId4"/>' : ''}${ftr ? '<w:footerReference w:type="default" r:id="rId5"/>' : ''}`;
-  WORD_SECTION = `${refs}<w:pgSz w:w="${page[0]}" w:h="${page[1]}"${page[0] > page[1] ? ' w:orient="landscape"' : ''}/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>`;
+  WORD_SECTION = `${refs}<w:pgSz w:w="${page[0]}" w:h="${page[1]}"${page[0] > page[1] ? ' w:orient="landscape"' : ''}/><w:pgMar w:top="${margin}" w:right="${margin}" w:bottom="${margin}" w:left="${margin}" w:header="${Math.round(margin / 2)}" w:footer="${Math.round(margin / 2)}" w:gutter="0"/>`;
   const body = columns ? docxBody(blocks.slice(0, columns.from), t, () => ++pictures) + wSection(1) + docxBody(blocks.slice(columns.from), t, () => ++pictures, true) : docxBody(blocks, t, () => ++pictures);
   // A themed page: its colour (shown with displayBackgroundShape in the settings) and its frame.
   const background = themed && t.paper !== 'FFFFFF' ? `<w:background w:color="${t.paper}"/>` : '';

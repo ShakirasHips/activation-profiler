@@ -641,7 +641,7 @@ export function withHeaderOf(text, was) {
 
 // --- Laying out ---
 
-const PAGES = { a4: [595.28, 841.89], a5: [419.53, 595.28], a3: [841.89, 1190.55], letter: [612, 792], legal: [612, 1008], square: [595.28, 595.28], 'business card': [255.12, 155.91], postcard: [419.53, 297.64], dl: [283.46, 595.28] };
+const PAGES = { a4: [595.28, 841.89], a5: [419.53, 595.28], a6: [297.64, 419.53], a3: [841.89, 1190.55], letter: [612, 792], legal: [612, 1008], square: [595.28, 595.28], 'business card': [255.12, 155.91], postcard: [419.53, 297.64], dl: [283.46, 595.28] };
 function pageSize(meta, doc = null) {
   // A card or an invitation is A5 unless a page is named (as the forms make them).
   // A business card is one (85 by 55 mm; it came out on A4).
@@ -834,7 +834,12 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   const banner = !no(meta.banner) && t.band && t.name !== 'plain' && (yes(meta.banner) || ((!piece || W >= 400) && !plainHead)) && !doc.blocks.some((b) => b.type === 'cover');
   if (t.band && contrast(t.bandInk ?? 'FFFFFF', t.band) < 3) t.bandInk = lum(t.band) > 0.45 ? '1A1A1A' : 'FFFFFF';
   // A title asked to be bigger or smaller (themes.js's layoutAsks: "make the title bigger").
-  const tsz = t.layout?.titleSize === 'big' ? 1.35 : t.layout?.titleSize === 'small' ? 0.78 : 1;
+  // ("Make the name bigger" on a certificate is its recipient's name, set after "Presented to", not its title.)
+  const TO = /\b(presented|awarded|given) to\b|\bthis (?:is to )?certif(?:y|ies) that\b|\bin recognition of\b/i;
+  const headOne = doc.blocks.find((x) => x.type === 'heading'), beforeHead = doc.blocks[doc.blocks.indexOf(headOne) - 1];
+  const recipient = /certificate|award|diploma/i.test(meta.type ?? '') && headOne && (TO.test(doc.subtitle ?? '') || (beforeHead?.type === 'para' && TO.test(plain(beforeHead.lines.flat()))));
+  const sized = (v) => (v === 'big' ? 1.35 : v === 'small' ? 0.78 : 1);
+  const tsz = recipient && t.layout?.byName ? 1 : sized(t.layout?.titleSize);
   const titleSize = S(piece ? 30 : 26) * tsz, subSize = S(piece ? 14 : 12);
   // A piece's title is display type: in one to three balanced lines, as large as fills the width (Crello's posters set
   // "40% OFF" across the page; at a fixed size it was lost in the round trip).
@@ -971,7 +976,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
         // (Only after "Presented to" or the like: the yoga certificate's first heading was "Annual Membership Certificate".)
         const before = doc.blocks[doc.blocks.indexOf(b) - 1], to = /\b(presented|awarded|given) to\b|\bthis (?:is to )?certif(?:y|ies) that\b|\bin recognition of\b/i;
         const named = piece && /certificate|award|diploma/i.test(meta.type ?? '') && b === doc.blocks.find((x) => x.type === 'heading') && (to.test(doc.subtitle ?? '') || (before?.type === 'para' && to.test(plain(before.lines.flat()))));
-        const lvl = Math.min(3, b.level), size = S(named ? 30 : [20, 15, 12.5][lvl - 1] * (piece ? 1.2 : 1)), text = inl(plain(b.runs));
+        const lvl = Math.min(3, b.level), size = S(named ? 30 * (t.layout?.byName ? sized(t.layout?.titleSize) : 1) : [20, 15, 12.5][lvl - 1] * (piece ? 1.2 : 1)), text = inl(plain(b.runs));
         const icon = t.pictures && lvl <= 2 && !piece ? iconFor(text, t.name) : null, is = size * 1.35;
         const tx = icon && al !== 'centre' ? is + 6 : 0;
         const ls = c.wrap(t.upper && lvl <= 2 ? text.toUpperCase() : text, size, w - tx, head.b);

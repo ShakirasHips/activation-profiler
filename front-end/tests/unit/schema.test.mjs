@@ -1161,3 +1161,21 @@ test('"put it in two columns" on a Word newsletter: the file and its view in two
   assert.equal(iconFor('Swimming Carnival', 'garden', false), 'wave');
   assert.notEqual(iconFor('car pool roster', 'garden', false), 'wave');
 });
+
+test('a certificate: "make the name bigger" is its recipient\'s name, not its title; "add the coach\'s signature line, Coach Dana Wu" is the page\'s; "make it A6" is A6, in Word too (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const qs = ['Create a certificate for Mia Lopez, Player of the Season, Under 10s Netball 2026', "add the coach's signature line, Coach Dana Wu", 'make the name bigger'];
+  const ts = documentTurns(qs);
+  assert.ok(ts[1].restyle && ts[2].restyle);
+  const md = '---\ntype: certificate\nlook: elegant\n---\n# Player of the Season\n\nPresented to\n\n## Mia Lopez\n\nFor outstanding play\n\n::: signature\n- [Name], [Role]\n:::';
+  const size = (pdf, w) => Number(new RegExp(`/F\\d+ ([\\d.]+) Tf [^\\n]*?Td \\(${w}`).exec(pdf)?.[1]);
+  const [a, b] = [ts[1], ts[2]].map((t) => new TextDecoder('latin1').decode(makeDocument('pdf', md, qs[0], t.theme, { revise: true }).bytes));
+  assert.ok(a.includes('(Dana Wu, Coach)') && !a.includes('[Name]'));
+  assert.equal(size(a, 'Player'), size(b, 'Player'), 'the title as it was');
+  assert.ok(size(b, 'Mia Lopez') > size(a, 'Mia Lopez') * 1.2, 'the name bigger');
+  // A6.
+  const card = documentTurns(['Design a thank you card for my neighbour Pat, from Jo', 'make it A6']);
+  const cmd = '---\ntype: card\nlook: garden\n---\n# Thank You, Pat\n\nFor watering my plants.';
+  assert.match(new TextDecoder('latin1').decode(makeDocument('pdf', cmd, card[0].about, card[1].theme, { revise: true }).bytes), /MediaBox \[0 0 297\.64 419\.53\]/);
+  assert.match(new TextDecoder().decode(unzip(makeDocument('docx', cmd, card[0].about, card[1].theme, { revise: true }).bytes).find((f) => f.name === 'word/document.xml').data), /<w:pgSz w:w="5953" w:h="8391"/);
+});
