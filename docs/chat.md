@@ -1285,6 +1285,14 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       1,068 words of the 1,500 asked (said under the file now), and with errors of fact the page can't catch
       ("Germany ordered France to declare war on Germany", a "1912 Anglo-Belgian treaty", a quotation attributed to
       A.J.P. Taylor that looks invented).
+    - *A part rewritten alone* (`d20`, continued). Asked to "make the introduction state the argument more clearly",
+      the 4B wrote the whole 1,334-token essay again, word for word, in three minutes. A change aimed at one part of a
+      long document (its introduction, its conclusion, a section named: "expand the militarism section", "the section
+      on colonial rivalry") now asks the model for that part alone, shown as it stands, and the page puts the rewrite
+      back where it was (`partOf`, `withPart`; documents of 350 words or more). Also from `d20`: "Campus" drew a tent
+      for a university open day (a graduation cap now), "type: modern" on a résumé lost it the CV's plain heading (a
+      look's name is no kind), and a graduation programme sat in small type at the top of an empty page (a programme
+      is a printed piece).
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
