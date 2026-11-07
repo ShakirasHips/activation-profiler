@@ -1134,6 +1134,19 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       `what`), with the looks described; unfilled slots are dropped, filled ones unwrapped. A follow-up's change is
       said again in the note: "add a line saying featuring the Sam Okafor Trio" came back unchanged before, done
       after. Writing stops where a second document begins (the 4B wrote its poster five times, each with a header).
+    - *Later rounds* (`d4`–`d6`: a wedding invitation, a garage sale flyer, a Christmas card, a water-cycle deck for
+      year 5, a business card, a lemonade sign, then four with Think on). "More minimal" turned an elegant
+      invitation modern (now the same look without pictures and frame), "change the font to serif" and "use black
+      and white" did nothing (a typeface and the plain look are the page's now), "make it bright yellow" showed no
+      yellow (one light colour is the page now), "make it less red" made a card redder (`less`), "make it more
+      colourful" kept the model's look, "make the name bigger" went to the model as new words, and "add a picture of
+      a lemon" came back unchanged (the page sets the picture's subject; a fruit icon). A business card got the
+      report's shape on A4 (its own shape and size now). The model wrote requests into the document ("A bright
+      yellow background for high visibility", "A list of items for sale: …"), the note's rules under a card and a
+      sign, style notes ("Background: …", "Paper: 5.5x7.5 inches") and a paragraph describing the card's design, a
+      box-drawn line under a title (printed "?????"), slot words as text, and its poster five times over: each is
+      left out or stopped now, and a change to a document is asked without a skeleton. Menus are set as dishes in
+      Word too (a dotted tab to the price).
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,

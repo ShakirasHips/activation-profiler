@@ -240,7 +240,11 @@ file's "Current state" if that changes.
   `columns`, `split`, `panel`, `picture`, `fields`, `bottom`, stacked charts, a `timeline` roadmap… and no positions) is laid out as a PDF, and natively in
   Word and slides; 2,000 DocLayNet pages and 2,000 Crello designs round-trip through it (words 90.8%/92.7%, one page kept 97%/99%); a documents
   package on it is being made, with Claude reading the data before training and the answers blind after
-  (`docs/chat.md` *The layout schema*). Not released.
+  (`docs/chat.md` *The layout schema*). Not released. On this computer `?schema=1` has the chat ask in it; the 2B and
+  4B get a note for the kind asked for (`schemaNoteAlone`), and designs were tested as a person uses them with the
+  real 4B and follow-ups (`runs/build/docschema/local-4b/human.mjs`; *Designs tested as a person uses them*): most
+  look and layout follow-ups are now the page's own (colours, dark, minimal, a typeface, title size, details moved,
+  columns, page size, pictures).
 - **The code page** (2026-11-02, `front-end/code/`, `docs/chat.md`): Run under a reply's HTML, CSS and JavaScript (one
   Run per page they make) opens them in a panel that slides in on the chat's right (a sheet over the chat on a phone): the
   code in an editor, coloured, beside the page it makes in a sandboxed frame, with its console; the chat's code
