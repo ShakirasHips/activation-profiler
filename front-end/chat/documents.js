@@ -555,10 +555,14 @@ export function docxSchema(doc, t) {
   const words = (bs) => bs.map((b) => (b.type === 'para' ? b.lines.map(plain).join(' ') : '')).join(' ').trim();
   const header = m.header ?? words(doc.blocks.find((b) => b.type === 'header')?.blocks ?? []);
   const footer = m.footer ?? words(doc.blocks.find((b) => b.type === 'footer')?.blocks ?? []);
-  return docxFile(blocks, t, { page, header, footer, numbers: !/^(no|false|off)$/i.test(m.numbers ?? ''), contents: doc.blocks.some((b) => b.type === 'contents') });
+  // Columns asked for ("put it in two columns" on a Word newsletter did nothing, 2026-11-07): from the first heading on,
+  // the title and the opening lines across the page.
+  const n = Math.min(3, parseInt(m.columns, 10) || 1), first = blocks.findIndex((b, k) => k > 0 && b.type === 'heading');
+  const columns = n > 1 && !doc.blocks.some((b) => b.type === 'columns') && first > 0 ? { n, from: first } : null;
+  return docxFile(blocks, t, { page, header, footer, numbers: !/^(no|false|off)$/i.test(m.numbers ?? ''), contents: doc.blocks.some((b) => b.type === 'contents'), columns });
 }
 
-function docxFile(blocks, t, { page = [11906, 16838], header = '', footer = '', numbers = false, contents = false } = {}) {
+function docxFile(blocks, t, { page = [11906, 16838], header = '', footer = '', numbers = false, contents = false, columns = null } = {}) {
   const themed = t.name !== 'plain';
   let pictures = 0;
   WORD_LINKS = [];
@@ -569,12 +573,12 @@ function docxFile(blocks, t, { page = [11906, 16838], header = '', footer = '', 
   const ftr = footer || numbers ? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:ftr xmlns:w="${W}"><w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="${WORD_TEXT}"/></w:tabs><w:spacing w:after="0"/></w:pPr>${footer ? wRun(footer, { sz: 16, colour: muted }) : ''}${numbers ? `<w:r><w:tab/></w:r><w:r><w:rPr><w:color w:val="${muted}"/><w:sz w:val="16"/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:rPr><w:color w:val="${muted}"/><w:sz w:val="16"/></w:rPr><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:rPr><w:color w:val="${muted}"/><w:sz w:val="16"/></w:rPr><w:fldChar w:fldCharType="end"/></w:r>` : ''}</w:p></w:ftr>` : null;
   const refs = `${hdr ? '<w:headerReference w:type="default" r:id="rId4"/>' : ''}${ftr ? '<w:footerReference w:type="default" r:id="rId5"/>' : ''}`;
   WORD_SECTION = `${refs}<w:pgSz w:w="${page[0]}" w:h="${page[1]}"${page[0] > page[1] ? ' w:orient="landscape"' : ''}/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>`;
-  const body = docxBody(blocks, t, () => ++pictures);
+  const body = columns ? docxBody(blocks.slice(0, columns.from), t, () => ++pictures) + wSection(1) + docxBody(blocks.slice(columns.from), t, () => ++pictures, true) : docxBody(blocks, t, () => ++pictures);
   // A themed page: its colour (shown with displayBackgroundShape in the settings) and its frame.
   const background = themed && t.paper !== 'FFFFFF' ? `<w:background w:color="${t.paper}"/>` : '';
   const frame = themed && t.frame ? `<w:pgBorders w:offsetFrom="page">${['top', 'left', 'bottom', 'right'].map((s) => `<w:${s} w:val="${BORDER[t.frame]}" w:sz="${t.frame === 'double' ? 4 : 8}" w:space="24" w:color="${t.line}"/>`).join('')}</w:pgBorders>` : '';
   const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="${W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ${WORD_PICTURE_NS}>${background}<w:body>${body}<w:sectPr>${WORD_SECTION}${frame}</w:sectPr></w:body></w:document>`;
+<w:document xmlns:w="${W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ${WORD_PICTURE_NS}>${background}<w:body>${body}<w:sectPr>${WORD_SECTION}${columns ? `<w:cols w:num="${columns.n}" w:space="440"/><w:type w:val="continuous"/>` : ''}${frame}</w:sectPr></w:body></w:document>`;
   return zip([
     { name: '[Content_Types].xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>${hdr ? '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>' : ''}${ftr ? '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>' : ''}</Types>` },
@@ -1766,7 +1770,13 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     if (spec && theme?.nopics) spec.pictures = false;
     const name = documentName(kind, plainMd, question), t = docTheme(doc, spec), title = name.replace(/\.\w+$/, '').replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase());
     // Word and slides with the blocks as their own (docxSchema, pptxSchema); the PDF laid out (schema.js).
-    if (kind === 'docx') return { name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: docxSchema(doc, t), html: documentHtml(plainMd, title, spec ?? docSpec(doc)), schema: true };
+    if (kind === 'docx') {
+      // (Its view in the columns the file has, from the first heading on.)
+      const n = Math.min(3, parseInt(doc.meta.columns, 10) || 1);
+      let html = documentHtml(plainMd, title, spec ?? docSpec(doc));
+      if (n > 1 && /<h2\b/.test(html)) html = html.replace(/<h2\b/, `<div style="column-count:${n};column-gap:28px">$&`).replace(/<\/div><\/body>/, '</div></div></body>');
+      return { name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: docxSchema(doc, t), html, schema: true };
+    }
     if (kind === 'pptx') return { name, mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', bytes: pptxSchema(doc, t), html: slidesHtmlSchema(doc, t), schema: true };
     return { name, mime: 'application/pdf', bytes: docPdf(doc, spec).bytes, html: null, schema: true };
   }

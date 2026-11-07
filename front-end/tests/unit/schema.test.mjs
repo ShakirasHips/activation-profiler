@@ -1148,3 +1148,16 @@ test('"make the headings orange" on a cream deck: orange headings, darkened only
   const [r, g, b] = [0, 2, 4].map((i) => parseInt(head.slice(i, i + 2), 16));
   assert.ok(r > g + 40 && g > b + 20, `orange: #${head}`);
 });
+
+test('"put it in two columns" on a Word newsletter: the file and its view in two columns from the first heading; a swimming carnival gets a wave (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const { iconFor } = await import('../../chat/pictures.js');
+  const ts = documentTurns(['Create a newsletter for Greenfield Primary School for Term 4', 'put it in two columns']);
+  const md = '---\ntype: newsletter\nlook: garden\n---\n# Greenfield Newsletter\nTerm 4\n\nDear parents,\n\n## Garden\nWords.\n\n## Swimming Carnival\nMore words.';
+  const d = makeDocument('docx', md, ts[0].about, ts[1].theme, { revise: true });
+  const xml = new TextDecoder().decode(unzip(d.bytes).find((f) => f.name === 'word/document.xml').data);
+  assert.ok(/<w:cols w:num="1"[^>]*\/>[\s\S]*Garden[\s\S]*<w:cols w:num="2"/.test(xml), 'one column, then two from the first heading');
+  assert.ok(/column-count:2[^>]*><h2/.test(d.html));
+  assert.equal(iconFor('Swimming Carnival', 'garden', false), 'wave');
+  assert.notEqual(iconFor('car pool roster', 'garden', false), 'wave');
+});

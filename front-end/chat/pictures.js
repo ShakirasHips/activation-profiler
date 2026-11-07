@@ -171,6 +171,8 @@ const WORDS = [
   ['guitar', /guitar|ukulele|\bbass\b(?![\s-]*(?:fish|ing))/i],
   // (Lowercase in the singular: "Biscuit" and "Cookie" are pets' names, the lost cat's poster.)
   ['cookie', /\b[Cc]ookies\b|\bcookie\b|\b[Bb]iscuits\b|\bbiscuit\b|\b[Cc]hoc(?:olate)?[- ][Cc]hip|\b[Ss]hortbread\b|\b[Mm]acarons?\b|\bCOOKIES?\b/],
+  // (Swimming: "Swimming Carnival" got the garden look's flower.)
+  ['wave', /\bswim(?:s|ming|mers?)?\b|(?<!car[ -])\bpool\b(?! (?:table|cue|hall))|\bsurf(?:ing|ers?)?\b|\bbeach(?:es)?\b|\bocean\b|\bseaside\b|\bsnorkel|\bwater ?polo\b/i],
   ['tag', /\b(?:garage|yard|boot|car[- ]boot|estate|clearance|closing[- ]down|stock|flash|moving|rummage|jumble|tag|sidewalk)\s+sales?\b|\bon sale\b|\bbargains?\b|\bdiscounts?\b|\d+\s*%\s*off\b|\bclearance\b/i],
   ['dinosaur', /dinosaurs?|\bdinos?\b|t-?rex|jurassic|prehistoric|triceratops|brontosaur|stegosaur/i],
   ['firstaid', /first.aid|medical|injur|hospital|doctor|emergency kit/i], ['pill', /medication|medicine|\bmeds\b|pills?\b|pharmac|prescription|vitamin/i],
