@@ -135,6 +135,8 @@ export function layoutAsks(text) {
   else if (/\b(?:lower ?case|no caps|not (?:in )?(?:all )?caps|normal case|sentence case)\b/i.test(q)) out.caps = 'none';
   // A subtitle taken out ("remove the subtitle").
   if (/\b(?:remove|delete|drop|get rid of|take out|lose|hide)\s+(?:the\s+)?(?:subtitle|tagline|sub-?title|line under the title)\b/i.test(q)) out.subtitle = 'none';
+  // A tri-fold asked for ("make it a tri-fold", "fold it in three"): three panels across a landscape page.
+  if (/\btri-?fold\b|\bfold(?:ed)? (?:it )?(?:in|into) (?:three|3)\b/i.test(q)) { out.columns = 3; out.page = 'a4 landscape'; }
   const cols = COLUMNS.exec(q);
   if (cols) out.columns = { one: 1, single: 1, two: 2, three: 3 }[cols[1].toLowerCase()] ?? Number(cols[1]);
   for (const [part, re] of PLACES) {

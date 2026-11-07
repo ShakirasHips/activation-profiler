@@ -173,6 +173,7 @@ export function judgedTurn(question, kind, form = undefined) {
 
 // The kind of document a request names where it has no form or piece (schema.js's skeletons): a programme.
 const KIND_WORDS = [
+  ['brochure', /\b(brochures?|tri-?folds?|pamphlets?)\b/i],
   ['infographic', /\b(infographics?|fact ?sheets? (?:about|on))\b/i],
   ['seating', /\b(seating (?:charts?|plans?)|table plans?|seating arrangements?)\b/i],
   ['cover', /\b((?:book|album|magazine|cd|record|novel|ebook|e-book) covers?|covers? (?:for|of) (?:my |our |the |a )?(?:[\w-]+ ){0,2}(?:book|novel|album|magazine|zine))\b/i],
@@ -1767,6 +1768,11 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     if (doc.meta.look) doc.meta.look = lookFor(doc.meta.look, `${question ?? ''} ${heard ?? ''}`, theme?.name && lookSuits(theme.name, `${question ?? ''}`) ? theme.name : 'modern');
     // No kind of its own (a header lost in a rewrite: the 4B's menu came back as "---" and its title, laid out as a
     // report on an empty page): the kind asked for.
+    // A brochure: its panels three to a page across A4 landscape, as a tri-fold folds (a dental clinic's was one poster).
+    if (/\b(brochure|tri-?fold|pamphlet)/i.test(`${doc.meta.type ?? ''} ${question ?? ''} ${heard ?? ''}`) && kind !== 'pptx') {
+      doc.meta.type = 'brochure';
+      if (!doc.meta.columns && !theme?.layout?.columns) doc.meta.columns = '3';
+    }
     // A seating plan: its tables three to a row on a landscape page (the 4B's grid of groups against tables was no plan).
     if (/\b(seating|table plan)/i.test(`${doc.meta.type ?? ''} ${question ?? ''}`) && doc.blocks.filter((b) => b.type === 'heading').length >= 3) {
       doc.meta.type = 'seating plan';

@@ -1656,3 +1656,16 @@ test('more design phrasings: a café specials board with pumpkin soup is the kit
   assert.equal(turn('Make a save the date card for Mia and Tom', 'add a photo of us').theme.layout.picture, 'people');
   assert.ok(!turn('Make a weekly timetable for my year 11 subjects', 'colour code the subjects').restyle);
 });
+
+test('a brochure (a tri-fold) is three panels across a landscape page, its cover picture in the first; "make it a tri-fold" and "fold it in three" make one (2026-11-07)', async () => {
+  const { documentTurn, documentTurns, whatOf } = await import('../../chat/documents.js');
+  const q = 'Make a tri-fold brochure for a dental clinic called Bright Smiles';
+  assert.equal(whatOf(q), 'brochure');
+  for (const a of ['make it a tri-fold', 'fold it in three']) { const t = documentTurns(['Design a brochure for our holiday park', a])[1]; assert.ok(t.restyle && t.theme.layout.columns === 3, a); }
+  const md = '---\ntype: brochure\nlook: modern\n---\n# Bright Smiles Dental\nGentle care\n\n::: picture wide | a smiling family\n:::\n\n## Our Services\n- Check-ups\n- Fillings\n\n## Why Choose Us\nTwenty years of gentle care.\n\n## New Patients\nBook online.\n\n## Find Us\n::: fields\n- Hours: 8am to 6pm\n:::';
+  const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, q, documentTurn(q).theme).bytes);
+  assert.match(pdf, /MediaBox \[0 0 841\.89 595\.28\]/);
+  assert.equal((pdf.match(/\/Type \/Page\b/g) ?? []).length, 1, 'one page');
+  const x = (w) => Number(new RegExp(`(-?[\\d.]+) -?[\\d.]+ Td \\(${w}\\)`).exec(pdf)?.[1]);
+  assert.ok(x('Bright Smiles Dental') < 280 && x('Our Services') > 280 && x('Find Us') > 560, 'panels across the page, the cover first');
+});
