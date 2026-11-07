@@ -132,6 +132,8 @@ export const ICONS = {
   tag: [[0, turn(join(poly([8, 32], [62, 32], [92, 50], [62, 68], [8, 68])), -25, 50, 50)], [2, turn(circle(70, 50, 6), -25, 50, 50)], [2, turn(join(rect(18, 44, 30, 4, 2), rect(18, 53, 22, 4, 2)), -25, 50, 50)]],
   // A cookie with its chips ("add a picture of cookies" drew a birthday cake, 2026-11-07).
   cookie: [[0, path('M50 10 C72 10 90 28 90 50 C90 72 72 90 50 90 C28 90 10 72 10 50 C10 28 28 10 50 10 Z')], [2, join(circle(36, 34, 5), circle(60, 30, 4.5), circle(66, 54, 5.5), circle(40, 60, 5), circle(54, 74, 4.5), circle(26, 52, 3.5), circle(72, 72, 3.5))]],
+  // A sea turtle from above (2026-11-07: "add a picture of a turtle" had none).
+  turtle: [[0, join(ellipse(50, 52, 22, 27), circle(50, 18, 9), turn(ellipse(26, 36, 13, 6), -35, 26, 36), turn(ellipse(74, 36, 13, 6), 35, 74, 36), turn(ellipse(30, 74, 10, 5), 35, 30, 74), turn(ellipse(70, 74, 10, 5), -35, 70, 74), poly([47, 78], [53, 78], [50, 90]))], [2, join(poly([50, 34], [62, 44], [58, 60], [42, 60], [38, 44]), circle(46, 16, 1.6), circle(54, 16, 1.6))]],
   // A long-necked dinosaur (2026-11-07: a dinosaur party's emblem was a clover).
   dinosaur: [[0, join(ellipse(48, 60, 25, 14), path('M60 52 C70 48 74 30 79 19 L89 20 C83 33 79 52 71 62 Z'), ellipse(86, 19, 8, 5), path('M28 55 C17 57 9 64 1 73 C13 71 22 69 31 67 Z'), rect(31, 66, 7, 20, 3), rect(41, 68, 7, 18, 3), rect(53, 68, 7, 18, 3), rect(63, 65, 7, 21, 3))], [2, circle(88, 18, 1.6)]],
   // A guitar, leaning (2026-11-07: "add a picture of a guitar" drew a music note).
@@ -170,6 +172,7 @@ const WORDS = [
   // (A subject as particular as a dinosaur first: "Dinosaur Adventure" drew a mountain, a dinosaur birthday a cake.)
   ['guitar', /guitar|ukulele|\bbass\b(?![\s-]*(?:fish|ing))/i],
   // (Lowercase in the singular: "Biscuit" and "Cookie" are pets' names, the lost cat's poster.)
+  ['turtle', /\b(?:sea )?turtles?\b|\btortoises?\b/i],
   ['cookie', /\b[Cc]ookies\b|\bcookie\b|\b[Bb]iscuits\b|\bbiscuit\b|\b[Cc]hoc(?:olate)?[- ][Cc]hip|\b[Ss]hortbread\b|\b[Mm]acarons?\b|\bCOOKIES?\b/],
   // (Swimming: "Swimming Carnival" got the garden look's flower.)
   ['wave', /\bswim(?:s|ming|mers?)?\b|(?<!car[ -])\bpool\b(?! (?:table|cue|hall))|\bsurf(?:ing|ers?)?\b|\bbeach(?:es)?\b|\bocean\b|\bseaside\b|\bsnorkel|\bwater ?polo\b/i],

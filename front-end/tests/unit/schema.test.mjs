@@ -1415,3 +1415,9 @@ test('a programme fills its page as a printed piece (a graduation\'s sat small a
   const size = (w) => Number(new RegExp(`/F\\d+ ([\\d.]+) Tf [^\\n]*?Td \\(${w}`).exec(pdf)?.[1]);
   assert.ok(size('6:00 PM - Procession') > 13, `set large (${size('6:00 PM - Procession')})`);
 });
+
+test('"add a picture of a turtle" draws a turtle (2026-11-07)', async () => {
+  const { iconFor } = await import('../../chat/pictures.js');
+  assert.equal(iconFor('a turtle', 'ocean', false), 'turtle');
+  assert.equal(iconFor('sea turtles nesting', 'ocean', false), 'turtle');
+});
