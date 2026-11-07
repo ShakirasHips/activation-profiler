@@ -1899,6 +1899,23 @@ Dear <the person>,
 
 ## Education
 - <a qualification, where and when>`,
+  // An essay is prose (2026-11-07: the 4B's university essay had tiles and a chart of made-up figures, and no
+  // references).
+  essay: `# <the title: the question it answers>
+
+<an introduction: the question, why it matters, and the essay's argument in a sentence or two>
+
+## <a part of the argument>
+<paragraphs in full sentences: a claim, the reasoning and evidence for it, and what it shows>
+
+## <the strongest objection, and why it falls short>
+<paragraphs in full sentences>
+
+## Conclusion
+<what the argument has shown, in a paragraph>
+
+## References
+- <a source the essay draws on: author, year, title; only ones you know exactly, else [source]>`,
   report: `# <the title>
 <a line under it>
 
@@ -1918,7 +1935,7 @@ A section with numbers can have one of these:
 |---|---|
 | <value> | <value> |`,
 };
-const SKELETON_OF = { tags: 'tags', chart: 'chart', signup: 'signup', ticket: 'poster', menu: 'menu', flyer: 'poster', poster: 'poster', invitation: 'invitation', card: 'card', certificate: 'certificate', cv: 'cv', businesscard: 'businesscard', programme: 'programme', agenda: 'programme', itinerary: 'programme', planner: 'chart', recipe: 'recipe', letter: 'letter', invoice: 'invoice' };
+const SKELETON_OF = { essay: 'essay', tags: 'tags', chart: 'chart', signup: 'signup', ticket: 'poster', menu: 'menu', flyer: 'poster', poster: 'poster', invitation: 'invitation', card: 'card', certificate: 'certificate', cv: 'cv', businesscard: 'businesscard', programme: 'programme', agenda: 'programme', itinerary: 'programme', planner: 'chart', recipe: 'recipe', letter: 'letter', invoice: 'invoice' };
 /** The note for a model answering alone, for the kind asked for (`what`: forms.js's kind or the printed piece; `kind`:
  *  the file). */
 export function schemaNoteAlone(what, kind, { revise = false } = {}) {
@@ -1931,7 +1948,7 @@ Colours, fonts, sizes and where things go are set by the page: never write them 
   return `(Write the document itself and nothing else, in this format. The <…> are slots to fill from the request; copy nothing else from this note.
 
 ---
-type: <what it is: ${shape === 'report' ? 'report, handout, newsletter, letter, ...' : ({ businesscard: 'business card', tags: 'name tags', signup: 'sign-up sheet', ticket: 'ticket', flyer: 'flyer', planner: 'chart' })[what] ?? ({ businesscard: 'business card', tags: 'name tags', signup: 'sign-up sheet' })[shape] ?? shape}>
+type: <what it is: ${shape === 'report' ? 'report, handout, newsletter, letter, ...' : shape === 'essay' ? 'essay' : ({ businesscard: 'business card', tags: 'name tags', signup: 'sign-up sheet', ticket: 'ticket', flyer: 'flyer', planner: 'chart' })[what] ?? ({ businesscard: 'business card', tags: 'name tags', signup: 'sign-up sheet' })[shape] ?? shape}>
 look: <the one that suits it: party (birthdays, children), elegant (weddings, formal), artdeco (1920s, galas, jazz), festive (Christmas), winter (snow), autumn (harvest, Halloween), garden (spring, flowers), ocean (the beach, the sea), outdoors (camping, hiking), kitchen (food), modern (business), plain>
 ---
 ${SKELETONS[shape]}
@@ -2003,6 +2020,7 @@ Rules:
 - Never give positions, sizes in units, fonts or layout instructions, and nothing outside the document.
 - A poster, flyer, invitation, card, certificate or ticket is short and fits one page: a title, a few lines, fields, perhaps a picture and an action; at most two headings.
 - A report or newsletter uses stats, a chart, callouts, quotes, columns and tables only where its content has them.
+- An essay or assignment is prose: an introduction with its argument, ## sections of reasoning and evidence, a conclusion and ## References; no stats, charts or callouts, and no figures or sources you can't name exactly.
 - A checklist is "- [ ] item" lines, a few words each, under ## group headings; no backdrop.
 - A letter is a letter: the date, the address, Dear …, its paragraphs, a sign-off; no title banner, no blocks but ::: fields for the address and ::: signature.
 - Slides (a presentation, a deck): type: slides; the # title and a subtitle line are the cover; then a ## heading for each slide, five to eight of them, each with two to five short bullet points or one block (stats, a chart, a quote, a picture, a split, a callout) and a line or two.`;

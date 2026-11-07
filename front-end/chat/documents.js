@@ -158,6 +158,7 @@ export function judgedTurn(question, kind, form = undefined) {
 
 // The kind of document a request names where it has no form or piece (schema.js's skeletons): a programme.
 const KIND_WORDS = [
+  ['essay', /\b(essays?|dissertations?|thesis|theses|assignments?|coursework|term papers?|research papers?|literature reviews?|argumentative|persuasive (?:piece|writing))\b/i],
   ['tags', /\b(name (?:tags?|badges?|labels?)|place cards?|badges? for)\b/i],
   ['signup', /\b(sign[- ]?up (?:sheets?|forms?|lists?)|attendance (?:sheets?|registers?)|registration (?:sheets?|forms?)|roll call)\b/i],
   ['chart', /\b(chore (?:charts?|lists?|rotas?)|rotas?|rosters?|timetables?|(?:weekly|daily|monthly) (?:planners?|charts?|schedules?)|(?:habit|reward|sticker|progress) (?:charts?|trackers?)|trackers?)\b/i],
@@ -1619,6 +1620,12 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       markdown = markdown.replace(/^(\s*\[address\][ \t]*\n)[ \t]*[A-Z][A-Za-z .'-]{1,30},\s*[A-Z]{2,3}\s+\d{4,5}(?:-\d{4})?[ \t]*\n/m, (m, a, _o, all) => (said.includes(m.slice(a.length).trim()) ? m : a));
     }
     const doc = parseDoc(markdown);
+    // An essay asked for is one: its heading plain, and no tiles or charts (the 4B's university essay had both, of
+    // figures it made up; its argument is in the words).
+    if (/\b(essays?|dissertations?|thesis|assignments?|coursework|term papers?|research papers?|literature reviews?)\b/i.test(String(question ?? '')) && kind !== 'pptx' && (!doc.meta.type || /^(report|document|paper|article)$/i.test(doc.meta.type))) {
+      doc.meta.type = 'essay';
+      doc.blocks = doc.blocks.filter((b) => b.type !== 'stats' && b.type !== 'chart');
+    }
     // A chart asked for, written as a list of figures ("- Bathing: 40%", the 4B's water deck, 2026-11-07: "add a slide
     // with a chart of where household water goes" came back as bullets): drawn as one, where the document has none.
     if (/\b(chart|graph|pie)\b/i.test(`${question ?? ''} ${heard ?? ''}`) && !doc.blocks.some((b) => b.type === 'chart')) {

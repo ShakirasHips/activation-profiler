@@ -1292,3 +1292,17 @@ test('invitation and menu follow-ups: "make it rustic" and "more upmarket" are l
   const md = '---\ntype: invitation\nlook: elegant\n---\n# Baby Shower for Emma\n\nJoin us.\n\n::: fields\n- When: Sunday 12 April, 2pm\n:::';
   assert.match(new TextDecoder('latin1').decode(makeDocument('pdf', md, inv, small.theme, { revise: true }).bytes), /MediaBox \[0 0 297\.64 419\.53\]/, 'A5 to A6');
 });
+
+test('a university essay is an essay: its own note (a conclusion, references, no tiles or charts), a plain heading, and the 4B\'s tiles and chart of made-up figures left out (2026-11-07)', async () => {
+  const { whatOf } = await import('../../chat/documents.js');
+  const { schemaNoteAlone } = await import('../../chat/schema.js');
+  const q = 'Write a 1000-word university essay on whether social media harms democracy';
+  assert.equal(whatOf(q), 'essay');
+  const note = schemaNoteAlone('essay', 'docx');
+  assert.ok(note.includes('## Conclusion') && note.includes('## References') && !note.includes('::: stats'));
+  const md = '---\ntype: report\nlook: modern\n---\n# Does Social Media Harm Democracy?\n\nThe digital age has reshaped politics.\n\n## Shared Reality\nAlgorithms reward outrage.\n\n::: stats\n- 75% | felt more polarised\n:::\n\n::: chart bar | Polarisation\n| Group | % |\n|---|---|\n| Low | 15 |\n| High | 10 |\n:::\n\n## Conclusion\nIt harms it.';
+  const words = new TextDecoder().decode(unzip(makeDocument('docx', md, q).bytes).find((f) => f.name === 'word/document.xml').data).replace(/<[^>]+>/g, ' ');
+  assert.ok(!words.includes('75%') && !words.includes('Polarisation') && words.includes('Algorithms reward outrage'));
+  const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, q).bytes);
+  assert.ok(pdf.includes('(Does Social Media Harm Democracy?)'));
+});
