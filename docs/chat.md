@@ -1477,7 +1477,12 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       title, the words beside the panel were scaled nearly to the title's size (the fit stops at 1.7 for side, 2 for
       bold), a picture's caption was lost with the picture (kept in the flow), "make the title red" was ignored on
       the panel (a pale panel then), "remove the pictures" left the ring, and a centred pull quote sat in a
-      left-aligned page.
+      left-aligned page. A design reproduced (the Crello round trip, `scripts/doc_schema.mjs`) keeps its own
+      arrangement (`arrange: centred`; arranged by title, the distance its words moved rose from 15.1 to 16.9). In
+      the real page (`d38`): the browser loads both fonts and the PDFs embed them; a long wedding title stays in the
+      display serif (the script is for five words or fewer) and its picture is the heart (a title naming a wedding
+      gives its heart first, as books do); a spring fair's side panel and its bold version read as designed pieces;
+      "use a script font" set a certificate's title in the script, the recipient's name in it already.
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,

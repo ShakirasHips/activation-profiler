@@ -232,7 +232,8 @@ function crelloToSchema(r) {
   const out = [...flowItems.sort((a, b) => a.y - b.y).flatMap((x) => x.lines()), ...(footItems.length ? ['::: bottom', ...footItems.sort((a, b) => a.y - b.y).flatMap((x) => x.lines()), ':::'] : [])];
   // A design that isn't a one-page piece (a resume, an invoice, a newsletter) is still one page: kept to it.
   const piece = /poster|flyer|postcard|invitation|card|certificate|ticket|coupon|label|cover/i.test(r.format);
-  const fm = ['---', `type: ${r.format}`, `page: ${W}x${H}`, 'look: plain', ...(piece ? [] : ['fit: 1']), ...(titleColour ? [`colours: #${titleColour}`] : []), ...(background ? [`background: #${background}`] : []), ...(backdrop ? [`backdrop: ${backdrop}`] : []), ...(ink && !backdrop ? [`text: #${ink}`] : []), ...(centred ? ['align: centre'] : []), '---'];
+  // (A design reproduced keeps its own arrangement: schema.js's arrangementOf would set a third of them on a side panel.)
+  const fm = ['---', `type: ${r.format}`, `page: ${W}x${H}`, 'look: plain', 'arrange: centred', ...(piece ? [] : ['fit: 1']), ...(titleColour ? [`colours: #${titleColour}`] : []), ...(background ? [`background: #${background}`] : []), ...(backdrop ? [`backdrop: ${backdrop}`] : []), ...(ink && !backdrop ? [`text: #${ink}`] : []), ...(centred ? ['align: centre'] : []), '---'];
   return { text: [...fm, ...out].join('\n'), kept, lost, order: els.filter((e) => e.kind === 'text' && e.text).sort((a, b) => a.y - b.y).map((e) => ({ kind: 'text', x: (e.x + e.w / 2) / W, y: (e.y + e.h / 2) / H, text: e.text })), onePage: true };
 }
 
