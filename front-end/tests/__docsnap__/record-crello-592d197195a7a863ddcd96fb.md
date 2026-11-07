@@ -2,6 +2,7 @@
 type: poster
 page: 1296x1728
 look: plain
+arrange: centred
 colours: #0A0203
 text: #0A0203
 ---

@@ -2,6 +2,7 @@
 type: poster
 page: 1190x1683
 look: plain
+arrange: centred
 colours: #FFFFFF
 backdrop: active activity adult
 ---
