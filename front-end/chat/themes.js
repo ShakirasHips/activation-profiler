@@ -53,8 +53,13 @@ export function layoutAsks(text) {
   if (pr) out.prices = /right/i.test(pr[0]) ? 'right' : 'beside';
   if (!pr && /\b(left[- ]align(?:ed)?|align(?:ed)?\s+(?:it\s+|everything\s+|the text\s+)?(?:to the\s+)?left|on the left)\b/i.test(q)) out.align = 'left';
   else if (/\b(cent(?:er|re)(?:d)?\s+(?:it|everything|the text|all)|(?:everything|it all|the text|all of it)\s+(?:is\s+)?cent(?:er|re)d?|(?:align|put)\s+(?:it\s+|everything\s+)?(?:in the\s+)?(?:cent(?:er|re)|middle))\b/i.test(q)) out.align = 'centre';
-  if (/\b(remove|no|without|drop|lose|get rid of)\b[^.]*\b(border|frame)\b/i.test(q)) out.frame = 'none';
-  else if (/\b(add|put|give it|with|draw)\b[^.]*\b(border|frame)\b/i.test(q) && !hasColour(colourAsks(q))) out.frame = 'add';
+  // (A border's weight: "make the border thicker" went to the model, 2026-11-07.)
+  const weight = /\b(thick(?:er)?|heavier|bold(?:er)?|wider|stronger)\b[^.]*\b(border|frame)\b|\b(border|frame)\b[^.]*\b(thick(?:er)?|heavier|bolder|wider|stronger)\b/i.test(q) ? 'thick' : /\b(thin(?:ner)?|lighter|finer|subtler)\b[^.]*\b(border|frame)\b|\b(border|frame)\b[^.]*\b(thin(?:ner)?|lighter|finer|subtler)\b/i.test(q) ? 'thin' : null;
+  if (weight) out.frame = weight;
+  else if (/\b(remove|no|without|drop|lose|get rid of)\b[^.]*\b(border|frame)\b/i.test(q)) out.frame = 'none';
+  else if (!weight && /\b(add|put|give it|with|draw)\b[^.]*\b(border|frame)\b/i.test(q) && !hasColour(colourAsks(q))) out.frame = 'add';
+  // A seal on a certificate ("add a gold seal": the model's, 2026-11-07): an emblem, in the colour said.
+  if (/\b(?:add|put|include|give it|with)\b[^.]*\b(?:seal|rosette|medal(?:lion)?|stamp|emblem)\b/i.test(q) && !/\b(remove|no|without|drop)\b/i.test(q)) out.picture = 'seal';
   // A section, or all of it, as a checklist ("make the ingredients a checklist": the 4B sent it back unchanged).
   const boxes = /\b(?:make|turn|change|put)\s+(?:(?:the|my)\s+([a-z][a-z ]{1,30}?)|(it|everything))\s+(?:into\s+)?(?:a\s+)?(?:check ?list|tick ?boxes|tick ?list|to-?do list)\b/i.exec(q);
   if (boxes) out.checklist = boxes[2] ? '*' : boxes[1].trim();
@@ -521,7 +526,7 @@ export function palette(spec) {
   } else if (spec?.accent) look.accent = spec.accent;
   if (look.name !== 'plain' && !spec?.main) Object.assign(look, { tableHead: look.band ?? look.accent, tableHeadInk: look.bandInk ?? 'FFFFFF' });
   if (spec?.font) Object.assign(look, { headFont: spec.font, bodyFont: spec.font });
-  if (spec?.layout?.frame === 'add' && !look.frame) look.frame = 'solid';
+  if (/^(add|thick|thin)$/.test(spec?.layout?.frame ?? '') && !look.frame) look.frame = 'solid';
   if (spec?.layout?.frame === 'none') look.frame = null;
   // Less of a colour: what is near it in the look turns to the look's other colour, or a grey if that is near too.
   for (const away of spec?.less ?? []) {

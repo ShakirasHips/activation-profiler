@@ -122,6 +122,8 @@ export function documentTurn(question, prev = null) {
     const moved = layoutAsks(q);
     if (moved.textSize || moved.align || moved.frame || moved.titleSize || moved.headingsSize || moved.caps) said = said.replace(/\b(text|words|writing|fonts?|names?|title|headings?|sections?|border|frame)\b/gi, '');
     if (moved.frame === 'add') said = said.replace(/\b(add(?:ing)?|put|draw)\b/gi, '');
+    // ("Add a gold seal": an emblem, the page's.)
+    if (moved.picture === 'seal') said = said.replace(/\b(add(?:ing)?|put|include|give it|with|seal|rosette|medal(?:lion)?|stamp|emblem)\b/gi, '');
     if (moved.inkDark) said = said.replace(/\b(text|words|writing|font)\b/gi, '');
     // ("Make the date bigger", "move the price to the top": the details, sized or moved, the page's.)
     if ((moved.detailsSize || moved.details) && !/\d/.test(q)) said = said.replace(/\b(date|time|venue|address|details?|phone|number|price|cost|fee|contact|move|put)\b/gi, '');

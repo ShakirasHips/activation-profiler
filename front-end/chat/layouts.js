@@ -84,10 +84,12 @@ export function canvas(size) {
       ops.push(`${rg(colour)} ${poly([[cx, H - y + 3.5], [cx + 3.5, H - y], [cx, H - y - 3.5], [cx - 3.5, H - y]])} f`);
     },
     frame(t, inset = 18) {
+      // (Its weight asked for: "make the border thicker".)
+      const k = t.layout?.frame === 'thick' ? 3 : t.layout?.frame === 'thin' ? 0.5 : 1;
       if (t.frame === 'double' || !t.frame) {
-        c.rect(inset, inset, W - 2 * inset, H - 2 * inset, null, t.line, 0.6);
-        c.rect(inset + 4, inset + 4, W - 2 * inset - 8, H - 2 * inset - 8, null, t.line, 0.6);
-      } else ops.push(`${RG(t.line)} 1.2 w ${t.frame === 'dashed' ? '[5 4] 0 d ' : ''}${n2(inset)} ${n2(inset)} ${n2(W - 2 * inset)} ${n2(H - 2 * inset)} re S [] 0 d`);
+        c.rect(inset, inset, W - 2 * inset, H - 2 * inset, null, t.line, 0.6 * k);
+        c.rect(inset + 4 * Math.max(1, k * 0.7), inset + 4 * Math.max(1, k * 0.7), W - 2 * inset - 8 * Math.max(1, k * 0.7), H - 2 * inset - 8 * Math.max(1, k * 0.7), null, t.line, 0.6 * k);
+      } else ops.push(`${RG(t.line)} ${n2(1.2 * k)} w ${t.frame === 'dashed' ? '[5 4] 0 d ' : ''}${n2(inset)} ${n2(inset)} ${n2(W - 2 * inset)} ${n2(H - 2 * inset)} re S [] 0 d`);
     },
     // A link's area (x, y top-left, w by h), opening `url` (pdfFile writes it as an annotation).
     link(x, y, w, h, url) { (ops.links ??= []).push({ x0: x, y0: H - y - h, x1: x + w, y1: H - y, url }); },

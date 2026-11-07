@@ -2101,3 +2101,16 @@ test('"dark blue" is a colour, not the dark look ("put the title slide in dark b
   for (const a of ['put the title slide in dark blue', 'make it dark blue', 'make it dark green and white']) assert.ok(!documentTurns([q, a])[1].theme.dark, a);
   for (const a of ['make it dark', 'make it darker', 'use a dark theme', 'show it in dark']) assert.ok(documentTurns([q, a])[1].theme.dark, a);
 });
+
+test('"add a gold seal" on a certificate is an emblem in gold, and "make the border thicker" or "thinner" weighs its border, the page\'s (both went to the model, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const q = 'Make a certificate of achievement for Liam for winning the spelling bee';
+  const md = '---\ntype: certificate\nlook: elegant\n---\n# Certificate of Achievement\nPresented to\n\n## Liam\n\nFor winning the school spelling bee.';
+  const seal = documentTurns([q, 'add a gold seal'])[1];
+  assert.ok(seal.restyle && seal.theme.layout.picture === 'seal' && seal.theme.parts.icons === 'C9A227');
+  const pdf = (t) => new TextDecoder('latin1').decode(makeDocument('pdf', md, q, t.theme).bytes);
+  assert.match(pdf(seal), /0\.788 0\.635 0\.153 rg/, 'the emblem gold');
+  for (const [a, w] of [['make the border thicker', 'thick'], ['make the border thinner', 'thin']]) assert.equal(documentTurns([q, a])[1].theme.layout.frame, w, a);
+  const width = (t) => Math.max(...[...pdf(t).matchAll(/([\d.]+) w\b/g)].map((m) => Number(m[1])));
+  assert.ok(width(documentTurns([q, 'make the border thicker'])[1]) > width(documentTurns([q])[0]), 'a heavier line');
+});

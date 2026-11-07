@@ -886,7 +886,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     if (pages.length) c.page();
     if (t.paper !== 'FFFFFF') c.fill(t.paper);
     if (backdrop) { const k = Math.min(W, H) * 0.7; c.icon(iconFor(backdrop, t0.name), W / 2 - k / 2, H / 2 - k / 2, k, mix(t.paper, 'FFFFFF', 0.08)); }
-    if (t.frame && (t.name !== 'plain' || t.layout?.frame === 'add') && (piece || W < 700)) c.frame(t, Math.min(18, M * 0.4));
+    if (t.frame && (t.name !== 'plain' || /^(add|thick|thin)$/.test(t.layout?.frame ?? '')) && (piece || W < 700)) c.frame(t, Math.min(18, M * 0.4));
     const p = { i: pages.length, top: M + (header ? 16 : 0), bottom: H - M - (numbers || footer ? 14 : 0), notes: [] };
     pages.push(p);
     return p;
@@ -1511,7 +1511,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
         c.line(cx + r + S(10), cy, x + ww * 0.92, cy, mix(t.accent, t.paper, 0.4), 0.6);
         c.circle(cx, cy, r, soft(t, 0.12), mix(t.accent, t.paper, 0.35), 1.2);
         const is = r * 1.1;
-        c.icon(subject(b), cx - is / 2, cy - is / 2, is, t.accent);
+        c.icon(subject(b), cx - is / 2, cy - is / 2, is, t.parts?.icons ?? t.accent);
         cap.forEach((l, k) => c.text(l, cx, yy + d + S(16) + k * S(11.5), { font: body.i, size: S(8.5), colour: muted(t), align: 'centre' }));
       } };
     }
