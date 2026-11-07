@@ -348,7 +348,8 @@ export function tileOf(s) {
   const kv = /^(.{1,60}?):\s+(.+)$/.exec(a);
   if (kv && digit.test(kv[2]) && !digit.test(kv[1])) return { value: kv[2].trim(), label: b ? `${kv[1].trim()} (${b})` : kv[1].trim() };
   if (rest.length) return !digit.test(a) && digit.test(b) ? { value: b, label: a } : { value: a, label: b };
-  const lead = /^([£$€¥]?\s?[\d.,]+\s*(?:%|[kKmMbB]n?\b|x\b|\+)?)\s+(.+)$/.exec(a);
+  // A figure and what it counts in one ("24-hour delivery window for all domestic locations" was all figure, 2026-11-07).
+  const lead = /^([£$€¥]?\s?[\d.,]+(?:[-–](?:hours?|days?|weeks?|months?|years?|minutes?|seconds?|steps?|stars?|points?|pages?|person|seats?))?\s*(?:%|[kKmMbB]n?\b|x\b|\+)?)\s+(.+)$/i.exec(a);
   if (lead) return { value: lead[1].trim(), label: lead[2].trim() };
   if (kv) return { value: kv[2].trim(), label: kv[1].trim() };
   return { value: a, label: '' };

@@ -343,3 +343,15 @@ test("the 4B's menu and invitation, 2026-11-07: bracketed prices, a filled slot 
   assert.ok(!JSON.stringify(inv.blocks).includes('==='));
   assert.ok(schemaNoteAlone('invitation', 'pdf').includes('party (birthdays, children)') && schemaNoteAlone('invitation', 'pdf').includes('festive (Christmas)'));
 });
+
+test("the 4B's certificate, flyer and deck, 2026-11-07: a border asked for is drawn, a subject's icon over \"in the background\", a figure split from its words", async () => {
+  const { tileOf } = await import('../../chat/schema.js');
+  const { iconFor } = await import('../../chat/pictures.js');
+  const { palette } = await import('../../chat/themes.js');
+  assert.equal(palette({ name: 'festive', parts: { frame: '2E8B3E' } }).frame, 'solid');
+  assert.equal(palette({ name: 'festive', parts: { frame: '2E8B3E' } }).line, '2E8B3E');
+  assert.equal(iconFor('A wide shot of a yoga mat on a grassy park lawn with a park bench in the background'), 'leaf');
+  assert.equal(iconFor('Background and context'), 'lightbulb');
+  assert.deepEqual(tileOf('24-hour delivery window for all domestic locations'), { value: '24-hour', label: 'delivery window for all domestic locations' });
+  assert.deepEqual(tileOf('85% | reduction in waste'), { value: '85%', label: 'reduction in waste' });
+});

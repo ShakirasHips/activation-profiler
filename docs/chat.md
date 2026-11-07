@@ -1101,6 +1101,43 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     the header gives one, its pictures shrinking to a fifth before the type does. The 4B's own faults stay its own:
     Q3 as September to November, "engine rebuilds" at a bike shop, 15 new customers against 40 "On Track", a
     Download button in a PDF.
+    **Designs tested as a person uses them** (2026-11-07, the user: "test it like a human would, then if you find an
+    issue make a test then fix", "I expect high quality", "this is mostly just for designs, ask follow ups and see if
+    it follows instructions"). `runs/build/docschema/local-4b/human.mjs` drives the chat in headless Chromium with the
+    real 4B (Think off; `?schema=1`): each conversation a new chat, each message typed, the file saved, View opened,
+    the reply's text kept; `turns.mjs` makes a run's turns again with the page's code as it stands, `shot.mjs` a deck's
+    view. Six conversations a round (a jazz poster, a unicorn invitation, an Italian menu, a certificate, a yoga flyer,
+    a pitch deck), each with three to five follow-ups (colours, a date, an added line, a page size, a bigger title,
+    details moved, two columns, no picture, a dark theme, a slide added), four rounds (`d1`–`d4`), every file read:
+    - *The page.* A follow-up about thin content ("its kind of light on information") wasn't taken for one: the model
+      wrote the deck again as text with its blocks empty (`THIN`; and a schema reply after a document is a file
+      whatever the lists say). Content written on the `:::` line ("::: stats (- 60% | Brown Material)") was lost;
+      a block closed before its content ("::: callout tip | Dress code", ":::", the words, ":::") was drawn empty;
+      empty boxes, charts and style-only blocks ("::: colour palette") are left out. A section was a slide per block
+      (six became eleven), two headings in a row an empty slide, tables bullets: now a slide a section with real
+      tables (PPTX `a:tbl`), text shrunk to 72% before a slide is split, a button a line. Columns put the third of
+      three items on a page of its own (a poster then shrank to nothing), split a list item, and the foot overlapped
+      the deeper column. Every follow-up turned the model's look into the page's default: the page's look replaces
+      the model's only where the person named one (themes.js's `named`); "The Blue Room" was a colour; "gold text"
+      was new words, sent to the model, which wrote the poster four times. "Make the title bigger", "move the details
+      to the bottom", "put it in two columns", "make it A5 landscape", "remove the picture", "use a dark theme",
+      "green and white" and "make the border green" did nothing or half: the page does each now (layoutAsks: title
+      size, details, pictures, columns, page; `nopics`, `dark`, a white page, a frame). A design's picture was a pale
+      box with a stray icon (a torch for "a dimly lit room", a bed for "room", a bulb for "in the background"): now an
+      emblem in a ring, the subject's icon first. Menus are set as dishes with prices (`menuItems`), signatures side
+      by side, a title without a word alone on a line, the banner as tall as its lines, a deck untitled by the model
+      titled and named from the request.
+    - *The note.* The 0.8B's SCHEMA_NOTE is a shorthand the 4B copied; a fuller note with an example of each part had
+      its values copied ("colours: navy and gold", "page: A5 landscape", "Dress code: Smart casual"); one of every
+      kind in slots made an invitation without a title and a menu without the prices it was asked for. So a model
+      answering alone is shown the shape of the one kind asked for, in slots (`schemaNoteAlone`; the page sends
+      `what`), with the looks described; unfilled slots are dropped, filled ones unwrapped. A follow-up's change is
+      said again in the note: "add a line saying featuring the Sam Okafor Trio" came back unchanged before, done
+      after. Writing stops where a second document begins (the 4B wrote its poster five times, each with a header).
+    - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
+      certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
+      described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
+      `documents.test.mjs`) and four of the 4B's replies are regression fixtures (`fixtures/docs/models/4b-*`).
     **The 2B and 4B without a package** (step 4 of the plan the user agreed: their packages only if they fall short;
     `runs/logs/docschema-sizes.sh`): the 2B (with its loop edit) and the 4B answered the same 235 requests with the
     note. By `judgeDoc` as written, 25 and 10 were fit to use, but nearly all of their misses were looks that don't

@@ -264,6 +264,8 @@ export function palette(spec) {
   if (P.banner && look.band && !P.title) look.bandInk = readableOn(look.band);
   if (P.table || P.banner) look.tableHeadInk = readableOn(look.tableHead);
   if (P.page) look.zebra = mix(look.paper, look.ink, 0.05);
+  // A border asked for in a colour on a look without one: drawn ("make the border green" coloured one rule, 2026-11-07).
+  if (P.frame && !look.frame) look.frame = 'solid';
   // "A dark navy background with gold text" is a scheme of two colours: the text's colour for the title, headings and
   // ornaments too, and a banner of the page's colour (the poster kept its blue banner, button and bullets, 2026-11-07).
   if (P.text && !P.headings) look.head = P.text;
