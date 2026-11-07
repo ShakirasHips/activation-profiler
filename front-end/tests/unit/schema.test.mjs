@@ -558,3 +558,14 @@ test("the 4B's sleep deck, 2026-11-07: short slots left half-filled taken out, a
   assert.ok(schemaNoteAlone(null, 'pptx').includes('about one for each minute of a talk'));
   assert.deepEqual(parseDoc('---\ntype: card\n---\n# Hi\n\n::: fields\n- Address: [placeholder]\n:::').blocks[0].fields, [['Address', '[placeholder]']], 'a placeholder as a value stays');
 });
+
+test("the 2B's slots, 2026-11-07: a value filled in its brackets is the value (the type and look were lost), a slot left unfilled is dropped, a tag is kept", () => {
+  const d = parseDoc('type: <invitation>\nlook: <elegant>\n---\n# Priya and Tom\n<a line under it>\n\n<a warm sentence or two inviting the guest>\n\n::: picture wide | <a photo of Priya and Tom smiling>\n:::\n\n::: fields\n- Date: <Saturday, 6 June 2027>\n- Time: <3:00 PM>\n:::\n\nLine one<br>line two.');
+  assert.deepEqual(d.meta, { type: 'invitation', look: 'elegant' });
+  assert.equal(d.subtitle, '');
+  assert.equal(d.blocks.find((b) => b.type === 'picture').about, 'a photo of Priya and Tom smiling');
+  assert.deepEqual(d.blocks.find((b) => b.type === 'fields').fields, [['Date', 'Saturday, 6 June 2027'], ['Time', '3:00 PM']]);
+  const words = JSON.stringify(d.blocks);
+  assert.ok(!words.includes('warm sentence') && !words.includes('line under it'));
+  assert.ok(words.includes('<br>') || words.includes('Line one'), 'a tag left as it is');
+});

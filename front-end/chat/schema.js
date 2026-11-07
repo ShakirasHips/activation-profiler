@@ -101,8 +101,9 @@ function front(text) {
     if (/^\s*---\s*$/.test(lines[i])) { i++; break; }
     const kv = /^\s*([A-Za-z][\w -]{0,30}?)\s*:\s*(.*?)\s*$/.exec(lines[i]);
     if (!kv) { if (lines[i].trim()) break; continue; }
-    // A slot of the note left unfilled ("colours: <the colours named>") isn't a value.
-    if (/^<[^<>]*>$/.test(kv[2].trim())) continue;
+    // A slot of the note left unfilled ("colours: <the colours named>") isn't a value; one filled in its brackets
+    // ("type: <invitation>", the 2B) is.
+    if (/^<[^<>]*>$/.test(kv[2].trim())) { const v = kv[2].trim().slice(1, -1).trim(); if (isSlot(v) || /^(what it is|the one that suits it)\b/i.test(v)) continue; kv[2] = v; }
     meta[kv[1].toLowerCase().replace(/[ -]+/g, '_')] = kv[2].replace(/^["'](.*)["']$/, '$1').trim();
   }
   // Header lines written under the header, before the title ("page: A5; landscape" printed as words, the 4B).
@@ -201,13 +202,18 @@ const unslotWords = (l) => {
   return cut ? l.replace(/(\s*\|\s*)+$/, '').replace(/\|\s*\|/g, '|') : l;
 };
 // A slot the model filled but left in its brackets ("<the restaurant's food is simple, fresh…>"): its words.
-const unslot = (l) => l.replace(/<([^<>]{3,})>/g, (m, inner, at) => (/^\s*[a-z/!]|=|"/.test(inner) && inner.length < 25 ? m : !l.slice(0, at).trim() ? inner[0].toUpperCase() + inner.slice(1) : inner));
+// Every slot of the skeletons, to tell one left unfilled from a value filled in its brackets.
+// (And the one-word slots a model writes of its own, and the header's.)
+const isSlot = (v) => (isSlot.set ??= new Set([...Object.values(SKELETONS).flatMap((k) => [...k.matchAll(/<([^<>]+)>/g)].map((m) => m[1].trim().toLowerCase())), 'price', 'dish', 'title', 'name', 'label', 'number', 'figure', 'value', 'words', 'date', 'time', 'place', 'column', 'heading', 'subtitle', 'the colours named'])).has(String(v).trim().toLowerCase());
+// A value the model filled but left in its brackets ("<Saturday, 6 June 2027>", "<the restaurant's food is…>", the
+// 2B and 4B): its words; a slot left unfilled: nothing; a tag ("<br>"): as it is.
+const unslot = (l) => l.replace(/<([^<>]{2,})>/g, (m, inner, at) => (/^\/?[a-z][a-z0-9]*(\s[^<>]*)?$/.test(inner) && !/\s/.test(inner.trim()) ? m : isSlot(inner) ? '' : !l.slice(0, at).trim() ? inner[0].toUpperCase() + inner.slice(1) : inner)).replace(/(\S) {2,}/g, '$1 ');
 // A line of the note itself copied into the document (the 4B's Christmas card carried the note's rules paragraph,
 // 2026-11-07): not the document's.
 const NOTE_ECHO = /opens with a ::: line|slots to fill from the request|copy nothing else from this note|\[placeholder\] instead|this is a printed file|the page lays it out|how to make, style, save or print|set by the page: never write|write the rest in full|never on the ::: line|Say what each part is|can have one of these( in place of points)?:/i;
 function blocksIn(lines, notes) {
   // A line of = under a title (Markdown's other heading, "=================" under "# Mia's 7th Birthday") is no text.
-  lines = tidyLines(lines).filter((l) => !SLOTS.test(l) && !/^\s*={3,}\s*$/.test(l) && !NOTE_ECHO.test(l) && !/^\s*[-*]\s+\[(?:placeholder|tbd|todo|\.\.\.)\]\s*$/i.test(l)).map((l) => (/<[^<>]{25,}>/.test(l) ? unslot(l) : l)).map(unslotWords);
+  lines = tidyLines(lines).filter((l) => !SLOTS.test(l) && !/^\s*={3,}\s*$/.test(l) && !NOTE_ECHO.test(l) && !/^\s*[-*]\s+\[(?:placeholder|tbd|todo|\.\.\.)\]\s*$/i.test(l)).map((l) => (/<[^<>]{2,}>/.test(l) ? unslot(l) : l)).map(unslotWords).filter((l, i, all) => /\S/.test(l) || /\S/.test(all[i - 1] ?? ''));
   const out = [];
   let md = [];
   const flush = () => {
