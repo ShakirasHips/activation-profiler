@@ -906,7 +906,7 @@ function openChat(id) {
     if (routes[i / 2]) put(Object.assign(document.createElement('div'), { className: 'route', textContent: routes[i / 2] }));
     const reply = bubble('bot', '');
     showReply(reply, chat[i + 1]);
-    if (docs[i / 2] && chat[i + 1]) documentCard(reply, docs[i / 2], chat[i + 1], chat[i]);
+    if (docs[i / 2] && chat[i + 1]) documentCard(reply, docs[i / 2], chat[i + 1], chat[i], chat[i - 1]);
   }
   againButtons();
   showChats();
@@ -974,7 +974,7 @@ const docTurns = () => documentTurns(chat.filter((_, i) => i % 2 === 0), formats
 // in the panel (the document as a page; a PDF itself), save, or read as the text it was written as (folded under
 // it; the user: "it should just show up as a file and they can also view it in browser"). `turn`: docTurns' entry,
 // its kind and look.
-function documentCard(reply, turn, text, question) {
+function documentCard(reply, turn, text, question, before = null) {
   const kind = turn.kind;
   let d;
   try {
@@ -1016,6 +1016,10 @@ function documentCard(reply, turn, text, question) {
   card.append(badge, name, size, acts);
   reply.classList.add('doc');
   reply.prepend(card);
+  // A change asked for that came back unchanged (the 4B sent a certificate back as it was, 2026-11-07): said, so the
+  // same file isn't taken for the change.
+  const same = (x) => String(x ?? '').replace(/\s+/g, ' ').trim();
+  if (turn.revise && !turn.restyle && before && same(before) === same(text)) card.after(Object.assign(document.createElement('p'), { className: 'nochange', textContent: 'This came back unchanged. Retry, or ask for the change in other words.' }));
 }
 
 // A picture saved as PNG: drawn on a canvas, its longer side 1,024 pixels, on white.
@@ -1663,7 +1667,7 @@ function onWorker({ data: m }) {
       if (!busy) head.done();
       reply.append(meta);
       codeButtons(reply.querySelector('.md'));
-      if (doc && written) documentCard(reply, doc, written, question);
+      if (doc && written) documentCard(reply, doc, written, question, chat.at(-3));
       else liveDone(id, written);
       if (!heard) say(`tiny-ai: ${reply.querySelector('.md')?.textContent ?? ''}`);
       againButtons();

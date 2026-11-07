@@ -330,6 +330,9 @@ test('a change to a document is written without thinking first, on a model answe
   await page.locator('#input').fill('add a line saying all figures are in Australian dollars');
   await page.locator('#input').press('Enter');
   await expect(page.locator('.msg.bot .file')).toHaveCount(2, { timeout: 30000 });
+  // (The stand-in writes the same document again: the page says the change didn't come.)
+  await expect(page.locator('.msg.bot').nth(1).locator('.nochange')).toHaveText(/came back unchanged/);
+  await expect(page.locator('.msg.bot').first().locator('.nochange')).toHaveCount(0);
   const asks = await page.evaluate(() => window.asks_);
   expect(asks[0].thinking).not.toBe(false);
   // A document thinks 1,024 tokens at most (the 4B's ran to the 3,072 cap for every design).
