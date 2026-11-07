@@ -13,7 +13,7 @@ import { CSS_FONTS, OFFICE_FONTS, PAGE_ASK, asksForLook, colourAsks, designTheme
 const hasColourAsk = (q) => { const c = colourAsks(q); return c.main.length > 0 || Object.keys(c.parts).length > 0; };
 import { FORMS, formLook, formOf, frontMatter } from './forms.js';
 import { formPdf, invoiceSums } from './layouts.js';
-import { CHANGE_HEAD, STATUS_HEAD, TONE, TOTAL_ROW, changeOf, docPdf, docSpec, docTheme, isSchema, parseDoc, schemaMarkdown, statusTone } from './schema.js';
+import { CHANGE_HEAD, STATUS_HEAD, TONE, TOTAL_ROW, changeOf, docPdf, docSpec, docTheme, isSchema, menuItems, parseDoc, schemaMarkdown, statusTone } from './schema.js';
 import { ART_ROOM, WORD_PICTURE_NS, artShapes, circle as circlePath, dmlShapes, iconFor, iconShapes, iconSvg, pdfShapes, svgShapes, wordPicture } from './pictures.js';
 
 const WRITE = /\b(write|draft|make|create|generate|prepare|produce|put together|compose|type up|give me|need|want|design|lay out|layout|typeset|style|render|redesign|do (?:me |us )?(?:a|an|some)|(?:can|could|may) (?:i|we) (?:have|get)|i'?d (?:like|love)|i would (?:like|love)|how about)\b/i;
@@ -313,7 +313,14 @@ function docxBody(blocks, t, ids, nested = false) {
     else if (b.type === 'para') out.push(docxPara(docxLines(b.lines)));
     else if (b.type === 'quote' && b.lines) out.push(docxPara(docxLines(b.lines), 'Quote'));
     else if (SCHEMA_BLOCKS.has(b.type)) out.push(...docxSchemaBlock(b, t, ids));
-    else if (b.type === 'list') docxList(b, 0, out, t);
+    else if (b.type === 'list' && menuItems(b)) {
+      // Dishes with prices (schema.js's menuItems): the name bold, the price at the right margin on a dotted
+      // leader, what is in it in italics under them (the menu as Word was run-on lines, "[£6.50]" and all).
+      for (const d of menuItems(b)) {
+        out.push(`<w:p><w:pPr><w:keepNext/><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${WORD_TEXT}"/></w:tabs><w:spacing w:before="120" w:after="0"/></w:pPr>${wRun(d.name, { b: true, colour: themed ? t.head : null })}<w:r><w:tab/></w:r>${wRun(d.price, { b: true, colour: themed ? t.accent : null })}</w:p>`);
+        if (d.desc) out.push(wPara(wRun(d.desc, { i: true, sz: 19, colour: mix(t.ink, t.paper, 0.35) }), { after: 60 }));
+      }
+    } else if (b.type === 'list') docxList(b, 0, out, t);
     else if (b.type === 'code') out.push(...b.code.split('\n').map((l) => docxPara(docxRuns([{ t: l, c: true }]), 'CodeBlock')));
     else if (b.type === 'rule') out.push(`<w:p><w:pPr><w:pBdr><w:bottom w:val="${themed ? BORDER[t.rule] ?? 'single' : 'single'}" w:sz="4" w:space="1" w:color="${themed ? t.line : '999999'}"/></w:pBdr></w:pPr></w:p>`);
     else if (b.type === 'table') {

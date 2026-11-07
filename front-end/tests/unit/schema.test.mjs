@@ -427,3 +427,12 @@ test("the 4B's deck and sign, 2026-11-07: \"more colourful\" a look asked for, a
   assert.ok(/<section class="slide"><h2>Quarterly review/.test(deck.html), 'no gift by a heading that names nothing');
   assert.ok(/<section class="slide pictured"><h2>Cloud Formation/.test(deck.html));
 });
+
+test('a menu as Word: each dish its name, a dotted tab to its price, what is in it under them (2026-11-07)', () => {
+  const w = unzip(makeDocument('docx', "---\ntype: menu\nlook: elegant\n---\n# Nonna's\n\n## Antipasti\n- **Bruschetta** - toasted sourdough [£6.50]\n- **Arancini** - rice balls (£7.00)", 'menu as a word doc').bytes);
+  const xml = new TextDecoder().decode(w.find((f) => f.name === 'word/document.xml').data);
+  assert.ok(xml.includes('<w:tab w:val="right" w:leader="dot"'));
+  assert.ok(/Bruschetta<\/w:t><\/w:r><w:r><w:tab\/><\/w:r><w:r><w:rPr><w:b\/>[^>]*(?:>[^<]*)*?<w:t xml:space="preserve">£6.50/.test(xml) || (xml.includes('>Bruschetta<') && xml.includes('>£6.50<')));
+  assert.ok(!xml.includes('[£6.50]'));
+  assert.ok(/<w:i\/>[\s\S]{0,120}toasted sourdough/.test(xml));
+});
