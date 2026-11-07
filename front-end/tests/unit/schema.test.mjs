@@ -1037,3 +1037,12 @@ test('a service ticket is a document on A4, not an event ticket on a postcard (t
   assert.equal(documentTurn('I need to create a service ticket for my bike repair shop').kind, 'docx');
   assert.ok(documentTurn('Design a ticket for our school disco').theme.card);
 });
+
+test('"add a picture of a guitar" draws a guitar, not a music note (2026-11-07)', async () => {
+  const { iconFor, iconShapes } = await import('../../chat/pictures.js');
+  assert.equal(iconFor('a guitar'), 'guitar');
+  assert.equal(iconFor('ukulele lessons'), 'guitar');
+  assert.equal(iconFor('bass fishing'), 'fish', 'a bass, the fish');
+  assert.equal(iconFor('jazz night'), 'music');
+  assert.ok(iconShapes('guitar', '333333').length >= 2);
+});

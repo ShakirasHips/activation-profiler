@@ -198,7 +198,8 @@ const copies = (t) => [...grams(t)].some((g) => EXAMPLES.has(g));
 // Whether a document in the schema is fit to learn from: parses, has a title, lays out (a piece on its one page, at a
 // readable scale), uses only blocks the schema knows, says nothing of positions, and copies nothing of the note's
 // example. Returns { ok, why, pages }.
-const PIECE = /\b(poster|flyer|invitation|card|certificate|ticket|coupon|label|postcard)\b/i;
+// (Not a service or support ticket: a job sheet, a document of its own length.)
+const PIECE = /\b(poster|flyer|invitation|card|certificate|(?<!(?:service|support|repair|job|help ?desk|work|it|maintenance|trouble|bug|parking|speeding) )ticket|coupon|label|postcard)\b/i;
 export function judgeDoc(text, request = '') {
   const t = String(text ?? '').replace(/^\s*```\w*\n|\n```\s*$/g, '').trim();
   if (!/^---\n/.test(t)) return { ok: false, why: 'no header' };
