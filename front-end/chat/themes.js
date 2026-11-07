@@ -56,6 +56,16 @@ export function layoutAsks(text) {
   const ORD2 = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, last: -1, final: -1 };
   const cut = /\b(?:remove|delete|drop|take out|get rid of)\s+(?:the\s+)?(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|last|final)\s+(slide|section|page)|(slide|section)\s+(\d{1,2}))\b/i.exec(q);
   if (cut) out.drop = [{ what: (cut[2] ?? cut[3]).toLowerCase(), at: cut[1] ? ORD2[cut[1].toLowerCase()] : Number(cut[4]) }];
+  // Two or more at once ("remove slides 5 and 6", "delete slides 2-3"): the later first, so the numbers hold.
+  const cuts = /\b(?:remove|delete|drop|take out|get rid of)\s+(?:the\s+)?(slides|sections|pages)\s+(\d{1,2})\s*(?:,\s*\d{1,2}\s*)*(?:and|&|-|–|to)\s*(\d{1,2})\b/i.exec(q);
+  if (cuts) {
+    const nums = [...cuts[0].matchAll(/\d{1,2}/g)].map((m) => Number(m[0]));
+    const all = /-|–|\bto\b/.test(cuts[0]) ? Array.from({ length: Math.max(0, nums.at(-1) - nums[0] + 1) }, (_, k) => nums[0] + k) : nums;
+    out.drop = [...new Set(all)].sort((a, b) => b - a).map((at) => ({ what: cuts[1].toLowerCase().replace(/s$/, ''), at }));
+  }
+  // A slide's or section's title changed ("change slide 2 title to Why it matters", "rename section 3 to Costs").
+  const retitleOne = /\b(?:change|rename|retitle|call)\s+(?:the\s+)?(?:(?:title|heading)\s+(?:of|on)\s+)?(slide|section)\s+(\d{1,2})(?:'s)?\s*(?:title|heading)?\s+(?:to|as)\s+["“']?(.{2,80}?)["”']?\s*[.!]?\s*$/i.exec(q);
+  if (retitleOne) out.drop = [...(out.drop ?? []), { op: 'retitle', what: retitleOne[1].toLowerCase(), at: Number(retitleOne[2]), to: retitleOne[3].trim() }];
   // Two slides or sections swapped ("swap slides 2 and 3", "swap the second and third slides"): in the same list as
   // those taken out, so they apply in the order asked.
   const NTH = '(\\d{1,2}|first|second|third|fourth|fifth|sixth|seventh|eighth|last|final)';

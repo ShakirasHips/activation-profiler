@@ -1421,3 +1421,13 @@ test('"add a picture of a turtle" draws a turtle (2026-11-07)', async () => {
   assert.equal(iconFor('a turtle', 'ocean', false), 'turtle');
   assert.equal(iconFor('sea turtles nesting', 'ocean', false), 'turtle');
 });
+
+test('"remove slides 5 and 6" and "change slide 2 title to …" are the page\'s (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const deck = 'Make a 6-slide presentation about climate change for year 9';
+  const md = '---\ntype: slides\n---\n# Climate\nYear 9\n\n## One\n- a\n\n## Two\n- b\n\n## Three\n- c\n\n## Four\n- d\n\n## Five\n- e';
+  const titles = (a) => { const t = documentTurns([deck, a])[1]; assert.ok(t.restyle, a); return [...makeDocument('pptx', md, deck, t.theme, { revise: true }).html.matchAll(/<h2>([^<]*)<\/h2>/g)].map((m) => m[1]); };
+  assert.deepEqual(titles('remove slides 5 and 6'), ['Climate', 'One', 'Two', 'Three']);
+  assert.deepEqual(titles('delete slides 2-3'), ['Climate', 'Three', 'Four', 'Five']);
+  assert.deepEqual(titles('change slide 2 title to Why it matters'), ['Climate', 'Why it matters', 'Two', 'Three', 'Four', 'Five']);
+});

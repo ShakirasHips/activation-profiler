@@ -1767,6 +1767,11 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       const index = (n) => (typeof n === 'string' ? heads.findIndex((h) => plain(doc.blocks[h].runs).toLowerCase().replace(/^\s*\d+[.)]\s*/, '').startsWith(n.toLowerCase().replace(/s$/, ''))) : n < 0 ? heads.length - 1 : n - off);
       const foot = doc.blocks.findIndex((b, k) => k > (heads.at(-1) ?? 0) && (b.type === 'bottom' || b.type === 'footer'));
       const span = (i) => [heads[i], heads[i + 1] ?? (foot >= 0 ? foot : doc.blocks.length)];
+      if (drop.op === 'retitle') {
+        const i = index(drop.at);
+        if (i >= 0 && heads[i] !== undefined) doc.blocks[heads[i]] = { ...doc.blocks[heads[i]], runs: [{ t: drop.to }] };
+        continue;
+      }
       if (drop.op === 'move') {
         const i = index(drop.at);
         if (i < 0 || heads[i] === undefined) continue;
