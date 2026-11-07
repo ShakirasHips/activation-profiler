@@ -1343,7 +1343,9 @@ const askMessage = (id, chat, spoken, again = false) => ({ type: 'ask', id, chat
   // On every model since 2026-11-07: the 4B thought 3,095 tokens (178 s) before adding a school's name to a poster.
   thinking: spoken || current?.doc?.kind === 'svg' || current?.doc?.revise || (current?.doc?.form && !alone) ? false : $('think').value === 'on' ? true : $('think').value === 'auto' ? 'auto' : false,
   // The most it thinks, in tokens (the settings' menu; a phone starts at 512).
-  thinkTokens: Number($('think-tokens').value) || undefined,
+  // A document thinks 1,024 tokens at most: the 4B's thinking ran to the 3,072 cap before nearly every design (about
+  // three minutes for 140 words), and its designs without thinking were as good (2026-11-07).
+  thinkTokens: current?.doc ? Math.min(Number($('think-tokens').value) || 3072, 1024) : Number($('think-tokens').value) || undefined,
   // A question for a document (documents.js): the worker tells the model its reply becomes the file (or, about the
   // one before, that it writes it again with the change).
   document: current?.doc ? { kind: current.doc.kind, revise: current.doc.revise, card: !!current.doc.theme?.card, piece: pieceOf(current.doc.about), form: SCHEMA_ON ? null : current.doc.form ?? null, what: current.doc.form ?? pieceOf(current.doc.about) ?? null, list: isChecklist(current.doc.about), schema: SCHEMA_ON } : null,

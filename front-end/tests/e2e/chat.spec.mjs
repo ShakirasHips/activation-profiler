@@ -319,7 +319,7 @@ test('a change to a document is written without thinking first, on a model answe
   await page.addInitScript(() => {
     window.asks_ = [];
     const send = Worker.prototype.postMessage;
-    Worker.prototype.postMessage = function (m, ...rest) { if (m?.type === 'ask') window.asks_.push({ thinking: m.thinking, revise: !!m.document?.revise }); return send.call(this, m, ...rest); };
+    Worker.prototype.postMessage = function (m, ...rest) { if (m?.type === 'ask') window.asks_.push({ thinking: m.thinking, revise: !!m.document?.revise, cap: m.thinkTokens }); return send.call(this, m, ...rest); };
   });
   // (Think is on by default on a desktop, Auto on a phone: both think first for a new document.)
   await openChat(page, '/?schema=1', { thinks: true, base: { packages: false } });
@@ -332,7 +332,9 @@ test('a change to a document is written without thinking first, on a model answe
   await expect(page.locator('.msg.bot .file')).toHaveCount(2, { timeout: 30000 });
   const asks = await page.evaluate(() => window.asks_);
   expect(asks[0].thinking).not.toBe(false);
-  expect(asks.at(-1)).toEqual({ thinking: false, revise: true });
+  // A document thinks 1,024 tokens at most (the 4B's ran to the 3,072 cap for every design).
+  expect(asks[0].cap).toBeLessThanOrEqual(1024);
+  expect(asks.at(-1)).toMatchObject({ thinking: false, revise: true });
 });
 
 test('a document with a form (forms.js): the page asks for the form, and the reply\'s header is laid out as one, named from its fields', async ({ page }) => {
