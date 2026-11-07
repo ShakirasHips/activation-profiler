@@ -605,3 +605,17 @@ test('style notes such as "Page Size: A4" and "Columns: 2" in a card are not its
   const d = parseDoc('---\ntype: card\n---\n# Happy Birthday Dad\n\nFrom Sophie\n\n:::\nPage Size: A4\nColumns: 2\n:::');
   assert.ok(!/Page Size|Columns/.test(JSON.stringify(d.blocks) + d.subtitle));
 });
+
+test("a programme: a printed design with a running order of its own (a concert's was a Word report of placeholder tiles); \"write a program\" stays code (2026-11-07)", async () => {
+  const { documentTurn, whatOf } = await import('../../chat/documents.js');
+  const { schemaNoteAlone } = await import('../../chat/schema.js');
+  const t = documentTurn('Create a programme for our school concert on 5 December with 6 performances');
+  assert.equal(t.kind, 'pdf');
+  assert.equal(whatOf(t.about, t.form), 'programme');
+  assert.equal(whatOf(documentTurn('make a wedding program').about), 'programme');
+  assert.equal(documentTurn('write a program in python'), null);
+  assert.equal(documentTurn('write a program that sorts a list'), null);
+  assert.ok(schemaNoteAlone('programme', 'pdf').includes('1. <the item or performer'));
+  const d = parseDoc('---\ntype: programme\n---\n# Concert\n\n::: stats\n- 01 act | [placeholder]\n- 02 act | [placeholder]\n:::\n\n::: stats\n- 6 | performances\n:::');
+  assert.deepEqual(d.blocks.filter((b) => b.type === 'stats').map((b) => b.tiles.length), [1], 'tiles of placeholders dropped');
+});

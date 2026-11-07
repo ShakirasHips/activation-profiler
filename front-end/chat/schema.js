@@ -318,6 +318,8 @@ function blocksIn(lines, notes) {
     // A paragraph describing how the document looks ("The card features a clean, professional layout… printed in
     // white using a crisp, sans-serif typeface…", the 4B's business card): not its words.
     if (b.type === 'para' && (plain(b.lines.flat()).match(DESIGN_WORDS) ?? []).length >= 3 && DESIGN_SAID.test(plain(b.lines.flat()))) continue;
+    // Tiles whose figure or words are only a placeholder ("01 act | [placeholder]") say nothing.
+    if (b.type === 'stats') b.tiles = b.tiles.filter((x) => !/^\s*\[[^\]]*\]\s*$/.test(x.value) && !/^\s*\[[^\]]*\]\s*$/.test(x.label));
     if (b.type === 'stats' && !b.tiles.length) continue;
     // A box with a title and nothing in it ("::: callout tip | Chef's Note", closed at once) isn't drawn.
     if (b.type === 'callout' && !b.blocks?.length) continue;
@@ -1588,6 +1590,20 @@ A slide with numbers can have one of these in place of points:
 - Email: <the email>
 - Web: <the web address, if the request gives one>
 :::`,
+  // (A school concert's programme got the report's: its six performances as tiles of "[placeholder]".)
+  programme: `# <the event's name>
+<the date, time and place>
+
+<a sentence welcoming the audience>
+
+## <Programme, or the part of the day>
+1. <the item or performer, with its time if given>
+2. <the next>
+3. <the next>
+
+::: bottom
+<thanks, or what happens after>
+:::`,
   cv: `# <the person's name>
 <the role they want>
 
@@ -1605,7 +1621,7 @@ A slide with numbers can have one of these in place of points:
   report: `# <the title>
 <a line under it>
 
-<an opening paragraph saying what it covers and what it finds>
+<an opening paragraph: its subject and its main point>
 
 ## <a section>
 <paragraphs in full sentences, with specific facts and figures>
@@ -1621,7 +1637,7 @@ A section with numbers can have one of these:
 |---|---|
 | <value> | <value> |`,
 };
-const SKELETON_OF = { menu: 'menu', flyer: 'poster', poster: 'poster', invitation: 'invitation', card: 'card', certificate: 'certificate', cv: 'cv', businesscard: 'businesscard' };
+const SKELETON_OF = { menu: 'menu', flyer: 'poster', poster: 'poster', invitation: 'invitation', card: 'card', certificate: 'certificate', cv: 'cv', businesscard: 'businesscard', programme: 'programme', agenda: 'programme', itinerary: 'programme' };
 /** The note for a model answering alone, for the kind asked for (`what`: forms.js's kind or the printed piece; `kind`:
  *  the file). */
 export function schemaNoteAlone(what, kind, { revise = false } = {}) {
