@@ -243,7 +243,7 @@ function blocksIn(lines, notes) {
   // A line of = under a title (Markdown's other heading, "=================" under "# Mia's 7th Birthday") is no text.
   // (A line of slots only where they are the note's: "<Jo>", the 2B's card signed in its slot, 2026-11-07, was dropped.)
   const unfilled = (l) => [...l.matchAll(/<([^<>]{1,60})>/g)].every((m) => slotValue(m[1]) === m[1] && (isSlot(m[1]) || SLOT_WORDS().includes(m[1].trim()) || /^[a-z]/.test(m[1].trim()) && /\s/.test(m[1].trim())));
-  lines = tidyLines(lines).filter((l) => !(SLOTS.test(l) && unfilled(l)) && !/^\s*={3,}\s*$/.test(l) && !NOTE_ECHO.test(l) && !/^\s*[-*]\s+\[(?:placeholder|tbd|todo|\.\.\.)\]\s*$/i.test(l)).map((l) => (/<[^<>]{2,}>/.test(l) ? unslot(l) : l)).map(unslotWords).map((l) => l.replace(/\[([a-z][a-z ]{1,24}?) placeholder\]/gi, '[$1]')).filter((l, i, all) => /\S/.test(l) || /\S/.test(all[i - 1] ?? ''));
+  lines = tidyLines(lines).filter((l) => !(SLOTS.test(l) && unfilled(l)) && !/^\s*={3,}\s*$/.test(l) && !NOTE_ECHO.test(l) && !/^\s*[-*]\s+\[(?:placeholder|tbd|todo|\.\.\.)\]\s*$/i.test(l)).map((l) => (/<[^<>]{2,}>/.test(l) ? unslot(l) : l)).map(unslotWords).map((l) => l.replace(/\[([a-z][a-z ]{1,24}?) placeholder\]/gi, '[$1]')).map((l) => { const m = /^(\s*(?:[-*]\s+)?)([a-z][a-z' ,]{3,60}:\s*\S.*)$/.exec(l); return m && slotValue(m[2]) !== m[2] ? m[1] + slotValue(m[2]) : l; }).filter((l, i, all) => /\S/.test(l) || /\S/.test(all[i - 1] ?? ''));
   const out = [];
   let md = [];
   const flush = () => {

@@ -1554,3 +1554,12 @@ test('a slot filled after its own words ("<a short line: Made by Nonna Rosa>") i
   assert.deepEqual(d.blocks[0].fields, [['Made by', 'Nonna Rosa'], ['Weight', '[weight]']]);
   assert.deepEqual(parseDoc('# Hi\nThere\n\n<who it is from>').blocks, [], 'an unfilled slot still goes');
 });
+
+test('a seating plan\'s guests the conversation didn\'t name are lines to write on, and a slot\'s words before its value are taken off ("a line under it: …") (the 4B seated 48 invented guests, 2026-11-07)', async () => {
+  const { documentTurn } = await import('../../chat/documents.js');
+  const q = 'Make a seating plan for my wedding with 6 tables of 8';
+  const tables = ['## Table 1\n- Sarah\n- Michael Chen\n- Emily Thorne', '## Table 2\n- Patricia Moore\n- [guest]', '## Table 3\n- Linda Garcia'].join('\n\n');
+  const d = makeDocument('pdf', `---\ntype: seating plan\nlook: elegant\n---\n# Wedding Seating Plan\na line under it: The Old Mill\n\n${tables}`, q, documentTurn(q).theme, { heard: `${q}\nput Sarah at table 1` });
+  assert.ok(d.words.includes('- Sarah\n') && !/Michael|Emily|Patricia|Linda/.test(d.words));
+  assert.ok(d.words.includes('The Old Mill') && !d.words.includes('a line under it'));
+});

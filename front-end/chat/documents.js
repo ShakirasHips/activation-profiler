@@ -1742,7 +1742,13 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     if (/\b(seating|table plan)/i.test(`${doc.meta.type ?? ''} ${question ?? ''}`) && doc.blocks.filter((b) => b.type === 'heading').length >= 3) {
       doc.meta.type = 'seating plan';
       if (!doc.meta.columns && !theme?.layout?.columns) doc.meta.columns = '3';
-      // (A seat left for a name a line to write it on.)
+      // (A seat left for a name a line to write it on; and a name the conversation didn't give, made up: the 4B seated
+      // 48 invented guests, "Sarah Jenkins, Michael Chen…", 2026-11-07.)
+      const told = `${question ?? ''} ${heard ?? ''}`.toLowerCase();
+      for (const b of doc.blocks) if (b.type === 'list') for (const it of b.items) {
+        const who = plain(it.lines[0] ?? []).trim();
+        if (/^[A-Z][a-z'-]+(?:\s+[A-Z][a-z'-]+){0,2}$/.test(who) && !who.split(/\s+/).some((w) => told.includes(w.toLowerCase()))) it.lines = [[{ t: '______________________' }]];
+      }
       for (const b of doc.blocks) if (b.type === 'list') for (const it of b.items) if (/^\s*\[(?:guest|name|placeholder|seat \d+|empty)\]\s*$|^\s*(?:seat \d+:?)?\s*$/i.test(plain(it.lines[0] ?? []))) it.lines = [[{ t: '______________________' }]];
     }
     // A look's name as its kind ("type: modern", the 4B's résumé, 2026-11-07, laid out under a banner): no kind.
