@@ -1,17 +1,17 @@
-p1 63,521 F6 45.4 Tiny Explorers
-p1 120,472 F6 45.4 Welcome
-p1 46,438 F3 21.2 Join Us for a Day of Fun, Learning,
-p1 155,410 F3 21.2 and Growth
-p1 134,241 F3 12.9 A day of fun and discovery
-p1 36,210 F2 14.4 Date
-p1 129,210 F1 15.1 [date]
-p1 36,183 F2 14.4 Time
-p1 129,183 F1 15.1 [time]
-p1 36,156 F2 14.4 Location
-p1 129,156 F1 15.1 [location]
-p1 36,129 F2 14.4 RSVP
-p1 129,129 F1 15.1 [RSVP link]
-p1 36,101 F2 14.4 RSVP Note
-p1 129,101 F1 15.1 Let's make this day a journey into the
-p1 129,80 F1 15.1 world of learning! We're excited to
-p1 129,59 F1 15.1 welcome our new little explorers.
+p1 51,521 F2 45.8 Tiny Explorers
+p1 109,471 F2 45.8 Welcome
+p1 44,437 F3 21.4 Join Us for a Day of Fun, Learning,
+p1 155,409 F3 21.4 and Growth
+p1 133,243 F3 13.0 A day of fun and discovery
+p1 36,212 F2 14.5 Date
+p1 130,212 F1 15.3 [date]
+p1 36,184 F2 14.5 Time
+p1 130,184 F1 15.3 [time]
+p1 36,157 F2 14.5 Location
+p1 130,157 F1 15.3 [location]
+p1 36,129 F2 14.5 RSVP
+p1 130,129 F1 15.3 [RSVP link]
+p1 36,102 F2 14.5 RSVP Note
+p1 130,102 F1 15.3 Let's make this day a journey into the
+p1 130,81 F1 15.3 world of learning! We're excited to
+p1 130,59 F1 15.3 welcome our new little explorers.

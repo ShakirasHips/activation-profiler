@@ -950,3 +950,23 @@ test('a menu\'s made-up local number ("555-0199.") and its bare placeholders say
   const t = new TextDecoder().decode(unzip(makeDocument('docx', md, 'a menu for Taco Loco', null, { heard: 'a menu for Taco Loco' }).bytes).find((f) => f.name === 'word/document.xml').data).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   assert.ok(t.includes('Located at [address] Food District. Call [phone] to reserve. Or [phone]. Email: [email]. Since 2019-2024. Pi is 3.1415926.'), t);
 });
+
+test("a look of an occasion the request doesn't call for is the page's pick: Christmas for a science-fair certificate or a December birthday, art deco for a primary school assembly (the 4B's, 2026-11-07)", async () => {
+  const { lookSuits } = await import('../../chat/themes.js');
+  const { documentTurn } = await import('../../chat/documents.js');
+  assert.equal(lookSuits('festive', 'Design a certificate of achievement for Liam Chen for first place in the 2026 science fair'), false);
+  assert.equal(lookSuits('festive', 'Make a closed for the holidays sign for my shop window'), true);
+  assert.equal(lookSuits('artdeco (1920s, galas, jazz)', 'Make a 5-slide presentation on the benefits of reading for a primary school assembly'), false);
+  assert.equal(lookSuits('artdeco', 'Design a poster for a jazz night'), true);
+  assert.equal(lookSuits('autumn', 'Make a newsletter for our book club, November edition'), false);
+  assert.equal(lookSuits('kitchen', 'a lemonade stand sign'), true, 'only occasions and eras are checked');
+  const q = 'Make a birthday invitation for Mia turning 7, unicorn theme, Sunday 14 December 2pm at 12 Rose St';
+  const turn = documentTurn(q);
+  const md = '---\ntype: invitation\nlook: festive\n---\n# Mia Turns 7\n\nJoin us.\n\n::: fields\n- Date: Sunday 14 December\n:::';
+  const html = makeDocument('pdf', md, q, turn.theme).html;
+  const party = makeDocument('pdf', md.replace('festive', 'party'), q, turn.theme).html;
+  assert.equal(html, party, 'laid out in the party look, not Christmas');
+  // Asked for by name later: the person's.
+  const xmas = documentTurn('make it christmassy');
+  assert.ok(!xmas || xmas.theme?.name !== 'party');
+});

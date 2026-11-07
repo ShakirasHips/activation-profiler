@@ -1194,6 +1194,19 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       details become placeholders unless the conversation gives them (then those), and the date is the day it is
       written. The CV's "::: Contact Information :::" printed its details as loose lines (a block named between
       marks is opened by them; its details go under the name, each "[placeholder]" named by its key).
+    - *The deck again, a lost cat, a wedding and a food truck* (`d14`). The slide was added where asked, but the 4B
+      wrote the deck again under a bare `---`, so it was laid out as plain Markdown and "remove the last slide" and
+      "make the text bigger" did nothing: a rewrite that loses its header now keeps the one it rewrites
+      (`withHeaderOf`). "Make the title red" left a poster's title black (a title without a banner was drawn in the
+      headings' colour; it has its own now, in the PDF, Word and the view), and "put the phone number at the bottom in
+      big text" enlarged the details, not the "Call 0400 111 222" the model put at the foot (a contact line is sized
+      where it is). The wedding invitation's title, "You Are Invited to Celebrate the Marriage of Sarah and James", ran
+      off both sides of the page in every look (a long title's display size was forced up to the usual one; it wraps
+      at that size now), and "make the names bigger" went to the model, which moved the names into a small subtitle
+      (the names are the title's size now, the page's). Made-up web addresses, a seven-digit "555-0199" and bare
+      "[placeholder]"s became "[website]", "[phone]" and "Call [phone]"; only in a printed piece, a letter or a CV,
+      where the details are the person's own (a report's helplines and sources are real). Every other follow-up held:
+      a reward added, the names bigger, navy and gold, an RSVP line, a vegetarian section, A5, a yellow background.
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
