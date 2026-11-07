@@ -666,7 +666,7 @@ function pageSize(meta, doc = null) {
   // where it is one: a few lines, no tables, tiles or columns (a membership "certificate" of those was set small).
   const words = (bs) => bs.reduce((n, b) => n + JSON.stringify(b).split(/\s+/).length, 0);
   const award = !doc || (!doc.blocks.some((b) => /^(table|stats|columns|chart|split)$/.test(b.type)) && words(doc.blocks) < 140);
-  const p = String(meta.page ?? meta.size ?? (/\b(?<!(?:service|support|repair|job|help ?desk|work|it|maintenance|trouble|bug|parking|speeding) )(ticket|voucher|coupon)s?\b/i.test(meta.type ?? '') ? 'postcard landscape' : /\b(certificate|award|diploma)\b/i.test(meta.type ?? '') && award ? 'A4 landscape' : /business\s*card/i.test(meta.type ?? '') ? 'business card' : /\b(card|invitation|invite|postcard|save the date)\b/i.test(meta.type ?? '') ? 'A5' : 'A4')).toLowerCase();
+  const p = String(meta.page ?? meta.size ?? (/\b(?<!(?:service|support|repair|job|help ?desk|work|it|maintenance|trouble|bug|parking|speeding) )(ticket|voucher|coupon|label)s?\b|\b(?:gift|luggage|bag|price|swing) tags?\b/i.test(meta.type ?? '') ? 'postcard landscape' : /\bdoor ?hangers?\b/i.test(meta.type ?? '') ? 'dl' : /\b(certificate|award|diploma)\b/i.test(meta.type ?? '') && award ? 'A4 landscape' : /business\s*card/i.test(meta.type ?? '') ? 'business card' : /\b(card|invitation|invite|postcard|save the date)\b/i.test(meta.type ?? '') ? 'A5' : 'A4')).toLowerCase();
   const px = /(\d{3,5})\s*[x×]\s*(\d{3,5})/.exec(p);
   let [w, h] = px ? (() => { const a = Number(px[1]), b = Number(px[2]), k = 841.89 / Math.max(a, b); return [a * k, b * k]; })()
     : PAGES[Object.keys(PAGES).find((k) => p.includes(k)) ?? 'a4'];
@@ -1947,6 +1947,14 @@ Dear <the person>,
 
 ## Education
 - <a qualification, where and when>`,
+  // A label or a tag: what it is, who made it, a few details (2026-11-07: a jam label came back as a greeting card,
+  // "Dear Friend, … With all my love").
+  label: `# <what it is: the product's name>
+<a short line: its flavour, or who made it>
+
+::: fields
+- <a detail the request gives: Made by, Date, Weight, Ingredients, Best before>
+:::`,
   // An essay is prose (2026-11-07: the 4B's university essay had tiles and a chart of made-up figures, and no
   // references).
   essay: `# <the title: the question it answers>
@@ -1983,7 +1991,7 @@ A section with numbers can have one of these:
 |---|---|
 | <value> | <value> |`,
 };
-const SKELETON_OF = { essay: 'essay', tags: 'tags', chart: 'chart', signup: 'signup', ticket: 'poster', menu: 'menu', flyer: 'poster', poster: 'poster', invitation: 'invitation', card: 'card', certificate: 'certificate', cv: 'cv', businesscard: 'businesscard', programme: 'programme', agenda: 'programme', itinerary: 'programme', planner: 'chart', recipe: 'recipe', letter: 'letter', invoice: 'invoice' };
+const SKELETON_OF = { label: 'label', essay: 'essay', tags: 'tags', chart: 'chart', signup: 'signup', ticket: 'poster', menu: 'menu', flyer: 'poster', poster: 'poster', invitation: 'invitation', card: 'card', certificate: 'certificate', cv: 'cv', businesscard: 'businesscard', programme: 'programme', agenda: 'programme', itinerary: 'programme', planner: 'chart', recipe: 'recipe', letter: 'letter', invoice: 'invoice' };
 /** The note for a model answering alone, for the kind asked for (`what`: forms.js's kind or the printed piece; `kind`:
  *  the file). */
 export function schemaNoteAlone(what, kind, { revise = false } = {}) {
@@ -1996,7 +2004,7 @@ Colours, fonts, sizes and where things go are set by the page: never write them 
   return `(Write the document itself and nothing else, in this format. The <…> are slots to fill from the request; copy nothing else from this note.
 
 ---
-type: <what it is: ${shape === 'report' ? 'report, handout, newsletter, letter, ...' : shape === 'essay' ? 'essay' : ({ businesscard: 'business card', tags: 'name tags', signup: 'sign-up sheet', ticket: 'ticket', flyer: 'flyer', planner: 'chart' })[what] ?? ({ businesscard: 'business card', tags: 'name tags', signup: 'sign-up sheet' })[shape] ?? shape}>
+type: <what it is: ${shape === 'report' ? 'report, handout, newsletter, letter, ...' : shape === 'essay' ? 'essay' : shape === 'label' ? 'label' : ({ businesscard: 'business card', tags: 'name tags', signup: 'sign-up sheet', ticket: 'ticket', flyer: 'flyer', planner: 'chart' })[what] ?? ({ businesscard: 'business card', tags: 'name tags', signup: 'sign-up sheet' })[shape] ?? shape}>
 look: <the one that suits it: party (birthdays, children), elegant (weddings, formal), artdeco (1920s, galas, jazz), festive (Christmas), winter (snow), autumn (harvest, Halloween), garden (spring, flowers), ocean (the beach, the sea), outdoors (camping, hiking), kitchen (food), modern (business), plain>
 ---
 ${SKELETONS[shape]}

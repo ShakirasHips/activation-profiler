@@ -1342,7 +1342,7 @@ test('a programme for a graduation ceremony is a printed programme; "add the nat
 
 test('printed things the lists missed are designs, each its own shape: a price list a menu, a jam label and a gift tag cards, a quiz or score sheet a sheet to fill in, an award a certificate, a seating plan a chart (2026-11-07)', async () => {
   const { documentTurn, whatOf } = await import('../../chat/documents.js');
-  const want = { 'I need a price list for my dog grooming business': 'menu', 'design a label for my homemade jam': 'card', 'Design a label for my homemade strawberry jam, made by Nonna Rosa': 'card', 'make a party bag tag': 'card', 'design a door hanger for a hotel': 'card', 'create an award for employee of the month': 'certificate', 'design a book cover for my novel': 'poster', 'design an infographic about recycling': 'poster', 'make a packing list for a beach holiday': 'poster' };
+  const want = { 'I need a price list for my dog grooming business': 'menu', 'design a label for my homemade jam': 'label', 'Design a label for my homemade strawberry jam, made by Nonna Rosa': 'label', 'make a party bag tag': 'label', 'design a door hanger for a hotel': 'label', 'create an award for employee of the month': 'certificate', 'design a book cover for my novel': 'poster', 'design an infographic about recycling': 'poster', 'make a packing list for a beach holiday': 'poster' };
   for (const [q, piece] of Object.entries(want)) { const t = documentTurn(q); assert.equal(t?.kind, 'pdf', q); assert.equal(t.theme.piece, piece, q); }
   assert.equal(whatOf('make a scoresheet for netball'), 'signup');
   assert.equal(whatOf('make a quiz sheet for a pub quiz'), 'signup');
@@ -1495,4 +1495,14 @@ test('design follow-ups that name a part: the date bigger, the price or address 
   assert.equal(turn('make everything centred').theme.layout.align, 'centre');
   for (const a of ['make the date bigger', 'move the price to the top', 'change the picture to a carrot', 'make everything centred']) assert.ok(turn(a).restyle, a);
   assert.equal(iconFor('a basket of vegetables', 'garden', false), 'carrot');
+});
+
+test('a jam label is a label: its own note (a name, who made it, details), on a label\'s page, even where the model calls it a card (the 4B wrote a greeting card, 2026-11-07)', async () => {
+  const { documentTurn, whatOf } = await import('../../chat/documents.js');
+  const { schemaNoteAlone } = await import('../../chat/schema.js');
+  const q = 'Design a label for my homemade strawberry jam, made by Nonna Rosa, 2026';
+  assert.equal(whatOf(q), 'label');
+  assert.ok(schemaNoteAlone('label', 'pdf').includes("the product's name") && !schemaNoteAlone('label', 'pdf').includes('warm message'));
+  const md = '---\ntype: card\nlook: kitchen\n---\n# Strawberry Jam\nMade by Nonna Rosa\n\n::: fields\n- Made: 2026\n:::';
+  assert.match(new TextDecoder('latin1').decode(makeDocument('pdf', md, q, documentTurn(q).theme).bytes), /MediaBox \[0 0 419\.53 297\.64\]/);
 });

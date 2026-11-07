@@ -173,6 +173,7 @@ export function judgedTurn(question, kind, form = undefined) {
 
 // The kind of document a request names where it has no form or piece (schema.js's skeletons): a programme.
 const KIND_WORDS = [
+  ['label', /\b(labels?|(?:gift|luggage|bag|party bag|swing|price) tags?|door ?hangers?)\b/i],
   ['essay', /\b(essays?|dissertations?|thesis|theses|assignments?|coursework|term papers?|research papers?|literature reviews?|argumentative|persuasive (?:piece|writing))\b/i],
   ['tags', /\b(name (?:tags?|badges?|labels?)|place cards?|badges? for)\b/i],
   ['signup', /\b((?:quiz|score|answer|bingo|tally) (?:sheets?|cards?)|scoresheets?|sign[- ]?up (?:sheets?|forms?|lists?)|attendance (?:sheets?|registers?)|registration (?:sheets?|forms?)|roll call)\b/i],
@@ -186,7 +187,7 @@ export const isPrintPiece = (question) => DESIGN.test(String(question ?? ''));
 // grandma came back as an invitation with [Date], [Time] and [Location] (2026-11-06).
 const PIECES = [
   ['invitation', /\b(invitations?|invites?|save[- ]the[- ]dates?|rsvp)\b/i], ['certificate', /\b(certificates?|awards? for)\b/i], ['menu', /\b(menus?|price ?lists?)\b/i],
-  ['card', /\b(labels?|tags?|door ?hangers?)\b/i],
+  ['label', /\b(labels?|tags?|door ?hangers?)\b/i],
   ['ticket', /\b((?<!(?:service|support|repair|job|help ?desk|work|it|maintenance|trouble|bug|parking|speeding) )tickets?|vouchers?|coupons?)\b/i], ['card', /\b(cards?|postcards?)\b/i], ['poster', /\b(posters?|flyers?|leaflets?|signs?|brochures?|printables?|announcements?)\b/i],
 ];
 /** The kind of printed piece a request is for ('invitation', 'card', 'poster', 'certificate', 'menu'), or null. */
@@ -1738,7 +1739,9 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     if (/^(modern|elegant|outdoors|ocean|kitchen|party|festive|winter|garden|autumn|art ?deco|plain|minimal|classic|professional|business)$/i.test(String(doc.meta.type ?? '').trim())) delete doc.meta.type;
     if (!doc.meta.type && theme?.piece) doc.meta.type = theme.piece;
     // A generic kind where the request asked for a particular one ("type: poster" for a ticket: laid out on A4).
-    if (/^(poster|flyer|document|design)$/i.test(doc.meta.type ?? '') && /^(ticket|card|invitation|certificate|menu)$/.test(theme?.piece ?? '')) doc.meta.type = theme.piece;
+    if (/^(poster|flyer|document|design)$/i.test(doc.meta.type ?? '') && /^(ticket|card|invitation|certificate|menu|label)$/.test(theme?.piece ?? '')) doc.meta.type = theme.piece;
+    // (A label asked for and called a card: a label, on a label's page.)
+    if (/^card$/i.test(doc.meta.type ?? '') && theme?.piece === 'label') doc.meta.type = 'label';
     // A letter or a CV asked for, its header lost ("---" alone, the 4B's cover letter, 2026-11-07: laid out as a report
     // under a banner): that kind.
     if (!doc.meta.type && kind !== 'pptx') {
