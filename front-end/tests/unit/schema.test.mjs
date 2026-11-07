@@ -2067,3 +2067,13 @@ test('a weekday written beside a full date is the calendar\'s ("Sunday, 12 April
   assert.match(new TextDecoder('latin1').decode(d.bytes), /\(RSVP\) Tj/);
   assert.equal(iconFor('An elegant couple in white wedding attire on a lawn', 'elegant', false), 'heart');
 });
+
+test('"make the masthead bigger" on a newsletter is its title bigger, the page\'s (it went to the model, 2026-11-07); "make my name bigger" on a CV enlarges the name', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const m = documentTurns(['Make a newsletter for our netball club, spring edition', 'make the masthead bigger'])[1];
+  assert.ok(m.restyle && m.theme.layout.titleSize === 'big');
+  const q = 'Make a CV for a graduate nurse';
+  const md = "---\ntype: cv\nlook: modern\n---\n# Priya Patel\nGraduate Registered Nurse\n\n## Experience\n- Clinical placement, 2025";
+  const size = (t) => Number(/\/F\d+ ([\d.]+) Tf[^]{0,60}\(Priya Patel\)/.exec(new TextDecoder('latin1').decode(makeDocument('pdf', md, q, t, { heard: q }).bytes))?.[1]);
+  assert.ok(size(documentTurns([q, 'make my name bigger'])[1].theme) > size(documentTurns([q])[0].theme) * 1.2);
+});
