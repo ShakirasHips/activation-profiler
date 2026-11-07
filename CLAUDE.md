@@ -244,7 +244,13 @@ file's "Current state" if that changes.
   4B get a note for the kind asked for (`schemaNoteAlone`), and designs were tested as a person uses them with the
   real 4B and follow-ups (`runs/build/docschema/local-4b/human.mjs`; *Designs tested as a person uses them*): most
   look and layout follow-ups are now the page's own (colours, dark, minimal, a typeface, title size, details moved,
-  columns, page size, pictures).
+  columns, page size, pictures; and, after rounds `d10`–`d28` on 2026-11-07, slides and sections moved, swapped,
+  renamed or taken out, numbered headings, line spacing, capitals, calmer or brighter, a detail made to stand out,
+  casual asks like "too plain" or "jazz it up"). A change to one part of a long document (its introduction,
+  conclusion or a section named) asks the model for that part alone and puts it back (`partOf`, `withPart`), Word's
+  and the Text view are written from the document as the page has it (`docMarkdown`), and essays, labels, covers,
+  seating plans and infographics have notes of their own. Dry-running `documentTurns` over a list of follow-ups
+  finds most misreadings with no model time.
 - **The code page** (2026-11-02, `front-end/code/`, `docs/chat.md`): Run under a reply's HTML, CSS and JavaScript (one
   Run per page they make) opens them in a panel that slides in on the chat's right (a sheet over the chat on a phone): the
   code in an editor, coloured, beside the page it makes in a sandboxed frame, with its console; the chat's code
