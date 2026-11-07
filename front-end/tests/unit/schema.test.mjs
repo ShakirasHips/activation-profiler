@@ -1886,3 +1886,24 @@ test('"use pastel colours" gives light tints of the look\'s hues with dark words
     assert.equal(t.bandInk, '1F1F1F', 'dark words on it');
   }
 });
+
+test('"add a signature line for the instructor" (a role, no name) is a line with the role under it, the page\'s; "make it A1 portrait" sets an A1 page; "make it more colourful" makes a document\'s own look vivid, not the party look (2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const cq = 'Make a certificate of completion for a first aid course for Priya Sharma';
+  for (const [a, sign] of [['add a signature line for the instructor', 'Instructor'], ["add the instructor's signature", 'Instructor'], ['add a line to sign for the course director', 'Course director'], ['add a signature line for the instructor, Dana Wu', 'Dana Wu, Instructor']]) {
+    const t = documentTurns([cq, a])[1];
+    assert.ok(t.restyle && t.theme.layout.sign?.[0] === sign, `${a}: ${JSON.stringify(t.theme?.layout)}`);
+  }
+  const md = '---\ntype: certificate\nlook: elegant\n---\n# Certificate of Completion\nFirst Aid Course\n\nThis certifies that\n\n## Priya Sharma\n\nhas completed the course.';
+  const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, cq, documentTurns([cq, 'add a signature line for the instructor'])[1].theme).bytes);
+  assert.match(pdf, /\(Instructor\) Tj/);
+  const rq = 'Make an academic research poster for my honours thesis on microplastics';
+  const a1 = documentTurns([rq, 'make it A1 portrait'])[1];
+  assert.equal(a1.theme.layout.page, 'a1 portrait');
+  const poster = '---\ntype: research poster\n---\n# Microplastics\n\n## Introduction\nPlastics.\n\n## Results\nMore near outlets.';
+  assert.match(new TextDecoder('latin1').decode(makeDocument('pdf', poster, rq, a1.theme).bytes), /MediaBox \[0 0 1683\.78 2383\.94\]/);
+  const sq = 'Make a poster for my science fair project on which paper towel brand absorbs the most water';
+  const more = documentTurns([sq, 'make it more colourful'])[1];
+  assert.ok(more.restyle && more.theme.vivid && more.theme.name !== 'party', JSON.stringify(more.theme));
+  assert.equal(documentTurns([sq, 'make it a party theme'])[1].theme.name, 'party');
+});

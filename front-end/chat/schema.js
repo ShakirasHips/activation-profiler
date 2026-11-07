@@ -687,7 +687,8 @@ export function withHeaderOf(text, was) {
 
 // --- Laying out ---
 
-const PAGES = { a4: [595.28, 841.89], a5: [419.53, 595.28], a6: [297.64, 419.53], a3: [841.89, 1190.55], letter: [612, 792], legal: [612, 1008], square: [595.28, 595.28], 'business card': [255.12, 155.91], postcard: [419.53, 297.64], dl: [283.46, 595.28] };
+// (A0 to A2 for posters: "make it A1 portrait" for a research poster set it portrait on A3, 2026-11-07.)
+const PAGES = { a4: [595.28, 841.89], a5: [419.53, 595.28], a6: [297.64, 419.53], a3: [841.89, 1190.55], a2: [1190.55, 1683.78], a1: [1683.78, 2383.94], a0: [2383.94, 3370.39], letter: [612, 792], legal: [612, 1008], square: [595.28, 595.28], 'business card': [255.12, 155.91], postcard: [419.53, 297.64], dl: [283.46, 595.28] };
 function pageSize(meta, doc = null) {
   // A card or an invitation is A5 unless a page is named (as the forms make them).
   // A business card is one (85 by 55 mm; it came out on A4).

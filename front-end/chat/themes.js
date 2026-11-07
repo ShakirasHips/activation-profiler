@@ -20,7 +20,7 @@ const PLACES = [['headings', /\b(?:headings?|section titles?|slide titles?|title
 // Moves asked before and now: the later wins, but signature lines add up.
 const mergeMoves = (before = {}, now = {}) => ({ ...before, ...now, ...(before.small || now.small ? { small: [...new Set([...(before.small ?? []), ...(now.small ?? [])])] } : {}), ...(before.sign || now.sign ? { sign: [...new Set([...(before.sign ?? []), ...(now.sign ?? [])])] } : {}), ...(before.drop || now.drop ? { drop: [...(before.drop ?? []), ...(now.drop ?? [])] } : {}) });
 // ("Letter" only as a paper: "a cover letter" was set on US Letter, 2026-11-07.)
-export const PAGE_ASK = /\b(a[3-6]|us letter|letter[- ]size(?:d)?|letter paper|legal(?:[- ]size)?|square|landscape|portrait|postcard|tabloid)\b/gi;
+export const PAGE_ASK = /\b(a[0-6]|us letter|letter[- ]size(?:d)?|letter paper|legal(?:[- ]size)?|square|landscape|portrait|postcard|tabloid)\b/gi;
 // "Add a picture of a lemon": what the picture shows, which the page sets itself.
 // (Also "change the picture to a carrot", "swap the picture for a basket of vegetables": 2026-11-07, the model's.)
 export const PICTURE_OF = /\b(?:(?:picture|image|drawing|illustration|photo|icon|graphic)\s+of|(?:change|swap|replace|switch)\s+(?:the\s+)?(?:picture|image|photo|icon|drawing|graphic)\s+(?:to|for|with))\s+(?:a |an |the |some )?([a-z][a-z' -]{1,40}?)(?=\s*(?:$|[.,!?]|\b(?:on|to|at|in|and|please)\b))/i;
@@ -112,6 +112,10 @@ export function layoutAsks(text) {
     const role = sig2[1][0].toUpperCase() + sig2[1].slice(1), name = sig2[2].trim().replace(new RegExp(`^${role}\\s+`, 'i'), '');
     out.sign = [`${name}, ${role}`];
   }
+  // A line for someone named only by their role ("add a signature line for the instructor", "add the coach's
+  // signature": the 4B's certificate, 2026-11-07, went to the model): the role under the line.
+  const sig3 = !out.sign && /\b(?:add|put|include)\s+(?:a\s+|an\s+|the\s+|another\s+)?(?:([a-z]+)'s\s+signature(?:\s+line)?|(?:signature(?:\s+line)?s?|(?:a\s+)?line\s+to\s+sign)\s+for\s+(?:the\s+|our\s+|my\s+|an?\s+)?([a-z][a-z ]{1,30}?))\s*[.!]?\s*$/i.exec(q);
+  if (sig3) { const role = (sig3[1] ?? sig3[2]).trim(); out.sign = [role[0].toUpperCase() + role.slice(1)]; }
   const pic = !out.backdrop && PICTURE_OF.exec(q);
   // ("A photo of us": people, the page can't draw them as they are.)
   if (pic && !/\b(remove|delete|drop|no|without)\b/i.test(q)) out.picture = /^(?:us|me|my family|the family|the couple|the kids|my kids|the team|our team|them)$/i.test(pic[1].trim()) ? 'people' : pic[1].trim();
@@ -405,7 +409,9 @@ export function themeFor(question, prev = null, about = '') {
   // A colour for a part keeps the look ("make the sea purple" on a camping document isn't the ocean look).
   // (A word that says how the font should look isn't a look: "use a more elegant font" made the menu the elegant look,
   // its colours and pictures gone, 2026-11-07.)
-  const lookQ = q.replace(new RegExp(FONT.source, 'gi'), ' ');
+  // (Nor, said of a document that has a look, is "more colourful" or "brighter" the party look: it is that look
+  // made vivid; a science fair poster became a party's, 2026-11-07.)
+  const lookQ = q.replace(new RegExp(FONT.source, 'gi'), ' ').replace(prev ? /\b(?:more\s+|very\s+|really\s+|a bit\s+|bit\s+)?(?:colou?rful|bright(?:er)?|fun(?:ner)?|playful)\b/gi : /$^/, ' ');
   let name = partly && prev ? prev.name : topicOf(lookQ), cycled = false;
   if (!name) {
     // ("Times New Roman" isn't a new look: the essay went to the garden look, 2026-11-07.)
