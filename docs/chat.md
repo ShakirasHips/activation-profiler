@@ -1354,6 +1354,10 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       page afterwards every follow-up of the three conversations was the page's and held: a chalkboard board with
       its prices standing out, a beachy save-the-date with people in its emblem and the names bigger, an office door
       sign in huge red type.
+    - *Brochures* (after `d29`). A tri-fold brochure was laid out as a one-page poster and "make it a tri-fold" or
+      "fold it in three" went unread: a brochure has its own note (a cover, panels, how to reach it) and is three
+      panels across a landscape A4, its cover picture in the first panel (across the page it pushed a panel onto a
+      second page). A slide's room counts the icon beside its words (`d28`'s hiking fixture).
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
