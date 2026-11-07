@@ -1408,3 +1408,10 @@ test('"type: modern" on a résumé is no kind (a CV, plain-headed); a graduation
   const pdf = (type) => new TextDecoder('latin1').decode(makeDocument('pdf', md(type), q).bytes);
   assert.equal(pdf('modern'), pdf('cv'));
 });
+
+test('a programme fills its page as a printed piece (a graduation\'s sat small at the top of an empty A4, 2026-11-07)', () => {
+  const md = '---\ntype: programme\nlook: elegant\n---\n# Greenfield Graduation\n5 December, 6pm\n\n## Programme\n1. 6:00 PM - Procession\n2. 6:05 PM - National Anthem\n3. 6:15 PM - Address';
+  const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, 'a programme for our graduation').bytes);
+  const size = (w) => Number(new RegExp(`/F\\d+ ([\\d.]+) Tf [^\\n]*?Td \\(${w}`).exec(pdf)?.[1]);
+  assert.ok(size('6:00 PM - Procession') > 13, `set large (${size('6:00 PM - Procession')})`);
+});

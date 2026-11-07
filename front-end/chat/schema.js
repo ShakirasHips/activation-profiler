@@ -676,7 +676,8 @@ function pageSize(meta, doc = null) {
 }
 // Kinds of document that are one page, laid out as a piece: centred, large, fitted to the page.
 // (A chore chart or a rota too: on the fridge, filling its page; it sat small at the top of one, 2026-11-07.)
-const PIECE = /\b(poster|flyer|flayer|invitation|invite|card|postcard|certificate|(?<!(?:service|support|repair|job|help ?desk|work|it|maintenance|trouble|bug|parking|speeding) )ticket|coupon|label|cover|sign|announcement|save the date|menu|chore chart|chart|rota|roster|tracker|planner)\b/i;
+// (A programme too: a graduation's sat small at the top of an empty A4, 2026-11-07.)
+const PIECE = /\b(programm?es?|order of service|running order|poster|flyer|flayer|invitation|invite|card|postcard|certificate|(?<!(?:service|support|repair|job|help ?desk|work|it|maintenance|trouble|bug|parking|speeding) )ticket|coupon|label|cover|sign|announcement|save the date|menu|chore chart|chart|rota|roster|tracker|planner)\b/i;
 const yes = (v) => /^(yes|true|on|1)$/i.test(String(v ?? ''));
 const no = (v) => /^(no|false|off|0|none)$/i.test(String(v ?? ''));
 
