@@ -1109,9 +1109,14 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     **a tile's change** (`- A$4.56M | Revenue | ▲ A$0.16M vs target`: a green or red triangle and the change under the
     label, the tile's edge in the same colour; "(good)" where down is good; Word and slides too); **tables that say
     how things stand** (a Status, Severity or Priority column's cells tinted green, amber or red by their words, a
-    Change, Growth or "vs" column's signed figures green or red, a Total row bold over a rule; Word too). Still
-    missing for that level: stacked bars with totals and annotations, a Gantt-style timeline, a flowchart, date and
-    @mention chips, kept code indentation, and a serif-over-sans look. The models can't write that much consistent
+    Change, Growth or "vs" column's signed figures green or red, a Total row bold over a rule; Word too). Then (the
+    user: "Ok get started") **stacked bars** (`::: chart stacked | …`: a column a month, its series stacked in the
+    look's colours, the total over each column, a legend) and **a roadmap** (`::: timeline | …` with "- Item | Nov 20"
+    for a date and "- Item | Jan 11 to Mar 5" for a span, **bold** for the one that matters: names on the left, a line
+    of time with weekly, fortnightly, monthly or quarterly ticks as the span needs, a diamond for a date, a bar for a
+    span, the date beside each; years roll on where the months go back, Nov to Jan; Word and slides get it as a table
+    and as bullets). Still missing for that level: a flowchart, date and @mention chips, kept code indentation, and a
+    serif-over-sans look. The models can't write that much consistent
     content: the 4B might manage a two-to-three-page version.
     **Regression tests** (2026-11-07, the user: "build in regression testing for everything up to this point"):
     `front-end/tests/unit/docs-regression.test.mjs` makes every fixture (`front-end/tests/fixtures/docs`: the Halcyon

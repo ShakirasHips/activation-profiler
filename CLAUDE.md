@@ -237,7 +237,7 @@ file's "Current state" if that changes.
   laid out again from the reply before without the model; a checklist gets boxes and two columns; there is a winter
   look (`docs/chat.md` *Changes to a document, checklists, and the model choosing the document*). Not released.
   Since 2026-11-07 a **layout schema** (`schema.js`: front matter over Markdown with `::: stats`, `chart`, `callout`,
-  `columns`, `split`, `panel`, `picture`, `fields`, `bottom`… and no positions) is laid out as a PDF, and natively in
+  `columns`, `split`, `panel`, `picture`, `fields`, `bottom`, stacked charts, a `timeline` roadmap… and no positions) is laid out as a PDF, and natively in
   Word and slides; 2,000 DocLayNet pages and 2,000 Crello designs round-trip through it (words 90.8%/92.7%, one page kept 97%/99%); a documents
   package on it is being made, with Claude reading the data before training and the answers blind after
   (`docs/chat.md` *The layout schema*). Not released.

@@ -154,3 +154,18 @@ test('tiles take a change (a triangle, green or red), tables colour a status col
   assert.ok(doc.includes('<w:strike/>'));
   assert.ok(doc.includes('w:fill="DDEADE"') || /w:fill="[0-9A-F]{6}"/.test(doc));
 });
+
+test('a roadmap: milestones and spans, years rolling on after December, the one that matters marked; a stacked chart', () => {
+  const d = parseDoc('# R\n\n## Plan\n\n::: timeline | Next quarter\n- Board vote | Nov 20\n- Campaign | Nov 23 to Dec 22\n- **Price rise** | Jan 15\n- Opening | 8 March\n:::\n\n::: chart stacked | By channel\n| Month | A | B |\n|---|---|---|\n| Apr | 5 | 3 |\n| May | 6 | 4 |\n:::');
+  const tl = d.blocks.find((b) => b.type === 'timeline');
+  assert.equal(tl.items.length, 4);
+  assert.equal(tl.items[1].end - tl.items[1].start, 29);
+  assert.ok(tl.items[2].start > tl.items[1].end, 'January after December');
+  assert.equal(tl.items[2].key, true);
+  assert.equal(tl.items[3].start - tl.items[2].start, 52);
+  assert.equal(d.blocks.find((b) => b.type === 'chart').kind, 'stacked');
+  const pdf = latin(docPdf(d).bytes);
+  assert.ok(pdf.includes('(Jan 15) Tj') && pdf.includes('(Price rise) Tj'));
+  assert.ok(pdf.includes('(10) Tj'), "a stacked column's total over it");
+  assert.ok(schemaMarkdown('# R\n\n::: timeline\n- Vote | Nov 20\n:::').includes('| Vote | Nov 20 |'));
+});

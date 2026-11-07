@@ -114,10 +114,16 @@ p2 77,499 F2 15.0 Revenue
 p2 51,478 F1 10.5 Monthly revenue rose 35% from April to September, and online's share grew from 21% to 26%.
 p2 51,454 F2 10.5 Online subscriptions drove the climb in monthly revenue
 p2 72,295 F1 7.5 0
-p2 64,332 F1 7.5 173
-p2 64,370 F1 7.5 345
-p2 64,407 F1 7.5 518
-p2 64,445 F1 7.5 690
+p2 64,332 F1 7.5 408
+p2 64,370 F1 7.5 815
+p2 62,407 F1 7.5 1.2k
+p2 62,445 F1 7.5 1.6k
+p2 112,412 F2 7.5 1.2k
+p2 188,419 F2 7.5 1.3k
+p2 265,425 F2 7.5 1.4k
+p2 342,432 F2 7.5 1.4k
+p2 418,440 F2 7.5 1.5k
+p2 495,451 F2 7.5 1.6k
 p2 113,286 F1 8.0 Apr
 p2 188,286 F1 8.0 May
 p2 266,286 F1 8.0 Jun
@@ -247,70 +253,79 @@ p4 459,650 F1 9.5 Fairtrade
 p4 77,596 F2 15.0 Roadmap
 p4 51,574 F1 10.5 Three board decisions fall in the next five weeks; the price rise on 15 January is the one that protects Q1
 p4 51,559 F1 10.5 margin.
-p4 57,532 F2 9.5 Item
-p4 347,532 F2 9.5 When
-p4 57,510 F1 9.5 Board: hedging plan
-p4 347,510 F1 9.5 Nov 20
-p4 57,489 F1 9.5 Holiday gift-box campaign
-p4 347,489 F1 9.5 Nov 23 to Dec 22
-p4 57,467 F1 9.5 Brisbane lease signed
-p4 347,467 F1 9.5 Nov 30
-p4 57,445 F1 9.5 Second roaster decision
-p4 347,445 F1 9.5 Dec 12
-p4 57,423 F1 9.5 Wholesale price rise
-p4 347,423 F1 9.5 Jan 15
-p4 57,401 F1 9.5 Brisbane site 3 fit-out
-p4 347,401 F1 9.5 Jan 11 to Mar 5
-p4 57,379 F1 9.5 Roaster install and trials
-p4 347,379 F1 9.5 Feb 1 to Feb 26
-p4 57,357 F1 9.5 Brisbane site 3 opens
-p4 347,357 F1 9.5 Mar 8
-p4 51,329 F1 10.5 If the second roaster is deferred, the install row drops out and Brisbane site 3 opens on the existing
-p4 51,314 F1 10.5 roasting capacity.
-p4 77,277 F2 15.0 Risks and actions
-p4 51,255 F1 10.5 Green-bean cost is the critical risk: every US$0.10/lb rise in arabica futures cuts annual gross margin by
-p4 51,240 F1 10.5 about 0.6 points.
-p4 57,215 F2 8.2 #
-p4 79,215 F2 8.2 Risk
-p4 214,215 F2 8.2 Likelihood
-p4 267,215 F2 8.2 Impact (A$k / yr)
-p4 343,215 F2 8.2 Severity
-p4 387,215 F2 8.2 Mitigation
-p4 57,195 F1 8.2 R1
-p4 79,195 F1 8.2 Arabica futures stay above
-p4 79,184 F1 8.2 US$3.00/lb
-p4 214,195 F1 8.2 High
-p4 317,195 F1 8.2 310
-p4 343,195 F1 8.2 Critical
-p4 387,195 F1 8.2 Hedge 40% of 2027 volume; 4%
-p4 387,184 F1 8.2 wholesale price rise
-p4 57,164 F1 8.2 R2
-p4 79,164 F1 8.2 Single roaster fails during peak
-p4 214,164 F1 8.2 Medium
-p4 317,164 F1 8.2 220
-p4 343,164 F1 8.2 High
-p4 387,164 F1 8.2 Fund second roaster or contract
-p4 387,153 F1 8.2 co-roasting
-p4 57,133 F1 8.2 R3
-p4 79,133 F1 8.2 Subscription churn rises after
-p4 79,122 F1 8.2 price change
-p4 214,133 F1 8.2 Medium
-p4 317,133 F1 8.2 140
-p4 343,133 F1 8.2 High
-p4 387,133 F1 8.2 Grandfather existing subscribers for 3
-p4 387,122 F1 8.2 months
-p4 57,102 F1 8.2 R4
-p4 79,102 F1 8.2 Brisbane lease terms worsen
-p4 214,102 F1 8.2 Low
-p4 322,102 F1 8.2 85
-p4 343,102 F1 8.2 Medium
-p4 387,102 F1 8.2 Shortlist two backup sites
-p4 57,82 F1 8.2 R5
-p4 79,82 F1 8.2 Compostable bag supplier delays
-p4 214,82 F1 8.2 Low
-p4 322,82 F1 8.2 30
-p4 343,82 F1 8.2 Low
-p4 387,82 F1 8.2 Keep 6 weeks of buffer stock
+p4 51,535 F2 10.5 Price rise lands mid-January, before the second roaster goes in
+p4 158,518 F1 7.5 Nov 20
+p4 198,518 F1 7.5 Dec 4
+p4 234,518 F1 7.5 Dec 18
+p4 275,518 F1 7.5 Jan 1
+p4 311,518 F1 7.5 Jan 15
+p4 349,518 F1 7.5 Jan 29
+p4 386,518 F1 7.5 Feb 12
+p4 424,518 F1 7.5 Feb 26
+p4 462,518 F1 7.5 Mar 12
+p4 51,500 F1 8.5 Board: hedging plan
+p4 180,500 F1 7.5 Nov 20
+p4 51,483 F1 8.5 Holiday gift-box campaign
+p4 262,483 F1 7.5 Nov 23 to Dec 22
+p4 51,466 F1 8.5 Brisbane lease signed
+p4 207,466 F1 7.5 Nov 30
+p4 51,449 F1 8.5 Second roaster decision
+p4 239,449 F1 7.5 Dec 12
+p4 51,432 F2 8.5 Wholesale price rise
+p4 332,432 F2 7.5 Jan 15
+p4 51,415 F1 8.5 Brisbane site 3 fit-out
+p4 460,415 F1 7.5 Jan 11 to Mar 5
+p4 51,398 F1 8.5 Roaster install and trials
+p4 441,398 F1 7.5 Feb 1 to Feb 26
+p4 51,381 F1 8.5 Brisbane site 3 opens
+p4 473,381 F1 7.5 Mar 8
+p4 51,353 F3 10.5 Planned dates · 8 items, Nov 2026 to Mar 2027
+p4 51,330 F1 10.5 If the second roaster is deferred, the install row drops out and Brisbane site 3 opens on the existing
+p4 51,315 F1 10.5 roasting capacity.
+p4 77,278 F2 15.0 Risks and actions
+p4 51,257 F1 10.5 Green-bean cost is the critical risk: every US$0.10/lb rise in arabica futures cuts annual gross margin by
+p4 51,241 F1 10.5 about 0.6 points.
+p4 57,216 F2 8.2 #
+p4 79,216 F2 8.2 Risk
+p4 214,216 F2 8.2 Likelihood
+p4 267,216 F2 8.2 Impact (A$k / yr)
+p4 343,216 F2 8.2 Severity
+p4 387,216 F2 8.2 Mitigation
+p4 57,196 F1 8.2 R1
+p4 79,196 F1 8.2 Arabica futures stay above
+p4 79,185 F1 8.2 US$3.00/lb
+p4 214,196 F1 8.2 High
+p4 317,196 F1 8.2 310
+p4 343,196 F1 8.2 Critical
+p4 387,196 F1 8.2 Hedge 40% of 2027 volume; 4%
+p4 387,185 F1 8.2 wholesale price rise
+p4 57,165 F1 8.2 R2
+p4 79,165 F1 8.2 Single roaster fails during peak
+p4 214,165 F1 8.2 Medium
+p4 317,165 F1 8.2 220
+p4 343,165 F1 8.2 High
+p4 387,165 F1 8.2 Fund second roaster or contract
+p4 387,155 F1 8.2 co-roasting
+p4 57,134 F1 8.2 R3
+p4 79,134 F1 8.2 Subscription churn rises after
+p4 79,124 F1 8.2 price change
+p4 214,134 F1 8.2 Medium
+p4 317,134 F1 8.2 140
+p4 343,134 F1 8.2 High
+p4 387,134 F1 8.2 Grandfather existing subscribers for 3
+p4 387,124 F1 8.2 months
+p4 57,103 F1 8.2 R4
+p4 79,103 F1 8.2 Brisbane lease terms worsen
+p4 214,103 F1 8.2 Low
+p4 322,103 F1 8.2 85
+p4 343,103 F1 8.2 Medium
+p4 387,103 F1 8.2 Shortlist two backup sites
+p4 57,83 F1 8.2 R5
+p4 79,83 F1 8.2 Compostable bag supplier delays
+p4 214,83 F1 8.2 Low
+p4 322,83 F1 8.2 30
+p4 343,83 F1 8.2 Low
+p4 387,83 F1 8.2 Keep 6 weeks of buffer stock
 p4 346,808 F1 8.0 Halcyon Coffee Roasters  Q3 2026 Operations Review
 p4 529,28 F1 8.0 4 / 6
 p5 51,753 F2 12.5 Action checklist

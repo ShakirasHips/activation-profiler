@@ -78,6 +78,8 @@ export const BLOCKS = {
   bottom: ['bottom', 'foot', 'footer-block'],
   // A grouping with nothing of its own (a column inside ::: columns, a section): its blocks as they are.
   group: ['column', 'col', 'section', 'div', 'group', 'row', 'left', 'right', 'table', 'checklist', 'list'],
+  // Dated items on a line of time: a milestone a diamond, a span a bar (a roadmap, a project plan).
+  timeline: ['timeline', 'gantt', 'roadmap'],
   // A picture's caption written as a block of its own (the 4B's "::: caption | Live data…").
   caption: ['caption', 'figcaption'],
 };
@@ -101,7 +103,7 @@ function front(text) {
 }
 
 // The blocks that hold no blocks of their own.
-const LEAF = new Set(['stats', 'chart', 'picture', 'fields', 'signature', 'contents', 'action', 'pagebreak', 'quote', 'caption', 'footer', 'header']);
+const LEAF = new Set(['timeline', 'stats', 'chart', 'picture', 'fields', 'signature', 'contents', 'action', 'pagebreak', 'quote', 'caption', 'footer', 'header']);
 // "::: name args" opens a block, ":::" alone closes the innermost; the args after the name, split at " | ".
 const OPEN = /^\s*:{3,}\s*\{?\s*\.?([A-Za-z][\w-]*)\s*\}?\s*(.*?)\s*$/, CLOSE = /^\s*:{3,}\s*$/;
 const PICTURE = /^\s*!\[([^\]]*)\]\(([^)]*)\)\s*$/, NOTE = /^\s*\[\^([^\]]+)\]:\s*(.*)$/, BREAK = /^\s*(\\pagebreak|\\newpage|<!--\s*page ?break\s*-->)\s*$/i;
@@ -201,6 +203,29 @@ export const CHANGE_HEAD = /(change|delta|\bvs\.?\b|growth|variance|diff|trend|y
 export const TOTAL_ROW = /^(total|totals|grand total|sum|overall|net|all)\b/i;
 export const TONE = { good: GOOD, warn: WARN, bad: BAD };
 
+// A date as a day number (days since 1970), in `year` unless it names its own, a year on where it falls well before the
+// one before it (a roadmap's Nov, Dec, then Jan): { day, year }, or null.
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+function dayOf(text, year, prev) {
+  const s = String(text ?? '').toLowerCase().trim();
+  let y = year, m = null, d = 1;
+  const iso = /(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
+  if (iso) [y, m, d] = [Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])];
+  else {
+    const md = /([a-z]{3,})\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b/.exec(s) ?? null, dm = /(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3,})/.exec(s);
+    const mon = (w) => MONTHS.indexOf(w.slice(0, 3));
+    if (md && mon(md[1]) >= 0) [m, d] = [mon(md[1]), Number(md[2])];
+    else if (dm && mon(dm[2]) >= 0) [m, d] = [mon(dm[2]), Number(dm[1])];
+    else { const only = /\b([a-z]{3,})\b/.exec(s); if (only && mon(only[1]) >= 0) m = mon(only[1]); }
+    const named = /\b((?:19|20)\d{2})\b/.exec(s);
+    if (named) y = Number(named[1]);
+  }
+  if (m === null) return null;
+  let day = Date.UTC(y, m, d) / 864e5;
+  if (prev !== null && day < prev - 120 && !/\b(19|20)\d{2}\b/.test(s)) { y++; day = Date.UTC(y, m, d) / 864e5; }
+  return { day, year: y };
+}
+
 /** A stat tile from a line however it was written: "42% | Growth", "Growth | 42%", "Growth: 42%", "Total: 12,500 |
  *  2023: 11,200" (the rest after the bar kept with the label), "43% of breaches involve phishing". */
 export function tileOf(s) {
@@ -239,7 +264,7 @@ function block(type, name, args, inner, notes) {
       // A chart of things that aren't numbers ("Water | Yes"): its table, not empty bars.
       const numbers = rows.filter((r) => /\d/.test(r[1] ?? '') && Number.isFinite(Number(String(r[1]).replace(/[^\d.\-]/g, '')))).length;
       if (numbers < 2 && rows.length) return { type: 'table', head: (table ? table.head.map((c) => inl(plain(c))) : ['Item', '']).map((t) => [{ t }]), rows: rows.map((r) => r.map((t) => [{ t: String(t ?? '') }])) };
-      return { type, kind: /pie|donut|line|bar|column/i.exec(args[0] ?? '')?.[0].toLowerCase().replace('column', 'bar').replace('donut', 'pie') ?? 'bar', title: args.find((a, k) => k > 0 || !/^(pie|donut|line|bar|column)s?$/i.test(a)) ?? '', head: table ? table.head.map((c) => inl(plain(c))) : [], rows };
+      return { type, kind: /stack/i.test(args[0] ?? '') ? 'stacked' : /pie|donut|line|bar|column/i.exec(args[0] ?? '')?.[0].toLowerCase().replace('column', 'bar').replace('donut', 'pie') ?? 'bar', title: args.find((a, k) => k > 0 || !/^(pie|donut|line|bar|column|stacked(?: bars?)?)s?$/i.test(a)) ?? '', head: table ? table.head.map((c) => inl(plain(c))) : [], rows };
     }
     case 'callout': return { type, tone: ['note', 'tip', 'warning', 'info', 'important', 'caution'].includes(name) ? name : (args[0] ?? '').toLowerCase().split(/\s/)[0] || 'note', title: args.find((a) => !/^(note|tip|warning|info|important|caution)$/i.test(a)) ?? '', blocks: kids() };
     case 'columns': return { type, n: Math.max(2, Math.min(4, parseInt(args[0], 10) || 2)), blocks: kids() };
@@ -285,6 +310,25 @@ function block(type, name, args, inner, notes) {
     }
     case 'pagebreak': return { type };
     case 'caption': return { type, text: inl([args.join(' — '), ...inner].join(' ').trim()) };
+    case 'timeline': {
+      // "- Board decision | Nov 20" (a milestone), "- Fit-out | Jan 11 to Mar 5" (a span); "**…**" or "(key)" marks
+      // the one that matters. Years roll on where the months go back (Nov, Dec, Jan).
+      const raw = inner.map((l) => /^\s*[-*]\s+(.+)$/.exec(l)?.[1]).filter(Boolean), out = [];
+      let prev = null, year = Number(/\b(19|20)\d{2}\b/.exec(inner.join(' '))?.[0]) || 2001;
+      for (const line of raw) {
+        const [labelRaw, whenRaw = ''] = line.split(/\s*\|\s*/);
+        const key = /\*\*.+\*\*|\((key|important|critical)\)/i.test(labelRaw);
+        const label = inl(labelRaw.replace(/\((key|important|critical)\)/i, '')), when = inl(whenRaw);
+        const parts = when.split(/\s+(?:to|until|till|through|–|—|-)\s+|\s*[–—]\s*/).slice(0, 2);
+        const days = [];
+        for (const p of parts) {
+          const d = dayOf(p, year, prev);
+          if (d) { days.push(d.day); year = d.year; prev = d.day; }
+        }
+        if (days.length) out.push({ label, when, key, start: days[0], end: days[1] ?? null });
+      }
+      return { type, title: args[0] ?? '', items: out };
+    }
     case 'split': {
       const side = /^(left|right)\b/i.exec(args[0] ?? '')?.[1].toLowerCase() ?? 'left';
       if (/^(left|right)\b/i.test(args[0] ?? '')) args.shift();
@@ -700,6 +744,7 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
         return out;
       }
       case 'chart': return [chartAtom(b, w)];
+      case 'timeline': return b.items.length ? [timelineAtom(b, w)] : [];
       case 'callout': {
         const inner = b.blocks.flatMap((x) => atomsOf(x, w - S(26), 'left'));
         const label = b.title || (b.tone !== 'box' ? b.tone[0].toUpperCase() + b.tone.slice(1) : '');
@@ -852,7 +897,9 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   function chartAtom(b, w) {
     const labels = b.rows.map((r) => r[0] ?? ''), series = Math.max(1, (b.head.length || (b.rows[0]?.length ?? 2)) - 1);
     const vals = b.rows.map((r) => Array.from({ length: series }, (_, s) => Number(String(r[s + 1] ?? '').replace(/[^\d.\-]/g, '')) || 0));
-    const max = Math.max(1e-9, ...vals.flat()), ch = S(150), lh = b.title ? S(18) : 0;
+    // Stacked: each column the sum of its series, the total over it.
+    const stacked = b.kind === 'stacked' && series > 1;
+    const max = Math.max(1e-9, ...(stacked ? vals.map((v) => v.reduce((a, x) => a + Math.max(0, x), 0)) : vals.flat())), ch = S(150), lh = b.title ? S(18) : 0;
     const colours = [t.accent, t.head, mix(t.accent, t.paper, 0.45), mix(t.head, t.paper, 0.45)];
     return { h: lh + ch + S(30) + (series > 1 ? S(14) : 0), draw: (x, yy, ww) => {
       if (b.title) c.text(b.title, x, yy + S(12), { font: body.b, size: S(10.5), colour: t.head });
@@ -883,6 +930,17 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
           c.op(`${pts.map(([px, py], i) => `${n2(px)} ${n2(H - py)} ${i ? 'l' : 'm'}`).join(' ')} ${n2(1.8)} w ${rgbStroke(colours[s % 4])} S`);
           for (const [px, py] of pts) c.rect(px - 2, py - 2, 4, 4, colours[s % 4]);
         }
+      } else if (stacked) {
+        const bwid = step * 0.6;
+        vals.forEach((v, k) => {
+          let acc = 0;
+          v.forEach((val, s) => {
+            const h = (ch * Math.max(0, val)) / max;
+            c.rect(bx + step * k + step * 0.2, base - acc - h, bwid, h, colours[s % 4]);
+            acc += h;
+          });
+          c.text(fmt(v.reduce((a, x) => a + x, 0)), bx + step * k + step / 2, base - acc - S(3), { font: body.b, size: S(7.5), colour: t.ink, align: 'centre' });
+        });
       } else {
         const bwid = (step * 0.7) / series;
         vals.forEach((v, k) => v.forEach((val, s) => {
@@ -893,6 +951,45 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
       }
       labels.forEach((l, k) => c.text(c.wrap(l, S(8), step - 2, body.r)[0] ?? '', bx + step * (k + 0.5), base + S(12), { font: body.r, size: S(8), colour: t.ink, align: 'centre' }));
       if (series > 1) b.head.slice(1).forEach((name, s) => { c.rect(bx + s * S(90), base + S(20), S(8), S(8), colours[s % 4]); c.text(name, bx + s * S(90) + S(12), base + S(27), { font: body.r, size: S(8), colour: t.ink }); });
+    } };
+  }
+  // A roadmap: each item's name on the left, its milestone (a diamond) or span (a bar) on a line of time with ticks,
+  // the date beside it; the item that matters in the accent colour.
+  function timelineAtom(b, w) {
+    const rowH = S(17), lh = b.title ? S(18) : 0, head = S(18), size = S(8.5);
+    const labelW = Math.min(w * 0.34, Math.max(...b.items.map((it) => c.width(it.label, size, it.key ? body.b : body.r))) + S(10));
+    const from = Math.min(...b.items.map((it) => it.start)), to = Math.max(...b.items.map((it) => it.end ?? it.start));
+    const span = Math.max(1, to - from), pad = Math.max(2, span * 0.04);
+    const step = span <= 70 ? 7 : span <= 200 ? 14 : span <= 500 ? 30.44 : 91.3;
+    const name = (day) => { const dt = new Date(day * 864e5); return step > 20 ? `${MONTHS[dt.getUTCMonth()][0].toUpperCase()}${MONTHS[dt.getUTCMonth()].slice(1)}` : `${MONTHS[dt.getUTCMonth()][0].toUpperCase()}${MONTHS[dt.getUTCMonth()].slice(1)} ${dt.getUTCDate()}`; };
+    return { h: lh + head + b.items.length * rowH + S(12), draw: (x, yy, ww) => {
+      if (b.title) c.text(b.title, x, yy + S(12), { font: body.b, size: S(10.5), colour: t.head });
+      const x0 = x + labelW, x1 = x + ww - S(70), top = yy + lh;
+      const X = (day) => x0 + ((day - (from - pad)) * (x1 - x0)) / (span + 2 * pad);
+      const bottom = top + head + b.items.length * rowH;
+      // Ticks: a light line down the rows each step, its date over it.
+      const first = step > 20 ? Date.UTC(new Date(from * 864e5).getUTCFullYear(), new Date(from * 864e5).getUTCMonth(), 1) / 864e5 : from;
+      for (let d = first; d <= to + pad; d += step) {
+        if (d < from - pad) continue;
+        c.line(X(d), top + head - S(3), X(d), bottom, mix(t.paper, t.ink, 0.1), 0.4);
+        c.text(name(d), X(d), top + S(11), { font: body.r, size: S(7.5), colour: muted(t), align: 'centre' });
+      }
+      c.line(x0, top + head - S(3), x1, top + head - S(3), mix(t.paper, t.ink, 0.35), 0.6);
+      b.items.forEach((it, k) => {
+        const cy = top + head + k * rowH + rowH / 2, colour = it.key ? t.accent : mix(t.ink, t.paper, 0.45);
+        c.text(it.label, x, cy + size * 0.35, { font: it.key ? body.b : body.r, size, colour: it.key ? t.head : t.ink });
+        let after;
+        if (it.end !== null) {
+          const a = X(it.start), e = Math.max(X(it.end), a + 2);
+          c.rect(a, cy - S(4.5), e - a, S(9), it.key ? mix(t.paper, t.accent, 0.35) : mix(t.paper, t.ink, 0.08), colour, 0.6);
+          after = e;
+        } else {
+          const cx = X(it.start), r = S(4.6);
+          c.op(`${rg(colour)} ${n2(cx)} ${n2(H - cy + r)} m ${n2(cx + r)} ${n2(H - cy)} l ${n2(cx)} ${n2(H - cy - r)} l ${n2(cx - r)} ${n2(H - cy)} l h f`);
+          after = cx + r;
+        }
+        c.text(it.when, after + S(5), cy + S(3), { font: it.key ? body.b : body.r, size: S(7.5), colour: it.key ? t.head : muted(t) });
+      });
     } };
   }
   const rgbStroke = (hex) => `${[0, 2, 4].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(3)).join(' ')} RG`;
@@ -1059,6 +1156,7 @@ export function schemaMarkdown(text) {
       else if (name === 'picture') { const words = args.filter((a) => !/^(wide|tall|square|full|small|banner|icon|quarter|third|half|whole|left|right|centre|center|\s)+$/i.test(a)); if (words.length) out.push(`*${words.at(-1)}*`, ''); }
       else if (name === 'action' && args.length) out.push(`**${args.join(' — ')}**`, '');
       else if (name === 'caption' && args.length) out.push(`*${args.join(' — ')}*`, '');
+      else if (name === 'timeline') { if (args.length) out.push(`**${args[0]}**`, ''); out.push('| Item | When |', '|---|---|'); stack[stack.length - 1] = 'timeline-rows'; }
       else if (name === 'quote' && args.length) stack[stack.length - 1] = `quote|${args[0]}`;
       continue;
     }
@@ -1071,6 +1169,7 @@ export function schemaMarkdown(text) {
     const inside = stack.at(-1) ?? '';
     if (inside === 'stats') { const m = /^(\s*[-*]\s+)(.+?)\s*\|\s*(.+)$/.exec(line); if (m) { out.push(`${m[1]}**${m[2]}** ${m[3]}`); continue; } }
     if (inside.startsWith('quote') && line.trim()) { out.push(`> ${line.replace(/^\s*>\s?/, '')}`); continue; }
+    if (inside === 'timeline-rows') { const m = /^\s*[-*]\s+(.+?)\s*\|\s*(.+)$/.exec(line); if (m) { out.push(`| ${m[1]} | ${m[2]} |`); continue; } }
     if (inside === 'signature') { const m = /^\s*[-*]\s+(.+)$/.exec(line); if (m) { out.push(`______________________  ${m[1]}`, ''); continue; } }
     if (BREAK.test(line)) continue;
     out.push(line);
@@ -1117,7 +1216,8 @@ backdrop: only for a poster or flyer that has a photo behind everything: what th
 
 After the header: a # title, then a subtitle line if it has one, then the content: ## headings, paragraphs, - lists, 1. steps, - [ ] checklist items, | tables |. Where the content has them, these blocks, each opened by a ::: line and closed by a ::: line:
 ::: stats (key figures, a "- value | label" line each; where it moved, "| ▲ 615 vs target" or "| ▼ 3.4 pts" after it)
-::: chart bar | its title (bar, line or pie; a table of labels and numbers inside)
+::: chart bar | its title (bar, stacked, line or pie; a table of labels and numbers inside, a column a series)
+::: timeline | its title (a roadmap: "- Item | Nov 20" for a date, "- Item | Jan 11 to Mar 5" for a span, **bold** the one that matters)
 ::: callout tip | its title (note, tip, warning, info or important: an aside in a box)
 ::: columns 2 (what is inside set in two columns)
 ::: sidebar | its title (a column beside the main text: a CV's skills, a newsletter's dates)

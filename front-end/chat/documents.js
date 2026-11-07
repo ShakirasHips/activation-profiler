@@ -329,7 +329,7 @@ function docxBody(blocks, t, ids, nested = false) {
 
 // --- The layout schema's blocks in Word (schema.js; 2026-11-07, the user: "Does this extend to slides and docx?") ---
 
-const SCHEMA_BLOCKS = new Set(['stats', 'chart', 'callout', 'columns', 'sidebar', 'picture', 'fields', 'signature', 'contents', 'action', 'cover', 'pagebreak', 'centre', 'quote', 'split', 'panel', 'bottom', 'group', 'unknown', 'caption']);
+const SCHEMA_BLOCKS = new Set(['stats', 'chart', 'callout', 'columns', 'sidebar', 'picture', 'fields', 'signature', 'contents', 'action', 'cover', 'pagebreak', 'centre', 'quote', 'split', 'panel', 'bottom', 'group', 'unknown', 'caption', 'timeline']);
 // The text's width on the page, in twentieths of a point (A4 with inch margins; set for the document being written).
 let WORD_TEXT = 9026;
 const wRun = (text, { b = false, i = false, sz = 0, colour = null, caps = false } = {}) => `<w:r><w:rPr>${b ? '<w:b/>' : ''}${i ? '<w:i/>' : ''}${caps ? '<w:caps/>' : ''}${colour ? `<w:color w:val="${colour}"/>` : ''}${sz ? `<w:sz w:val="${sz}"/>` : ''}</w:rPr><w:t xml:space="preserve">${esc(text)}</w:t></w:r>`;
@@ -403,6 +403,8 @@ function docxSchemaBlock(b, t, ids) {
     case 'contents': return [docxPara(docxRuns([{ t: b.title || 'Contents' }]), 'Heading1'), `<w:p><w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \\o "1-2" \\h \\z \\u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${wRun('The contents are filled in when Word updates the document.', { i: true, colour: muted })}<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>`];
     case 'pagebreak': return ['<w:p><w:r><w:br w:type="page"/></w:r></w:p>'];
     case 'caption': return b.text ? [wPara(wRun(b.text, { i: true, sz: 18, colour: muted }), { jc: 'center' })] : [];
+    // A roadmap in Word: its items and their dates as a table, the one that matters bold.
+    case 'timeline': return [...(b.title ? [wPara(wRun(b.title, { b: true, colour: t.head }), { after: 80, keep: true })] : []), wTable(b.items.map((it) => [wCell(wPara(wRun(it.label, { b: it.key }), { after: 0 }), W0 * 0.6, { pad: 50 }), wCell(wPara(wRun(it.when, { b: it.key, colour: it.key ? t.accent : muted }), { after: 0 }), W0 * 0.4, { pad: 50 })]), [W0 * 0.6, W0 * 0.4])];
     case 'cover': return [inner(b.blocks), '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'];
     case 'columns': return [wSection(1), inner(b.blocks), wSection(b.n)];
     case 'bottom': case 'centre': case 'group': case 'unknown': return [inner(b.blocks)];
@@ -809,6 +811,7 @@ export function schemaSlides(doc) {
       else if (b.type === 'callout') visual({ kind: 'callout', title: b.title || (b.tone !== 'box' ? b.tone[0].toUpperCase() + b.tone.slice(1) : ''), lines: linesOf(b.blocks) });
       else if (b.type === 'action') visual({ kind: 'action', text: b.text });
       else if (b.type === 'caption') bullet(b.text);
+      else if (b.type === 'timeline') for (const it of b.items) bullet(`${it.label} — ${it.when}`);
       else if (b.blocks) walk(b.blocks);
     }
   };

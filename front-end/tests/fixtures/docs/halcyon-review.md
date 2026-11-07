@@ -67,7 +67,7 @@ Six of eight KPIs hit target; gross margin is the one clearly off track.
 
 Monthly revenue rose 35% from April to September, and online's share grew from 21% to 26%.
 
-::: chart bar | Online subscriptions drove the climb in monthly revenue
+::: chart stacked | Online subscriptions drove the climb in monthly revenue
 | Month | Wholesale | Cafés | Online subscriptions |
 |---|---|---|---|
 | Apr | 540 | 420 | 250 |
@@ -132,16 +132,18 @@ Online subscriptions are the fastest-growing channel and ship straight from the 
 
 Three board decisions fall in the next five weeks; the price rise on 15 January is the one that protects Q1 margin.
 
-| Item | When |
-|---|---|
-| Board: hedging plan | Nov 20 |
-| Holiday gift-box campaign | Nov 23 to Dec 22 |
-| Brisbane lease signed | Nov 30 |
-| Second roaster decision | Dec 12 |
-| Wholesale price rise | Jan 15 |
-| Brisbane site 3 fit-out | Jan 11 to Mar 5 |
-| Roaster install and trials | Feb 1 to Feb 26 |
-| Brisbane site 3 opens | Mar 8 |
+::: timeline | Price rise lands mid-January, before the second roaster goes in
+- Board: hedging plan | Nov 20
+- Holiday gift-box campaign | Nov 23 to Dec 22
+- Brisbane lease signed | Nov 30
+- Second roaster decision | Dec 12
+- **Wholesale price rise** | Jan 15
+- Brisbane site 3 fit-out | Jan 11 to Mar 5
+- Roaster install and trials | Feb 1 to Feb 26
+- Brisbane site 3 opens | Mar 8
+:::
+
+*Planned dates · 8 items, Nov 2026 to Mar 2027*
 
 If the second roaster is deferred, the install row drops out and Brisbane site 3 opens on the existing roasting capacity.
 
