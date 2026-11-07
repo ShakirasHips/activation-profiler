@@ -1820,10 +1820,10 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       if (n > 1 && /<h2\b/.test(html)) html = html.replace(/<h2\b/, `<div style="column-count:${n};column-gap:28px">$&`).replace(/<\/div><\/body>/, '</div></div></body>');
       // (And its line spacing.)
       if (doc.meta.spacing === 'double' || doc.meta.spacing === 'onehalf') html = html.replace('</style>', `.page p, .page li { line-height: ${doc.meta.spacing === 'double' ? 2 : 1.5}; }</style>`);
-      return { name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: docxSchema(doc, t), html, schema: true };
+      return { name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: docxSchema(doc, t), html, schema: true, words: docMarkdown(doc) };
     }
-    if (kind === 'pptx') return { name, mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', bytes: pptxSchema(doc, t), html: slidesHtmlSchema(doc, t), schema: true };
-    return { name, mime: 'application/pdf', bytes: docPdf(doc, spec).bytes, html: null, schema: true };
+    if (kind === 'pptx') return { name, mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', bytes: pptxSchema(doc, t), html: slidesHtmlSchema(doc, t), schema: true, words: docMarkdown(doc) };
+    return { name, mime: 'application/pdf', bytes: docPdf(doc, spec).bytes, html: null, schema: true, words: docMarkdown(doc) };
   }
   // A reply with a form's header (forms.js): its own layout as a PDF, or its fields set out as Markdown for the rest.
   const fm = frontMatter(markdown);

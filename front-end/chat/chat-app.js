@@ -1007,7 +1007,8 @@ function documentCard(reply, turn, text, question, before = null, asked = '') {
   const textB = Object.assign(document.createElement('button'), { type: 'button', className: 'text', textContent: 'Text', title: 'Show or hide the reply as text' });
   textB.onclick = () => reply.classList.toggle('text');
   // A document in the layout schema shows its words as Markdown, not its header and ::: lines (2026-11-07).
-  if (d.schema) { const md = reply.querySelector('.md'); if (md) md.innerHTML = render(schemaMarkdown(text)).join(''); }
+  // (As the page has it, its own changes made: numbered headings, a slide moved, a subtitle taken out.)
+  if (d.schema) { const md = reply.querySelector('.md'); if (md) md.innerHTML = render(d.words ?? schemaMarkdown(text)).join(''); }
   acts.append(view, save);
   if (kind === 'svg') acts.append(pngButton(url, d));
   acts.append(textB);
