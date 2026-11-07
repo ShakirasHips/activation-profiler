@@ -1333,6 +1333,14 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       coding club's emblem was a star (a laptop now; not for a dress code). University writing (a literature review,
       a dissertation chapter, a reflective journal entry, an annotated bibliography, a policy brief) was answered in
       the chat; it is made as a Word document now, the reflective pieces as essays.
+    - *The new notes on the 2B* (`d27`). The 2B (5–12 s a turn) rewrote an essay's conclusion as a part (135 tokens)
+      but ignored the label's note (a long product sheet with no header), copied the book cover's note back with
+      every slot unfilled, and filled the seating plan with "<Guest 1>" slots. The page now gives a reply asked in
+      the schema without a header the kind asked for (the seating plan was laid out as plain Markdown), turns
+      "Guest 1" seats into lines to write on (shown as a rule in the words views: underscores were Markdown's
+      emphasis), reads a header of type and look lines without its `---` (it was printed), treats a slot "filled"
+      with its own description as unfilled, and says when a reply is the note's outline written back unfilled.
+      The 2B needs the documents package for these kinds.
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
