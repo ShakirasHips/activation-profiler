@@ -262,7 +262,8 @@ test('a follow-up about the document just made is that document written again, w
   assert.deepEqual([cv.kind, cv.revise, cv.form, cv.theme.name], ['docx', false, 'cv', 'modern']);
   // A look is kept through later changes.
   const themed = documentTurns(['Make a PDF packing list for the beach', 'give it a theme', 'add sunscreen']);
-  assert.deepEqual(themed.map((d) => d.theme?.name), [undefined, 'ocean', 'ocean']);
+  // (A packing list is a printed piece since 2026-11-07: the beach's look from the start.)
+  assert.deepEqual(themed.map((d) => d.theme?.name), ['ocean', 'ocean', 'ocean']);
 });
 
 test('themeFor picks a look by the words asked, by name, by colour, another one, or none', () => {

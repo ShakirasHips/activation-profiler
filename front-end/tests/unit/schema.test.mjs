@@ -1339,3 +1339,14 @@ test('a programme for a graduation ceremony is a printed programme; "add the nat
   const doc = makeDocument('pptx', md, ts[0].about, ts[1].theme, { revise: true }).html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   assert.ok(/Welcome National anthem Principal/.test(doc), doc);
 });
+
+test('printed things the lists missed are designs, each its own shape: a price list a menu, a jam label and a gift tag cards, a quiz or score sheet a sheet to fill in, an award a certificate, a seating plan a chart (2026-11-07)', async () => {
+  const { documentTurn, whatOf } = await import('../../chat/documents.js');
+  const want = { 'I need a price list for my dog grooming business': 'menu', 'design a label for my homemade jam': 'card', 'make a party bag tag': 'card', 'design a door hanger for a hotel': 'card', 'create an award for employee of the month': 'certificate', 'design a book cover for my novel': 'poster', 'design an infographic about recycling': 'poster', 'make a packing list for a beach holiday': 'poster' };
+  for (const [q, piece] of Object.entries(want)) { const t = documentTurn(q); assert.equal(t?.kind, 'pdf', q); assert.equal(t.theme.piece, piece, q); }
+  assert.equal(whatOf('make a scoresheet for netball'), 'signup');
+  assert.equal(whatOf('make a quiz sheet for a pub quiz'), 'signup');
+  assert.equal(whatOf('make a wedding seating chart'), 'chart');
+  assert.equal(documentTurn('label the axes on the chart'), null);
+  assert.equal(documentTurn('what is a price list?'), null);
+});
