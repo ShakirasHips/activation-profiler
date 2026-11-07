@@ -1046,3 +1046,20 @@ test('"add a picture of a guitar" draws a guitar, not a music note (2026-11-07)'
   assert.equal(iconFor('jazz night'), 'music');
   assert.ok(iconShapes('guitar', '333333').length >= 2);
 });
+
+test('"put it in two columns" on a menu uses both, a section kept whole; "(GF)" after a price goes by the name; "(555) 123-4567" is one number (the 4B\'s café menu, 2026-11-07)', async () => {
+  const { documentTurns, menuItems: _m } = await import('../../chat/documents.js');
+  const { menuItems } = await import('../../chat/schema.js');
+  const qs = ['Make a menu for a breakfast cafe called Sunny Side with 8 dishes and prices', 'make the prices stand out', 'put it in two columns'];
+  const ts = documentTurns(qs);
+  const dish = (n, p) => `- **${n}** - Something good with a few things in it and more, ${p}`;
+  const md = `---\ntype: menu\nlook: kitchen\n---\n# Sunny Side\nBreakfast\n\nWelcome.\n\n## Starters\n${dish('Toast', '$5.50')}\n${dish('Muffin', '$7.00')}\n${dish('Roll', '$8.50')}\n\n## Mains\n${dish('Golden Egg', '$9.00')}\n${dish('Burger', '$12.00')}\n${dish('Quiche', '$10.50')}\n\n## Sweet\n${dish('Parfait', '$6.00')}\n${dish('Slice', '$7.50')}\n\n::: bottom\nReservations: (555) 123-4567\n:::`;
+  const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, qs[0], ts[2].theme, { revise: true, heard: qs.join('\n') }).bytes);
+  const at = (word) => { const m = new RegExp(`(-?[\\d.]+) (-?[\\d.]+) Td \\(${word}\\)`).exec(pdf); return m && [Number(m[1]), Number(m[2])]; };
+  const W = 595.28;
+  assert.ok(at('Starters')[0] < W / 2 && at('Sweet')[0] > W / 2, 'a section in each column');
+  assert.ok(at('Mains')[0] < W / 2 === at('Quiche')[0] < W / 2, 'a section kept in one column');
+  assert.ok(pdf.includes('(Reservations: [phone])'), 'the number with its bracket');
+  const d = parseDoc('---\ntype: menu\n---\n# M\n\n- **Avocado Muffin** - Mini muffins, $7.00 (GF)\n- **Toast** - Sourdough, $5.50');
+  assert.deepEqual(menuItems(d.blocks[0], true).map((x) => [x.name, x.price]), [['Avocado Muffin (GF)', '$7.00'], ['Toast', '$5.50']]);
+});

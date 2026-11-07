@@ -1576,7 +1576,7 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
   if (isSchema(markdown) && !formLike && (kind === 'pdf' || kind === 'docx' || kind === 'pptx' || kind === 'xlsx')) {
     // The phone number or email the request gives, exactly: the 4B wrote "Call 0400 242 334" under a lost-dog poster
     // whose request said 0400 222 333 (2026-11-07). Where the request gives one, any other in the document is it.
-    const PHONE = /(?<![\w$£€.])(?:\+?\d[\d ()-]{6,}\d)(?![\w%]|\.\d)/g, EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+    const PHONE = /(?<![\w$£€.])(?:\+?\(?\d[\d ()-]{6,}\d)(?![\w%]|\.\d)/g, EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
     // (Everything the person said in the conversation, where the page gives it: a number added in a follow-up counts.)
     const said = `${question ?? ''} ${heard ?? ''}`;
     const given = (re) => [...new Set((said.match(re) ?? []).map((x) => x.trim()))];

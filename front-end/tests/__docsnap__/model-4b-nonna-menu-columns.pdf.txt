@@ -1,50 +1,49 @@
-p1 109,668 F6 107.6 Nonna's
-p1 80,622 F7 19.3 The restaurant's food is simple, fresh, and filled with the
-p1 194,597 F7 19.3 warmth of a family kitchen
-p1 55,560 F5 14.5 Welcome to Nonna's, where every dish
-p1 73,539 F5 14.5 tells a story of tradition and love.
-p1 120,484 F6 24.8 Antipasti
-p1 61,458 F6 15.9 Bruschetta al Pomodoro
-p1 240,458 F6 15.9 £6.50
-p1 73,438 F7 13.1 toasted sourdough topped with fresh
-p1 82,421 F7 13.1 tomatoes, basil, garlic, and extra
-p1 130,404 F7 13.1 virgin olive oil
-p1 108,375 F6 15.9 Arancini di Riso e
-p1 106,356 F6 15.9 Mozzarella
-p1 195,356 F6 15.9 £7.00
-p1 77,336 F7 13.1 crispy rice balls filled with creamy
-p1 76,319 F7 13.1 ricotta and mozzarella, served with
-p1 127,302 F7 13.1 marinara sauce
-p1 106,250 F6 24.8 Primi Piatti
-p1 96,224 F6 15.9 Cacio e Pepe
-p1 196,224 F6 15.9 £12.00
-p1 77,205 F7 13.1 classic pasta carbonara made with
-p1 79,188 F7 13.1 pecorino cheese and black pepper
-p1 54,159 F6 15.9 Risotto ai Funghi Porcini
-p1 239,159 F6 15.9 £13.50
-p1 88,139 F7 13.1 creamy wild mushroom risotto
-p1 109,122 F7 13.1 finished with truffle oil
-p1 353,536 F6 24.8 Secondi Piatti
-p1 335,509 F6 15.9 Branzino al Forno
-p1 473,509 F6 15.9 £18.00
-p1 344,490 F7 13.1 whole sea bass baked in lemon,
-p1 382,473 F7 13.1 garlic, and herbs
-p1 334,444 F6 15.9 Tagliatelle al Ragù
-p1 475,444 F6 15.9 £16.00
-p1 335,425 F7 13.1 hand-cut pasta with a slow-cooked
-p1 377,408 F7 13.1 beef and pork ragu
-p1 312,379 F6 15.9 Risotto ai Frutti di Bosco
-p1 496,379 F6 15.9 £14.50
-p1 336,360 F7 13.1 creamy wild mushroom and truffle
-p1 410,343 F7 13.1 risotto
-p1 399,291 F6 24.8 Dolci
-p1 370,264 F6 15.9 Tiramisu
-p1 447,264 F6 15.9 £8.50
-p1 335,245 F7 13.1 layers of coffee-soaked ladyfingers
-p1 365,228 F7 13.1 and mascarpone cream
-p1 359,199 F6 15.9 Panna Cotta
-p1 458,199 F6 15.9 £8.00
-p1 336,180 F7 13.1 vanilla bean custard served with a
-p1 386,163 F7 13.1 berry reduction
-p1 63,88 F5 14.5 Open daily from 12:00 PM to 10:00 PM. Located at 42 Via della Vittoria, Rome.
+p1 109,668 F6 107.9 Nonna's
+p1 79,622 F7 19.4 The restaurant's food is simple, fresh, and filled with the
+p1 194,597 F7 19.4 warmth of a family kitchen
+p1 86,560 F5 14.5 Welcome to Nonna's, where every dish tells a story of tradition and love.
+p1 119,504 F6 24.9 Antipasti
+p1 61,478 F6 15.9 Bruschetta al Pomodoro
+p1 240,478 F6 15.9 £6.50
+p1 73,459 F7 13.1 toasted sourdough topped with fresh
+p1 82,442 F7 13.1 tomatoes, basil, garlic, and extra
+p1 130,425 F7 13.1 virgin olive oil
+p1 107,396 F6 15.9 Arancini di Riso e
+p1 105,376 F6 15.9 Mozzarella
+p1 195,376 F6 15.9 £7.00
+p1 77,357 F7 13.1 crispy rice balls filled with creamy
+p1 76,339 F7 13.1 ricotta and mozzarella, served with
+p1 127,322 F7 13.1 marinara sauce
+p1 106,270 F6 24.9 Primi Piatti
+p1 96,244 F6 15.9 Cacio e Pepe
+p1 196,244 F6 15.9 £12.00
+p1 77,224 F7 13.1 classic pasta carbonara made with
+p1 79,207 F7 13.1 pecorino cheese and black pepper
+p1 54,178 F6 15.9 Risotto ai Funghi Porcini
+p1 239,178 F6 15.9 £13.50
+p1 88,159 F7 13.1 creamy wild mushroom risotto
+p1 109,142 F7 13.1 finished with truffle oil
+p1 353,504 F6 24.9 Secondi Piatti
+p1 335,478 F6 15.9 Branzino al Forno
+p1 474,478 F6 15.9 £18.00
+p1 344,459 F7 13.1 whole sea bass baked in lemon,
+p1 382,442 F7 13.1 garlic, and herbs
+p1 333,413 F6 15.9 Tagliatelle al Ragù
+p1 475,413 F6 15.9 £16.00
+p1 335,393 F7 13.1 hand-cut pasta with a slow-cooked
+p1 377,376 F7 13.1 beef and pork ragu
+p1 312,347 F6 15.9 Risotto ai Frutti di Bosco
+p1 497,347 F6 15.9 £14.50
+p1 336,328 F7 13.1 creamy wild mushroom and truffle
+p1 410,311 F7 13.1 risotto
+p1 399,259 F6 24.9 Dolci
+p1 370,232 F6 15.9 Tiramisu
+p1 447,232 F6 15.9 £8.50
+p1 335,213 F7 13.1 layers of coffee-soaked ladyfingers
+p1 365,196 F7 13.1 and mascarpone cream
+p1 359,167 F6 15.9 Panna Cotta
+p1 458,167 F6 15.9 £8.00
+p1 336,148 F7 13.1 vanilla bean custard served with a
+p1 386,131 F7 13.1 berry reduction
+p1 62,88 F5 14.5 Open daily from 12:00 PM to 10:00 PM. Located at 42 Via della Vittoria, Rome.
 p1 149,67 F5 14.5 Reservations can be made by calling [placeholder].

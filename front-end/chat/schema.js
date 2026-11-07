@@ -142,7 +142,10 @@ export function menuItems(b, menu = false) {
   if (b.ordered || b.items.length < 2 || b.items.some((it) => it.sub)) return null;
   const out = [];
   for (const it of b.items) {
-    const runs = it.lines.flatMap((ln, j) => (j ? [{ t: ' ' }, ...ln] : ln)), text = plain(runs).trim();
+    const runs = it.lines.flatMap((ln, j) => (j ? [{ t: ' ' }, ...ln] : ln)), all = plain(runs).trim();
+    // Marks after the price ("$7.00 (GF)", the 4B's, 2026-11-07: the price fell into the description): by the name.
+    const marks = /((?:\s*\((?:GF|GFO|V|VG|VE|DF|NF|veg(?:an|etarian)?|gluten[- ]free|dairy[- ]free|spicy|hot)\))+)\s*$/i.exec(all);
+    const text = marks ? all.slice(0, marks.index).trim() : all;
     // On a menu, a dish named in bold with no price is a dish too (the vegan menu's had none).
     const m = PRICE_END.exec(text) ?? (menu && runs[0]?.b && runs[0].t.trim() ? [text, text, ''] : null);
     if (!m || /^\[[ xX]?\]/.test(text)) return null;
@@ -153,7 +156,7 @@ export function menuItems(b, menu = false) {
     else { const cut = /\s[-–—]\s|:\s/.exec(head); [name, desc] = cut ? [head.slice(0, cut.index), head.slice(cut.index + cut[0].length)] : [head, '']; }
     desc = desc.replace(/^[\s:–—-]+/, '').trim();
     if (!name || name.length > 60) return null;
-    out.push({ name: name.replace(/[:.]$/, ''), desc, price: (m[2] ?? m[3] ?? '').trim() });
+    out.push({ name: `${name.replace(/[:.]$/, '')}${marks ? ` ${marks[1].trim().replace(/\s+/g, ' ')}` : ''}`, desc, price: (m[2] ?? m[3] ?? '').trim() });
   }
   return out;
 }
@@ -1451,10 +1454,21 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   const columnsGroup = (g) => {
     const w = colW(g.n), atoms = [];
     // A list item's lines as one piece, so a column never begins inside one.
-    for (const a of g.blocks.flatMap((b) => atomsOf(b, w, 'left'))) {
+    for (const a of g.blocks.flatMap((b) => atomsOf(b, w, g.al ?? 'left'))) {
       const p = atoms.at(-1);
       if (a.cont && p && !p.heading) atoms[atoms.length - 1] = { ...p, h: p.h + a.h, draw: (x, yy, ww) => { p.draw(x, yy, ww); a.draw(x, yy + p.h, ww); } };
       else atoms.push(a);
+    }
+    // A page's columns: each section (a heading and what follows it) kept whole where it is short ("Main Plates" was
+    // split across a menu's two columns).
+    if (g.sections) {
+      const merged = [];
+      for (const a of atoms) {
+        const p = merged.at(-1);
+        if (p && !a.heading && p.section && p.h + a.h < room() * 0.9) merged[merged.length - 1] = { ...p, h: p.h + a.h, draw: (x, yy, ww) => { p.draw(x, yy, ww); a.draw(x, yy + p.h, ww); } };
+        else merged.push(a.heading ? { ...a, section: true } : a);
+      }
+      atoms.splice(0, atoms.length, ...merged);
     }
     let at = 0;
     // How many atoms from `from` the columns take at a column height of `h`.
@@ -1504,7 +1518,18 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
     y = page.top;
   }
   const mark = c.mark();
-  flow(doc.blocks.flatMap((b) => atomsOf(b, colW(frame.n))));
+  // Columns asked of a piece, or of what fits on one page ("put it in two columns" on a menu, 2026-11-07: it all fit
+  // in the first and the second stayed empty): what comes before the first heading across the page, the rest
+  // balanced across the columns, set as the page sets it.
+  const firstHead = doc.blocks.findIndex((b) => b.type === 'heading');
+  const balance = cols > 1 && !sideW && !doc.blocks.some((b) => b.type === 'columns' || b.type === 'pagebreak') && (piece || doc.blocks.flatMap((b) => atomsOf(b, colW(cols))).reduce((n, a) => n + a.h, 0) <= room() * cols);
+  if (balance) {
+    const lead = firstHead > 0 ? doc.blocks.slice(0, firstHead) : [];
+    frame = { ...frame, n: 1 };
+    flow(lead.flatMap((b) => atomsOf(b, colW(1))));
+    columnsGroup({ n: cols, blocks: doc.blocks.slice(lead.length), al: align, sections: true });
+    frame = { ...frame, n: cols };
+  } else flow(doc.blocks.flatMap((b) => atomsOf(b, colW(frame.n))));
   if (lowPage === pages.length) y = Math.max(y, low);
   let end = y;
   // What sits at the page's foot: under the flow on its last page (a page more if there's no room).
