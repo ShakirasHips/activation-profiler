@@ -396,7 +396,7 @@ export function themeFor(question, prev = null, about = '') {
   // Calmer, and nothing else of a look: the look as it is, softened.
   if (SOFT.test(q) && !hasColour(asked) && !topicOf(q.replace(new RegExp(SOFT.source, 'gi'), '')) && !DARK.test(q) && !FONT.test(q)) {
     const moved = layoutAsks(q0);
-    return { ...(prev ?? { name: topicOf(about) ?? 'modern', named: false, main: null, accent: null, pictures: true }), soft: true, ...(Object.keys(moved).length ? { layout: mergeMoves(prev?.layout, moved) } : {}) };
+    return { ...(prev ?? { name: topicOf(about) ?? 'modern', named: false, main: null, accent: null, pictures: true }), soft: /\bpastels?\b/i.test(q) ? 'pastel' : true, ...(Object.keys(moved).length ? { layout: mergeMoves(prev?.layout, moved) } : {}) };
   }
   // Only where something goes: the look as it is, with that.
   const moves = layoutAsks(q0);
@@ -439,7 +439,8 @@ export function themeFor(question, prev = null, about = '') {
   // (Arial and Helvetica are sans: "change the font to Arial" set a serif, 2026-11-07.)
   const font = fontAsk ? (/sans|arial|helvetica/i.test(fontAsk[0]) ? 'sans' : /mono|typewriter|courier/i.test(fontAsk[0]) ? 'mono' : 'serif') : prev?.font;
   const less = asked.less.length ? asked.less : same && !colours.length ? prev?.less : undefined;
-  const soft = SOFT.test(q) || (!!prev?.soft && !LOUD.test(q) && !colours.length);
+  // (Pastel: light tints, not the look greyed: "use pastel colours" gave a slate banner, 2026-11-07.)
+  const soft = SOFT.test(q) ? (/\bpastels?\b/i.test(q) ? 'pastel' : true) : !!prev?.soft && !LOUD.test(q) && !colours.length ? prev.soft : false;
   // ("Make it brighter", 2026-11-07: the model's, which can't; the look's colours more saturated, `vivid`.)
   const vivid = !soft && ((LOUD.test(q) && !colours.length && !prev?.soft) || (!!prev?.vivid && !SOFT.test(q) && !colours.length));
   return { name, named, ...(soft ? { soft } : {}), ...(vivid ? { vivid } : {}), ...(nopics ? { nopics } : {}), ...(dark ? { dark } : {}), ...(minimal ? { minimal } : {}), ...(font ? { font } : {}), ...(less?.length ? { less } : {}), main: colours[0] ?? (same ? prev.main : null), accent: colours[1] ?? (same && !colours.length ? prev.accent : null), pictures: pictures(name), ...(Object.keys(parts).length ? { parts } : {}), ...(Object.keys(layout).length ? { layout } : {}), ...(prev?.card ? { card: true, piece: prev.piece } : {}) };
@@ -500,7 +501,18 @@ export function palette(spec) {
   if (spec?.soft) {
     const grey = (c) => { const v = Math.round([0, 2, 4].reduce((n, i) => n + parseInt(c.slice(i, i + 2), 16), 0) / 3).toString(16).padStart(2, '0'); return `${v}${v}${v}`.toUpperCase(); };
     const calm = (c) => mix(mix(c, grey(c), 0.45), look.paper ?? 'FFFFFF', 0.2);
-    for (const k of ['band', 'head', 'accent', 'tableHead', 'sun', 'line']) if (look[k]) look[k] = calm(look[k]);
+    // Pastel: what is filled (the banner, a table's header, the sun) a light tint, the words on them dark; the
+    // headings and ornaments a little lighter.
+    // (A pale grey isn't a pastel: the hue kept, its colour raised, then lightened.)
+    const hue = (c, sat, light) => {
+      const [r, g, b] = [0, 2, 4].map((i) => parseInt(c.slice(i, i + 2), 16) / 255), max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+      const h = d === 0 ? 0.62 : max === r ? ((g - b) / d + 6) % 6 / 6 : max === g ? ((b - r) / d + 2) / 6 : ((r - g) / d + 4) / 6;
+      const q = light < 0.5 ? light * (1 + sat) : light + sat - light * sat, p = 2 * light - q;
+      const ch = (t) => { t = (t + 1) % 1; return t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p; };
+      return [h + 1 / 3, h, h - 1 / 3].map((t) => Math.round(ch(t) * 255).toString(16).padStart(2, '0')).join('').toUpperCase();
+    };
+    const tint = { band: [0.55, 0.84], tableHead: [0.5, 0.82], sun: [0.7, 0.75], accent: [0.45, 0.62], line: [0.35, 0.75], head: [0.4, 0.32] };
+    for (const k of ['band', 'head', 'accent', 'tableHead', 'sun', 'line']) if (look[k]) look[k] = spec.soft === 'pastel' ? hue(look[k], ...tint[k]) : calm(look[k]);
     if (look.band) look.bandInk = readableOn(look.band);
     if (look.tableHead) look.tableHeadInk = readableOn(look.tableHead);
   }

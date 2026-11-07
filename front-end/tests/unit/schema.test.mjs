@@ -1871,3 +1871,18 @@ test('a research poster is one, not an essay ("â€¦poster for my honours thesisâ€
   const size = Number(/\/F\d+ ([\d.]+) Tf[^]{0,60}\(Microplastics are everywhere\.\)/.exec(pdf)?.[1]);
   assert.ok(size > 14, `its words grown to fill the page: ${size}`);
 });
+
+test('"use pastel colours" gives light tints of the look\'s hues with dark words on them, not the look greyed (the planner\'s banner came out slate, 2026-11-07); "make it calmer" still mutes', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const { palette } = await import('../../chat/themes.js');
+  const q = 'Make a weekly study planner for my exams in June: biology, chemistry, maths and English';
+  assert.equal(documentTurns([q, 'use pastel colours'])[1].theme.soft, 'pastel');
+  assert.equal(documentTurns([q, 'make it calmer'])[1].theme.soft, true);
+  const rgb = (c) => [0, 2, 4].map((i) => parseInt(c.slice(i, i + 2), 16));
+  for (const name of ['modern', 'garden', 'party']) {
+    const t = palette({ name, soft: 'pastel' }), [r, g, b] = rgb(t.band);
+    assert.ok(Math.min(r, g, b) > 170, `${name}'s band light: ${t.band}`);
+    assert.ok(Math.max(r, g, b) - Math.min(r, g, b) > 30, `${name}'s band a colour, not grey: ${t.band}`);
+    assert.equal(t.bandInk, '1F1F1F', 'dark words on it');
+  }
+});

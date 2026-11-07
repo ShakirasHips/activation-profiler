@@ -1251,7 +1251,7 @@ function slidesPage(ss, title, t) {
   .slide .pic { position: absolute; right: 7%; top: 30%; width: 20%; aspect-ratio: 1; border-radius: 50%; background: #${mix(t.accent, t.paper, 0.84)}; display: grid; place-items: center; }
   .slide .pic svg { width: 62%; height: 62%; }
   .slide.cover { padding: 0; border-top: 0; }
-  .slide.cover .band { position: relative; height: ${((100 * SLIDE_PT.band) / SLIDE_PT.h).toFixed(1)}%; background: #${t.band ?? t.head}; color: #${coverInk(t)}; padding: 0 6.25%; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-end; padding-bottom: ${((100 * 116) / SLIDE_PT.w).toFixed(1)}%; }
+  .slide.cover .band { position: relative; min-height: ${((100 * SLIDE_PT.band) / SLIDE_PT.h).toFixed(1)}%; background: #${t.band ?? t.head}; color: #${coverInk(t)}; padding: 0 6.25%; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-end; padding-bottom: ${((100 * 116) / SLIDE_PT.w).toFixed(1)}%; }
   .slide.cover .art { position: absolute; inset: 0; width: 100%; height: 100%; }
   .slide.cover h2 { position: relative; color: inherit; font-size: 2.3em; margin: 0 0 6px; }
   .slide.cover p { position: relative; margin: 0; font-size: 1.15em; opacity: 0.92; }` : ''}
