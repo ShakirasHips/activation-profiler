@@ -158,6 +158,8 @@ export function layoutAsks(text) {
     ?? new RegExp(`\\b(?:highlight|emphasi[sz]e)\\s+(?:the\\s+)?(${STRESSED})\\b`, 'i').exec(q)
     ?? new RegExp(`\\b(?:put|make|set)\\s+(?:the\\s+|our\\s+|my\\s+)?(?:[a-z]+\\s+)?(${STRESSED})s?\\s+(?:in\\s+)?bold\\b`, 'i').exec(q);
   if (stress) out.stress = stress[1].toLowerCase().replace(/\s+number$/, '');
+  // ("Make the prices bigger" on a menu: the prices larger, as standing out does; it went to the model, 2026-11-07.)
+  else if (/\b(?:the\s+)?prices\b[^.]{0,20}\b(?:bigger|larger|enlarged?|more visible)\b|\b(?:bigger|larger)\s+prices\b/i.test(q)) out.stress = 'price';
   // ("Make the details stand out": the details bigger.)
   if (!stress && /\b(?:details|info(?:rmation)?|when and where|date and time)\s+(?:really\s+)?(?:stand\s+out|pop|more\s+(?:visible|prominent|noticeable))/i.test(q)) out.detailsSize = 'big';
   // Capitals for the title or the headings ("make the title all caps": the model's, 2026-11-07).

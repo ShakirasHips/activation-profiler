@@ -2141,3 +2141,13 @@ test('a slide named in a follow-up ("the title slide", "slide 2") on a document 
   assert.equal(documentTurns([q, 'make it into slides'])[1].kind, 'pptx');
   assert.equal(documentTurns([q, 'turn it into a presentation'])[1].kind, 'pptx');
 });
+
+test('"make the prices bigger" on a menu sets its prices larger, the page\'s (it went to the model, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const q = "Make a menu for our school's cake stall";
+  const md = '---\ntype: menu\nlook: kitchen\n---\n# Cake Stall\n\n## Cakes\n- **Lemon Slice** - Tangy and sweet $2.50\n- **Brownie** - Rich chocolate $3.00\n';
+  const t = documentTurns([q, 'make the prices bigger'])[1];
+  assert.ok(t.restyle && t.theme.layout.stress === 'price');
+  const size = (theme) => Number(/\/F\d+ ([\d.]+) Tf[^]{0,60}\(\$2\.50\)/.exec(new TextDecoder('latin1').decode(makeDocument('pdf', md, q, theme).bytes))?.[1]);
+  assert.ok(size(t.theme) > size(documentTurns([q])[0].theme), `${size(t.theme)} against ${size(documentTurns([q])[0].theme)}`);
+});
