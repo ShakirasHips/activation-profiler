@@ -1949,6 +1949,15 @@ Dear <the person>,
 
 ## Education
 - <a qualification, where and when>`,
+  // A book's or an album's cover: its title, who made it, what it shows (2026-11-07: a novel's cover came back as an
+  // event poster, with a date, a venue and a price).
+  cover: `# <the title>
+<by the author or artist>
+
+::: picture full | <what the cover shows>
+:::
+
+<a short line: the tagline>`,
   // A label or a tag: what it is, who made it, a few details (2026-11-07: a jam label came back as a greeting card,
   // "Dear Friend, … With all my love").
   label: `# <what it is: the product's name>
@@ -1993,7 +2002,7 @@ A section with numbers can have one of these:
 |---|---|
 | <value> | <value> |`,
 };
-const SKELETON_OF = { label: 'label', essay: 'essay', tags: 'tags', chart: 'chart', signup: 'signup', ticket: 'poster', menu: 'menu', flyer: 'poster', poster: 'poster', invitation: 'invitation', card: 'card', certificate: 'certificate', cv: 'cv', businesscard: 'businesscard', programme: 'programme', agenda: 'programme', itinerary: 'programme', planner: 'chart', recipe: 'recipe', letter: 'letter', invoice: 'invoice' };
+const SKELETON_OF = { cover: 'cover', label: 'label', essay: 'essay', tags: 'tags', chart: 'chart', signup: 'signup', ticket: 'poster', menu: 'menu', flyer: 'poster', poster: 'poster', invitation: 'invitation', card: 'card', certificate: 'certificate', cv: 'cv', businesscard: 'businesscard', programme: 'programme', agenda: 'programme', itinerary: 'programme', planner: 'chart', recipe: 'recipe', letter: 'letter', invoice: 'invoice' };
 /** The note for a model answering alone, for the kind asked for (`what`: forms.js's kind or the printed piece; `kind`:
  *  the file). */
 export function schemaNoteAlone(what, kind, { revise = false } = {}) {
@@ -2006,7 +2015,7 @@ Colours, fonts, sizes and where things go are set by the page: never write them 
   return `(Write the document itself and nothing else, in this format. The <…> are slots to fill from the request; copy nothing else from this note.
 
 ---
-type: <what it is: ${shape === 'report' ? 'report, handout, newsletter, letter, ...' : shape === 'essay' ? 'essay' : shape === 'label' ? 'label' : ({ businesscard: 'business card', tags: 'name tags', signup: 'sign-up sheet', ticket: 'ticket', flyer: 'flyer', planner: 'chart' })[what] ?? ({ businesscard: 'business card', tags: 'name tags', signup: 'sign-up sheet' })[shape] ?? shape}>
+type: <what it is: ${shape === 'report' ? 'report, handout, newsletter, letter, ...' : shape === 'essay' ? 'essay' : shape === 'label' ? 'label' : shape === 'cover' ? 'cover' : ({ businesscard: 'business card', tags: 'name tags', signup: 'sign-up sheet', ticket: 'ticket', flyer: 'flyer', planner: 'chart' })[what] ?? ({ businesscard: 'business card', tags: 'name tags', signup: 'sign-up sheet' })[shape] ?? shape}>
 look: <the one that suits it: party (birthdays, children), elegant (weddings, formal), artdeco (1920s, galas, jazz), festive (Christmas), winter (snow), autumn (harvest, Halloween), garden (spring, flowers), ocean (the beach, the sea), outdoors (camping, hiking), kitchen (food), modern (business), plain>
 ---
 ${SKELETONS[shape]}

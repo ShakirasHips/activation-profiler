@@ -1511,3 +1511,13 @@ test('"::: contact" over a sentence keeps the sentence (the 4B\'s price list, 20
   const d = parseDoc('# Pampered Paws\n\n- **Bath** - Wash and dry. $45\n- **Trim** - Nails. $15\n\n::: contact\nBookings are accepted by calling us or emailing the salon.\n:::');
   assert.ok(JSON.stringify(d.blocks).includes('Bookings are accepted by calling us'));
 });
+
+test('a book cover is a cover: its own note (title, author, picture, tagline; the 4B wrote an event poster with a date and a price), and a lighthouse draws a lighthouse (2026-11-07)', async () => {
+  const { whatOf } = await import('../../chat/documents.js');
+  const { schemaNoteAlone } = await import('../../chat/schema.js');
+  const { iconFor } = await import('../../chat/pictures.js');
+  assert.equal(whatOf('Design a book cover for my mystery novel The Lighthouse Keeper by J. Moreno'), 'cover');
+  const note = schemaNoteAlone('cover', 'pdf');
+  assert.ok(note.includes('<by the author or artist>') && !note.includes('::: fields'));
+  assert.equal(iconFor('The Lighthouse Keeper', 'ocean', false), 'lighthouse');
+});

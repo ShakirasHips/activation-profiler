@@ -132,6 +132,8 @@ export const ICONS = {
   tag: [[0, turn(join(poly([8, 32], [62, 32], [92, 50], [62, 68], [8, 68])), -25, 50, 50)], [2, turn(circle(70, 50, 6), -25, 50, 50)], [2, turn(join(rect(18, 44, 30, 4, 2), rect(18, 53, 22, 4, 2)), -25, 50, 50)]],
   // A cookie with its chips ("add a picture of cookies" drew a birthday cake, 2026-11-07).
   cookie: [[0, path('M50 10 C72 10 90 28 90 50 C90 72 72 90 50 90 C28 90 10 72 10 50 C10 28 28 10 50 10 Z')], [2, join(circle(36, 34, 5), circle(60, 30, 4.5), circle(66, 54, 5.5), circle(40, 60, 5), circle(54, 74, 4.5), circle(26, 52, 3.5), circle(72, 72, 3.5))]],
+  // A lighthouse with its beam (a mystery novel's cover drew an umbrella from its fog).
+  lighthouse: [[0, join(poly([42, 34], [58, 34], [64, 88], [36, 88]), rect(40, 22, 20, 12, 2), poly([38, 22], [50, 10], [62, 22]), rect(28, 88, 44, 6, 2))], [2, join(rect(44, 26, 12, 6, 1), poly([40, 52], [60, 52], [61, 60], [39, 60]), poly([38, 72], [62, 72], [63, 80], [37, 80]))], [1, join(poly([60, 24], [96, 14], [96, 34]), poly([40, 24], [4, 14], [4, 34]))]],
   // A carrot, for vegetables (2026-11-07: a farmers market's "basket of vegetables" had none).
   carrot: [[0, path('M30 84 L64 34 C68 28 76 30 78 36 C80 42 76 46 70 50 Z')], [1, join(path('M70 34 C66 22 70 12 76 8 C76 18 74 26 72 32 Z'), path('M74 36 C82 28 90 28 94 30 C88 34 82 38 76 40 Z'), path('M72 34 C74 22 82 16 88 14 C86 22 80 30 74 36 Z'))], [2, join(rect(44, 58, 10, 3, 1.5), rect(52, 47, 9, 3, 1.5))]],
   // A sea turtle from above (2026-11-07: "add a picture of a turtle" had none).
@@ -174,6 +176,7 @@ const WORDS = [
   // (A subject as particular as a dinosaur first: "Dinosaur Adventure" drew a mountain, a dinosaur birthday a cake.)
   ['guitar', /guitar|ukulele|\bbass\b(?![\s-]*(?:fish|ing))/i],
   // (Lowercase in the singular: "Biscuit" and "Cookie" are pets' names, the lost cat's poster.)
+  ['lighthouse', /\blighthouses?\b|\blight ?house keeper\b/i],
   ['carrot', /\bcarrots?\b|\bvegetables?\b|\bveggies?\b|\bveg\b|farmers'? market|\bproduce\b|\bharvest box/i],
   ['turtle', /\b(?:sea )?turtles?\b|\btortoises?\b/i],
   ['cookie', /\b[Cc]ookies\b|\bcookie\b|\b[Bb]iscuits\b|\bbiscuit\b|\b[Cc]hoc(?:olate)?[- ][Cc]hip|\b[Ss]hortbread\b|\b[Mm]acarons?\b|\bCOOKIES?\b/],

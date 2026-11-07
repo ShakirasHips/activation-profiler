@@ -173,6 +173,7 @@ export function judgedTurn(question, kind, form = undefined) {
 
 // The kind of document a request names where it has no form or piece (schema.js's skeletons): a programme.
 const KIND_WORDS = [
+  ['cover', /\b((?:book|album|magazine|cd|record|novel|ebook|e-book) covers?|covers? (?:for|of) (?:my |our |the |a )?(?:[\w-]+ ){0,2}(?:book|novel|album|magazine|zine))\b/i],
   ['label', /\b(labels?|(?:gift|luggage|bag|party bag|swing|price) tags?|door ?hangers?)\b/i],
   ['essay', /\b(essays?|dissertations?|thesis|theses|assignments?|coursework|term papers?|research papers?|literature reviews?|argumentative|persuasive (?:piece|writing))\b/i],
   ['tags', /\b(name (?:tags?|badges?|labels?)|place cards?|badges? for)\b/i],
