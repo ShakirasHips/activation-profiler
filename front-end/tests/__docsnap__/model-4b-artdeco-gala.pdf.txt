@@ -1,32 +1,32 @@
-p1 106,512 F6 41.2 The Golden
-p1 129,467 F6 41.2 Era Gala
-p1 152,450 F7 7.4 An Evening of Elegance and Symmetry
-p1 171,426 F6 9.5 EVENT DETAILS
-p1 36,416 F6 5.0 Date
-p1 56,416 F5 5.3 [Insert Date]
-p1 36,407 F6 5.0 Time
-p1 56,407 F5 5.3 7:00 PM  Late Night
-p1 36,397 F6 5.0 Venue
-p1 56,397 F5 5.3 The Grand Ballroom
-p1 169,379 F6 9.5 THE INVITATION
-p1 92,358 F7 7.9 Beauty is not in the eye of the beholder, but in the mind of the observer.
-p1 194,349 F5 5.0  Walter Crane
-p1 151,335 F5 5.6 Welcome to an unforgettable night of sophistication.
-p1 64,327 F5 5.6 Our gala will feature a symmetrical layout adorned with geometric ornaments in gold and black, celebrating the spirit of the 1920s.
-p1 185,237 F7 4.5 The invitation frame design
-p1 189,215 F6 9.5 AGENDA
-p1 169,206 F5 5.6 7:00 PM: Arrival and Cocktail Hour
-p1 182,196 F5 5.6 8:00 PM: Formal Dinner
-p1 172,187 F5 5.6 10:00 PM: Live Jazz Performance
-p1 176,178 F5 5.6 11:00 PM: Awards Ceremony
-p1 197,156 F6 9.5 RSVP
-p1 36,146 F6 5.0 Name
-p1 90,146 F5 5.3 [Your Name]
-p1 36,137 F6 5.0 Guest List
-p1 90,137 F5 5.3 [Number of Guests]
-p1 36,127 F6 5.0 Dietary Requirements
-p1 90,127 F5 5.3 [None / Vegetarian / Other]
-p1 193,110 F6 6.9 RSVP Now
-p1 188,85 F6 9.5 CLOSING
+p1 104,511 F6 42.0 The Golden
+p1 127,466 F6 42.0 Era Gala
+p1 151,448 F7 7.5 An Evening of Elegance and Symmetry
+p1 171,424 F6 9.7 EVENT DETAILS
+p1 36,414 F6 5.1 Date
+p1 56,414 F5 5.4 [Insert Date]
+p1 36,404 F6 5.1 Time
+p1 56,404 F5 5.4 7:00 PM  Late Night
+p1 36,395 F6 5.1 Venue
+p1 56,395 F5 5.4 The Grand Ballroom
+p1 168,376 F6 9.7 THE INVITATION
+p1 90,355 F7 8.1 Beauty is not in the eye of the beholder, but in the mind of the observer.
+p1 194,345 F5 5.1  Walter Crane
+p1 150,331 F5 5.7 Welcome to an unforgettable night of sophistication.
+p1 61,323 F5 5.7 Our gala will feature a symmetrical layout adorned with geometric ornaments in gold and black, celebrating the spirit of the 1920s.
+p1 185,239 F7 4.6 The invitation frame design
+p1 189,218 F6 9.7 AGENDA
+p1 169,209 F5 5.7 7:00 PM: Arrival and Cocktail Hour
+p1 182,199 F5 5.7 8:00 PM: Formal Dinner
+p1 171,190 F5 5.7 10:00 PM: Live Jazz Performance
+p1 176,180 F5 5.7 11:00 PM: Awards Ceremony
+p1 197,158 F6 9.7 RSVP
+p1 36,148 F6 5.1 Name
+p1 91,148 F5 5.4 [Your Name]
+p1 36,138 F6 5.1 Guest List
+p1 91,138 F5 5.4 [Number of Guests]
+p1 36,129 F6 5.1 Dietary Requirements
+p1 91,129 F5 5.4 [None / Vegetarian / Other]
+p1 193,111 F6 7.0 RSVP Now
+p1 187,86 F6 9.7 CLOSING
 p1 184,57 F5 4.8 Host, The Gala Committee
-p1 162,42 F5 5.6 Thank you for your distinguished presence.
+p1 161,42 F5 5.7 Thank you for your distinguished presence.

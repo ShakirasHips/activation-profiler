@@ -1,19 +1,19 @@
-p1 70,530 F2 37.3 Beach Wedding
-p1 127,490 F2 37.3 Invitation
-p1 57,462 F3 17.4 Join us for a day of love and laughter at
-p1 128,439 F3 17.4 Sunset Beach Resort
-p1 108,284 F3 10.6 A couple walking along the beach at sunset
-p1 41,255 F1 13.1 We are thrilled to invite you to join us for our special day of
-p1 37,236 F1 13.1 celebration at Sunset Beach Resort. This is a day where we
-p1 75,217 F1 13.1 will be together, sharing in the joy of our union.
-p1 36,189 F2 11.8 Date
-p1 86,189 F1 12.4 June 15th, 2025
-p1 36,166 F2 11.8 Time
-p1 86,166 F1 12.4 4:00 PM
-p1 36,144 F2 11.8 Venue
-p1 86,144 F1 12.4 Sunset Beach Resort
-p1 36,122 F2 11.8 Fee
-p1 86,122 F1 12.4 $250 per guest
-p1 36,99 F2 11.8 RSVP
-p1 86,99 F1 12.4 By May 1st
-p1 144,59 F2 16.2 RSVP by May 1st
+p1 68,529 F2 37.8 Beach Wedding
+p1 126,489 F2 37.8 Invitation
+p1 55,460 F3 17.6 Join us for a day of love and laughter at
+p1 126,437 F3 17.6 Sunset Beach Resort
+p1 107,284 F3 10.7 A couple walking along the beach at sunset
+p1 38,259 F1 13.2 We are thrilled to invite you to join us for our special day of
+p1 45,239 F1 13.2 celebration at Sunset Beach Resort. This is a day where
+p1 63,220 F1 13.2 we will be together, sharing in the joy of our union.
+p1 36,192 F2 12.0 Date
+p1 87,192 F1 12.6 June 15th, 2025
+p1 36,169 F2 12.0 Time
+p1 87,169 F1 12.6 4:00 PM
+p1 36,146 F2 12.0 Venue
+p1 87,146 F1 12.6 Sunset Beach Resort
+p1 36,124 F2 12.0 Fee
+p1 87,124 F1 12.6 $250 per guest
+p1 36,101 F2 12.0 RSVP
+p1 87,101 F1 12.6 By May 1st
+p1 143,60 F2 16.4 RSVP by May 1st

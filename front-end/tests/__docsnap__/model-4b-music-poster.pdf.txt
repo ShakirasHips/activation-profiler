@@ -1,7 +1,7 @@
 p1 51,763 F2 40.0 Sunburst Sounds Festival
 p1 165,733 F3 18.6 A Community Music Celebration
 p1 64,539 F1 14.0 Join the neighborhood for a weekend of live music, vintage vibes, and great
-p1 282,518 F1 14.0 food.
+p1 282,519 F1 14.0 food.
 p1 51,488 F2 12.7 Date
 p1 119,488 F1 13.3 Saturday 14 July
 p1 51,464 F2 12.7 Time
@@ -16,7 +16,7 @@ p1 69,373 F1 14.0 Funky Brass Band, The Midnight
 p1 69,352 F1 14.0 Groove
 p1 69,329 F2 14.0 Activities
 p1 131,329 F1 14.0 : Face painting, retro
-p1 69,308 F1 14.0 games, live DJ sets
+p1 69,309 F1 14.0 games, live DJ sets
 p1 327,393 F2 14.0 Food Stalls
 p1 402,393 F1 14.0 : BBQ, ice cream,
 p1 327,373 F1 14.0 artisan coffee
@@ -24,8 +24,8 @@ p1 67,251 F2 29.3 3 Days
 p1 67,230 F1 11.3 Festival Duration
 p1 236,251 F2 29.3 20 Bands
 p1 236,230 F1 11.3 Local Artists
-p1 405,257 F2 22.7 500+ Guests
+p1 405,258 F2 22.7 500+ Guests
 p1 405,237 F1 11.3 Expected Attendance
-p1 77,154 F3 20.0 Music brings us all together, one beat at a time.
+p1 77,155 F3 20.0 Music brings us all together, one beat at a time.
 p1 222,131 F1 12.7  Local Community Leader
-p1 206,75 F2 17.3 Save Your Spot Today
+p1 206,76 F2 17.3 Save Your Spot Today

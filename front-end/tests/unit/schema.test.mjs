@@ -235,3 +235,61 @@ test('designs with the real 4B, 2026-11-07: menus, empty boxes, signatures, titl
   assert.ok(np.includes('/F6 '), "the model's elegant serif kept");
   assert.ok(/0\.788 0\.635 0\.153 rg[^(]*\(Jazz Night\) Tj/.test(np), 'the title in the gold asked for');
 });
+
+test("the 4B's pitch deck and the fuller note, 2026-11-07: slots left unfilled dropped, an untitled deck titled and named from the request, buttons a line, full slides shrunk before split, a dark theme", async () => {
+  const { SCHEMA_NOTE_ALONE } = await import('../../chat/schema.js');
+  const { documentTurns, documentName, schemaSlides } = await import('../../chat/documents.js');
+  const { palette, themeFor } = await import('../../chat/themes.js');
+  // The note shows slots, not values the model copied ("colours: navy and gold" on a poster nobody asked to colour).
+  assert.ok(!/navy|Riverside|Dress code|Smart casual/.test(SCHEMA_NOTE_ALONE));
+  assert.ok(SCHEMA_NOTE_ALONE.includes('never on the ::: line'));
+  const slotted = parseDoc('---\ntype: poster\ncolours: <the colours named>\n---\n# T\n\n::: stats\n- <figure> | <what it counts>\n- 30% | waste\n:::\n\n<words>\n\nKeep <this> line.');
+  assert.equal(slotted.meta.colours, undefined);
+  assert.deepEqual(slotted.blocks.find((b) => b.type === 'stats').tiles, [{ value: '30%', label: 'waste' }]);
+  assert.ok(schemaMarkdown('# T\n\n<words>\n\nKeep <this> line.').includes('Keep <this> line.'));
+  // A deck that begins at "## Slide 1: …": titled and named from the request.
+  const q = 'Make a 6-slide pitch deck for Brewbox, a coffee subscription startup';
+  const deck = '---\ntype: pitch deck\nlook: modern\n---\n\n## Slide 1: The Problem\n\n' + Array.from({ length: 12 }, (_, k) => `- Point ${k}: subscriptions often lead to stale beans or delivery nightmares for customers.`).join('\n') + '\n\n::: quote | "Most people buy coffee they don\'t drink." - Coffee Industry Report 2023\n:::\n\n::: action\nInvest in Brewbox Today\n:::';
+  assert.equal(documentName('pptx', '## Slide 1: The Problem\n\ntext', q), '6-slide-pitch-deck-for-brewbox.pptx');
+  const d = makeDocument('pptx', deck, q);
+  assert.ok(d.html.includes('Pitch deck for Brewbox, a coffee subscription startup'), 'the cover titled from the request');
+  const ss = schemaSlides(parseDoc(deck));
+  assert.ok(ss.some((s) => s.bullets.some((b) => b.text === '→ Invest in Brewbox Today')), 'the button a line');
+  assert.ok(ss.every((s) => !(s.visual?.kind === 'action')));
+  assert.ok(ss.length <= 4, `twelve long points shrunk before split (${ss.length} slides)`);
+  assert.ok(ss.some((s) => s.scale < 1));
+  assert.ok(d.html.includes('— Coffee Industry Report 2023') || ss.some((s) => s.bullets.some((b) => b.text.includes('— Coffee Industry Report 2023'))), "the quote's source out of its words");
+  // A dark theme: dark page, light words, and back.
+  const ts = documentTurns([q, 'use a dark theme', 'go back to a light theme']);
+  assert.equal(ts[1].restyle, true);
+  assert.equal(ts[1].theme.dark, true);
+  assert.ok(!ts[2].theme.dark);
+  const dark = palette(themeFor('use a dark theme', { name: 'modern', main: null, accent: null }));
+  assert.equal(dark.paper, '15181D');
+  assert.equal(dark.ink, 'E4E4E0');
+});
+
+test("the 4B's second round, 2026-11-07: header lines under the header, colour names, a page size only when asked, a design's picture an emblem, a menu's dishes without prices", async () => {
+  const { menuItems } = await import('../../chat/schema.js');
+  const { documentTurns } = await import('../../chat/documents.js');
+  const d = parseDoc('---\ntype: poster\nlook: artdeco\n---\npage: A5; landscape; background: dark navy; text: gold\n---\n# Jazz Night\nA night\n\nWords.');
+  assert.deepEqual(d.meta, { type: 'poster', look: 'artdeco', page: 'A5', orientation: 'landscape', background: 'dark navy', text: 'gold' });
+  assert.equal(d.title, 'Jazz Night');
+  const t = (await import('../../chat/schema.js')).docTheme(d);
+  assert.equal(t.paper, '14263E');
+  // The model's page size unasked is left out; asked, in the request or a follow-up, it is the page's.
+  const pageOf = (pdf) => /\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/.exec(latin(pdf)).slice(1).map(Number);
+  const poster = '---\ntype: poster\npage: A5 landscape\n---\n# Jazz\n\nFriday.';
+  assert.deepEqual(pageOf(makeDocument('pdf', poster, 'Design a poster for a jazz night').bytes), [595.28, 841.89]);
+  assert.deepEqual(pageOf(makeDocument('pdf', poster, 'Design an A5 landscape poster for a jazz night').bytes).map(Math.round), [595, 420]);
+  const ts = documentTurns(['Design a poster for a jazz night', 'make it A5 landscape']);
+  assert.equal(ts[1].restyle, true);
+  assert.deepEqual(pageOf(makeDocument('pdf', '---\ntype: poster\n---\n# Jazz\n\nFriday.', ts[1].about, ts[1].theme, { revise: true }).bytes).map(Math.round), [595, 420]);
+  // A design's picture: an emblem in a ring (curves), not a pale box.
+  const pic = latin(docPdf(parseDoc('---\ntype: poster\n---\n# Jazz\n\n::: picture wide | a saxophone\n:::\n\nFriday.')).bytes);
+  assert.ok(/ c [\d.]+ [\d.]+ [\d.]+ [\d.]+ [\d.]+ [\d.]+ c /.test(pic), 'a ring drawn');
+  // On a menu, dishes in bold without prices are dishes.
+  const m = parseDoc('---\ntype: menu\n---\n# M\n\n- **Avocado Toast**\n  Sliced avocado on rye.\n- **Miso Soup**\n  Miso, tofu and noodles.');
+  assert.deepEqual(menuItems(m.blocks.find((b) => b.type === 'list'), true), [{ name: 'Avocado Toast', desc: 'Sliced avocado on rye', price: '' }, { name: 'Miso Soup', desc: 'Miso, tofu and noodles', price: '' }]);
+  assert.equal(menuItems(m.blocks.find((b) => b.type === 'list'), false), null);
+});

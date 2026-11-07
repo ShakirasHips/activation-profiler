@@ -39,6 +39,11 @@ export function canvas(size) {
     rect(x, y, w, h, fill, stroke = null, lw = 0.8) {
       ops.push(`${fill ? rg(fill) : ''} ${stroke ? `${RG(stroke)} ${lw} w` : ''} ${n2(x)} ${n2(H - y - h)} ${n2(w)} ${n2(h)} re ${fill && stroke ? 'B' : fill ? 'f' : 'S'}`);
     },
+    // A filled circle (four Bézier quarters), its centre at (cx, cy) from the top; `stroke` draws its ring instead.
+    circle(cx, cy, r, fill, stroke = null, lw = 0.8) {
+      const k = 0.5523 * r, X = cx, Y = H - cy;
+      ops.push(`${fill ? rg(fill) : ''} ${stroke ? `${RG(stroke)} ${lw} w` : ''} ${n2(X + r)} ${n2(Y)} m ${n2(X + r)} ${n2(Y + k)} ${n2(X + k)} ${n2(Y + r)} ${n2(X)} ${n2(Y + r)} c ${n2(X - k)} ${n2(Y + r)} ${n2(X - r)} ${n2(Y + k)} ${n2(X - r)} ${n2(Y)} c ${n2(X - r)} ${n2(Y - k)} ${n2(X - k)} ${n2(Y - r)} ${n2(X)} ${n2(Y - r)} c ${n2(X + k)} ${n2(Y - r)} ${n2(X + r)} ${n2(Y - k)} ${n2(X + r)} ${n2(Y)} c ${fill && stroke ? 'B' : fill ? 'f' : 'S'}`);
+    },
     line(x1, y1, x2, y2, colour, lw = 0.8, dash = null) {
       ops.push(`${RG(colour)} ${lw} w ${dash ? `[${dash}] 0 d ` : ''}${n2(x1)} ${n2(H - y1)} m ${n2(x2)} ${n2(H - y2)} l S${dash ? ' [] 0 d' : ''}`);
     },

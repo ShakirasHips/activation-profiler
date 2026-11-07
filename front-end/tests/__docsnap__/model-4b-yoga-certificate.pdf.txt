@@ -1,28 +1,28 @@
-p1 105,770 F2 33.9 Green Leaf Yoga Studio
-p1 173,694 F2 17.0 Annual Membership Certificate
-p1 64,652 F2 24.9 January 1, 2024
-p1 64,634 F1 9.6 Valid From
-p1 317,652 F2 24.8 December 31, 2024
-p1 317,634 F1 9.6 Valid Until
-p1 51,592 F2 10.7 Discount Rate
-p1 136,592 F1 11.3 15% off all classes
-p1 51,572 F2 10.7 Location
-p1 136,572 F1 11.3 Downtown Branch
-p1 51,551 F2 10.7 Address
-p1 136,551 F1 11.3 123 Yoga Lane, Cityville
-p1 55,532 F1 11.9 This certificate certifies that the holder has been granted a special membership status for the
-p1 270,514 F1 11.9 year 2024.
-p1 57,484 F2 10.7 Feature
-p1 112,484 F2 10.7 Details
-p1 57,460 F1 10.7 Offer
-p1 112,460 F1 10.7 15% Discount on All Classes
-p1 57,435 F1 10.7 Period
-p1 112,435 F1 10.7 Jan 1, 2025  Dec 31, 25
-p1 57,410 F1 10.7 Location
-p1 112,410 F1 10.7 Downtown Studio
-p1 57,385 F1 10.7 Terms
-p1 112,385 F1 10.7 Non-transferable, valid for full-price
-p1 112,371 F1 10.7 classes only
-p1 76,186 F3 17.0 Yoga is not about being perfect, it's about being present.
-p1 227,113 F1 10.2 Sarah Jenkins, Studio Manager
-p1 77,72 F2 14.7 Present this certificate at the front desk to claim your discount.
+p1 103,769 F2 34.4 Green Leaf Yoga Studio
+p1 171,692 F2 17.2 Annual Membership Certificate
+p1 64,650 F2 25.2 January 1, 2024
+p1 64,632 F1 9.8 Valid From
+p1 317,650 F2 24.8 December 31, 2024
+p1 317,632 F1 9.8 Valid Until
+p1 51,589 F2 10.9 Discount Rate
+p1 138,589 F1 11.5 15% off all classes
+p1 51,568 F2 10.9 Location
+p1 138,568 F1 11.5 Downtown Branch
+p1 51,548 F2 10.9 Address
+p1 138,548 F1 11.5 123 Yoga Lane, Cityville
+p1 51,527 F1 12.0 This certificate certifies that the holder has been granted a special membership status for the
+p1 269,510 F1 12.0 year 2024.
+p1 57,480 F2 10.9 Feature
+p1 112,480 F2 10.9 Details
+p1 57,455 F1 10.9 Offer
+p1 112,455 F1 10.9 15% Discount on All Classes
+p1 57,429 F1 10.9 Period
+p1 112,429 F1 10.9 Jan 1, 2025  Dec 31, 25
+p1 57,404 F1 10.9 Location
+p1 112,404 F1 10.9 Downtown Studio
+p1 57,379 F1 10.9 Terms
+p1 112,379 F1 10.9 Non-transferable, valid for
+p1 112,365 F1 10.9 full-price classes only
+p1 73,189 F3 17.2 Yoga is not about being perfect, it's about being present.
+p1 226,115 F1 10.3 Sarah Jenkins, Studio Manager
+p1 74,73 F2 14.9 Present this certificate at the front desk to claim your discount.

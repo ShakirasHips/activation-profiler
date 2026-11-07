@@ -97,7 +97,23 @@ function front(text) {
     if (/^\s*---\s*$/.test(lines[i])) { i++; break; }
     const kv = /^\s*([A-Za-z][\w -]{0,30}?)\s*:\s*(.*?)\s*$/.exec(lines[i]);
     if (!kv) { if (lines[i].trim()) break; continue; }
+    // A slot of the note left unfilled ("colours: <the colours named>") isn't a value.
+    if (/^<[^<>]*>$/.test(kv[2].trim())) continue;
     meta[kv[1].toLowerCase().replace(/[ -]+/g, '_')] = kv[2].replace(/^["'](.*)["']$/, '$1').trim();
+  }
+  // Header lines written under the header, before the title ("page: A5; landscape" printed as words, the 4B).
+  // Several on one line ("page: A5; landscape; background: dark navy; text: gold") and a second --- under them.
+  const HEAD = /^\s*(page|look|colou?rs?|columns|font|size|orientation|background|text)\s*:\s*(.+?)\s*$/i;
+  for (; i < lines.length; i++) {
+    if (!lines[i].trim()) continue;
+    if (/^\s*---\s*$/.test(lines[i]) && Object.keys(meta).length) { const next = lines.slice(i + 1).find((l) => l.trim()); if (next && !HEAD.test(next.split(';')[0])) { i++; break; } continue; }
+    const parts = lines[i].split(/\s*;\s*/);
+    if (!HEAD.test(parts[0])) break;
+    for (const part of parts) {
+      const kv = HEAD.exec(part);
+      if (kv) meta[kv[1].toLowerCase()] = kv[2];
+      else if (/^(landscape|portrait)$/i.test(part.trim())) meta.orientation = part.trim().toLowerCase();
+    }
   }
   return { meta, body: lines.slice(i).join('\n') };
 }
@@ -105,12 +121,13 @@ function front(text) {
 // The blocks that hold no blocks of their own.
 // A list whose every item ends in a price, as dishes: [{ name, desc, price }], or null.
 const PRICE_END = /^(.*?)[\s.·…]*[-–—:]?\s*((?:[£$€]|A\$|AU\$|US\$)\s?\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*\.\d{2}(?:\s?(?:€|eur|aud|usd|gbp))?)\s*\)?\s*$/i;
-export function menuItems(b) {
+export function menuItems(b, menu = false) {
   if (b.ordered || b.items.length < 2 || b.items.some((it) => it.sub)) return null;
   const out = [];
   for (const it of b.items) {
     const runs = it.lines.flatMap((ln, j) => (j ? [{ t: ' ' }, ...ln] : ln)), text = plain(runs).trim();
-    const m = PRICE_END.exec(text);
+    // On a menu, a dish named in bold with no price is a dish too (the vegan menu's had none).
+    const m = PRICE_END.exec(text) ?? (menu && runs[0]?.b && runs[0].t.trim() ? [text, text, ''] : null);
     if (!m || /^\[[ xX]?\]/.test(text)) return null;
     let head = m[1].trim().replace(/[\s,;:.(–—-]+$/, ''), name = '', desc = '';
     // The name in bold where it is, else before " - ", ": " or "—".
@@ -148,8 +165,10 @@ function tidyLines(lines) {
   return out;
 }
 
+// A line of the note's slots left unfilled ("- <figure> | <what it counts>", "<words>"): not the document's.
+const SLOTS = /^\s*(?:[-*]\s*)?(?:<[^<>]{1,60}>|[|:,\s])*<[^<>]{1,60}>(?:<[^<>]{1,60}>|[|:,\s])*$/;
 function blocksIn(lines, notes) {
-  lines = tidyLines(lines);
+  lines = tidyLines(lines).filter((l) => !SLOTS.test(l));
   const out = [];
   let md = [];
   const flush = () => {
@@ -501,8 +520,10 @@ export function docSpec(doc) {
 export function docTheme(doc, spec = null) {
   const m = doc.meta;
   const t = palette(spec ?? docSpec(doc));
-  if (m.background && /#?[0-9a-f]{6}/i.test(m.background)) t.paper = m.background.replace('#', '').slice(0, 6).toUpperCase();
-  if (m.text && /#?[0-9a-f]{6}/i.test(m.text)) t.ink = m.text.replace('#', '').slice(0, 6).toUpperCase();
+  // A page or text colour as a hex code or a name ("dark navy", "gold").
+  const hexOf = (v) => (/#?[0-9a-f]{6}\b/i.test(v ?? '') ? /#?([0-9a-f]{6})\b/i.exec(v)[1].toUpperCase() : v ? colourAsks(`in ${v}`).main[0] ?? null : null);
+  if (hexOf(m.background)) t.paper = hexOf(m.background);
+  if (hexOf(m.text)) t.ink = hexOf(m.text);
   if (/serif/i.test(m.font ?? '') && !/sans/i.test(m.font)) t.headFont = t.bodyFont = 'serif';
   else if (/mono|typewriter|courier/i.test(m.font ?? '')) t.headFont = t.bodyFont = 'mono';
   else if (/sans|helvetica|arial|grotesk/i.test(m.font ?? '')) t.headFont = t.bodyFont = 'sans';
@@ -777,13 +798,13 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
       case 'list': {
         // Dishes with their prices ("**Bruschetta** - Toasted sourdough… £6.50", the 4B's menu, 2026-11-07: one
         // run-on line each, centred): the name, the price beside it, what is in it under them, as a menu sets them.
-        const dishes = menuItems(b);
+        const dishes = menuItems(b, /\bmenu\b/i.test(meta.type ?? ''));
         if (dishes) return dishes.map(({ name, desc, price }) => {
           const ns = S(11.5), ds = S(9.5), centre = al === 'centre';
           const dl = desc ? c.wrap(desc, ds, centre ? w * 0.86 : w - S(70), body.i) : [];
           return { h: ns * 1.35 + dl.length * ds * 1.3 + S(7), draw: (x, yy, ww) => {
             if (centre) {
-              const nw = c.width(name, ns, head.b), pw = c.width(price, ns, body.b), gap = S(10), x0 = x + (ww - nw - gap - pw) / 2;
+              const nw = c.width(name, ns, head.b), pw = price ? c.width(price, ns, body.b) : 0, gap = price ? S(10) : 0, x0 = x + (ww - nw - gap - pw) / 2;
               c.text(name, x0, yy + ns, { font: head.b, size: ns, colour: t.head });
               c.text(price, x0 + nw + gap, yy + ns, { font: body.b, size: ns, colour: t.accent });
               dl.forEach((l, i) => c.text(l, x + ww / 2, yy + ns * 1.35 + (i + 0.8) * ds * 1.3, { font: body.i, size: ds, colour: muted(t), align: 'centre' }));
@@ -1127,6 +1148,21 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
   const fmt = (v) => (Math.abs(v) >= 1000 ? `${+(v / 1000).toFixed(1)}k` : `${+v.toFixed(Math.abs(v) < 10 ? 1 : 0)}`);
 
   function pictureAtom(b, w) {
+    // On a design (a poster, an invitation, a card, a menu): no photo, so no empty photo frame; its subject drawn as an
+    // emblem in a ring, between two rules (a pale box with a small icon looked unfinished on every one, 2026-11-07).
+    if (piece && !b.size) {
+      const d = Math.min(w * 0.42, (page.bottom - page.top) * 0.24) * Math.max(0.55, Math.min(1.4, pics));
+      const cap = b.caption ? c.wrap(b.caption, S(8.5), w * 0.8, body.i) : [];
+      return { h: d + S(14) + cap.length * S(11.5), draw: (x, yy, ww) => {
+        const cx = x + ww / 2, cy = yy + d / 2 + S(4), r = d / 2;
+        c.line(x + ww * 0.08, cy, cx - r - S(10), cy, mix(t.accent, t.paper, 0.4), 0.6);
+        c.line(cx + r + S(10), cy, x + ww * 0.92, cy, mix(t.accent, t.paper, 0.4), 0.6);
+        c.circle(cx, cy, r, soft(t, 0.12), mix(t.accent, t.paper, 0.35), 1.2);
+        const is = r * 1.1;
+        c.icon(iconFor(b.about, t.name), cx - is / 2, cy - is / 2, is, t.accent);
+        cap.forEach((l, k) => c.text(l, cx, yy + d + S(16) + k * S(11.5), { font: body.i, size: S(8.5), colour: muted(t), align: 'centre' }));
+      } };
+    }
     const ratio = { tall: 1.25, square: 1, small: 0.75, banner: 0.3, full: 0.75, wide: 0.56 }[b.shape] ?? 0.56;
     const share = { icon: 0.12, quarter: 0.25, third: 0.34, half: 0.5, whole: 1 }[b.size] ?? (b.shape === 'small' ? 0.5 : 1);
     const pw = w * share, ph = Math.min(pw * ratio * pics, (page.bottom - page.top) * (b.shape === 'full' ? 0.85 : 0.55));
@@ -1357,45 +1393,38 @@ Fill it from the request above, not from this example; a short [placeholder] whe
  *  shorthand the 4B copied ("::: stats (- 60% | Brown Material)", the content lost); this one shows each block as it
  *  is written, says what a good one of each kind holds, and forbids what made its designs look unfinished: invented
  *  people, quotes and contact details, web buttons in a printed file, tables and signatures on a poster. */
-export const SCHEMA_NOTE_ALONE = `(Write the document itself and nothing else, in this format.
+export const SCHEMA_NOTE_ALONE = `(Write the document itself and nothing else, in this format. The <…> are slots to fill from the request; copy nothing else from this note.
 
 A header between --- lines:
 ---
-type: poster
-look: elegant
-colours: navy and gold
-page: A5 landscape
+type: <what it is: poster, flyer, invitation, card, menu, certificate, report, newsletter, slides, ...>
+look: <one of modern, elegant, outdoors, ocean, kitchen, party, festive, winter, garden, autumn, artdeco, plain>
 ---
-type is what it is (poster, flyer, invitation, card, menu, certificate, report, newsletter, slides, ...). look is one of modern, elegant, outdoors, ocean, kitchen, party, festive, winter, garden, autumn, artdeco or plain. Add colours, page (A4, A5, letter, square; landscape), font (serif or sans) or columns: 2 only when asked.
+If the request names colours, a page size or columns, put those in the header too, as it names them.
 
-Then Markdown: a # title, a short line under it, ## headings, paragraphs, - lists, | tables |. Other parts open with a ::: line and close with a ::: line, their content on the lines between, never on the ::: line:
+Then Markdown: a # title, a short line under it, ## headings, paragraphs, - lists, | tables |. Other parts open with a ::: line naming the part and close with a ::: line; what is in them goes on the lines between, never on the ::: line:
 ::: stats
-- 30% | of household waste
-- 3 months | to finished compost
+- <figure> | <what it counts>
 :::
-::: chart bar | Visitors by month
-| Month | Visitors |
-|---|---|
-| May | 120 |
-| June | 180 |
+::: chart bar | <title>
+| <label> | <number> |
 :::
 ::: fields
-- Date: Saturday 14 June
-- Place: Riverside Park
+- <name>: <value>
 :::
-::: picture wide | what the picture shows
+::: picture wide | <what the picture shows>
 :::
-::: callout tip | Dress code
-Smart casual.
+::: callout tip | <title>
+<words>
 :::
 ::: bottom
-Bookings: [phone]
+<what sits at the foot>
 :::
 
 What a good one holds:
-- A poster or flyer: the title, a line of what it is, one picture, the when, where and price as fields, two or three short lines, and how to book or contact. No tables, quotes, signatures or boxes.
+- A poster or flyer: the title, a line of what it is, one picture, the when, where and price as fields, two or three short lines, and how to book or contact. No tables, stats, quotes, signatures or boxes.
 - An invitation or card: who it is for and from, the occasion, the date, time and place as fields, and how to reply.
-- A menu: a ## heading for each course and a table of each dish, what is in it and its price.
+- A menu: a ## heading for each course and its dishes as "- <dish> - <what is in it> <price>".
 - A certificate: the title, "presented to" and the name, what it is for, the date, and a signature line for each person named.
 - Slides: a ## heading for each slide, each with three to five points that carry a fact, figure, step or example.
 - A report or handout: ## sections in full sentences with specific facts and figures, a table or chart for numbers.

@@ -17,9 +17,13 @@ export const asksForLook = (text) => STYLE.test(text) || DARK.test(text) || LIGH
 // the details to the bottom" on the 4B's flyer changed nothing), and how many columns.
 const PLACES = [['icon', /\b(hearts?|icons?|symbols?|emblem|motif|logo|pictures?|images?|photos?|cake|star)\b/i], ['title', /\b(title|headline|main heading)\b/i],
   ['details', /\b(details|info(?:rmation)?|the date|date and time|time and place|when and where|the time|the venue|location|address|fields)\b/i]];
+export const PAGE_ASK = /\b(a[3-6]|us letter|letter|legal|square|landscape|portrait|postcard|tabloid)\b/gi;
 const COLUMNS = /\b(one|single|1|two|2|three|3)[- ]columns?\b/i;
 export function layoutAsks(text) {
   const q = String(text ?? ''), out = {};
+  // A page size or way round ("make it A5 landscape"), which the page sets itself.
+  const page = q.match(PAGE_ASK);
+  if (page) out.page = [...new Set(page.map((w) => w.toLowerCase()))].join(' ');
   const cols = COLUMNS.exec(q);
   if (cols) out.columns = { one: 1, single: 1, two: 2, three: 3 }[cols[1].toLowerCase()] ?? Number(cols[1]);
   for (const [part, re] of PLACES) {

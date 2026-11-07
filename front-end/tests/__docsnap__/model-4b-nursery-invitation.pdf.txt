@@ -1,7 +1,7 @@
 p1 36,538 F2 29.9 Tiny Explorers Welcome
 p1 89,515 F3 14.0 A Joyous Nursery Opening Celebration
 p1 54,344 F3 15.0 Every child is a tiny explorer ready to discover
-p1 173,323 F3 15.0 the world.
+p1 173,324 F3 15.0 the world.
 p1 177,295 F2 10.5 Event Details
 p1 47,280 F1 10.5 We are thrilled to invite you to celebrate the arrival of our new nursery!
 p1 135,258 F2 10.5 Date:
@@ -10,10 +10,10 @@ p1 144,240 F2 10.5 Time:
 p1 175,240 F1 10.5 10:00 AM  12:00 PM
 p1 42,223 F2 10.5 Location:
 p1 92,223 F1 10.5 Sunshine Meadow Nursery, 123 Blossom Lane, Happy Valley
-p1 36,199 F2 9.5 Theme
-p1 99,199 F1 10.0 Tiny Explorers
-p1 36,181 F2 9.5 Activity
-p1 99,181 F1 10.0 Play, snacks, and meet the teachers
+p1 36,200 F2 9.5 Theme
+p1 99,200 F1 10.0 Tiny Explorers
+p1 36,182 F2 9.5 Activity
+p1 99,182 F1 10.0 Play, snacks, and meet the teachers
 p1 36,164 F2 9.5 Dress code
 p1 99,164 F1 10.0 Bright colors and comfortable shoes
 p1 82,146 F1 10.5 Please RSVP by Friday, 22nd June via email or phone.

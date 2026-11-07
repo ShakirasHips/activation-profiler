@@ -9,7 +9,7 @@
 import { parse, plain } from './md.js';
 import { zip } from './zip.js';
 import { FACES, RG, circle, clean, n2, pdfFile, pdfText, poly, rg, widthOf, wrap } from './pdf-kit.js';
-import { CSS_FONTS, OFFICE_FONTS, asksForLook, designTheme, mix, palette, themeFor, topicLook } from './themes.js';
+import { CSS_FONTS, OFFICE_FONTS, PAGE_ASK, asksForLook, designTheme, mix, palette, themeFor, topicLook } from './themes.js';
 import { FORMS, formLook, formOf, frontMatter } from './forms.js';
 import { formPdf, invoiceSums } from './layouts.js';
 import { CHANGE_HEAD, STATUS_HEAD, TONE, TOTAL_ROW, changeOf, docPdf, docSpec, docTheme, isSchema, parseDoc, schemaMarkdown, statusTone } from './schema.js';
@@ -1494,6 +1494,10 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     // where) at the top or the bottom, pictures bigger or smaller (the title's size is the PDF's, schema.js).
     const moves = theme?.layout ?? {};
     if (moves.columns) doc.meta.columns = String(moves.columns);
+    // The page's size as asked (the request, or a follow-up's "make it A5 landscape"); one the model chose unasked
+    // left out (the 4B copied the note's "A5 landscape" onto a poster, 2026-11-07).
+    if (moves.page) doc.meta.page = moves.page;
+    else if (!new RegExp(PAGE_ASK.source, 'i').test(String(question ?? ''))) { delete doc.meta.page; delete doc.meta.size; delete doc.meta.orientation; }
     const moved = (bs, test, where) => {
       const take = bs.filter(test), rest = bs.filter((b) => !test(b));
       if (!take.length) return bs;
