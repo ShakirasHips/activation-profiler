@@ -478,3 +478,12 @@ test('"add a picture of a lemon": the page sets what the picture shows (or adds 
   assert.ok(/ c [\d.]+ [\d.]+ [\d.]+ [\d.]+ [\d.]+ [\d.]+ c /.test(pdf), 'a picture added where there was none');
   assert.ok(schemaNoteAlone('poster', 'pdf').includes('dates, times, places'));
 });
+
+test("a design's emblem: what the picture shows, else what the document is about (a science fair had a gift), a flask for science (2026-11-07)", async () => {
+  const { iconFor } = await import('../../chat/pictures.js');
+  assert.equal(iconFor('A vibrant scene of students in lab coats examining colorful models'), 'flask');
+  assert.equal(iconFor('Science Fair'), 'flask');
+  assert.equal(iconFor('a happy crowd', 'party', false), null);
+  const poster = (about) => latin(docPdf(parseDoc(`---\ntype: poster\nlook: party\n---\n# Science Fair\nCome along\n\n::: picture wide | ${about}\n:::\n\nWords.`)).bytes);
+  assert.equal(poster('a happy crowd of visitors'), poster('a flask'), 'the title names it when the picture says nothing');
+});

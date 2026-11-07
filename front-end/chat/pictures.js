@@ -117,6 +117,8 @@ export const ICONS = {
   shield: [[0, path('M50 6 L86 18 L86 46 C86 68 72 84 50 94 C28 84 14 68 14 46 L14 18 Z')], [2, poly([32, 50], [44, 62], [68, 36], [74, 42], [44, 72], [26, 56])]],
   warning: [[0, path('M45 12 C47 8 53 8 55 12 L93 80 C95 84 92 89 88 89 L12 89 C8 89 5 84 7 80 Z')], [2, join(rect(46, 34, 8, 30, 4), circle(50, 75, 5))]],
   fish: [[0, poly([68, 50], [94, 28], [88, 50], [94, 72])], [0, ellipse(44, 50, 32, 20)], [1, path('M36 32 C42 22 52 22 58 32 Z')], [2, circle(28, 46, 4.5)], [1, path('M44 50 C48 58 48 62 44 68 C52 64 54 56 50 50 Z')]],
+  // A flask (a science fair's poster had the party look's gift, 2026-11-07).
+  flask: [[0, path('M38 8 L62 8 L62 15 L58 15 L58 40 L84 82 C87 88 84 93 78 93 L22 93 C16 93 13 88 16 82 L42 40 L42 15 L38 15 Z')], [1, path('M29 64 L71 64 L82 83 C84 87 82 90 78 90 L22 90 C18 90 16 87 18 83 Z')], [2, join(circle(42, 76, 4), circle(56, 70, 3), circle(60, 82, 3.5))]],
   // A lemon (a sign's "add a picture of a lemon", 2026-11-07, had no fruit to draw).
   fruit: [[0, path('M10 54 C12 32 32 20 52 20 C72 20 88 32 90 50 C92 53 94 55 96 56 C94 58 91 59 89 61 C84 78 68 86 50 86 C30 86 14 74 10 60 C8 58 5 57 4 56 C6 55 8 55 10 54 Z')], [2, ellipse(38, 40, 11, 6)], [-1, path('M52 21 C56 10 68 5 78 8 C72 17 62 22 52 21 Z')]],
   leaf: [[0, path('M16 84 C14 44 44 14 88 12 C88 54 62 82 22 84 Z')], [1, path('M18 84 C34 64 52 44 78 22 L81 25 C56 47 38 66 22 86 Z')]],
@@ -179,6 +181,7 @@ const WORDS = [
   ['cake', /\bcake|dessert|celebrat|\bpart(y|ies)\b|birthday/i], ['music', /music|\bsongs?\b|playlist|\bdanc|entertainment|\bjazz|\bband\b|concert|\bgig\b|saxophon|guitar|piano|orchestra|choir|singer|\bdj\b|karaoke|festival/i], ['camera', /photo|camera|picture|memories/i],
   ['cart', /shopping|grocer|\bbuy|purchase|supplies|\bstores?\b/i], ['trash', /trash|waste|garbage|recycl|rubbish|litter/i], ['globe', /\bworld|global|international|language|culture|countr/i],
   ['star', /highlight|feature|\bkey\b|\bbest\b|overview|summary/i], ['clipboard', /checklist|instruction|\blists?\b|requirement|\btasks?\b|to-?do|\bsteps?\b|agenda|\bplan\b|prepar/i],
+  ['flask', /scien(ce|tific|tist)|experiment|\blab\b|laborator|chemi(stry|cal)|physics|\bstem\b|biology/i],
   ['fruit', /\blemons?\b|\blimes?\b|citrus|\bfruits?\b|\boranges?\b|grapefruit|\bapples?\b|\bpeach(es)?\b/i],
   // Times of day and rooms last: words a subject's picture mentions in passing ("a dimly lit room… a crowd enjoying
   // music" drew a bed on a jazz poster, 2026-11-07).
