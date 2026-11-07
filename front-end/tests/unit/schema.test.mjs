@@ -981,3 +981,25 @@ test("a subject's look the request doesn't call for gives way to the one its wor
   const d = parseDoc('---\ntype: invitation\nlook: party\n---\n# Leo\n\n::: details\n**Dress Code:** Dinosaur costumes.\n**Menu:** Nuggets.\n:::');
   assert.deepEqual(d.blocks[0].fields, [['Dress Code', 'Dinosaur costumes.'], ['Menu', 'Nuggets.']]);
 });
+
+test('"make it calmer looking", "make the price stand out more": the page\'s, on the look the flyer has; the note\'s look description and a second header\'s start aren\'t printed; a rewrite\'s made-up look keeps the one before (the 4B\'s yoga flyer, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const { withHeaderOf } = await import('../../chat/schema.js');
+  const { palette } = await import('../../chat/themes.js');
+  const qs = ['Make a flyer for a yoga class in the park every Sunday at 8am, $10 a class', 'make it calmer looking', 'make the price stand out more'];
+  const ts = documentTurns(qs);
+  assert.ok(ts[1].restyle && ts[1].theme.soft && ts[2].restyle && ts[2].theme.soft && ts[2].theme.layout.stress === 'price');
+  // Calmer: the look's colours greyer and lighter.
+  const sat = (c) => { const v = [0, 2, 4].map((i) => parseInt(c.slice(i, i + 2), 16)); return Math.max(...v) - Math.min(...v); };
+  const before = palette({ name: 'outdoors' }), after = palette({ name: 'outdoors', soft: true });
+  assert.ok(sat(after.band) < sat(before.band) && sat(after.accent) < sat(before.accent));
+  const md = '---\ntype: flyer\nlook: outdoors\n---\n# Sunday Yoga\nIn the park\n\nJoin us.\n\n::: fields\n- When: Sundays at 8am\n- Cost: $10 per class\n:::\n\n---\noutdoor: camping, hiking, yoga\n---\ntype: flyer\nlook:';
+  const d = parseDoc(md);
+  assert.deepEqual(d.blocks.map((b) => b.type), ['para', 'fields']);
+  const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, qs[0], ts[2].theme, { revise: true }).bytes);
+  const size = (word) => Number(new RegExp(`/F\\d+ ([\\d.]+) Tf [^\\n]*?Td \\(${word}`).exec(pdf)?.[1]);
+  assert.ok(size('\\$10 per class') > size('Sundays at 8am') * 1.4, 'the price larger than the other details');
+  const w = new TextDecoder().decode(unzip(makeDocument('docx', md, qs[0], ts[2].theme, { revise: true }).bytes).find((f) => f.name === 'word/document.xml').data);
+  assert.match(w, /<w:b\/><w:color w:val="[0-9A-F]{6}"\/><w:sz w:val="34"\/><\/w:rPr><w:t xml:space="preserve">\$10 per class/);
+  assert.equal(withHeaderOf('---\ntype: flyer\nlook: calm, serene, soft\n---\n# Yoga', '---\ntype: flyer\nlook: outdoors\n---\n# Yoga'), '---\ntype: flyer\nlook: outdoors\n---\n# Yoga');
+});

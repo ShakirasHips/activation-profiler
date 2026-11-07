@@ -48,7 +48,7 @@ import { parse, plain } from './md.js';
 import { canvas } from './layouts.js';
 import { FACES, clean, n2, nearest, pictograph, rg, widthOf } from './pdf-kit.js';
 import { artShapes, iconFor, iconShapes, pdfShapes, ART_ROOM } from './pictures.js';
-import { colourAsks, mix, palette, themeFor } from './themes.js';
+import { colourAsks, mix, palette, stressed, themeFor } from './themes.js';
 
 // --- Reading ---
 
@@ -130,7 +130,8 @@ function front(text) {
   // One document: a second header after it (the 4B wrote its poster again three times under the first, each with a
   // header of its own) ends it.
   const body = lines.slice(i).join('\n'), again = /\n\s*(?:---\s*\n\s*)?type\s*:[^\n]*\n\s*(?:look|colou?rs?|page)\s*:/i.exec(body);
-  return { meta, body: again ? body.slice(0, again.index) : body };
+  // (And what its model wrote between a rule and that header: "---", "outdoor: camping, hiking, yoga", the 4B's.)
+  return { meta, body: again ? body.slice(0, again.index).replace(/\n\s*---\s*\n(?:\s*[A-Za-z][\w -]{0,30}\s*:[^\n]*\n?){1,3}\s*$/, '\n') : body };
 }
 
 // The blocks that hold no blocks of their own.
@@ -322,6 +323,9 @@ function blocksIn(lines, notes) {
     if (/^\s*(background|paper|page size|paper size|fonts?|font size|typeface|colou?r palette|palette|layout|border|margins?|columns?|orientation|alignment)\s*:\s*\S/i.test(line)) continue;
     // "Type: Standard Cover Letter", "Size: 11pt": what kind and size it is, as notes under a cover letter.
     if (/^\s*type\s*:\s*.*\b(letter|document|design|layout|template|poster|card|flyer|cv|resume|report)\b/i.test(line) || /^\s*(?:font\s+)?size\s*:\s*\d+(?:\.\d+)?\s*(?:pt|px|points?)\b/i.test(line)) continue;
+    // The note's description of a look echoed ("outdoor: camping, hiking, yoga", the 4B's yoga flyer, 2026-11-07).
+    const echo = /^\s*(outdoors?|garden|kitchen|party|festive|winter|autumn|art ?deco|elegant|modern|ocean|plain)\s*:\s*([a-z][\w ]{0,20}(?:,\s*[a-z][\w ]{0,20}){1,6})\s*$/i.exec(line);
+    if (echo && /\b(camping|hiking|spring|flowers|food|birthdays|children|weddings|formal|1920s|galas|jazz|christmas|snow|harvest|halloween|beach|sea|business)\b/i.test(echo[2])) continue;
     // A heading over notes on the design ("Design Notes"), as the 4B wrote under its name tags.
     if (/^\s*(?:#+\s*)?\**(design|layout|style|formatting) notes?\**\s*:?\s*$/i.test(line)) continue;
     const styled = /^\s*(text|accent|primary|secondary|headings?|title|colou?rs?|theme|style|look|page)(?: colou?r)?\s*:\s*(.+)$/i.exec(line);
@@ -598,6 +602,8 @@ export function parseDoc(text) {
       while (b.rows.length < 15) b.rows.push(b.head.map(() => [{ t: '' }]));
     }
   }
+  // A rule left at the end, before only what sits at the foot (a second header cut away left its ---).
+  for (let k = blocks.length - 1; k >= 0 && (blocks[k].type === 'bottom' || blocks[k].type === 'rule'); k--) if (blocks[k].type === 'rule') blocks.splice(k, 1);
   // Details: a name that is the title again ("Name: Tom Reid" under "# Tom Reid") isn't one, and a placeholder says
   // what goes there ("Email: [placeholder]": "[email]").
   for (const b of blocks) if (b.type === 'fields') {
@@ -620,7 +626,10 @@ export const isSchema = (text) => /^\s*:{3,}\s*\w/m.test(String(text ?? '')) || 
 export function withHeaderOf(text, was) {
   const t = String(text ?? '');
   const own = front(t).meta, old = front(was).meta;
-  if (Object.keys(own).some((k) => KEYS.has(k)) || !Object.keys(old).some((k) => KEYS.has(k)) || !/^\s*(?:---[ \t]*\n\s*)?#\s/.test(t)) return t;
+  // (A look that isn't one, "look: calm, serene, soft" for "make it calmer": the look before.)
+  const known = (l) => LOOK_NAMES.includes(String(l ?? '').toLowerCase().replace(/\s*\(.*?\)\s*/g, ' ').trim().replace(/[\s_-]+/g, ''));
+  if (Object.keys(own).some((k) => KEYS.has(k))) return own.look && !known(own.look) && known(old.look) ? t.replace(/^(\s*look\s*:).*$/m, `$1 ${old.look}`) : t;
+  if (!Object.keys(old).some((k) => KEYS.has(k)) || !/^\s*(?:---[ \t]*\n\s*)?#\s/.test(t)) return t;
   return `---\n${Object.entries(old).map(([k, v]) => `${k}: ${v}`).join('\n')}\n---\n${t.replace(/^\s*---[ \t]*\n/, '')}`;
 }
 
@@ -964,7 +973,9 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
         // A phone number or email asked bigger or smaller where it is a line of its own words ("put the phone number at
         // the bottom in big text": the 4B wrote "Call 0400 111 222" at the foot, 2026-11-07; only the details grew).
         const ds = t.layout?.detailsSize, contact = (l) => ds && (/\S+@\S+\.\w/.test(plain(l)) || plain(l).replace(/[^\d]/g, '').length >= 8 && /\d[\d ()-]{6,}\d/.test(plain(l)));
-        return ls.flatMap((l, k) => richAtoms(contact(l) ? l.map((r) => ({ ...r, b: ds === 'big' || r.b })) : l, w, { al, after: k === ls.length - 1 ? S(7) : 0, ...(contact(l) ? { size: S(10.5) * (ds === 'big' ? 1.7 : 0.85) } : {}) }));
+        // (A price asked to stand out where it is a line's words: "$10 a class".)
+        const hot = (l) => t.layout?.stress && plain(l).length < 90 && stressed(t.layout.stress, '', plain(l));
+        return ls.flatMap((l, k) => richAtoms(contact(l) || hot(l) ? l.map((r) => ({ ...r, b: ds === 'big' || hot(l) || r.b })) : l, w, { al, after: k === ls.length - 1 ? S(7) : 0, ...(contact(l) ? { size: S(10.5) * (ds === 'big' ? 1.7 : 0.85) } : hot(l) ? { size: S(10.5) * 1.5, colour: t.accent } : {}) }));
       }
       case 'list': {
         // Dishes with their prices ("**Bruschetta** - Toasted sourdough… £6.50", the 4B's menu, 2026-11-07: one
@@ -1093,12 +1104,15 @@ function layout(doc, t0, W, H, { piece, scale, centre = false, toc = null, pics 
         const fk = t.layout?.detailsSize === 'big' ? 1.3 : t.layout?.detailsSize === 'small' ? 0.85 : 1, F = (v) => S(v) * fk;
         const kw = Math.min(w * 0.34, Math.max(...b.fields.map(([k]) => c.width(k, F(9.5), body.b))) + F(12));
         return b.fields.flatMap(([k, v]) => {
-          const ls = c.wrap(v || ' ', F(10), w - kw, body.r);
-          return [{ h: ls.length * F(14) + F(4), draw: (x, yy, ww) => {
-            if (al === 'centre' && !k) { c.para(v, x, yy, ww, { font: body.r, size: F(10), colour: t.ink, align: 'centre' }); return; }
-            c.text(k, x, yy + F(11), { font: body.b, size: F(9.5), colour: muted(t) });
-            ls.forEach((l, i) => c.text(l, x + kw, yy + F(11) + i * F(14), { font: body.r, size: F(10), colour: t.ink }));
-            c.line(x, yy + ls.length * F(14) + F(2), x + ww, yy + ls.length * F(14) + F(2), mix(t.paper, t.line, 0.6), 0.4);
+          // The one asked to stand out ("make the price stand out more"): larger, bold, in the accent colour.
+          const hot = stressed(t.layout?.stress, k, v), vs = hot ? 1.6 : 1, vf = hot ? body.b : body.r, vc = hot ? t.accent : t.ink;
+          const ls = c.wrap(v || ' ', F(10) * vs, w - kw, vf);
+          const lh = F(14) * vs, top = F(11) * (hot ? 1.35 : 1);
+          return [{ h: ls.length * lh + F(4), draw: (x, yy, ww) => {
+            if (al === 'centre' && !k) { c.para(v, x, yy, ww, { font: vf, size: F(10) * vs, colour: vc, align: 'centre' }); return; }
+            c.text(k, x, yy + top, { font: body.b, size: F(9.5), colour: muted(t) });
+            ls.forEach((l, i) => c.text(l, x + kw, yy + top + i * lh, { font: vf, size: F(10) * vs, colour: vc }));
+            c.line(x, yy + ls.length * lh + F(2), x + ww, yy + ls.length * lh + F(2), mix(t.paper, t.line, 0.6), 0.4);
           } }];
         // A space under them, as under a paragraph (a CV's details touched the words under them, 2026-11-07).
         }).concat(b.fields.length ? [{ h: S(8), draw: () => {} }] : []);

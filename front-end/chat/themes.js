@@ -8,7 +8,7 @@
 // Asks for a look. Not "looks great" (thanks), "fun" alone or "more" alone (asking for more of the content).
 export const STYLE = /\b(look(?:s|ing)?\s+(?:more\s+|less\s+|a bit\s+|really\s+|very\s+)?(?:vintage|retro|classic|old[- ]fashioned|antique|rustic|modern|elegant|fancy|fun|playful|professional|minimal|festive|wintry|autumnal|tropical|nautical|floral|colou?rful|bright|cute|sleek|formal|cosy|cozy)|themes?|themed|styles?|styled|styling|restyle|redesign|(?:new|different|the|a nicer|a better) design|design it|colou?rs?|colou?rful|colou?red|fonts?|typefaces?|decorat\w*|aesthetic|vibes?|feel|feeling|mood|atmosphere|pretty|prettier|fancy|fancier|cute|cuter|nicer|beautiful|look (?:like|more|nicer|better|prettier|fun|good|great|professional|modern|elegant|festive)|more (?:fun|festive|elegant|professional|modern|playful|colou?rful|stylish)|less (?:plain|boring|bland|dull))\b/i;
 /** Whether a request asks for a look: a style, a colour by name, where something goes, or none ("plain"). */
-export const asksForLook = (text) => STYLE.test(text) || DARK.test(text) || LIGHT.test(text) || MINIMAL.test(text) || FONT.test(text) || PLAIN.test(text) || PICTURES.test(text) || hasColour(colourAsks(text)) || Object.keys(layoutAsks(text)).length > 0;
+export const asksForLook = (text) => STYLE.test(text) || SOFT.test(text) || LOUD.test(text) || DARK.test(text) || LIGHT.test(text) || MINIMAL.test(text) || FONT.test(text) || PLAIN.test(text) || PICTURES.test(text) || hasColour(colourAsks(text)) || Object.keys(layoutAsks(text)).length > 0;
 
 // Where things go, asked of a layout (2026-11-07; the user: "Can you move the heart to the bottom", which the model
 // can't do by rewriting its text): the icon (an invitation's heart, a card's picture) at the top or bottom, left out,
@@ -63,6 +63,11 @@ export function layoutAsks(text) {
   if (sig) out.sign = [`${sig[2].trim()}${sig[1] ? `, ${sig[1].trim()[0].toUpperCase()}${sig[1].trim().slice(1)}` : ''}`];
   const pic = !out.backdrop && PICTURE_OF.exec(q);
   if (pic && !/\b(remove|delete|drop|no|without)\b/i.test(q)) out.picture = pic[1].trim();
+  // A detail made to stand out ("make the price stand out more": the 4B sent it back unchanged, 2026-11-07).
+  const STRESSED = 'price|cost|fee|date|time|phone(?:\\s+number)?|number|address|venue|place|location|email|website|reward|deadline|discount|offer';
+  const stress = new RegExp(`\\b(?:make|have|let|get)\\s+(?:the\\s+|our\\s+|my\\s+)?(${STRESSED})s?\\s+(?:really\\s+|much\\s+)?(?:stand\\s+out|pop|more\\s+(?:visible|prominent|noticeable|obvious|eye-?catching)|easier\\s+to\\s+see|bolder|clearer|eye-?catching)`, 'i').exec(q)
+    ?? new RegExp(`\\b(?:highlight|emphasi[sz]e)\\s+(?:the\\s+)?(${STRESSED})\\b`, 'i').exec(q);
+  if (stress) out.stress = stress[1].toLowerCase().replace(/\s+number$/, '');
   const cols = COLUMNS.exec(q);
   if (cols) out.columns = { one: 1, single: 1, two: 2, three: 3 }[cols[1].toLowerCase()] ?? Number(cols[1]);
   for (const [part, re] of PLACES) {
@@ -75,6 +80,17 @@ export function layoutAsks(text) {
   }
   return out;
 }
+/** Whether a detail (its key and value) is the one asked to stand out (`stress` from layoutAsks). */
+export function stressed(stress, key, value = '') {
+  if (!stress) return false;
+  const k = String(key ?? ''), v = String(value ?? '');
+  const by = { price: /price|cost|fee|entry|tickets?|admission/i, cost: 0, fee: 0, date: /date|when|day/i, time: /time|when|hours/i, phone: /phone|call|mobile|tel|contact/i, number: 0, address: /address|where|venue|place|location/i, venue: 0, place: 0, location: 0, email: /e-?mail|contact/i, website: /web|site|url|online/i, reward: /reward/i, deadline: /deadline|rsvp|closing|by\b/i, discount: /discount|offer|deal|sale|off\b/i, offer: 0 };
+  const alias = { cost: 'price', fee: 'price', number: 'phone', venue: 'address', place: 'address', location: 'address', offer: 'discount' };
+  const re = by[alias[stress] ?? stress];
+  if (re && re.test(k)) return true;
+  if ((alias[stress] ?? stress) === 'price' && !k && /[$£€]\s?\d|\bfree\b/i.test(v)) return true;
+  return false;
+}
 // Asks for pictures, or for none (pictures.js: an icon by each section, the banner's picture).
 const PICTURES = /\b(pictures?|images?|icons?|illustrations?|illustrated|drawings?|graphics|clip ?art|visuals?)\b/i;
 const NO_PICTURES = /\b(?:no|without|remove|drop|lose|fewer|less)\b(?:\s+\w+){0,2}\s+(?:pictures?|images?|icons?|illustrations?|drawings?|graphics|clip ?art|visuals?)\b/i;
@@ -84,6 +100,10 @@ const PLAIN = /\b(plain|no theme|without (?:the |a |any )?(?:theme|style|colou?r
 const NAMES_LOOK = /\b(theme[sd]?|look(?:s|ing)?|retro|old[- ]fashioned|antique|fancy|styles?|styled|feel|vibe|aesthetic|colou?rful|vibrant|bright|playful|fun|modern|elegant|outdoorsy|rustic|festive|wintery|wintry|snowy|autumnal|art ?deco|vintage|sophisticated|classy|playful|tropical|nautical|floral)\b/i;
 // Asks for less of it ("make it more minimal"): the same look, without its pictures and ornaments (it turned an
 // elegant wedding invitation into the modern look's blue banner, 2026-11-07).
+// Calmer colours ("make it calmer looking": the 4B wrote "look: calm, serene, soft", laid out in the default look's
+// navy, 2026-11-07): the same look, its colours muted and lighter (`soft`), until something bolder is asked.
+const SOFT = /\b(calm(?:er|ing)?|serene|peaceful|relax(?:ed|ing)|soothing|tranquil|muted|pastels?|softer|toned?[- ]down|less (?:loud|bright|busy|intense|garish|harsh|bold))\b/i;
+const LOUD = /\b(bolder|brighter|vibrant|vivid|louder|punchier|more (?:colou?rful|bold|bright|striking|vibrant))\b/i;
 const MINIMAL = /\b(minimal(?:ist)?|simpler|cleaner|less busy|less cluttered|understated|subtle|pared[- ]back|stripped[- ]back|declutter)\b/i;
 // Asks for a dark version of the look, or a light one again ("use a dark theme": nothing changed, 2026-11-07).
 const DARK = /\b(dark|night|black)[- ](theme|mode|look|style|background|version|design|colou?rs?)\b|\bin dark\b|\bmake it dark(er)?\b/i;
@@ -282,10 +302,15 @@ export function themeFor(question, prev = null, about = '') {
   // ("remove the picture": its pictures go too, not only the look's art, 2026-11-07: the picture stayed.)
   if (NO_PICTURES.test(q) && !/\bbackground\b/i.test(q) && !STYLE.test(q) && !hasColour(asked)) return prev && { ...prev, pictures: false, nopics: true };
   if (MINIMAL.test(q) && !hasColour(asked) && !topicOf(q.replace(MINIMAL, '')) && !FONT.test(q)) return prev ? { ...prev, pictures: false, nopics: true, minimal: true } : { name: 'plain', named: true, main: null, accent: null, pictures: false, minimal: true };
+  // Calmer, and nothing else of a look: the look as it is, softened.
+  if (SOFT.test(q) && !hasColour(asked) && !topicOf(q.replace(new RegExp(SOFT.source, 'gi'), '')) && !DARK.test(q) && !FONT.test(q)) {
+    const moved = layoutAsks(q);
+    return { ...(prev ?? { name: topicOf(about) ?? 'modern', named: false, main: null, accent: null, pictures: true }), soft: true, ...(Object.keys(moved).length ? { layout: mergeMoves(prev?.layout, moved) } : {}) };
+  }
   // Only where something goes: the look as it is, with that.
   const moves = layoutAsks(q);
   // (A document with no look of the page's, a report, keeps them too: they were dropped, 2026-11-07.)
-  if (!STYLE.test(q) && !hasColour(asked) && !PICTURES.test(q) && !DARK.test(q) && !LIGHT.test(q) && !FONT.test(q)) return Object.keys(moves).length ? { ...(prev ?? { name: topicOf(about) ?? 'modern', named: false, main: null, accent: null, pictures: true }), layout: mergeMoves(prev?.layout, moves) } : prev;
+  if (!STYLE.test(q) && !LOUD.test(q) && !hasColour(asked) && !PICTURES.test(q) && !DARK.test(q) && !LIGHT.test(q) && !FONT.test(q)) return Object.keys(moves).length ? { ...(prev ?? { name: topicOf(about) ?? 'modern', named: false, main: null, accent: null, pictures: true }), layout: mergeMoves(prev?.layout, moves) } : prev;
   // A colour for a part keeps the look ("make the sea purple" on a camping document isn't the ocean look).
   let name = partly && prev ? prev.name : topicOf(q), cycled = false;
   if (!name) {
@@ -313,7 +338,8 @@ export function themeFor(question, prev = null, about = '') {
   const fontAsk = FONT.exec(q);
   const font = fontAsk ? (/sans/i.test(fontAsk[0]) ? 'sans' : /mono|typewriter|courier/i.test(fontAsk[0]) ? 'mono' : 'serif') : prev?.font;
   const less = asked.less.length ? asked.less : same && !colours.length ? prev?.less : undefined;
-  return { name, named, ...(nopics ? { nopics } : {}), ...(dark ? { dark } : {}), ...(minimal ? { minimal } : {}), ...(font ? { font } : {}), ...(less?.length ? { less } : {}), main: colours[0] ?? (same ? prev.main : null), accent: colours[1] ?? (same && !colours.length ? prev.accent : null), pictures: pictures(name), ...(Object.keys(parts).length ? { parts } : {}), ...(Object.keys(layout).length ? { layout } : {}), ...(prev?.card ? { card: true, piece: prev.piece } : {}) };
+  const soft = SOFT.test(q) || (!!prev?.soft && !LOUD.test(q) && !colours.length);
+  return { name, named, ...(soft ? { soft } : {}), ...(nopics ? { nopics } : {}), ...(dark ? { dark } : {}), ...(minimal ? { minimal } : {}), ...(font ? { font } : {}), ...(less?.length ? { less } : {}), main: colours[0] ?? (same ? prev.main : null), accent: colours[1] ?? (same && !colours.length ? prev.accent : null), pictures: pictures(name), ...(Object.keys(parts).length ? { parts } : {}), ...(Object.keys(layout).length ? { layout } : {}), ...(prev?.card ? { card: true, piece: prev.piece } : {}) };
 }
 
 /** A printed piece's look (an invitation, a card, a poster: documents.js's DESIGN), asked for or not: the one its
@@ -360,6 +386,14 @@ export function palette(spec) {
     const near = (c) => c && [0, 2, 4].reduce((d, i) => d + Math.abs(parseInt(c.slice(i, i + 2), 16) - parseInt(away.slice(i, i + 2), 16)), 0) < 140;
     const other = ['accent', 'head', 'band'].map((k) => look[k]).find((c) => c && !near(c)) ?? '4A4F55';
     for (const k of ['band', 'head', 'accent', 'tableHead', 'sun', 'bulletColour', 'line']) if (near(look[k])) look[k] = k === 'line' ? mix(other, look.paper, 0.6) : other;
+  }
+  // Calmer: the look's colours muted toward grey and lightened.
+  if (spec?.soft) {
+    const grey = (c) => { const v = Math.round([0, 2, 4].reduce((n, i) => n + parseInt(c.slice(i, i + 2), 16), 0) / 3).toString(16).padStart(2, '0'); return `${v}${v}${v}`.toUpperCase(); };
+    const calm = (c) => mix(mix(c, grey(c), 0.45), look.paper ?? 'FFFFFF', 0.2);
+    for (const k of ['band', 'head', 'accent', 'tableHead', 'sun', 'line']) if (look[k]) look[k] = calm(look[k]);
+    if (look.band) look.bandInk = readableOn(look.band);
+    if (look.tableHead) look.tableHeadInk = readableOn(look.tableHead);
   }
   // Fewer ornaments: no picture in the banner, no frame, plain rules.
   if (spec?.minimal) Object.assign(look, { art: null, frame: null, rule: look.rule === 'double' ? 'solid' : look.rule, pictures: false });

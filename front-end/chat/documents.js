@@ -9,7 +9,7 @@
 import { parse, plain } from './md.js';
 import { zip } from './zip.js';
 import { FACES, RG, circle, clean, n2, pdfFile, pdfText, poly, rg, widthOf, wrap } from './pdf-kit.js';
-import { CSS_FONTS, OFFICE_FONTS, PAGE_ASK, PICTURE_OF, asksForLook, layoutAsks, colourAsks, designTheme, lookFor, lookSuits, mix, palette, themeFor, topicLook } from './themes.js';
+import { CSS_FONTS, OFFICE_FONTS, PAGE_ASK, PICTURE_OF, asksForLook, layoutAsks, colourAsks, designTheme, lookFor, lookSuits, mix, stressed, palette, themeFor, topicLook } from './themes.js';
 const hasColourAsk = (q) => { const c = colourAsks(q); return c.main.length > 0 || Object.keys(c.parts).length > 0; };
 import { FORMS, formLook, formOf, frontMatter } from './forms.js';
 import { formPdf, invoiceSums } from './layouts.js';
@@ -111,6 +111,8 @@ export function documentTurn(question, prev = null) {
     const moved = layoutAsks(q);
     if (moved.textSize || moved.align || moved.frame || moved.titleSize) said = said.replace(/\b(text|words|writing|fonts?|names?|title|border|frame)\b/gi, '');
     if (moved.frame === 'add') said = said.replace(/\b(add(?:ing)?|put|draw)\b/gi, '');
+    // ("Make the price stand out": the page's.)
+    if (moved.stress) said = said.replace(/\b(price|cost|fee|date|time|phone|number|address|venue|place|location|email|website|reward|deadline|discount|offer)s?\b/gi, '');
     // ("Add a picture of a lemon": the page's to draw, not new words.)
     if ((turn.theme?.layout?.picture || turn.theme?.layout?.backdrop) && PICTURE_OF.test(q)) said = said.replace(PICTURE_OF, '').replace(/\b(add(?:ing)?|put|background)\b/gi, '');
     return kind === prev.kind && !CONTENT.test(said) && !THIN.test(q) && JSON.stringify(turn.theme) !== JSON.stringify(prev.theme) ? { ...turn, restyle: true } : turn;
@@ -422,7 +424,8 @@ function docxSchemaBlock(b, t, ids) {
       }));
       return [wTable(rows, Array(per).fill(w), 60)];
     }
-    case 'fields': return [wTable(b.fields.map(([k, v]) => [wCell(wPara(wRun(k, { b: true, sz: 19, colour: muted }), { after: 0 }), W0 * 0.3, { pad: 60 }), wCell(wPara(wRun(v), { after: 0 }), W0 * 0.7, { pad: 60 })]), [W0 * 0.3, W0 * 0.7])];
+    // (The one asked to stand out: larger, bold, in the accent colour.)
+    case 'fields': return [wTable(b.fields.map(([k, v]) => [wCell(wPara(wRun(k, { b: true, sz: 19, colour: muted }), { after: 0 }), W0 * 0.3, { pad: 60 }), wCell(wPara(stressed(t.layout?.stress, k, v) ? wRun(v, { b: true, sz: 34, colour: t.accent }) : wRun(v), { after: 0 }), W0 * 0.7, { pad: 60 })]), [W0 * 0.3, W0 * 0.7])];
     case 'callout': case 'sidebar': case 'panel': {
       const tone = b.type === 'panel' ? (/#?([0-9a-f]{6})\b/i.exec(b.colour ?? '')?.[1]?.toUpperCase() ?? t.accent) : ({ warning: 'C0392B', caution: 'C0392B', important: 'B5652B', tip: '2E7D32' }[b.tone] ?? t.accent);
       const label = b.title || (b.type === 'callout' && b.tone !== 'box' ? b.tone[0].toUpperCase() + b.tone.slice(1) : '');
