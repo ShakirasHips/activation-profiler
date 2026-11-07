@@ -1584,6 +1584,15 @@ export function formMarkdown(form, f, body) {
  * The document of `kind` from a reply's Markdown: { name, mime, bytes, html (the view in the browser; null where
  * the file itself is viewed, as a PDF is) }; `theme`: its look (documentTurn's `theme`; null: plain).
  */
+/** A length the request asked for ("a 1500-word essay") that the document falls well short of: { words, asked }, or
+ *  null (the 4B wrote 1,068 words for 1,500, 2026-11-07, and nothing said so). */
+export function shortOf(doc, question) {
+  const m = /\b(\d{1,2},?\d{3}|\d{3})[- ]words?\b/i.exec(String(question ?? ''));
+  if (!m) return null;
+  const asked = Number(m[1].replace(',', ''));
+  const words = docMarkdown(doc).replace(/^#+.*$/gm, '').split(/\s+/).filter((w) => /[a-z]/i.test(w)).length;
+  return words < asked * 0.85 ? { words, asked } : null;
+}
 export function makeDocument(kind, markdown, question, theme = null, { revise = false, heard = null } = {}) {
   if ((kind === 'pdf' || kind === 'docx') && isChecklist(question)) markdown = boxItems(markdown);
   // A reply in the layout schema (schema.js: a header of its kind and look, ::: blocks), not a form: laid out from what
@@ -1628,9 +1637,11 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     const doc = parseDoc(markdown);
     // An essay asked for is one: its heading plain, and no tiles or charts (the 4B's university essay had both, of
     // figures it made up; its argument is in the words).
-    if (/\b(essays?|dissertations?|thesis|assignments?|coursework|term papers?|research papers?|literature reviews?)\b/i.test(String(question ?? '')) && kind !== 'pptx' && (!doc.meta.type || /^(report|document|paper|article)$/i.test(doc.meta.type))) {
+    if (/\b(essays?|dissertations?|thesis|assignments?|coursework|term papers?|research papers?|literature reviews?)\b/i.test(String(question ?? '')) && kind !== 'pptx' && (!doc.meta.type || /^(report|document|paper|article|essay|assignment)$/i.test(doc.meta.type))) {
       doc.meta.type = 'essay';
       doc.blocks = doc.blocks.filter((b) => b.type !== 'stats' && b.type !== 'chart');
+      // (In the plain look unless one was asked for: the 4B chose the party look for a history essay.)
+      if (!theme?.named && !theme?.main && !theme?.parts) doc.meta.look = 'plain';
     }
     // A chart asked for, written as a list of figures ("- Bathing: 40%", the 4B's water deck, 2026-11-07: "add a slide
     // with a chart of where household water goes" came back as bullets): drawn as one, where the document has none.
@@ -1837,10 +1848,10 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       if (n > 1 && /<h2\b/.test(html)) html = html.replace(/<h2\b/, `<div style="column-count:${n};column-gap:28px">$&`).replace(/<\/div><\/body>/, '</div></div></body>');
       // (And its line spacing.)
       if (doc.meta.spacing === 'double' || doc.meta.spacing === 'onehalf') html = html.replace('</style>', `.page p, .page li { line-height: ${doc.meta.spacing === 'double' ? 2 : 1.5}; }</style>`);
-      return { name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: docxSchema(doc, t), html, schema: true, words: docMarkdown(doc) };
+      return { name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: docxSchema(doc, t), html, schema: true, words: docMarkdown(doc), short: shortOf(doc, question) };
     }
     if (kind === 'pptx') return { name, mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', bytes: pptxSchema(doc, t), html: slidesHtmlSchema(doc, t), schema: true, words: docMarkdown(doc) };
-    return { name, mime: 'application/pdf', bytes: docPdf(doc, spec).bytes, html: null, schema: true, words: docMarkdown(doc) };
+    return { name, mime: 'application/pdf', bytes: docPdf(doc, spec).bytes, html: null, schema: true, words: docMarkdown(doc), short: shortOf(doc, question) };
   }
   // A reply with a form's header (forms.js): its own layout as a PDF, or its fields set out as Markdown for the rest.
   const fm = frontMatter(markdown);

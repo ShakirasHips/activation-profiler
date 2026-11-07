@@ -1350,3 +1350,15 @@ test('printed things the lists missed are designs, each its own shape: a price l
   assert.equal(documentTurn('label the axes on the chart'), null);
   assert.equal(documentTurn('what is a price list?'), null);
 });
+
+test('an essay is in the plain look unless one is asked for, and a length asked for and missed is reported (the 4B\'s First World War essay, party look, 1,068 words of 1,500, 2026-11-07)', async () => {
+  const { documentTurn, shortOf } = await import('../../chat/documents.js');
+  const q = 'Write a 1500-word essay on the causes of the First World War for a first-year university history course';
+  const para = 'The alliance system bound the great powers together so that a local quarrel could become a general war. ';
+  const md = `---\ntype: essay\nlook: party\n---\n# The Causes of the First World War\n\n${para.repeat(10)}\n\n## Alliances\n${para.repeat(30)}\n\n## Conclusion\n${para.repeat(5)}`;
+  const d = makeDocument('pdf', md, q, documentTurn(q).theme);
+  const plain = makeDocument('pdf', md.replace('look: party', 'look: plain'), q, documentTurn(q).theme);
+  assert.equal(new TextDecoder('latin1').decode(d.bytes), new TextDecoder('latin1').decode(plain.bytes), 'the plain look, not the party\'s');
+  assert.ok(d.short && d.short.asked === 1500 && d.short.words < 1000);
+  assert.equal(shortOf(parseDoc(md), 'Write an essay on the war'), null, 'no length asked: nothing said');
+});

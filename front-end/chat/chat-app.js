@@ -1020,6 +1020,8 @@ function documentCard(reply, turn, text, question, before = null, asked = '') {
   // A change asked for that came back unchanged (the 4B sent a certificate back as it was, 2026-11-07): said, so the
   // same file isn't taken for the change.
   const same = (x) => String(x ?? '').replace(/\s+/g, ' ').trim();
+  // A length asked for and not reached ("a 1500-word essay" of about 1,070): said, with the way to more.
+  if (d.short) card.after(Object.assign(document.createElement('p'), { className: 'nochange', textContent: `About ${d.short.words.toLocaleString()} words, short of the ${d.short.asked.toLocaleString()} asked for. Ask to "make it longer" or for more on a part.` }));
   if (turn.revise && !turn.restyle && before && same(before) === same(text)) card.after(Object.assign(document.createElement('p'), { className: 'nochange', textContent: 'This came back unchanged. Retry, or ask for the change in other words.' }));
 }
 
