@@ -1158,6 +1158,16 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       values in their slots' brackets ("type: <invitation>", "Time: <3:00 PM>"), left slots unfilled and invented a
       date against the request; the page now tells a filled slot from an unfilled one, but its content wants the
       documents package the plan gives it.
+    - *New kinds* (`d8`: a lost-dog poster, a fishing birthday card, a concert programme, a recipe card, a first aid
+      certificate, a book club newsletter, Think on, capped). A concert programme was a Word report of placeholder
+      tiles (a programme is a printed design with a running order now, and "write a program in python" no longer
+      made a Word document), a recipe card's ingredients were tiles and its baking time a chart (recipe, letter and
+      invoice shapes now; every form has one), "a brown labrador" made a poster brown (a colour said of a thing isn't
+      the design's), a lost dog had "Price: Free", "make the ingredients a checklist" came back unchanged (the page
+      boxes a section now), "make the phone number bigger" had no effect (details sized), a certificate's name was
+      barely bigger than its words (set large in italic after "Presented to"), a newsletter was all "[Title]" and
+      "[Author]" (only personal details are placeholders now), and parts of the model's own naming ("::: Member
+      Attendance") lost their names (kept as small headings).
     - *What stays the model's.* Invented details where the request gives none (a "Midnight Quartet", "pony rides", a
       certificate's date), a look that doesn't suit (Christmas for a science certificate, before the looks were
       described), vegetarian dishes not marked as such. Each fault found has a unit test (`schema.test.mjs`,
