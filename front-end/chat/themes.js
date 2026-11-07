@@ -127,6 +127,8 @@ const PARTS = [
   ['frame', /\b(frame|border|edges?)\b/i], ['icons', /\b(icons?|symbols?|hearts?|logo|emblem|motif|seal)\b/i], ['bullets', /\b(bullets?|bullet points?|dots)\b/i],
   ['boxes', /\b(boxes|checkboxes|check ?boxes|ticks?)\b/i],
 ];
+// Words after a colour that make it the design's ("a red and green card", "blue theme", "gold accents").
+const DESIGN_NOUN = /^(and|or|with|theme[sd]?|colou?rs?|colou?red|design|look|style|tones?|shades?|accents?|card|cards|poster|flyer|invitations?|menu|certificate|sign|banner|page|one|ones|please|instead|too|only|scheme|palette|version|edition|on|for|but|then|is|it)$/i;
 /** The colours a request asks for: { main: [hex], parts: { part: hex } }. */
 export function colourAsks(text) {
   const out = { main: [], parts: {}, less: [] };
@@ -138,6 +140,11 @@ export function colourAsks(text) {
       // blue over the look the model chose, 2026-11-07).
       if (m[2] && /^[A-Z]/.test(m[2]) && m.index > 0 && (/\b[A-Z][\w']*\s+$/.test(clause.slice(0, m.index)) || /^\s+[A-Z]/.test(clause.slice(m.index + m[0].length)))) continue;
       const name = m[2]?.toLowerCase();
+      // A colour said of a thing in the request ("a brown labrador", "a red bike"), not of the design: none asked for
+      // (the lost-dog poster came out brown, 2026-11-07). Said of the design, a part, or on its own, it counts.
+      const [, next, then] = /^\s*([A-Za-z]+)?(?:\s+([A-Za-z]+))?/.exec(clause.slice(m.index + m[0].length)) ?? [];
+      const ofDesign = (w) => w && (DESIGN_NOUN.test(w) || PARTS.some(([, re]) => re.test(w)) || Object.hasOwn(COLOURS, w.toLowerCase()));
+      if (name && next && !AS_COLOUR.test(clause.slice(0, m.index)) && !ofDesign(next) && !ofDesign(then)) continue;
       let hex = name ? COLOURS[name] : m[3].slice(1).toUpperCase();
       if (hex.length === 3) hex = [...hex].map((c) => c + c).join('');
       if (m[1]) hex = mix(hex, ...SHADE[m[1].toLowerCase()]);

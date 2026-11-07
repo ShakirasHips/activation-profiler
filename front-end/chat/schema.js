@@ -1519,7 +1519,7 @@ Prices are the request's, or fair ones for the place where it asks for prices an
 ::: fields
 - When: <day, date and time>
 - Where: <the place>
-- Price: <the price, or Free>
+- <another detail the request gives, such as the price>: <its value>
 :::
 
 ::: bottom

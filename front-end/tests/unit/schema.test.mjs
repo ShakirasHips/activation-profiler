@@ -586,3 +586,17 @@ test('"make the phone number bigger": the details set larger by the page (2026-1
   const size = (theme) => Number(/\/F1 ([\d.]+) Tf[^(]*\(0400 222 333\) Tj/.exec(latin(makeDocument('pdf', doc, 'a report about a lost dog', theme, { revise: !!theme }).bytes))[1]);
   assert.ok(size(ts[1].theme) > size(null) * 1.2);
 });
+
+test("a colour said of a thing in the request isn't the design's (\"a brown labrador\" made a lost-dog poster brown); a poster's third detail is the request's (\"Price: Free\" on a lost dog), 2026-11-07", async () => {
+  const { colourAsks } = await import('../../chat/themes.js');
+  const { schemaNoteAlone } = await import('../../chat/schema.js');
+  assert.deepEqual(colourAsks('Make a lost dog poster for Max, a brown labrador').main, []);
+  assert.deepEqual(colourAsks('a poster for my red bike sale').main, []);
+  assert.deepEqual(colourAsks('a red and green Christmas card').main, ['C0392B', '2E8B3E']);
+  assert.deepEqual(colourAsks('make it blue and white').main, ['1F5FAD', 'FFFFFF']);
+  const poster = schemaNoteAlone('flyer', 'pdf');
+  assert.ok(!poster.includes('Price: <the price, or Free>') && poster.includes('<another detail the request gives'));
+  // A field whose name is still a slot, filled: the key is the slot's words taken out.
+  const d = parseDoc('---\ntype: poster\n---\n# Lost Dog\n\n::: fields\n- When: Monday\n- <another detail the request gives, such as the price>: <its value>\n:::');
+  assert.deepEqual(d.blocks[0].fields, [['When', 'Monday']]);
+});
