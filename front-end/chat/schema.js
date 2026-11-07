@@ -1949,6 +1949,23 @@ Dear <the person>,
 
 ## Education
 - <a qualification, where and when>`,
+  // An infographic: a few points, each in a few words and a sentence or two (2026-11-07: the 4B wrote recycling at
+  // home as an event poster, with "When: Every Sunday" and "Where: Your Home Kitchen").
+  infographic: `# <the topic>
+<a line under it>
+
+## <a first point, in a few words>
+<one or two short sentences>
+
+## <a second point>
+<one or two short sentences>
+
+## <a third point>
+<one or two short sentences>
+
+::: callout tip | <a tip>
+<one sentence>
+:::`,
   // A seating plan: each table and its seats (2026-11-07: the 4B drew a grid of guest groups against tables, "Left
   // Side", "(3)", with a guide to using it).
   seating: `# <the event: its seating plan>
@@ -2015,7 +2032,7 @@ A section with numbers can have one of these:
 |---|---|
 | <value> | <value> |`,
 };
-const SKELETON_OF = { seating: 'seating', cover: 'cover', label: 'label', essay: 'essay', tags: 'tags', chart: 'chart', signup: 'signup', ticket: 'poster', menu: 'menu', flyer: 'poster', poster: 'poster', invitation: 'invitation', card: 'card', certificate: 'certificate', cv: 'cv', businesscard: 'businesscard', programme: 'programme', agenda: 'programme', itinerary: 'programme', planner: 'chart', recipe: 'recipe', letter: 'letter', invoice: 'invoice' };
+const SKELETON_OF = { infographic: 'infographic', seating: 'seating', cover: 'cover', label: 'label', essay: 'essay', tags: 'tags', chart: 'chart', signup: 'signup', ticket: 'poster', menu: 'menu', flyer: 'poster', poster: 'poster', invitation: 'invitation', card: 'card', certificate: 'certificate', cv: 'cv', businesscard: 'businesscard', programme: 'programme', agenda: 'programme', itinerary: 'programme', planner: 'chart', recipe: 'recipe', letter: 'letter', invoice: 'invoice' };
 /** The note for a model answering alone, for the kind asked for (`what`: forms.js's kind or the printed piece; `kind`:
  *  the file). */
 export function schemaNoteAlone(what, kind, { revise = false } = {}) {
@@ -2028,7 +2045,7 @@ Colours, fonts, sizes and where things go are set by the page: never write them 
   return `(Write the document itself and nothing else, in this format. The <…> are slots to fill from the request; copy nothing else from this note.
 
 ---
-type: <what it is: ${shape === 'report' ? 'report, handout, newsletter, letter, ...' : shape === 'essay' ? 'essay' : shape === 'label' ? 'label' : shape === 'cover' ? 'cover' : shape === 'seating' ? 'seating plan' : ({ businesscard: 'business card', tags: 'name tags', signup: 'sign-up sheet', ticket: 'ticket', flyer: 'flyer', planner: 'chart' })[what] ?? ({ businesscard: 'business card', tags: 'name tags', signup: 'sign-up sheet' })[shape] ?? shape}>
+type: <what it is: ${shape === 'report' ? 'report, handout, newsletter, letter, ...' : shape === 'essay' ? 'essay' : shape === 'label' ? 'label' : shape === 'cover' ? 'cover' : shape === 'seating' ? 'seating plan' : shape === 'infographic' ? 'infographic' : ({ businesscard: 'business card', tags: 'name tags', signup: 'sign-up sheet', ticket: 'ticket', flyer: 'flyer', planner: 'chart' })[what] ?? ({ businesscard: 'business card', tags: 'name tags', signup: 'sign-up sheet' })[shape] ?? shape}>
 look: <the one that suits it: party (birthdays, children), elegant (weddings, formal), artdeco (1920s, galas, jazz), festive (Christmas), winter (snow), autumn (harvest, Halloween), garden (spring, flowers), ocean (the beach, the sea), outdoors (camping, hiking), kitchen (food), modern (business), plain>
 ---
 ${SKELETONS[shape]}

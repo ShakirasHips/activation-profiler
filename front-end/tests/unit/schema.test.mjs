@@ -1535,3 +1535,15 @@ test('a seating plan is its tables, three to a row on a landscape page, with a l
   const x = (w) => Number(new RegExp(`(-?[\\d.]+) -?[\\d.]+ Td \\(${w}\\)`).exec(pdf)?.[1]);
   assert.ok(x('Table 1') < 300 && x('Table 3') > 300 && x('Table 5') > 550, 'three columns');
 });
+
+test('an infographic has its own note (points, not an event\'s details), and a look\'s name with its description as the type is no type (the 4B\'s recycling infographic, 2026-11-07)', async () => {
+  const { whatOf } = await import('../../chat/documents.js');
+  const { schemaNoteAlone } = await import('../../chat/schema.js');
+  assert.equal(whatOf('Design an infographic about recycling at home'), 'infographic');
+  const note = schemaNoteAlone('infographic', 'pdf');
+  assert.ok(note.includes('<a first point, in a few words>') && !note.includes('::: fields'));
+  const q = 'Make a poster for a trivia night';
+  const a = new TextDecoder('latin1').decode(makeDocument('pdf', '---\ntype: artdeco (1920s, galas, jazz)\nlook: modern\n---\n# Trivia\n\nWords.', q).bytes);
+  const b = new TextDecoder('latin1').decode(makeDocument('pdf', '---\nlook: modern\n---\n# Trivia\n\nWords.', q).bytes);
+  assert.equal(a, b);
+});

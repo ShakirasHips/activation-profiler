@@ -173,6 +173,7 @@ export function judgedTurn(question, kind, form = undefined) {
 
 // The kind of document a request names where it has no form or piece (schema.js's skeletons): a programme.
 const KIND_WORDS = [
+  ['infographic', /\b(infographics?|fact ?sheets? (?:about|on))\b/i],
   ['seating', /\b(seating (?:charts?|plans?)|table plans?|seating arrangements?)\b/i],
   ['cover', /\b((?:book|album|magazine|cd|record|novel|ebook|e-book) covers?|covers? (?:for|of) (?:my |our |the |a )?(?:[\w-]+ ){0,2}(?:book|novel|album|magazine|zine))\b/i],
   ['label', /\b(labels?|(?:gift|luggage|bag|party bag|swing|price) tags?|door ?hangers?)\b/i],
@@ -1745,7 +1746,8 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       for (const b of doc.blocks) if (b.type === 'list') for (const it of b.items) if (/^\s*\[(?:guest|name|placeholder|seat \d+|empty)\]\s*$|^\s*(?:seat \d+:?)?\s*$/i.test(plain(it.lines[0] ?? []))) it.lines = [[{ t: '______________________' }]];
     }
     // A look's name as its kind ("type: modern", the 4B's résumé, 2026-11-07, laid out under a banner): no kind.
-    if (/^(modern|elegant|outdoors|ocean|kitchen|party|festive|winter|garden|autumn|art ?deco|plain|minimal|classic|professional|business)$/i.test(String(doc.meta.type ?? '').trim())) delete doc.meta.type;
+    // (With the note's description of it too: "type: artdeco (1920s, galas, jazz)", an infographic's.)
+    if (/^(modern|elegant|outdoors|ocean|kitchen|party|festive|winter|garden|autumn|art ?deco|plain|minimal|classic|professional|business)$/i.test(String(doc.meta.type ?? '').replace(/\s*\(.*?\)\s*/g, ' ').trim())) delete doc.meta.type;
     if (!doc.meta.type && theme?.piece) doc.meta.type = theme.piece;
     // A generic kind where the request asked for a particular one ("type: poster" for a ticket: laid out on A4).
     if (/^(poster|flyer|document|design)$/i.test(doc.meta.type ?? '') && /^(ticket|card|invitation|certificate|menu|label)$/.test(theme?.piece ?? '')) doc.meta.type = theme.piece;
