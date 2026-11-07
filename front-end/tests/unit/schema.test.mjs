@@ -1063,3 +1063,16 @@ test('"put it in two columns" on a menu uses both, a section kept whole; "(GF)" 
   const d = parseDoc('---\ntype: menu\n---\n# M\n\n- **Avocado Muffin** - Mini muffins, $7.00 (GF)\n- **Toast** - Sourdough, $5.50');
   assert.deepEqual(menuItems(d.blocks[0], true).map((x) => [x.name, x.price]), [['Avocado Muffin (GF)', '$7.00'], ['Toast', '$5.50']]);
 });
+
+test('a chart asked for and written as a list of figures is drawn as a chart; a slide about taps gets a water drop, "the power of" no battery (the 4B\'s water deck, 2026-11-07)', async () => {
+  const { iconFor } = await import('../../chat/pictures.js');
+  const md = '---\ntype: slides\nlook: modern\n---\n# Water Wise\nSaving water\n\n## Where Your Water Goes\n- Bathing: 40%\n- Laundry: 20%\n- Toilet flushing: 30%\n- Cooking: 10%\n\n## Habits\n- Short showers';
+  const asked = 'Make a 6-slide presentation about saving water\nadd a slide with a chart of where household water goes';
+  const html = makeDocument('pptx', md, 'Make a 6-slide presentation about saving water', null, { revise: true, heard: asked }).html;
+  assert.ok(/class="[^"]*chart/.test(html) && !html.includes('Bathing: 40%'), 'a chart');
+  assert.ok(makeDocument('pptx', md, 'Make a 6-slide presentation about saving water', null, { heard: 'Make a 6-slide presentation about saving water' }).html.includes('Bathing: 40%'), 'no chart asked: the list');
+  assert.equal(iconFor('Turn Off the Tap While You Brush'), 'drop');
+  assert.notEqual(iconFor('The Power of Simple Habits'), 'battery');
+  assert.equal(iconFor('power bills'), 'battery');
+  assert.equal(iconFor('Fix Leaks Before They Become Habits'), 'wrench');
+});

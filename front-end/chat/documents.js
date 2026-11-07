@@ -1605,6 +1605,17 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       markdown = markdown.replace(/^(\s*\[address\][ \t]*\n)[ \t]*[A-Z][A-Za-z .'-]{1,30},\s*[A-Z]{2,3}\s+\d{4,5}(?:-\d{4})?[ \t]*\n/m, (m, a, _o, all) => (said.includes(m.slice(a.length).trim()) ? m : a));
     }
     const doc = parseDoc(markdown);
+    // A chart asked for, written as a list of figures ("- Bathing: 40%", the 4B's water deck, 2026-11-07: "add a slide
+    // with a chart of where household water goes" came back as bullets): drawn as one, where the document has none.
+    if (/\b(chart|graph|pie)\b/i.test(`${question ?? ''} ${heard ?? ''}`) && !doc.blocks.some((b) => b.type === 'chart')) {
+      const FIG = /^\s*(.{1,40}?)\s*[:–—-]\s*\$?(\d+(?:[.,]\d+)?)\s*(%|percent)?\s*$/i;
+      const k = doc.blocks.findIndex((b) => b.type === 'list' && !b.ordered && b.items.length >= 3 && b.items.every((it) => !it.sub && FIG.test(it.lines.map(plain).join(' '))));
+      if (k >= 0) {
+        const rows = doc.blocks[k].items.map((it) => FIG.exec(it.lines.map(plain).join(' ')));
+        const pct = rows.some((r) => r[3]);
+        doc.blocks[k] = { type: 'chart', kind: 'bar', title: '', head: ['', pct ? '%' : ''], rows: rows.map((r) => [r[1].replace(/\*+/g, '').trim(), r[2].replace(',', '.')]) };
+      }
+    }
     // A look of an occasion or era the conversation doesn't call for (Christmas for a science-fair certificate, art
     // deco for a primary school assembly, the 4B's, 2026-11-07): the page's pick for the request instead.
     if (doc.meta.look && !theme?.named) doc.meta.look = lookFor(doc.meta.look, `${question ?? ''} ${heard ?? ''}`, theme?.name && lookSuits(theme.name, `${question ?? ''}`) ? theme.name : 'modern');
