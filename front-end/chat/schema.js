@@ -480,8 +480,9 @@ function block(type, name, args, inner, notes) {
         if (key && value) { fields.push([key[1].trim(), value[1].trim()]); k++; continue; }
         // "- Key: Automated lead scoring" with no value: the words alone.
         if (key) { fields.push(['', key[1].trim()]); continue; }
+        // (A time's colon isn't a key's: "14 March, 10:00 AM to 2:00 PM", the 4B, split as "14 March, 10" and "00 AM".)
         const m = /^([^:]{1,40}):\s*(.*)$/.exec(list[k]);
-        fields.push(m ? [m[1].trim(), m[2].trim()] : ['', list[k]]);
+        fields.push(m && !(/\d$/.test(m[1]) && /^\d/.test(m[2])) ? [m[1].trim(), m[2].trim()] : ['', list[k]]);
       }
       // A field whose value is the items under it ("- What we're selling:" over "  - Cupcakes", the 4B's bake sale):
       // them, in a line.
@@ -636,11 +637,15 @@ export function withHeaderOf(text, was) {
 // --- Laying out ---
 
 const PAGES = { a4: [595.28, 841.89], a5: [419.53, 595.28], a3: [841.89, 1190.55], letter: [612, 792], legal: [612, 1008], square: [595.28, 595.28], 'business card': [255.12, 155.91], postcard: [419.53, 297.64], dl: [283.46, 595.28] };
-function pageSize(meta) {
+function pageSize(meta, doc = null) {
   // A card or an invitation is A5 unless a page is named (as the forms make them).
   // A business card is one (85 by 55 mm; it came out on A4).
   // A ticket is a long card (A6, landscape), a business card one (85 by 55 mm; it came out on A4).
-  const p = String(meta.page ?? meta.size ?? (/\b(ticket|voucher|coupon)s?\b/i.test(meta.type ?? '') ? 'postcard landscape' : /business\s*card/i.test(meta.type ?? '') ? 'business card' : /\b(card|invitation|invite|postcard|save the date)\b/i.test(meta.type ?? '') ? 'A5' : 'A4')).toLowerCase();
+  // A certificate is landscape, as certificates are (the form's always was; the schema's was portrait, 2026-11-07),
+  // where it is one: a few lines, no tables, tiles or columns (a membership "certificate" of those was set small).
+  const words = (bs) => bs.reduce((n, b) => n + JSON.stringify(b).split(/\s+/).length, 0);
+  const award = !doc || (!doc.blocks.some((b) => /^(table|stats|columns|chart|split)$/.test(b.type)) && words(doc.blocks) < 140);
+  const p = String(meta.page ?? meta.size ?? (/\b(ticket|voucher|coupon)s?\b/i.test(meta.type ?? '') ? 'postcard landscape' : /\b(certificate|award|diploma)\b/i.test(meta.type ?? '') && award ? 'A4 landscape' : /business\s*card/i.test(meta.type ?? '') ? 'business card' : /\b(card|invitation|invite|postcard|save the date)\b/i.test(meta.type ?? '') ? 'A5' : 'A4')).toLowerCase();
   const px = /(\d{3,5})\s*[x×]\s*(\d{3,5})/.exec(p);
   let [w, h] = px ? (() => { const a = Number(px[1]), b = Number(px[2]), k = 841.89 / Math.max(a, b); return [a * k, b * k]; })()
     : PAGES[Object.keys(PAGES).find((k) => p.includes(k)) ?? 'a4'];
@@ -706,7 +711,7 @@ const muted = (t) => mix(t.ink, t.paper, 0.38);
  */
 export function docPdf(doc, theme = null) {
   const t = docTheme(doc, theme);
-  let [W, H] = pageSize(doc.meta);
+  let [W, H] = pageSize(doc.meta, doc);
   // A small piece (a ticket, a business card) with more on it than its page holds even at its smallest type, on a page
   // its kind chose (none asked for): the next size up, A5 then A4, rather than a second tiny page (the 2B's business
   // cards ran to two, 2026-11-07).

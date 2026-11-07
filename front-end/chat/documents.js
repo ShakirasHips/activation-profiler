@@ -111,6 +111,8 @@ export function documentTurn(question, prev = null) {
     const moved = layoutAsks(q);
     if (moved.textSize || moved.align || moved.frame || moved.titleSize) said = said.replace(/\b(text|words|writing|fonts?|names?|title|border|frame)\b/gi, '');
     if (moved.frame === 'add') said = said.replace(/\b(add(?:ing)?|put|draw)\b/gi, '');
+    // ("Move the date to the top": where the details go, the page's, where the message gives no new value.)
+    if ((moved.details === 'top' || moved.details === 'bottom') && !/\d/.test(q)) said = said.replace(/\b(move|put|place|bring|date|time|venue|address|details|info(?:rmation)?|location|number|phone|contact)\b/gi, '');
     // ("Make the price stand out": the page's.)
     if (moved.stress) said = said.replace(/\b(price|cost|fee|date|time|phone|number|address|venue|place|location|email|website|reward|deadline|discount|offer)s?\b/gi, '');
     // ("Add a picture of a lemon": the page's to draw, not new words.)
@@ -1623,7 +1625,8 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
     const letter = /\bletter\b/i.test(doc.meta.type ?? '');
     // A letter's date the person didn't give ("October 26, 2023", the 4B's, 2026-11-07): the day it is written, as
     // its own was written. Only in the page, where the whole conversation is known (`heard`).
-    if (letter && heard !== null) {
+    // (A certificate's too: the 4B dated Ava's "September 24, 2023".)
+    if ((letter || /\b(certificate|award|diploma)\b/i.test(doc.meta.type ?? '')) && heard !== null) {
       const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
       const now = new Date(), M = MONTHS[now.getMonth()], D = now.getDate(), Y = now.getFullYear();
       const DATE_LINE = /^(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\s+)?(?:(\d{1,2})(?:st|nd|rd|th)?\s+([A-Z][a-z]+),?\s+(\d{4})|([A-Z][a-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4}))$/i;

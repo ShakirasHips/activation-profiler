@@ -1003,3 +1003,17 @@ test('"make it calmer looking", "make the price stand out more": the page\'s, on
   assert.match(w, /<w:b\/><w:color w:val="[0-9A-F]{6}"\/><w:sz w:val="34"\/><\/w:rPr><w:t xml:space="preserve">\$10 per class/);
   assert.equal(withHeaderOf('---\ntype: flyer\nlook: calm, serene, soft\n---\n# Yoga', '---\ntype: flyer\nlook: outdoors\n---\n# Yoga'), '---\ntype: flyer\nlook: outdoors\n---\n# Yoga');
 });
+
+test('a certificate is landscape and its made-up date is today\'s; "move the date to the top" is the page\'s; a time\'s colon isn\'t a detail\'s key (the 4B\'s certificate and science fair, 2026-11-07)', async () => {
+  const { documentTurns } = await import('../../chat/documents.js');
+  const md = '---\ntype: certificate\nlook: modern\n---\n# Certificate of Completion\n\nPresented to\n\n## Ava Brown\n\nFor finishing the Junior Coding Course\n\nSeptember 24, 2023';
+  const q = 'Create a certificate of completion for Ava Brown for finishing the Junior Coding Course';
+  const pdf = new TextDecoder('latin1').decode(makeDocument('pdf', md, q, null, { heard: q }).bytes);
+  assert.match(pdf, /\/MediaBox \[0 0 841\.89 595\.28\]/, 'A4 landscape');
+  assert.ok(!pdf.includes('September 24, 2023') && /\((January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}\)/.test(pdf));
+  assert.ok(new TextDecoder('latin1').decode(makeDocument('pdf', md, q, null).bytes).includes('September 24, 2023'), 'without the conversation: as written');
+  const ts = documentTurns(['Make a poster for a school science fair on 14 March in the school hall', 'move the date to the top', 'add the address 4 Oak Lane at the bottom']);
+  assert.ok(ts[1].restyle && ts[1].theme.layout.details === 'top');
+  assert.ok(!ts[2].restyle, 'a new value is the model\'s');
+  assert.deepEqual(parseDoc('# A\n\n::: fields\n- 14 March, 10:00 AM to 2:00 PM\n- Where: School Hall\n:::').blocks[0].fields, [['', '14 March, 10:00 AM to 2:00 PM'], ['Where', 'School Hall']]);
+});
