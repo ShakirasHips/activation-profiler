@@ -1611,3 +1611,14 @@ test('"Guest 1" seats are lines to write on, and a label for marmalade is a labe
   const d = makeDocument('pdf', '---\ntype: seating\n---\n# Dinner\n\n## Table 1\n- <Guest 1>\n- Guest 2\n\n## Table 2\n- Guest 3\n\n## Table 3\n- Guest 4', q, documentTurn(q).theme, { heard: q });
   assert.ok(!/Guest \d/.test(d.words) && d.words.includes('——————'));
 });
+
+test('the note\'s outline written back unfilled is reported; a header of type and look lines without its --- is a header; a slot "filled" with its own description is unfilled (the 2B\'s book cover, 2026-11-07)', async () => {
+  const { documentTurn } = await import('../../chat/documents.js');
+  const md = 'type: <what it is: cover>\nlook: <the one that suits it: ocean (the beach, the sea), modern (business), plain>\n\n# <the title>\n<by the author or artist>\n\n::: picture full | <what the cover shows>\n:::\n\n<a short line: the tagline>';
+  const d = parseDoc(md);
+  assert.equal(d.meta.type, 'cover');
+  assert.ok(!JSON.stringify(d.blocks).includes('type:') && !JSON.stringify(d.blocks).includes('tagline'));
+  const q = 'Design a book cover for my fantasy novel The Last Dragon by A. Rivers';
+  assert.equal(makeDocument('pdf', md, q, documentTurn(q).theme).outline, true);
+  assert.equal(makeDocument('pdf', '---\ntype: cover\nlook: ocean\n---\n# The Last Dragon\nby A. Rivers\n\n::: picture full | a dragon over a castle\n:::\n\nThe last flight begins.', q, documentTurn(q).theme).outline, false);
+});

@@ -93,6 +93,8 @@ function front(text) {
   // a type or look and a --- closes it.
   const bare = /^\s*(?=(?:type|look)\s*:)/i.exec(s);
   if (bare && /^(?:\s*[A-Za-z][\w -]{0,30}\s*:.*\n){1,8}\s*---[ \t]*(\n|$)/.test(s.slice(bare[0].length))) s = `---\n${s.slice(bare[0].length)}`;
+  // (Nor its closing one: "type: …" and "look: …" over a blank line and the title, the 2B's, printed as words.)
+  else if (bare && /^(?:\s*(?:type|look|page|colou?rs?|font)\s*:.*\n){2,6}\s*\n\s*#\s/i.test(s.slice(bare[0].length))) s = s.slice(bare[0].length).replace(/^((?:\s*(?:type|look|page|colou?rs?|font)\s*:.*\n){2,6})/i, '---\n$1---\n');
   const open = /^\s*---[ \t]*\n/.exec(s);
   if (!open) return { meta: {}, body: s };
   const lines = s.slice(open[0].length).split('\n'), meta = {};
@@ -233,7 +235,8 @@ const isSlot = (v) => (isSlot.set ??= new Set([...Object.values(SKELETONS).flatM
 // A value the model filled but left in its brackets ("<Saturday, 6 June 2027>", "<the restaurant's food is…>", the
 // 2B and 4B): its words; a slot left unfilled: nothing; a tag ("<br>"): as it is.
 // (A slot filled after its own words, "<a short line: Made by Nonna Rosa>", the 4B's label: the value.)
-const slotValue = (inner) => { const m = /^([a-z][a-z' ,]{3,60}):\s*(\S.*)$/.exec(inner.trim()); return m && SLOT_WORDS().some((w) => w.toLowerCase().startsWith(m[1].toLowerCase())) ? m[2] : inner; };
+// (Not where the "value" is the slot's own description, "<a short line: the tagline>": that is unfilled.)
+const slotValue = (inner) => { const m = /^([a-z][a-z' ,]{3,60}):\s*(\S.*)$/.exec(inner.trim()); return m && SLOT_WORDS().some((w) => w.toLowerCase().startsWith(m[1].toLowerCase())) && !SLOT_WORDS().some((w) => w.toLowerCase() === inner.trim().toLowerCase()) ? m[2] : inner; };
 const unslot = (l) => l.replace(/<([^<>]{2,})>/g, (m, raw, at, all, inner = slotValue(raw)) => (/^\/?[a-z][a-z0-9]*(\s[^<>]*)?$/.test(inner) && !/\s/.test(inner.trim()) ? m : isSlot(inner) ? '' : !l.slice(0, at).trim() ? inner[0].toUpperCase() + inner.slice(1) : inner)).replace(/(\S) {2,}/g, '$1 ');
 // A line of the note itself copied into the document (the 4B's Christmas card carried the note's rules paragraph,
 // 2026-11-07): not the document's.

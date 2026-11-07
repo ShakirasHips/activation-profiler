@@ -1663,6 +1663,13 @@ export function withPart(previous, part, reply) {
   if (!now || now.split(/\s+/).length < 5 || at < 0 || text.slice(at, at + was.length) !== was) return previous;
   return text.slice(0, at) + now + text.slice(at + was.length);
 }
+/** Whether a reply is the note's outline written back with its slots unfilled (the 2B's book cover, 2026-11-07:
+ *  "type: <what it is: cover>", "# <the title>", "<by the author or artist>"): nothing of its own in it. */
+export function outlineOnly(markdown, doc) {
+  const slots = (String(markdown ?? '').match(/<[a-z][^<>]{2,80}>/g) ?? []).length;
+  const words = docMarkdown({ ...doc, title: '' }).replace(/^#+.*$/gm, '').split(/\s+/).filter((w) => /[a-z]/i.test(w)).length;
+  return slots >= 3 && words < 12;
+}
 /** A length the request asked for ("a 1500-word essay") that the document falls well short of: { words, asked }, or
  *  null (the 4B wrote 1,068 words for 1,500, 2026-11-07, and nothing said so). */
 export function shortOf(doc, question) {
@@ -1959,10 +1966,10 @@ export function makeDocument(kind, markdown, question, theme = null, { revise = 
       if (n > 1 && /<h2\b/.test(html)) html = html.replace(/<h2\b/, `<div style="column-count:${n};column-gap:28px">$&`).replace(/<\/div><\/body>/, '</div></div></body>');
       // (And its line spacing.)
       if (doc.meta.spacing === 'double' || doc.meta.spacing === 'onehalf') html = html.replace('</style>', `.page p, .page li { line-height: ${doc.meta.spacing === 'double' ? 2 : 1.5}; }</style>`);
-      return { name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: docxSchema(doc, t), html, schema: true, words: docMarkdown(doc), short: shortOf(doc, question), unmatched: doc.unmatched ?? [] };
+      return { name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: docxSchema(doc, t), html, schema: true, words: docMarkdown(doc), short: shortOf(doc, question), unmatched: doc.unmatched ?? [], outline: outlineOnly(markdown, doc) };
     }
-    if (kind === 'pptx') return { name, mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', bytes: pptxSchema(doc, t), html: slidesHtmlSchema(doc, t), schema: true, words: docMarkdown(doc), unmatched: doc.unmatched ?? [] };
-    return { name, mime: 'application/pdf', bytes: docPdf(doc, spec).bytes, html: null, schema: true, words: docMarkdown(doc), short: shortOf(doc, question), unmatched: doc.unmatched ?? [] };
+    if (kind === 'pptx') return { name, mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', bytes: pptxSchema(doc, t), html: slidesHtmlSchema(doc, t), schema: true, words: docMarkdown(doc), unmatched: doc.unmatched ?? [], outline: outlineOnly(markdown, doc) };
+    return { name, mime: 'application/pdf', bytes: docPdf(doc, spec).bytes, html: null, schema: true, words: docMarkdown(doc), short: shortOf(doc, question), unmatched: doc.unmatched ?? [], outline: outlineOnly(markdown, doc) };
   }
   // A reply with a form's header (forms.js): its own layout as a PDF, or its fields set out as Markdown for the rest.
   const fm = frontMatter(markdown);
