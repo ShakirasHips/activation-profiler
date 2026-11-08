@@ -105,6 +105,10 @@ jobs:
       - name: Build
         if: env.SKIP != 'true' && matrix.site == 'built'
         working-directory: front-end
+        # onnxruntime-node (through @huggingface/transformers) fetches CUDA binaries from GitHub's releases as it
+        # installs, which nothing here uses; GitHub answered 504 for them through a release on 2026-11-08.
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
         run: npm ci && npm run build
 
       - name: Browser tests

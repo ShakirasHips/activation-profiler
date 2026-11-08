@@ -25,7 +25,8 @@ URL=$(output Url)
 # binary types nor files over 10 MB, such as the voice runtime's 21.6 MB, 2.9 MB compressed).
 # Assets go first, so no page names one that isn't there yet. The pages (404.html is what CloudFront answers for
 # any address that has nothing) and the files bots and browsers ask for by name are checked on every load.
-(cd front-end && npm ci --no-audit --no-fund > /dev/null && npm run build > /dev/null)
+# (Without onnxruntime-node's CUDA binaries, which the site doesn't use: test.yml's Build step.)
+(cd front-end && ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci --no-audit --no-fund > /dev/null && npm run build > /dev/null)
 DIST=front-end/dist
 type_of() {
   case "$1" in
