@@ -145,7 +145,10 @@ file's "Current state" if that changes.
   *Sharing more than the products*; where the browser has relaxed SIMD, the 4-bit products take their inputs at 8 bits,
   a third faster on one thread, KL 0.0009, *Inputs at 8 bits*; with three helpers or more it drafts the token after
   next with Qwen3.5's MTP head, 1.1-1.3x, *Drafting the token after next*) and on the GPU about 193 tokens/s, 1.1x more with drafting where its guesses are kept (138–141
-  before 2026-11-04's fused kernels, sparse readback and drafting there; *The GPU: fewer dispatches*). Since 2026-11-02 (release
+  before 2026-11-04's fused kernels, sparse readback and drafting there; *The GPU: fewer dispatches*). Firefox's
+  WebGPU answered each token's readback only on its 100 ms poll (at most 10 tokens/s); since 2026-11-08 (not released
+  yet) the page submits nothing every millisecond while it waits there, a readback 100 -> 3 ms (`docs/chat.md`,
+  *Firefox's 100 ms wait for the GPU*). Since 2026-11-02 (release
   `site-20261101-2157`) it answers with its own packages (below), and Think (settings, on by default since 2026-11-02;
   Auto, On or Off since 2026-11-06, Auto the default on phones: the model says first whether a question wants
   thinking through, `ChatSession.needsThinking`, `docs/chat.md` *Think on Auto*; a "thinking tokens" menu caps it,

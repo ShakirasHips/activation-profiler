@@ -900,6 +900,23 @@ const MAX_GROUPS = 65535;
 // the likeliest), at most SLOTS a chunk of 1,024 tokens (past that, every logit is read).
 const CUT = 4, SLOTS = 64;
 
+// The next task: a message on a channel of its own, which browsers don't hold back as they do a timer set from a
+// timer (as chat-model.js's tick). In Node the port is held open only while a tick waits.
+const tick = (() => {
+  if (typeof MessageChannel === 'undefined') return () => new Promise((r) => setTimeout(r, 0));
+  const ch = new MessageChannel(), waiting = [];
+  ch.port1.onmessage = () => {
+    waiting.shift()();
+    if (!waiting.length) ch.port1.unref?.();
+  };
+  ch.port1.unref?.();
+  return () => new Promise((r) => {
+    waiting.push(r);
+    ch.port1.ref?.();
+    ch.port2.postMessage(0);
+  });
+})();
+
 export class ChatGpu {
   /**
    * The model in `memory` (the WebAssembly module's, where ChatModel loaded the file at `file`, `bytes` long) on the
@@ -930,7 +947,40 @@ export class ChatGpu {
     await m.compiling;
     const e = await device.popErrorScope();
     if (e) throw new Error(`the GPU refused the model: ${e.message}`);
+    m.nudge = await ChatGpu.pollsSlowly(device);
     return m;
+  }
+
+  /** Whether the device answers a wait (a map, onSubmittedWorkDone) only when the browser next polls it. Firefox
+   *  polls every 100 ms, or after a submit (bug 1870699), so each token waited 100 ms there for its logits. Timed on
+   *  an empty submit once the queue is idle: 100 ms in Firefox 159, 0.02 ms in Dawn. */
+  static async pollsSlowly(device) {
+    device.queue.submit([]);
+    await device.queue.onSubmittedWorkDone();
+    const t = performance.now();
+    device.queue.submit([]);
+    await device.queue.onSubmittedWorkDone();
+    return performance.now() - t > 20;
+  }
+
+  /** The staging buffer's first `bytes` once the GPU has written them. Where the device answers only when polled
+   *  (`nudge`), an empty submit every millisecond makes it poll: a token's readback in Firefox 159, 100 ms -> 3 ms. */
+  async read(bytes) {
+    const mapped = this.staging.mapAsync(GPUMapMode.READ, 0, bytes);
+    if (this.nudge) {
+      let done = false;
+      mapped.then(() => (done = true), () => (done = true));
+      for (let last = performance.now(); !done; await tick()) {
+        if (performance.now() - last >= 1) {
+          this.device.queue.submit([]);
+          last = performance.now();
+        }
+      }
+    }
+    await mapped;
+    const got = new Float32Array(this.staging.getMappedRange(0, bytes).slice(0));
+    this.staging.unmap();
+    return got;
   }
 
   /** A buffer of `size` bytes, or a clear error where the device allows smaller ones (a refused buffer is invalid, not
@@ -1408,9 +1458,7 @@ export class ChatGpu {
       this.run(steps, info, [A.guess, bytes]);
       s.len += R;
       s.pending = true;
-      await this.staging.mapAsync(GPUMapMode.READ, 0, bytes);
-      const got = new Float32Array(this.staging.getMappedRange(0, bytes).slice(0));
-      this.staging.unmap();
+      const got = await this.read(bytes);
       const ids = new Uint32Array(got.buffer);
       const logits = [];
       for (let r = 0; r < 2; r++) {
@@ -1429,9 +1477,7 @@ export class ChatGpu {
     const candBytes = 4 * this.candLen;
     this.run(steps, info, sparse ? [A.cand, candBytes] : null);
     s.len += R;
-    await this.staging.mapAsync(GPUMapMode.READ, 0, sparse ? candBytes : 4 * vocab);
-    const got = new Float32Array(this.staging.getMappedRange(0, sparse ? candBytes : 4 * vocab).slice(0));
-    this.staging.unmap();
+    const got = await this.read(sparse ? candBytes : 4 * vocab);
     if (!sparse) return got;
     return this.expand(got, new Uint32Array(got.buffer), 0) ?? (await this.readLogits(0));
   }
@@ -1488,10 +1534,7 @@ export class ChatGpu {
     const e = this.device.createCommandEncoder();
     e.copyBufferToBuffer(this.work, 4 * (this.at.logits + row * this.vocab), this.staging, 0, 4 * this.vocab);
     this.device.queue.submit([e.finish()]);
-    await this.staging.mapAsync(GPUMapMode.READ, 0, 4 * this.vocab);
-    const logits = new Float32Array(this.staging.getMappedRange(0, 4 * this.vocab).slice(0));
-    this.staging.unmap();
-    return logits;
+    return this.read(4 * this.vocab);
   }
 
   /** A hybrid model's layers for a step of `R` rows of `s`, into `steps`. */

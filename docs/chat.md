@@ -144,6 +144,21 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     about half the time: with the pause rule (below) greedy replies on four prompts 5.74 -> 5.14 ms a token (1.12x: a
     story with 37% of guesses kept 4.93 -> 4.95, a canvas page with 71% 4.70 -> 4.25, a Think reply 5.59 -> 4.50, the
     law package 7.75 -> 6.88), sampled at 0.7 5.57 -> 5.27 (1.06x).
+- **Firefox's 100 ms wait for the GPU** (2026-11-08; the user: "webgpu on firefox seems slow"). Firefox answers a
+  wait on the GPU (`mapAsync`, `onSubmittedWorkDone`) only when it next polls the device, on a 100 ms timer or after
+  a submit (`WebGPUParent`'s `POLL_TIME_MS`; Mozilla's bug 1870699, assigned, waiting on wgpu changes), so every
+  token waited 100 ms there for its logits: at most 10 tokens/s on the GPU. Timed with 137 tiny dispatches and a
+  256-byte readback, so the GPU's own work is next to nothing (Firefox 159.0.1 and Dawn's Node package on the RTX
+  4090, Linux): an empty submit's `onSubmittedWorkDone` 100 ms in Firefox against 0.016 ms in Dawn, a map 100 ms
+  against 0.024, the token-like step 100 ms against 0.28; encoding and submitting cost next to nothing in both.
+  `ChatGpu.create` now times an empty submit once the queue is idle (`pollsSlowly`: over 20 ms means the timer is
+  there; 110 ms once in Firefox, at load), and where it is, `read` submits nothing every millisecond while a map
+  waits, yielding on a channel of its own in between: the token-like step through `read` 100 -> 3 ms in Firefox (in
+  a worker, as the page), while Dawn finds no timer and never submits. Without the millisecond between submits it
+  jammed Firefox (200 readbacks hadn't finished after two minutes) and slowed Dawn's 0.3 -> 10 ms. While it waits
+  in Firefox the worker keeps one core busy (a token's GPU time, about 5 ms). A whole reply in Firefox hasn't been
+  timed yet (the GPU was busy with another job). `tests/unit/gpu-read.test.mjs` checks `read` and `pollsSlowly` on
+  stand-in devices.
 - **Drafting the token after next** (2026-11-04, the CPU with three helpers or more; the GPU since the same evening,
   above): Qwen3.5's checkpoint has a
   multi-token prediction head (`mtp.*`: fc over the normed embedding of the next token and the normed final hidden
