@@ -241,7 +241,8 @@ file's "Current state" if that changes.
   Word and slides; 2,000 DocLayNet pages and 2,000 Crello designs round-trip through it (words 90.8%/92.7%, one page kept 97%/99%); a documents
   package on it was made, with Claude reading the data before training and the answers blind after
   (`docs/chat.md` *The layout schema*). Released 2026-11-08 behind a switch (`?schema=1`), then **on for everyone** the
-  same day (`?schema=0` turns it off for a browser; *For everyone*): the 0.8B's documents package (`docschema`, 233 of
+  same day (bundle `site-20261108-0051`, Release back-end 42434084739, Release front-end 42434505018; `?schema=0` turns
+  it off for a browser; *For everyone*): the 0.8B's documents package (`docschema`, 233 of
   235 held-out documents fit to use, 17 without) is published and asked for by name, never routed to; a change to a
   document's words is asked of it as a new request of everything asked so far (`freshRequest`: 7 of 9 changes made,
   each document whole; with the document before it made 1 of 5) keeping the look it had (`withStyleOf`); the 2B
