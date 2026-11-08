@@ -215,6 +215,60 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   buffer that long is near what a driver allows: the amdgpu driver reset the GPU on one of 10 s); 4-bit products
   with 8-bit inputs (`dot4U8Packed` where WGSL has `packed_4x8_integer_dot_product`), for GPUs where the arithmetic
   is the limit, as on the Radeon.
+- **The GPU's 4-bit products with 8-bit inputs, rows together, drafting encoded ahead** (2026-11-08, the same evening;
+  the user: "how can we make it go faster", then "yes do 1, 2, 3, 4"). On the Radeon 80% of a 4-bit product was
+  arithmetic: of `matvec4`'s 968 us, loading the weights and scales took 192 and staging its input 127 (each timed
+  alone), the rest unpacking each weight into a float and multiplying it. In `chat-gpu.js`:
+  - *Inputs at 8 bits* (`q8Kernels`: `qmatvec`, `qmatvec4`, `qgate_up_norm`, where `navigator.gpu.wgslLanguageFeatures`
+    has `packed_4x8_integer_dot_product`: Dawn on the RTX 4090 and the Radeon, Firefox 157, Chrome): a 4-bit
+    product's inputs rounded as the CPU's `quantize8` rounds them (groups of 32 scaled so the largest is 127, half
+    away from zero), and a group of 32 weights times its inputs exact in i32, `dot4I8Packed` taking four of a word's
+    nibbles as stored (`w & 0x0F0F0F0F`, `(w >> 4) & ...`) against four inputs at once, 8 · Σ q off for their + 8, then
+    times both scales. The inputs are normed and rounded in the workgroup, eight threads a group of 32 (one thread a
+    group made `qmatvec4` slower than the float kernel on the RTX 4090); an 8-bit matrix in a `qmatvec4` (a DeltaNet
+    layer's b and a) takes its inputs as floats, normed as they are read, and the output layer stays on `matvec`, as
+    the CPU's do. Quality on 1,722 tokens of held-out teacher answers, read a token at a time against the float
+    kernels: KL 0.0011, the same likeliest token 98.5%, perplexity 5.142 -> 5.144 (the CPU's 8-bit inputs: 0.0009,
+    98.6%, 4.930 -> 4.934).
+  - *Rows together*: a workgroup takes up to 8 rows of a step (4 where a tile of the input is 64 groups: `q8Rows`),
+    each weight read and unpacked once for all of them, each row's sums apart and in the same order, so a row's
+    numbers are the same alone, in a prompt or in a speculative step (greedy replies the same with drafting, going
+    back exact). Reading a prompt in 64-row steps 1,107 -> 2,393 tokens/s on the RTX 4090; on the Radeon in 8-row
+    steps 18 -> 90 (a 64-row step had taken about 4 s there, near the driver's 10 s).
+  - *Which*: `ChatGpu.tune`, once the file is on the GPU, times six one-token steps each way in turn (the first two
+    a warm-up) and keeps the 8-bit inputs unless they write half as slow again (a GPU emulating the dot product;
+    another program on the GPU moved a closer call by a third); a conversation keeps the one chosen. The RTX 4090's
+    steps are about level (1.81 against 1.79 ms a step's pass), the Radeon's 24 against 56 ms. If the after-load
+    check (`selfCheck`) fails with 8-bit inputs, the worker tries the float kernels before the CPU.
+  - *Drafting*: a speculative step's next is encoded while it runs, both ways it can go (its guess kept: two rows on,
+    held back, the head going on from two rows; dropped: one), each in a region of the parameter buffer of its own
+    (`PARAM_REGIONS`; `prepareDrafts`, `takeAhead` comparing what each depends on: `aheadKey`), from a view of the
+    sequence as it will be (`Object.create(s)`; not where the head's keys need more room). The head's embedding and
+    two input norms are one dispatch (`head_in`, the norms' weights copied into the work buffer beside the
+    embedding's window), its last norm folded into its draft product (`mv4`), the logits read from the final hidden
+    states kept for the head instead of normed twice, and a speculative step's two rows' `logit_max` and
+    `logit_pick` one dispatch each. A speculative step 3.1-3.3 -> 2.3-2.5 ms on the RTX 4090 (a plain one 1.8).
+  - `delta_layer` reads eight rows of the memory a loop: 19.4 -> 17.8 us.
+
+  The 0.8B, before this (this morning's kernels) -> after; the RTX 4090 shared with a desktop Firefox:
+
+  | | RTX 4090 | Radeon (Ryzen 7950X) |
+  |---|---|---|
+  | a reply, greedy: drafting off / on | 466 / 534 tokens/s (452 / 442 before) | 41 / 44 (17 / 14) |
+  | a reply sampled at 0.7: drafting off / on | 432 / 500 (418 / 411) | |
+  | reading a prompt | 2,393 tokens/s (1,107) | 90 (18) |
+  | an 11,631-token conversation read, then writing | 3.8 s, then 239/s (7.3 s, 252/s) | |
+  | the real page in Firefox 157 | 391 tokens/s (362) | |
+
+  The 2B's and 4B's self-test files got their 8-bit references (`qwen35_reference.py inputs8`, as the 0.8B's), and with
+  8-bit inputs (the CPU's or the GPU's) the self-test lets a likeliest or greedy token differ where the reference's
+  is within the case's logit error of it (a near tie, which one rounding flip decides): the 2B's "What" for "How"
+  0.025 apart, the 4B's "B" for "Be" 0.052, and the CPU's 0.8B case 3 ("It" for "That", 0.047), which had failed
+  with 8-bit inputs since 11-06. `--inputs8 on|off` forces a path in `chat-selftest.mjs` and `long-selftest.mjs`, and
+  `ADAPTER=RADV` picks the Radeon. Every GPU path passes the self-tests of all three models with drafting, the
+  long-conversation test, the unit and page tests. Left: `attn_join` and others into the next product (about 2%
+  on the RTX 4090: a step's work can't be split across workgroups without a sync WGSL doesn't give), and a
+  DeltaNet layer over more workgroups (its output norm would move into the next product's staging).
 - **Drafting the token after next** (2026-11-04, the CPU with three helpers or more; the GPU since the same evening,
   above): Qwen3.5's checkpoint has a
   multi-token prediction head (`mtp.*`: fc over the normed embedding of the next token and the normed final hidden

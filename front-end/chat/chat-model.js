@@ -475,6 +475,8 @@ export class ChatModel {
     for (const [k, b] of kept) blobs[k] = blobView(b, tail.buffer, b.byteOffset - tailFrom);
     const restream = file ? null : async function* () { yield* pieces(await fetchFn(url)); };
     const src = { bytes: total, maxContext, mtpBytes, helpers, described: { meta, blobs }, source: file, restream, progress: onProgress };
+    // (The whole file on the GPU: which products it uses.)
+    if (gpu) await gpu.tune();
     const m = new ChatModel(gpu ? { ...src, gpu } : { ...src, wasm, file: fileAt });
     m.gpuError = gpuError;
     if (gpu) m.setContext(m.context);
@@ -552,7 +554,9 @@ export class ChatModel {
     // page's weights) update its own matrices (`packMatrices`). Whether the published packages are for this model is
     // base.json's to say (`packages: false` where they aren't).
     this.hybrid = !!c.layer_types;
-    this.inputs8 = this.relaxedModule && this.hybrid;
+    // Whether the 4-bit products take their inputs at 8 bits: the CPU's relaxed-SIMD build, or a GPU with WGSL's dot
+    // product for them (ChatGpu's q8Kernels).
+    this.inputs8 = this.gpu ? !!this.gpu.inputs8 : this.relaxedModule && this.hybrid;
     if (!this.hybrid) throw new Error("the chat runs Qwen3.5's hybrid model only (SmolLM2's path went on 2026-11-04)");
     // Keys and values a sequence keeps per position on the CPU: 12 KB for Qwen3.5-0.8B (halves; its 18 DeltaNet
     // layers keep none). They share the module's 4 GB with the model: a conversation may take
@@ -648,6 +652,8 @@ export class ChatModel {
     const { meta, blobs } = this.read();
     const [memory, file] = this.wasm ? [this.wasm.memory, this.file] : [{ buffer: this.plain.buffer }, this.plain.byteOffset];
     this.gpu = await ChatGpu.create(memory, file, this.fileBytes, meta, blobs, this.maxContext, this.mtpReserve);
+    await this.gpu.tune();
+    this.inputs8 = !!this.gpu.inputs8;
     this.mtp = null;
     if (this.mtpLoad) await this.useMtp(this.mtpLoad);
     this.gpuContext = this.gpu.context;
@@ -670,6 +676,7 @@ export class ChatModel {
     this.gpu = null;
     this.gpuContext = null;
     await this.useCpu();
+    this.inputs8 = !!this.relaxedModule && this.hybrid;
   }
 
   /** The most positions a conversation can hold on the device in use. */

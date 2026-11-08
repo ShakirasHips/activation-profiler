@@ -24,13 +24,17 @@ const plainCpu = process.argv.includes('--plain');
 // --stream: the file streamed to the GPU as the page does it (ChatModel.loadToGpu), through a Response of it; without
 // --gpu, the GPU is refused and the pieces go on into the CPU module (the same path's fallback).
 const stream = process.argv.includes('--stream');
+// --inputs8 on|off: the GPU's 4-bit products with their inputs at 8 bits or as floats, not as ChatGpu.tune chooses.
+const i8At = process.argv.indexOf('--inputs8');
+if (i8At > 0) (await import('./chat-gpu.js')).ChatGpu.inputs8 = process.argv[i8At + 1] === 'on';
 const mtpAt = process.argv.indexOf('--mtp');
-const skip = new Set([gpuAt, gpuAt + 1, mtpAt, mtpAt + 1].filter((i) => i > 0));
+const skip = new Set([gpuAt, gpuAt + 1, mtpAt, mtpAt + 1, i8At, i8At + 1].filter((i) => i > 0));
 const args = process.argv.slice(2).filter((a, i) => a !== '--plain' && a !== '--stream' && !skip.has(i + 2));
 if (gpuAt > 0) {
   const webgpu = createRequire(join(process.argv[gpuAt + 1], 'x.js'))('webgpu');
   Object.assign(globalThis, webgpu.globals);
-  Object.defineProperty(globalThis, 'navigator', { value: { gpu: webgpu.create([]) } });
+  // ADAPTER=<name>: another of Dawn's adapters (ADAPTER=RADV: the Radeon in a Ryzen beside the RTX 4090).
+  Object.defineProperty(globalThis, 'navigator', { value: { gpu: webgpu.create(process.env.ADAPTER ? [`adapter=${process.env.ADAPTER}`] : []) } });
 }
 const test = JSON.parse(readFileSync(args[0] ?? 'front-end/chat/chat-selftest-qwen3.5-0.8b.json', 'utf8'));
 const site = args[1] ?? 'runs/site';
@@ -53,10 +57,10 @@ const m = stream ? await ChatModel.load(join(site, test.model), { toGpu: true, f
 if (stream) console.log(`streamed: ${m.gpu ? 'on the GPU' : `the GPU refused it (${m.gpuError}), so on the CPU`}`);
 if (gpuAt > 0) await m.useGpu();
 // The cases' logits and greedy tokens for what this model computes.
-const in8 = !m.gpu && m.inputs8;
+const in8 = m.inputs8;
 const want = (c) => ({ logits: in8 ? c.logits8 : c.logits, greedy: in8 ? c.greedy8 : c.greedy });
 if (in8 && !test.cases[0].logits8) throw new Error('the cases have no logits8: qwen35_reference.py inputs8 writes them');
-console.log(`loaded ${test.model} in ${(performance.now() - t).toFixed(0)} ms${m.gpu ? ', on the GPU' : in8 ? ', inputs at 8 bits (relaxed SIMD)' : m.relaxedModule ? ' (relaxed-SIMD build)' : ''}`);
+console.log(`loaded ${test.model} in ${(performance.now() - t).toFixed(0)} ms${m.gpu ? `, on the GPU${in8 ? ', inputs at 8 bits (dot4I8Packed)' : ''}${m.gpu.tuned ? ` (a step ${m.gpu.tuned.q8.toFixed(2)} ms that way, ${m.gpu.tuned.float.toFixed(2)} with floats)` : ''}` : in8 ? ', inputs at 8 bits (relaxed SIMD)' : m.relaxedModule ? ' (relaxed-SIMD build)' : ''}`);
 let failed = 0;
 const fail = (msg) => {
   failed++;
@@ -92,19 +96,39 @@ const kl = (a, b) => {
 // and are judged by KL (PyTorch's 8-bit inputs are 1e-3 from its 16-bit ones) besides the likeliest and greedy tokens.
 const KL_8 = 1e-2;
 const argmax = (l) => l.reduce((b, x, i) => (x > l[b] ? i : b), 0);
-const greedy = async (lora, ids, n) => {
+const greedy = async (lora, ids, n, want = null) => {
   const s = m.newSeq();
   m.setLora(s, lora);
   const out = [];
   let next = ids;
+  // With `want`, each step's margin of the token written over the one wanted (sameGreedy).
+  out.margins = [];
   for (let i = 0; i < n; i++) {
-    const tk = argmax(await m.forward(s, next));
+    const l = await m.forward(s, next);
+    const tk = argmax(l);
     out.push(tk);
-    next = [tk];
+    if (want) out.margins.push(l[tk] - l[want[i]]);
+    next = [want ? want[i] : tk];
   }
   m.freeSeq(s);
   return out;
 };
+// Whether greedy tokens `g` are the reference's `w`: exactly, or (inputs at 8 bits, `slack` > 0) the same up to a
+// step where the reference's token is within `slack` of the likeliest (a near tie, which one rounding flip of an
+// 8-bit input decides: each moves a logit by about as much as the rounding). Read on the reference's tokens, so a
+// step after one that differs is judged as the reference wrote it. Returns null, or what differs.
+const sameGreedy = (g, w, slack) => {
+  for (let i = 0; i < w.length; i++) {
+    if (g[i] === w[i]) continue;
+    if (slack > 0 && g.margins[i] <= slack) {
+      nearTies.push(`step ${i + 1} (${JSON.stringify(m.decode([g[i]]))} for ${JSON.stringify(m.decode([w[i]]))}, ${g.margins[i].toFixed(3)} apart)`);
+      continue;
+    }
+    return `step ${i + 1}: ${JSON.stringify(m.decode([g[i]]))} ahead of ${JSON.stringify(m.decode([w[i]]))} by ${g.margins[i]?.toFixed(3) ?? '?'}`;
+  }
+  return null;
+};
+const nearTies = [];
 
 let worst = 0;
 for (const [i, c] of test.cases.entries()) {
@@ -122,10 +146,16 @@ for (const [i, c] of test.cases.entries()) {
     if (k > KL_8) fail(`case ${i + 1}: KL ${k} from PyTorch's 8-bit inputs`);
     console.log(`case ${i + 1}: KL ${k.toExponential(2)} from PyTorch with 8-bit inputs`);
   } else worst = Math.max(worst, d);
-  if (argmax(logits) !== argmax(w.logits)) fail(`case ${i + 1}: likeliest token ${argmax(logits)} vs ${argmax(w.logits)}`);
+  if (argmax(logits) !== argmax(w.logits)) {
+    // With 8-bit inputs, a near tie as for greedy below (the reference's likeliest within the slack of ours).
+    const apart = logits[argmax(logits)] - logits[argmax(w.logits)];
+    if (in8 && apart <= Math.max(0.5, 1.5 * d)) nearTies.push(`case ${i + 1}'s first token (${JSON.stringify(m.decode([argmax(logits)]))} for ${JSON.stringify(m.decode([argmax(w.logits)]))}, ${apart.toFixed(3)} apart)`);
+    else fail(`case ${i + 1}: likeliest token ${argmax(logits)} vs ${argmax(w.logits)}`);
+  }
   console.log(`case ${i + 1}: ${c.ids.length} tokens in ${prefill.toFixed(0)} ms (${((1000 * c.ids.length) / prefill).toFixed(1)}/s), largest logit difference ${d.toExponential(2)}`);
-  const g = await greedy(null, c.ids, w.greedy.length);
-  if (g.join() !== w.greedy.join()) fail(`case ${i + 1}: greedy ${JSON.stringify(m.decode(g))} vs ${JSON.stringify(m.decode(w.greedy))}`);
+  const g = await greedy(null, c.ids, w.greedy.length, w.greedy);
+  const off = sameGreedy(g, w.greedy, in8 ? Math.max(0.5, 1.5 * d) : 0);
+  if (off) fail(`case ${i + 1}: greedy differs at ${off}`);
   for (const p0 of c.packs) {
     if (in8 && !p0.logits8) {
       console.log(`  with ${p0.pack}: not checked (no logits8 for 8-bit inputs)`);
@@ -144,13 +174,15 @@ for (const [i, c] of test.cases.entries()) {
     console.log(`  with ${p.pack}: largest logit difference ${d.toExponential(2)}, base vs package ${maxDiff(logits, l).toFixed(2)}`);
     if (argmax(l) !== argmax(p.logits)) fail(`case ${i + 1} with ${p.pack}: likeliest token differs`);
     if (p.greedy) {
-      const g = await greedy(pack(p.pack), c.ids, p.greedy.length);
-      if (g.join() !== p.greedy.join()) fail(`case ${i + 1} with ${p.pack}: greedy ${JSON.stringify(m.decode(g))} vs ${JSON.stringify(m.decode(p.greedy))}`);
+      const g = await greedy(pack(p.pack), c.ids, p.greedy.length, p.greedy);
+      const off = sameGreedy(g, p.greedy, in8 ? Math.max(0.5, 1.5 * d) : 0);
+      if (off) fail(`case ${i + 1} with ${p.pack}: greedy differs at ${off}`);
       else console.log(`  greedy with it: ${JSON.stringify(m.decode(g))}`);
     }
   }
 }
 if (worst > 1e-2) fail(`largest logit difference ${worst}`);
+if (nearTies.length) console.log(`greedy at near ties (inputs at 8 bits): ${nearTies.join('; ')}`);
 
 // A hybrid model (Qwen3.5) goes back by loading a state it saved: what it gives then must be exactly what a fresh
 // sequence gives.

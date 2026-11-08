@@ -11,7 +11,11 @@ import { join } from 'node:path';
 import { ChatModel, ChatSession, FIRST_CAP } from './chat-model.js';
 
 const gpuAt = process.argv.indexOf('--gpu');
-const argv = process.argv.slice(2).filter((_, i) => gpuAt < 0 || (i + 2 !== gpuAt && i + 2 !== gpuAt + 1));
+// --inputs8 on|off: the GPU's 4-bit products with their inputs at 8 bits or as floats (chat-selftest.mjs's).
+const i8At = process.argv.indexOf('--inputs8');
+if (i8At > 0) (await import('./chat-gpu.js')).ChatGpu.inputs8 = process.argv[i8At + 1] === 'on';
+const skip = new Set([gpuAt, gpuAt + 1, i8At, i8At + 1].filter((i) => i > 0));
+const argv = process.argv.slice(2).filter((_, i) => !skip.has(i + 2));
 if (gpuAt > 0) {
   const webgpu = createRequire(join(process.argv[gpuAt + 1], 'x.js'))('webgpu');
   Object.assign(globalThis, webgpu.globals);

@@ -382,7 +382,13 @@ async function tryGpu() {
   } catch (e) {
     return e.message ?? String(e);
   }
-  const wrong = await selfCheck();
+  let wrong = await selfCheck();
+  // Wrong with the 4-bit products' inputs at 8 bits (a driver's dot4I8Packed), the float kernels may be right.
+  if (wrong && model.gpu?.inputs8) {
+    model.gpu.inputs8 = false;
+    model.inputs8 = false;
+    wrong = await selfCheck();
+  }
   if (!wrong) return null;
   await model.dropGpu();
   await model.useCpu();
