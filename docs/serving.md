@@ -6,7 +6,12 @@ Paths are relative to the repository's root. Commands, the layout and the curren
 each domain's package, the centroids, and the embedder as `embedder-<hash>.bin`) and `packs/<package>-<hash>/` for the smallest package of
 each domain, at 4 bits (`pack::quantise4`: groups of 32 with an f16 scale, as `front-end/embedder/pack-model.mjs` packs the embedder; 0.72 MB at
 rank 2). Package folders are named by a hash of their contents, so they never change once uploaded. 4 bits cost
-nothing measurable: law 14.098 → 14.103, chit-chat 3.959 → 3.960.
+nothing measurable: law 14.098 → 14.103, chit-chat 3.959 → 3.960. A package whose domain the router hasn't (since
+2026-11-08: `docschema`, the documents package; `svg`, the drawing package, when there is one) is published and listed
+in router.json's `packages` too: the router never picks it, the chat asks for it by name for what is being written
+(`docs/chat.md`, *The layout schema*), and the packages page doesn't list it. The live packages are published with
+`--mmlu runs/profiles/mmlu-q35.json --evals runs/profiles/evals-q35-web6.json` (CLAUDE.md), which `packages.json`'s
+MMLU line, fact check and blind verdicts come from: without them the page loses those.
 
 The conversation never leaves the device: the client embeds it and sends only vectors. `front-end/chat/chat-route.js` (with
 `front-end/embedder/embedder.js`'s tokenizer, which matches Hugging Face's) and `Embedder::route_vectors` in Rust work out the

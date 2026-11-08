@@ -655,6 +655,16 @@ that work are what the user asked for, and it is close on the rest), published f
 the cards in `runs/profiles/evals-q35-web6.json`: the first sampling's code that ran under the rule, HTML 50, CSS 51,
 JS 51 of 60, Qwen alone measured under it too, 19 / 30 / 7 (20 / 24 / 3 under the old guard).
 
+**Retrained on the edited base** (2026-11-06/08, `runs/logs/wsp-packs.sh`, `runs/packs-q35-wsp`, staged in
+`runs/build/packs-q35-web7`; `docs/chat.md`, *Thinking that goes round in circles*). The topic packages were trained
+on Qwen3.5 before its loop edit, and on the edited base Qwen3-8B's judge had them −0.16 without Think. Ten topics
+retrained on `runs/models/qwen35-page-wsp` as before (2,000 steps, rank 2), 50 typed questions each: the judge +0.11
+without Think (5.99 → 6.10) and −0.15 with it (6.31 → 6.16); Claude's blind reading of 10 pairs each, the retrained
+better 5 to 3 without Think (2 the same) and 6 to 4 with it (snakes fed onions by one, four to six times a week by the
+other; Canadian accounts with invented minimums); the fact check (`runs/logs/next-1108.sh`, `runs/facts/wsp-retrain`,
+100 questions) false claims a reply 1.38 → 1.24 without Think and 1.14 → 1.33 with it, all within noise. Think is on
+by default on a desktop, and nothing is clearly better: not released, the live packages stay (Claude's call).
+
 **Third-party benchmarks** (`pack-truthfulqa`, `pack-ifeval`), since the judge is the teacher's own model.
 `python3 -I scripts/fetch_evals.py data` writes TruthfulQA's 817 multiple-choice questions (with
 lm-evaluation-harness's six-question preamble and each question's category) and IFEval's 541 prompts.

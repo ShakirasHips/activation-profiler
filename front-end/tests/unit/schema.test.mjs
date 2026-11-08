@@ -2246,3 +2246,28 @@ test('a title naming a wedding gives its picture the heart before the descriptio
   assert.equal(pictureIcon('A soft-focus image of a sunlit garden path winding toward a white gazebo', 'Priya and Tom Invite You to Their Wedding'), 'heart');
   assert.equal(pictureIcon('a garden in bloom', 'Thank You for Your Care'), 'leaf');
 });
+
+test('a document written afresh for a change to its words keeps the look of the one it replaces (the 0.8B\'s bake sale flyer came back in the kitchen look, 2026-11-08)', async () => {
+  const { withStyleOf } = await import('../../chat/schema.js');
+  const was = '---\ntype: flyer\nlook: party\ncolours: purple, pink\n---\n# Oakwood Primary Bake Sale\nJoin us\n\n::: fields\n- When: Saturday 22 November\n:::';
+  const now = '---\ntype: flyer\nlook: kitchen\n---\n# Oakwood Primary Bake Sale\nA day to taste and give\n\nThere will be a raffle too.';
+  const kept = withStyleOf(now, was);
+  assert.ok(kept.startsWith('---\ntype: flyer\nlook: party\ncolours: purple, pink\n---\n# Oakwood Primary Bake Sale\nA day to taste and give'), kept);
+  assert.ok(kept.includes('There will be a raffle too.'));
+  const doc = parseDoc(kept);
+  assert.equal(doc.meta.look, 'party');
+  // Its own type and title stay its own; a document before with no look gives none; not a document: as it is.
+  assert.match(withStyleOf('---\ntype: poster\nlook: ocean\n---\n# New', was), /type: poster/);
+  assert.equal(withStyleOf(now, '# Plain\n\nwords'), now);
+  assert.equal(withStyleOf('Sure! Here it is.', was), 'Sure! Here it is.');
+});
+
+test('a change to a document is asked of the documents package as a new request: the first request, each change as something it must also have (7 of 9 changes made in the real page, 4 as paragraphs after it)', async () => {
+  const { freshRequest } = await import('../../chat/schema.js');
+  assert.equal(freshRequest(['Make a flyer for a bake sale on Saturday 22 November', 'can you add that there will be a raffle too']),
+    'Make a flyer for a bake sale on Saturday 22 November. It must also include: there will be a raffle too.');
+  assert.equal(freshRequest(['Write a newsletter for our running club!', 'add a short section about the Christmas party on 19 December.', 'Could you please also mention the new kit']),
+    'Write a newsletter for our running club. It must also include: a short section about the Christmas party on 19 December; the new kit.');
+  // A change that isn't an addition goes as it was said.
+  assert.match(freshRequest(['An invitation for Sam and Priya', 'change the time to 3pm']), /include: change the time to 3pm\.$/);
+});

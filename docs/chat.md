@@ -1540,6 +1540,47 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     `scripts/baselines/docs.json`: the round trip (DocLayNet words 90.9%, moved 13.1%, order 0.703, one page 97.15%;
     Crello 93.1%, 15.2%, 0.935, 99%) and the held-out answers fit to use (the package 234 of 235, the base 111, the 2B
     alone 165, the 4B alone 198).
+    **For everyone** (2026-11-08, the user's "yes" to taking the schema out from behind `?schema=1`): documents are
+    asked for in the schema by default; `?schema=0` turns it off for that browser (forms.js's forms again), `?schema=1`
+    back on (`SCHEMA_ON`, `schemaNow()` in `chat-app.js`). Three exceptions keep the documents of before: a spreadsheet;
+    the 0.8B with packages switched off (without its documents package it writes the schema badly, 17 of 235); and a
+    model alone whose `base.json` entry says `"schema": false`, the 2B (below). A document the model chooses for a
+    message the word lists don't take for one (`decide`) is asked for in the schema too, its kind from the request's
+    words (`kindWordOf`); it was written as a form or plain Markdown before. **The 0.8B's documents package** is
+    published (`pack-publish` now publishes a package whose domain the router hasn't, which the router never picks:
+    `docschema`, at 4 bits, 0.80 MB) and the worker asks for it by name for a document in the schema
+    (`chat-worker.js`'s `docPin`), without thinking, as it was measured; the route line says "documents package", and
+    it and the drawing package are left out of the package menu. Run for real in the page (headless Chromium, the 0.8B
+    on the CPU, Think on; `runs/build/docschema/local-08b`, `human.mjs` with PORT): a bake sale flyer, a café's
+    October report with tiles and a chart, slides on the water cycle, a wedding invitation, a running club's Word
+    newsletter and a swimming certificate, each laid out in 3 to 10 s with no page errors; the 0.8B's facts stay its
+    own ("70% of the water on Earth is stored in the Earth's crust", a report's "$8,100 increase" from nothing).
+    **A change to a document's words** (the look and layout changes stay the page's, no model): the package learnt
+    only new documents. Five changes in the page ("add that there will be a raffle", "change the time to 3pm and say
+    dinner follows at 6pm", "add a section about the Christmas party", "add a section about staffing", "add a slide
+    with a quiz"), four ways: asked of the package with the document before, as the note asks, it made one partly,
+    wrote two back unchanged and dropped a newsletter's section; routed as before, three were made but the writing
+    package wiped the newsletter ("**Christmas Party**" five times) and the router sent staffing to the html package
+    and the quiz to js (a 4,000-token web page); the base alone ran away twice (2,000 tokens). Asked as a new request,
+    the user's messages from the document's first (`document.asks`, the page's `docAsks`) without the document before:
+    every document whole. Joined as paragraphs, three changes asked three times each were made 4 of 9 times; as one
+    request, "…library. It must also include: there will be a raffle too." (`schema.js`'s `freshRequest`, polite
+    openers dropped), 7 of 9, and 5 of 6 of the set above (dinner yes, but the time stayed at the first request's 2pm;
+    the dogs line missed). Written afresh, its words change too (a garden open day's cake stall went once of three),
+    and it came with a look of its own (the bake sale's party flyer came back in the kitchen look): the reply keeps the
+    look, colours, page and the like of the one it replaces (`withStyleOf`; the page's own restyles stay as they are).
+    A change to one part of a long document (`partOf`) is routed as before. **The 2B** alone was measured again with
+    the note the page sends it (`schemaNoteAlone`, a skeleton of slots for the kind asked; it had been measured with the
+    0.8B's note, whose example it copied): 39 of 235 fit to use, 103 with the page's own header added, but it copied the
+    note's slots into 83 of them ("<a line under it>", "**Two or three short sentences that make people want to
+    come:**") and wrote 28 headers without their opening ---. So `runs/site/models/base.json` gives both 2B entries
+    `"schema": false` (the page's `schemaAlone`), and its documents stay as they were until it has a documents package
+    of its own. That couldn't be trained yet (`runs/logs/docschema-2b.sh`, the 0.8B's training on the edited 2B):
+    512-token pieces (with `--long 1536`) ran out of the 24 GB GPU on the first step, and so did 384; with
+    `--gpu-paging` it took 20 GB of RAM and was killed; 320 and 256 are shorter than a request and its note, so the
+    held-out conversations have no reply to score. The 2B's DeltaNet layers are twice the 0.8B's width; a backward
+    pass that recomputes their states, or an evaluation that reads long conversations in pieces as training does,
+    would let it train. The 4B writes in the schema alone, as tested all of 2026-11-07.
   - *Pictures* (2026-11-06; the user: "can we add 2d images?", then "both": pictures in documents and in the chat).
     **In documents** (`pictures.js`): a themed document gets an icon by each section heading and its banner's
     picture in every kind of file, not only the PDF. The icons are 61 of our own (tent, mountain, pot, first aid,
@@ -1853,7 +1894,12 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   `document.getElement_byId`), 3 of 64 programs working against 13 (`docs/packages.md`, *The repetition guard and
   code*), while a loop of whole lines still stops. `pack-answer --dry` and
   `pack-ifeval --dry` write as the page does (`back-end/profiler/src/dry.rs`), so the judge and IFEval can check
-  what it costs: `runs/logs/dry-eval.sh` (not run yet, since the GPU was busy).
+  what it costs. Measured on Qwen3.5 (2026-11-08, #41; SmolLM2's `runs/logs/dry-eval.sh` never ran): on the 550
+  typed questions Qwen3-8B's judge rates the edited base +0.09 [0.00, +0.18] with the guard without Think and +0.23
+  [+0.12, +0.34] with Think (`runs/answers/wsp/qwen3-8b/e-*` against `e-*-nodry`, from the loop edit's runs); IFEval
+  (`runs/logs/next-1108.sh`, `runs/ifeval/wsp/scores-dry.json`) is the same without Think (prompt-level strict 48.1%
+  with it, 48.2% without) and better with Think at 1,024 tokens (47.7% against 44.4%; without it a reply ran on in
+  "ສີເປີດ" to its limit). So the guard costs nothing measured and stays.
 - **Voice mode** (the **Talk** button, issue #19; `voice.js`): talk instead of typing, hear the reply, talk over it,
   all on the device. The microphone (`mic-worklet.js`, brought down to 16 kHz) feeds Silero VAD
   (`hear-worker.js`, 2.2 MB) frame by frame; `voice-turns.js` starts a turn after ~0.1 s of speech, keeps 0.3 s from

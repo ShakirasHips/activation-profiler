@@ -83,7 +83,12 @@ self.onmessage = async ({ data: m }) => {
       post({ type: 'error', id: m.id, message: 'the router answered 503' });
       return;
     }
-    if (m.packages && m.pin) {
+    // As chat-worker.js: a document in the layout schema is written by the documents package, a change to one asked
+    // of it as a new request (`fresh`), not a change to one part.
+    const doc = m.document;
+    if (m.packages && !m.pin && doc?.schema && (!doc.revise || (!doc.part && doc.asks?.length)) && doc.kind !== 'svg' && doc.kind !== 'xlsx') {
+      post({ type: 'route', id: m.id, ms: 1, scores: [], picks: [{ domain: 'docschema', name: 'docschema-r2', path: 'packs/docschema-r2-test', bytes: 802398, status: 'from the cache' }], choices: CHOICES, pinned: null, docs: true, fresh: !!doc.revise });
+    } else if (m.packages && m.pin) {
       const pick = CHOICES.find((c) => c.domain === m.pin);
       post({ type: 'route', id: m.id, ms: 1, scores: [], picks: pick ? [{ ...pick, path: `packs/${pick.name}-test`, status: 'from the cache' }] : [], choices: CHOICES, pinned: m.pin });
     } else if (m.packages) {
@@ -120,7 +125,7 @@ self.onmessage = async ({ data: m }) => {
     const ESSAY = `---\ntype: essay\nlook: plain\n---\n# The Causes of the War\n\n${P.repeat(6)}\n\n## Alliances\n${P.repeat(14)}\n\n## Militarism\n${P.repeat(14)}\n\n## Conclusion\n${P.repeat(4)}\n\n## References\n- Clark, C. (2012). *The Sleepwalkers*. Allen Lane.`;
     // A seating plan written without its header, as the 2B wrote one.
     const SEATING = '# Seating Plan for Dinner Party\n\n## Table 1\n- Guest 1\n- Guest 2\n\n## Table 2\n- Guest 3\n- Guest 4\n\n## Table 3\n- Guest 5\n- Guest 6';
-    let reply = m.document?.schema && /seating plan/i.test(m.chat.at(-1)) && !m.document.revise ? SEATING : m.document?.schema && m.document.part ? 'This essay argues that the alliances turned a local crisis into a general war.' : m.document?.schema && /\bessay\b/i.test(m.chat.at(-1)) && m.document.kind !== 'svg' ? ESSAY : m.document?.schema && m.document.kind !== 'svg' && !m.document.form ? SCHEMA : formed ?? (m.document?.kind === 'svg' && (/\bnothing\b/i.test(m.chat.at(-1)) || !drawable) ? "I can't draw that." : m.document?.kind === 'svg' ? `Here it is:\n\n\`\`\`svg\n<svg viewBox="0 0 200 120"><rect width="200" height="120" fill="#9cd"/><circle cx="100" cy="60" r="40" fill="${m.document.revise ? '#33f' : '#fa0'}"/></svg>\n\`\`\`` : m.document?.revise ? `# Camp checklist ${m.document.kind}\n\nOne week outdoors\n\n- [ ] Tent\n- [x] Stove` : /remember/i.test(m.chat.at(-1)) ? `Remembered (${m.memo?.upTo}): ${m.memo?.summary}` : long ? LONG : /\bweb page\b/i.test(m.chat.at(-1)) ? WEB : /\boptions\b/i.test(m.chat.at(-1)) ? OPTIONS : /\bcode\b/i.test(m.chat.at(-1)) ? CODE : /\bletter\b/i.test(m.chat.at(-1)) ? LETTER : /operations review/i.test(m.chat.at(-1)) ? SCHEMA : times > 1 ? AGAIN : REPLY);
+    let reply = m.document?.schema && /seating plan/i.test(m.chat.at(-1)) && !m.document.revise ? SEATING : m.document?.schema && m.document.part ? 'This essay argues that the alliances turned a local crisis into a general war.' : m.document?.schema && /\bessay\b/i.test(m.chat.at(-1)) && m.document.kind !== 'svg' ? ESSAY : m.document?.schema && m.document.kind !== 'svg' && !m.document.form ? (m.document.revise && m.document.asks?.length && m.packages ? SCHEMA.replace('look: modern', 'look: party') : SCHEMA) : formed ?? (m.document?.kind === 'svg' && (/\bnothing\b/i.test(m.chat.at(-1)) || !drawable) ? "I can't draw that." : m.document?.kind === 'svg' ? `Here it is:\n\n\`\`\`svg\n<svg viewBox="0 0 200 120"><rect width="200" height="120" fill="#9cd"/><circle cx="100" cy="60" r="40" fill="${m.document.revise ? '#33f' : '#fa0'}"/></svg>\n\`\`\`` : m.document?.revise ? `# Camp checklist ${m.document.kind}\n\nOne week outdoors\n\n- [ ] Tent\n- [x] Stove` : /remember/i.test(m.chat.at(-1)) ? `Remembered (${m.memo?.upTo}): ${m.memo?.summary}` : long ? LONG : /\bweb page\b/i.test(m.chat.at(-1)) ? WEB : /\boptions\b/i.test(m.chat.at(-1)) ? OPTIONS : /\bcode\b/i.test(m.chat.at(-1)) ? CODE : /\bletter\b/i.test(m.chat.at(-1)) ? LETTER : /operations review/i.test(m.chat.at(-1)) ? SCHEMA : times > 1 ? AGAIN : REPLY);
     // Asked to think first: its thoughts, a few words at a time, before the reply.
     // (Auto: it "decides" by the question: a greeting or thanks needs none.)
     const auto = m.thinking === 'auto' && !/^(hi|hello|hey|thanks)\b/i.test(m.chat.at(-1));

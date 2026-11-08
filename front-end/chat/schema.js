@@ -688,6 +688,28 @@ export function withHeaderOf(text, was) {
   return `---\n${Object.entries(old).map(([k, v]) => `${k}: ${v}`).join('\n')}\n---\n${t.replace(/^\s*---[ \t]*\n/, '')}`;
 }
 
+// A change to a document as part of a new request for it (the 0.8B's documents package learnt only new documents,
+// 2026-11-08): the first request, then each change as something it must also have ("can you add that there will be a
+// raffle too" -> "there will be a raffle too"). Given as paragraphs after the request, three changes asked three times
+// each were made 4 of 9 times in the real page; so, 7 of 9.
+const asChange = (q) => String(q ?? '').trim().replace(/[.?!\s]+$/, '').replace(/^(?:(?:can|could|would|will) you\s+)?(?:please\s+)?(?:also\s+)?(?:add|include|put in|mention|say|write in)\s+(?:that\s+)?/i, '');
+/** The request for a document written afresh with its changes (`asks`: the user's messages from its first request). */
+export const freshRequest = (asks) => `${String(asks[0] ?? '').trim().replace(/[.?!\s]*$/, '.')} It must also include: ${asks.slice(1).map(asChange).join('; ')}.`;
+
+// How a document looks, in its header (not what it is or says): kept through a change to its words.
+const STYLE_KEYS = new Set(['page', 'look', 'style', 'theme', 'colours', 'colors', 'colour', 'color', 'background', 'backdrop', 'text', 'font', 'align', 'columns', 'banner', 'numbers', 'justify', 'size', 'orientation', 'pictures', 'fit', 'arrange']);
+/** A document written afresh for a change to its words (the 0.8B's documents package, asked for it as a new request,
+ *  2026-11-08: a bake sale's flyer came back in the kitchen look, not its party one): its own header and words, with the
+ *  look of the one it replaces (`was`: its look, colours, page and the like), which nobody asked to change. */
+export function withStyleOf(text, was) {
+  const t = String(text ?? ''), old = front(was).meta;
+  const keep = Object.entries(old).filter(([k]) => STYLE_KEYS.has(k));
+  if (!keep.length || !isSchema(t)) return t;
+  const { meta, body } = front(t);
+  const merged = { ...Object.fromEntries(Object.entries(meta).filter(([k]) => !STYLE_KEYS.has(k))), ...Object.fromEntries(keep) };
+  return `---\n${Object.entries(merged).map(([k, v]) => `${k}: ${v}`).join('\n')}\n---\n${body.replace(/^\s*\n/, '')}`;
+}
+
 // --- Laying out ---
 
 // (A0 to A2 for posters: "make it A1 portrait" for a research poster set it portrait on A3, 2026-11-07.)

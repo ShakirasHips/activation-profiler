@@ -198,8 +198,10 @@ const KIND_WORDS = [
   ['signup', /\b((?:quiz|score|answer|bingo|tally) (?:sheets?|cards?)|scoresheets?|sign[- ]?up (?:sheets?|forms?|lists?)|attendance (?:sheets?|registers?)|registration (?:sheets?|forms?)|roll call)\b/i],
   ['chart', /\b(seating (?:charts?|plans?)|chore (?:charts?|lists?|rotas?)|rotas?|rosters?|timetables?|(?:weekly|daily|monthly) (?:planners?|charts?|schedules?)|(?:habit|reward|sticker|progress) (?:charts?|trackers?)|trackers?)\b/i],
   ['programme', /\b(programmes?|(?:concert|event|wedding|school|church|theatre|theater|gala|recital|ceremony|show|graduation|awards?) programs?|programs? for (?:our|the|a|my) (?:\w+ )?(?:concert|event|wedding|recital|ceremony|show)|running order|order of (?:service|events)|agenda|itinerary|schedule|timetable|line-?up)\b/i]];
+/** The kind of document a request's own words name (an essay, a seating plan, a programme…), or null. */
+export const kindWordOf = (about) => KIND_WORDS.find(([, re]) => re.test(String(about ?? '')))?.[0] ?? null;
 /** What a request is for, for the note a model answering alone is given (schema.js's schemaNoteAlone). */
-export const whatOf = (about, form = null) => KIND_WORDS.find(([, re]) => re.test(String(about ?? '')))?.[0] ?? form ?? pieceOf(about) ?? null;
+export const whatOf = (about, form = null) => kindWordOf(about) ?? form ?? pieceOf(about) ?? null;
 /** Whether a request is for a printed piece (an invitation, a card, a poster), laid out as a card. */
 export const isPrintPiece = (question) => DESIGN.test(String(question ?? ''));
 // Which kind of printed piece, for what the model is told to write (chat-worker.js's PIECES): a Christmas card for

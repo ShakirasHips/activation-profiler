@@ -5,8 +5,8 @@ import { blocksOf, groupsOf, handOver, idOf } from '../code/web-code.js';
 import { headDuck } from '../guesser/head-duck.js';
 import { pickScene } from './duck.js';
 import { intro } from './intro.js';
-import { isSchema, schemaMarkdown, withHeaderOf } from './schema.js';
-import { partOf, whatOf, withPart } from './documents.js';
+import { isSchema, schemaMarkdown, withHeaderOf, withStyleOf } from './schema.js';
+import { kindWordOf, partOf, whatOf, withPart } from './documents.js';
 import { documentTurns, isChecklist, isPrintPiece, judgedTurn, makeDocument, mightWantFile, pieceOf, svgSize, writingText } from './documents.js';
 import { loadDocFonts } from './doc-fonts.js';
 import { render } from './md.js';
@@ -120,7 +120,12 @@ let memo = null;
 // the next visit (remember()), whose first frame is drawn that way, so the heading doesn't jump a line when this
 // comes (it did, 40-250 ms after the page opened: a layout shift of 0.12).
 let alone = document.documentElement.hasAttribute('data-alone');
+// Whether a model answering alone writes its documents in the layout schema: not where its base.json entry says
+// `"schema": false` (the 2B, 2026-11-08: given the schema's note it copied the note's slots into 83 of 235 documents,
+// "<a line under it>"; it keeps the documents of before until it has a documents package of its own).
+let schemaAlone = true;
 function describeModel(b) {
+  schemaAlone = b.schema !== false;
   const size = b.model.split('/').pop().match(/(\d+(?:\.\d+)?)([MB])\b/i);
   const kicker = size ? `${size[1]}${size[2].toUpperCase()} parameters \u00b7 in your browser` : null;
   // Only if it differs (from what it says, while the first visit's intro is decoding it out of noise).
@@ -1339,17 +1344,29 @@ function ask(text, { again = false, id: given = null, enough = false } = {}) {
   if (given === null) send(askMessage(id, [...chat], spoken, again));
 }
 
-// The layout schema for documents, while it is being tried (2026-11-07): `?schema=1` on the page's address turns it on
-// for this browser, `?schema=0` off. Documents are then written in it (schema.js), forms included.
+// The layout schema for documents (schema.js): on for everyone since 2026-11-08, after a day behind `?schema=1`.
+// `?schema=0` on the page's address turns it off for this browser (the forms of forms.js again), `?schema=1` back on.
 const SCHEMA_ON = (() => {
   try {
     const q = new URLSearchParams(location.search).get('schema');
     if (q !== null) localStorage.setItem('chat-schema', q === '0' ? '0' : '1');
-    return localStorage.getItem('chat-schema') === '1';
+    return localStorage.getItem('chat-schema') !== '0';
   } catch {
-    return false;
+    return true;
   }
 })();
+// Whether this question's document is asked for in the schema: not of the 0.8B with packages off, which writes in it
+// badly without its documents package (17 of 235 fit to use, against 233 with it; docs/chat.md, *The layout schema*),
+// and gets the forms then; nor of a model alone whose base.json entry says no (`schemaAlone`).
+const schemaNow = () => SCHEMA_ON && (alone ? schemaAlone : $('packages').checked);
+// The user's messages since the document being changed was first asked for, this one last: a change is asked of the
+// 0.8B's documents package as a new request of them all (chat-worker.js, `fresh`).
+function docAsks() {
+  const turns = docTurns(), users = chat.filter((_, i) => i % 2 === 0);
+  let i = turns.length - 1;
+  while (i > 0 && turns[i]?.revise) i--;
+  return users.slice(i);
+}
 
 // `again`: Retry (the worker writes code a little less steadily then, so it can come out different).
 const askMessage = (id, chat, spoken, again = false) => ({ type: 'ask', id, chat, memo, temperature: Number($('temp').value), again, maxTokens: spoken ? 300 : 2000,
@@ -1375,13 +1392,14 @@ const askMessage = (id, chat, spoken, again = false) => ({ type: 'ask', id, chat
   // one before, that it writes it again with the change).
   // A change to one part of a long document ("make the introduction clearer"): that part alone, rewritten
   // (documents.js's partOf; put back when the reply comes, withPart).
-  document: current?.doc ? { kind: current.doc.kind, revise: current.doc.revise, card: !!current.doc.theme?.card, piece: pieceOf(current.doc.about), form: SCHEMA_ON ? null : current.doc.form ?? null, what: whatOf(current.doc.about, current.doc.form), list: isChecklist(current.doc.about), schema: SCHEMA_ON, part: SCHEMA_ON && current.doc.revise && !current.doc.restyle ? partOf(chat.at(-1), chat.at(-2))?.text ?? null : null } : null,
+  document: current?.doc ? { kind: current.doc.kind, revise: current.doc.revise, card: !!current.doc.theme?.card, piece: pieceOf(current.doc.about), form: schemaNow() ? null : current.doc.form ?? null, what: whatOf(current.doc.about, current.doc.form), list: isChecklist(current.doc.about), schema: schemaNow(), part: schemaNow() && current.doc.revise && !current.doc.restyle ? partOf(chat.at(-1), chat.at(-2))?.text ?? null : null, asks: schemaNow() && !alone && current.doc.revise ? docAsks() : null } : null,
   // None named: the model is asked what the message wants back, where it asks for something (documents.js's
   // mightWantFile; "make me a handout", "is it possible to make me a CV?"). `card`: laid out as a card if a file.
   // A model answering alone (the 2B, the 4B) is asked of every message, and chooses the form too (docs/chat.md,
   // *Changes to a document, checklists, and the model choosing the document*): the worker knows which model it runs
   // (a question asked before the page does is decided the same way); `might` says whether the 0.8B is asked.
-  decide: !spoken && !current?.doc ? { card: isPrintPiece(chat.at(-1)), piece: pieceOf(chat.at(-1)), might: mightWantFile(chat.at(-1)), list: isChecklist(chat.at(-1)) } : null });
+  // `schema`: a document chosen so is asked for in the schema too, `kindWord` what its words name (whatOf's first).
+  decide: !spoken && !current?.doc ? { card: isPrintPiece(chat.at(-1)), piece: pieceOf(chat.at(-1)), might: mightWantFile(chat.at(-1)), list: isChecklist(chat.at(-1)), schema: schemaNow(), kindWord: kindWordOf(chat.at(-1)) } : null });
 
 // Voice mode: `text` asked ahead, as the user pauses, without showing it (see `ahead`). Not while a reply is being
 // written (or stopped), whose end the conversation doesn't hold yet; the question is then asked when it comes.
@@ -1568,6 +1586,7 @@ function onWorker({ data: m }) {
     if (p) addPack(p.name, p.status.startsWith('downloaded'));
     current.route.textContent = p ? `A picture: drawn with the ${p.name.replace(/-r\d+$/, '')} package.` : 'A picture: the base model draws it.';
   } else if (m.type === 'route' && current?.id === m.id) {
+    current.fresh = !!m.fresh;
     // One short line, what was picked; the downloads, scores and timing open on a tap.
     // A classifier's scores are probabilities (as percentages); the centroids' are closeness, 0 to 1.
     const top = m.scores.slice(0, 3).map((s) => `${s.domain} ${m.scored === 'classifier' ? `${Math.round(100 * s.score)}%` : s.score.toFixed(2)}`).join(', ');
@@ -1580,13 +1599,14 @@ function onWorker({ data: m }) {
     }
     m.picks.forEach((p, i) => {
       const b = document.createElement('b');
-      b.textContent = p.name ? p.name.replace(/-r\d+$/, '') : p.domain;
+      b.textContent = p.domain === 'docschema' ? 'documents' : p.name ? p.name.replace(/-r\d+$/, '') : p.domain;
       sum.append(...(i ? [' + '] : []), b, p.name ? ' package' : p.missing ? ' → the base model (not downloaded)' : ' → the base model');
       if (p.name || p.missing) more.append(`${b.textContent}: ${p.status}. `);
       if (p.name) addPack(p.name, p.status.startsWith('downloaded'));
     });
     if (m.pinned && m.picks.length) sum.append(' (your choice)');
     if (m.pinned) more.append("Chosen by you for this chat, so the router wasn't asked.");
+    else if (m.docs) more.append('A document: written with the documents package, which learnt the page\'s layout, so the router wasn\'t asked.');
     else if (m.scores.length) more.append(`Scores ${top}; ${m.here ? 'picked on this device' : m.offline ? 'picked on this device, as the router is out of reach' : 'routed'} in ${m.ms.toFixed(0)} ms.`);
     else if (m.offline) more.append("No network, and the router isn't kept on this device yet.");
     d.append(sum, more);
@@ -1646,11 +1666,13 @@ function onWorker({ data: m }) {
     if (cut !== null) m.text = cut;
     // A part rewritten alone, put back in the document (documents.js's withPart); a document written again keeps the
     // header of the one it rewrites where it lost its own (schema.js's withHeaderOf).
-    else if (current.doc?.revise && !m.restyled && m.text && SCHEMA_ON && partOf(chat.at(-1), chat.at(-2))) m.text = withPart(chat.at(-2), partOf(chat.at(-1), chat.at(-2)), m.text);
-    else if (current.doc?.revise && !m.restyled && m.text) m.text = withHeaderOf(m.text, chat.at(-2));
+    else if (current.doc?.revise && !m.restyled && m.text && schemaNow() && partOf(chat.at(-1), chat.at(-2))) m.text = withPart(chat.at(-2), partOf(chat.at(-1), chat.at(-2)), m.text);
+    // One written afresh (the 0.8B's documents package, asked the change as a new request) keeps the look of the one
+    // it replaces (schema.js's withStyleOf).
+    else if (current.doc?.revise && !m.restyled && m.text) m.text = current.fresh ? withStyleOf(withHeaderOf(m.text, chat.at(-2)), chat.at(-2)) : withHeaderOf(m.text, chat.at(-2));
     // Asked in the schema, written without its header ("# Seating Plan for Dinner Party" and its tables, the 2B's,
     // 2026-11-07, laid out as plain Markdown, none of a seating plan's handling): the kind asked for as its header.
-    else if (SCHEMA_ON && current.doc && !current.doc.revise && m.text && current.doc.kind !== 'svg' && current.doc.kind !== 'xlsx' && !isSchema(m.text) && /^\s*#\s+\S/.test(m.text)) m.text = `---\ntype: ${whatOf(current.doc.about, current.doc.form) ?? (current.doc.kind === 'pptx' ? 'slides' : 'document')}\n---\n${m.text.trimStart()}`;
+    else if (schemaNow() && current.doc && !current.doc.revise && m.text && current.doc.kind !== 'svg' && current.doc.kind !== 'xlsx' && !isSchema(m.text) && /^\s*#\s+\S/.test(m.text)) m.text = `---\ntype: ${whatOf(current.doc.about, current.doc.form) ?? (current.doc.kind === 'pptx' ? 'slides' : 'document')}\n---\n${m.text.trimStart()}`;
     else if (current.spoken) {
       // Stopped after three sentences: the start of a fourth goes.
       if (current.enough) m.text = m.text.slice(0, voice.stopAt ?? m.text.length).trimEnd();

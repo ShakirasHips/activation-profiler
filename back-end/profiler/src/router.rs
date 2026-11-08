@@ -1074,7 +1074,17 @@ pub fn publish(packs: &Path, out: &Path, evals: &crate::judge::CatalogSources, a
     let f: RouterFile = serde_json::from_slice(&std::fs::read(packs.join("router.json")).with_context(|| format!("no router in {}: run `route-build`", packs.display()))?)?;
     let mut packages = BTreeMap::new();
     let mut dirs = BTreeMap::new();
-    for (d, dir) in packages_for(packs, &f.domains, &f.settings.base_only) {
+    // Packages for no domain of the router's (the documents package, `docschema`; the drawing package, `svg`): the
+    // chat page asks for them by name for what is being written, and the router never picks them. The smallest of
+    // each, as for the router's domains.
+    let mut asked: BTreeMap<String, (PathBuf, usize)> = BTreeMap::new();
+    for (p, i) in pack::list(packs).into_iter().filter(|(_, i)| !f.domains.contains(&i.domain)) {
+        if asked.get(&i.domain).is_none_or(|(_, r)| i.rank < *r) {
+            asked.insert(i.domain.clone(), (p, i.rank));
+        }
+    }
+    let all = packages_for(packs, &f.domains, &f.settings.base_only).into_iter().chain(asked.into_iter().map(|(d, (p, _))| (d, Some(p))));
+    for (d, dir) in all {
         let Some(dir) = dir else {
             on(format!("{d}: answered by the base model alone"));
             continue;
@@ -1292,5 +1302,37 @@ mod tests {
         // A member short is refused rather than saved in part.
         let short = router_core::Mlp { members: 2, w1: m.w1[..hidden * dims].to_vec(), ..m.clone() };
         assert!(classifier_tensors(&short, &cs, nd, dims).is_err());
+    }
+
+    /// A package for a domain the router hasn't (the documents package, 2026-11-08) is published and listed with the
+    /// router's own, which the router never picks; a domain answered by the base alone gets none.
+    #[test]
+    fn a_package_the_router_never_picks_is_published_beside_its_own() {
+        let dir = std::env::temp_dir().join(format!("publish-asked-{}", std::process::id()));
+        let (packs, out) = (dir.join("packs"), dir.join("site"));
+        std::fs::create_dir_all(&packs).unwrap();
+        let json = serde_json::json!({
+            "embedder": "e.bin", "tokenizer": "t", "decay": 0.5, "threshold": 0.5, "margin": 0.02, "base_only": ["talk"],
+            "dims": 2, "domains": ["a", "talk"], "owner": [0, 1],
+        });
+        std::fs::write(packs.join("router.json"), json.to_string()).unwrap();
+        std::fs::write(packs.join("router.safetensors"), b"centroids").unwrap();
+        std::fs::write(packs.join("e.bin"), b"embedder").unwrap();
+        let model = crate::model::tests::tiny_model();
+        for (name, domain) in [("a-r2", "a"), ("talk-r2", "talk"), ("docschema-r2", "docschema"), ("docschema-r4", "docschema")] {
+            let rank = if name.ends_with("r4") { 4 } else { 2 };
+            let pack = pack::Package::new(&model, rank, &Device::Cpu).unwrap();
+            let info = pack::PackInfo { domain: domain.into(), base: "t".into(), layers: model.cfg.num_hidden_layers, rank, scale: pack.scale, params: pack.params(), bytes_4bit: 0, train_tokens: 0, steps: 0, base_ppl: 0.0, ppl: 0.0, base_bits: None, teacher: None, text: None, memory: None, facts: None };
+            pack.save(&packs.join(name), &info).unwrap();
+        }
+        let none = PathBuf::from("/none");
+        let evals = crate::judge::CatalogSources { answers_base: none.clone(), answers_packs: none.clone(), mmlu: none.clone(), ifeval: none.clone(), truthfulqa: none, evals: None };
+        publish(&packs, &out, &evals, true, &mut |_| {}).unwrap();
+        let f: RouterFile = serde_json::from_slice(&std::fs::read(out.join("router/router.json")).unwrap()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(f.packages.keys().map(String::as_str).collect::<Vec<_>>(), ["a", "docschema"]);
+        // The smallest of a domain's packages, as for the router's domains; never routed to.
+        assert_eq!(f.packages["docschema"].name, "docschema-r2");
+        assert_eq!(f.domains, ["a", "talk"]);
     }
 }

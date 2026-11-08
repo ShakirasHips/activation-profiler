@@ -163,8 +163,8 @@ file's "Current state" if that changes.
   mode (Silero VAD and Moonshine tiny in our own WebAssembly, and a voice distilled from Kokoro, its files kept in
   the browser's cache) is a conversation, not turns (2026-11-01): it reads the question while it is said and
   answers it ahead, waits longer after words that go on, covers a wait with a "Hmm,", and can be talked over (a
-  "yeah" lets it go on). Replies are sampled with a repetition guard (DRY; what it costs on the judge and IFEval is
-  still to measure, #41). The chat installs as an app and works offline once its files are kept. Since 2026-11-03 the
+  "yeah" lets it go on). Replies are sampled with a repetition guard (DRY; measured on Qwen3.5 on 2026-11-08, #41:
+  the judge +0.09 without Think and +0.23 with it, IFEval the same without Think and 47.7% against 44.4% with it). The chat installs as an app and works offline once its files are kept. Since 2026-11-03 the
   model is kept as a file (OPFS, `chat/model-file.js`), not in the Cache API, which in Safari held it whole in the
   tab's memory (loading peaked at 1.8–2.3 GB in WebKit, 0.74 GB from the file; the user's iPhone crashed). Local
   WebKit for the tests: `WEBKIT=runs/build/webkit-libs/pw/pw_run.sh npx playwright test` (Ubuntu's ICU 74, libxml2 and
@@ -239,8 +239,16 @@ file's "Current state" if that changes.
   Since 2026-11-07 a **layout schema** (`schema.js`: front matter over Markdown with `::: stats`, `chart`, `callout`,
   `columns`, `split`, `panel`, `picture`, `fields`, `bottom`, stacked charts, a `timeline` roadmap… and no positions) is laid out as a PDF, and natively in
   Word and slides; 2,000 DocLayNet pages and 2,000 Crello designs round-trip through it (words 90.8%/92.7%, one page kept 97%/99%); a documents
-  package on it is being made, with Claude reading the data before training and the answers blind after
-  (`docs/chat.md` *The layout schema*). Released 2026-11-08 behind a switch: `?schema=1` on the page (live or local) has that browser ask in it; the 2B and
+  package on it was made, with Claude reading the data before training and the answers blind after
+  (`docs/chat.md` *The layout schema*). Released 2026-11-08 behind a switch (`?schema=1`), then **on for everyone** the
+  same day (`?schema=0` turns it off for a browser; *For everyone*): the 0.8B's documents package (`docschema`, 233 of
+  235 held-out documents fit to use, 17 without) is published and asked for by name, never routed to; a change to a
+  document's words is asked of it as a new request of everything asked so far (`freshRequest`: 7 of 9 changes made,
+  each document whole; with the document before it made 1 of 5) keeping the look it had (`withStyleOf`); the 2B
+  (`"schema": false` in base.json: it copied the note's slots into 83 of 235) and the 0.8B with packages off keep the
+  documents of before; the 2B's own documents package can't be trained yet (`runs/logs/docschema-2b.sh`: 512- and
+  384-token pieces run out of the 24 GB GPU in DeltaNet's backward, 320 and shorter leave the held-out conversations
+  no reply to score). Before that, the 2B and
   4B get a note for the kind asked for (`schemaNoteAlone`), and designs were tested as a person uses them with the
   real 4B and follow-ups (`runs/build/docschema/local-4b/human.mjs`; *Designs tested as a person uses them*): most
   look and layout follow-ups are now the page's own (colours, dark, minimal, a typeface, title size, details moved,
@@ -289,7 +297,9 @@ file's "Current state" if that changes.
   (`scripts/web_behave.mjs`), 17-18 show something and change when used (the package before 3, 13 with the new guard;
   the teacher 28 of 32), Snake and the clock none; but that check isn't the request: of its 8 bouncing-ball programs
   that pass it, 1 does what was asked (gravity multiplied instead of added, no bounce, a ball added every frame). The 16 packages and the router are published from
-  `runs/build/packs-q35-web6`.
+  `runs/build/packs-q35-docs` (web6's, and the documents package since 2026-11-08). The ten topics retrained on the
+  edited base (`runs/packs-q35-wsp`) weren't released: within noise on the judge, Claude's blind reading and the fact
+  check, worse with Think on the first and last (`docs/packages.md`, *Retrained on the edited base*).
 - **Packages:** Qwen3.5's own since 2026-11-02: 13 (law, held back at first after reading its answers and a
   10-question fact check, went out in `site-20261101-2241`; the fact check on all 50 found that was noise), rank 2 on every matrix (0.80 MB at 4 bits), 2,000 steps on the
   teacher's answers with format instructions, no DPO yet (`runs/packs-q35`). On 550 typed questions they cut Qwen's
@@ -353,7 +363,8 @@ $B route "Should I put my bonus into my 401k?" "what about the tax if I take it 
 $B pack-publish                                        # -> runs/site: the router and each domain's package at 4 bits
 $B serve                                               # the package server, on http://localhost:8787
 $B ask --gpu --model HuggingFaceTB/SmolLM2-360M-Instruct "My landlord kept my deposit. Can he do that?"
-$B pack-publish --packs runs/build/packs-q35-web6 --out runs/site --allow-worse --answers-base /none --answers-packs /none --mmlu /none --ifeval /none --truthfulqa /none   # the live packages into runs/site
+$B pack-publish --packs runs/build/packs-q35-docs --out runs/site --allow-worse --answers-base /none --answers-packs /none --mmlu runs/profiles/mmlu-q35.json \
+    --ifeval /none --truthfulqa /none --evals runs/profiles/evals-q35-web6.json   # the live packages (web6's and docschema) into runs/site
 sh deploy/bundle-site.sh "new law package"             # attach runs/site as it is to a GitHub Release; then Actions > Release
 
 # Our own base (docs/packages.md)

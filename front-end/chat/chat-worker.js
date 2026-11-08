@@ -35,7 +35,7 @@ import { cacheReadable, dropOtherModels, modelFile } from './model-file.js';
 import { canGunzip, gunzipped } from './unzip.js';
 import { pictureNote } from './picture-note.js';
 import { formNote, forcer } from './forms.js';
-import { schemaDocNote } from './schema.js';
+import { freshRequest, schemaDocNote } from './schema.js';
 import { CHECKS } from './model-checks.js';
 
 const CACHE = 'tiny-ai-chat-v1';
@@ -448,6 +448,10 @@ async function loadRouter(fresh = false) {
   local = l;
 }
 
+// The packages the page asks for by what is being written, never routed to nor offered in the package menu: the
+// documents package (the layout schema's) and the drawing package (pictures).
+const DOCS = 'docschema';
+const ASKED_BY_NAME = new Set([DOCS, 'svg']);
 // The published packages, one per domain the base doesn't answer: [{domain, name, path, files, bytes, rank}].
 function packageList() {
   if (local) return local.packages();
@@ -713,7 +717,10 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
     const t = performance.now();
     const f = forms ? await session.documentOf(chat) : await session.formatOf(chat);
     if (f.kind !== 'chat') {
-      document = { kind: f.kind, revise: false, card: !!decide.card, piece: decide.piece, form: f.form ?? null, list: !!decide.list };
+      // In the layout schema where the page asks in it (2026-11-08: a document chosen here was written as a form, or
+      // as plain Markdown, though the page then laid it out as the schema), its kind from the request's words first.
+      const schema = !!decide.schema && f.kind !== 'svg' && f.kind !== 'xlsx';
+      document = { kind: f.kind, revise: false, card: !!decide.card, piece: decide.piece, form: schema ? null : f.form ?? null, list: !!decide.list, schema, what: decide.kindWord ?? f.form ?? decide.piece ?? null };
       if (f.kind === 'svg') {
         pin = 'svg';
         thinking = false;
@@ -721,13 +728,32 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
     }
     post({ type: 'format', id, kind: f.kind, form: f.form ?? null, ms: performance.now() - t });
   }
+  // A document in the layout schema is written by the documents package where it is published (2026-11-08; the 0.8B:
+  // 233 of 235 held-out documents fit to use with it, 17 without), not by the topic's. It learnt without thinking, as
+  // it was measured. It learnt only new documents, so a change to one is asked of it as one (`fresh`): what the user
+  // asked for since the document's first request (`document.asks`, the page's), without the document before. Given
+  // five changes in the real page ("add that there will be a raffle", "add a slide with a quiz"), that way made four,
+  // each document whole; asked to write the document again with the change, it made one, wrote two back unchanged and
+  // dropped a newsletter's section; routed, as before, the newsletter was wiped and two went to the html and js
+  // packages; the base alone ran away twice (docs/chat.md, *The layout schema for everyone*). Not a change to one
+  // part of a long document (its Markdown alone comes back). The conversation's own choice of package (`pin`) comes
+  // first.
+  const docPin = !pin && packages && !!document?.schema && (!document.revise || (!document.part && !!document.asks?.length)) && document.kind !== 'svg' && document.kind !== 'xlsx';
   const picks = [];
+  // A change asked of the documents package as a new request: the user's messages from the document's first.
+  let fresh = null;
   if (packages) {
     const t = performance.now();
     if (onDevice) await keepAll();
     let r;
     try {
-      if (pin) {
+      if (docPin) await loadRouter();
+      const docs = docPin ? packageList().find((x) => x.domain === DOCS) : null;
+      if (docs) {
+        r = { picked: [{ ...docs, score: null }], scores: [], docs: true };
+        thinking = false;
+        if (document.revise) fresh = freshRequest(document.asks);
+      } else if (pin) {
         // Chosen for this conversation: no routing.
         await loadRouter();
         const p = packageList().find((x) => x.domain === pin);
@@ -762,7 +788,7 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
     if (found.length) turns = [...kept.slice(0, -1), withMemo(withNotes(q, found.map((n) => n.text)), memo)];
     const notes = found.map(({ text, from }) => ({ text, from }));
     post({ type: 'route', id, ms: routeMs, threshold: r.threshold, scored: r.scored, scores: r.scores, picks: picks.map(({ lora, notes, ...p }) => p), notes,
-      choices: packageList().map(({ domain, name }) => ({ domain, name })), pinned: pin, here: !!r.here, offline: !!r.offline });
+      choices: packageList().filter(({ domain }) => !ASKED_BY_NAME.has(domain)).map(({ domain, name }) => ({ domain, name })), pinned: pin, docs: !!r.docs, fresh: !!fresh, here: !!r.here, offline: !!r.offline });
   } else {
     // Off: no router call and no downloads; the base model answers alone.
     post({ type: 'route', id, off: true });
@@ -780,6 +806,7 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
   }
   // Voice mode: the reply will be heard, not read.
   if (spoken) turns = [...turns.slice(0, -1), `${turns.at(-1)}${SPOKEN}`];
+  else if (fresh) turns = [`${fresh}${documentNote({ ...document, revise: false }, fresh)}`];
   else if (documentNote(document, turns.at(-1))) turns = [...turns.slice(0, -1), `${turns.at(-1)}${documentNote(document, turns.at(-1))}`];
   // Think set to Auto: the model says first whether this question wants thinking through (`judgeMs`, for the page).
   let judgeMs = 0;

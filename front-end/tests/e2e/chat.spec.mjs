@@ -1,5 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { openChat, openSettings } from './helpers.mjs';
+
+// A document's header (between its --- lines), as kept with the chat.
+const front = (text) => /^---\n([\s\S]*?)\n---/.exec(String(text))?.[1] ?? '';
 import { FILLER, fakeVoice, speak, startTalk, willHear } from './fake-voice.mjs';
 
 test('offers the model download and starter questions', async ({ page }) => {
@@ -130,7 +133,8 @@ test('a model that can think thinks first by default, its thoughts folded above 
 });
 
 test('a question for a document gets its reply as a file: Generating while it is written, then the file to view, save or read as text, kept with the chat', async ({ page }) => {
-  await openChat(page, '/');
+  // The documents before the layout schema (Markdown and forms.js's forms): `?schema=0`, and the 0.8B with packages off.
+  await openChat(page, '/?schema=0');
   // Whether the reply's text ever shows before it is folded under the file (it was typed out, then hidden: the
   // user: "the text quickly shows then fades away"), looked at every frame.
   await page.evaluate(() => {
@@ -173,7 +177,8 @@ test('a question for a document gets its reply as a file: Generating while it is
 });
 
 test('a follow-up about a document writes it again as a file (the user: a PDF checklist, then "adjust the style … camping theme"), kept with the chat', async ({ page }) => {
-  await openChat(page, '/');
+  // The documents before the layout schema (Markdown and forms.js's forms): `?schema=0`, and the 0.8B with packages off.
+  await openChat(page, '/?schema=0');
   await page.locator('#input').fill('Make a PDF with a packing checklist for a week of camping.');
   await page.locator('#input').press('Enter');
   if (await page.locator('#load').isVisible().catch(() => false)) await page.locator('#load').click().catch(() => {});
@@ -292,9 +297,9 @@ test('a reply in the layout schema (schema.js) becomes its laid-out PDF and its 
   await expect(page.locator('.msg.bot .file')).toHaveCount(3, { timeout: 30000 });
 });
 
-test('?schema=1 asks for documents in the layout schema (forms too), the page lays the reply out; ?schema=0 goes back to the forms', async ({ page }) => {
+test('documents are asked for in the layout schema by default (forms too), the page lays the reply out; ?schema=0 goes back to the forms, ?schema=1 on again', async ({ page }) => {
   const pdfOf = (card) => card.locator('a.save').evaluate(async (a) => new TextDecoder('latin1').decode(new Uint8Array(await (await fetch(a.href)).arrayBuffer())));
-  await openChat(page, '/?schema=1');
+  await openChat(page, '/');
   await page.locator('#input').fill('Create me some wedding invitations for Jayden & Conchita');
   await page.locator('#input').press('Enter');
   if (await page.locator('#load').isVisible().catch(() => false)) await page.locator('#load').click().catch(() => {});
@@ -312,6 +317,95 @@ test('?schema=1 asks for documents in the layout schema (forms too), the page la
   await page.locator('#input').press('Enter');
   const form = page.locator('.msg.bot .file').last();
   await expect(form.locator('.fname')).toHaveText('jayden-conchita-wedding-invitation.pdf', { timeout: 30000 });
+  // Off until turned on again.
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New chat' }).click().catch(() => {});
+  await page.locator('#input').fill('Create me some wedding invitations for Jayden & Conchita');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .file').last().locator('.fname')).toHaveText('jayden-conchita-wedding-invitation.pdf', { timeout: 30000 });
+  await page.goto('/?schema=1');
+  await page.getByRole('button', { name: 'New chat' }).click().catch(() => {});
+  await page.locator('#input').fill('Create me some wedding invitations for Jayden & Conchita');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .file').last().locator('.fname')).toHaveText('halcyon-q3-review.pdf', { timeout: 30000 });
+});
+
+test('the 0.8B with packages off asks for its documents as before the schema (without its documents package it writes the schema badly); a document the model chooses is asked for in the schema', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.asks_ = [];
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (m, ...rest) { if (m?.type === 'ask') window.asks_.push({ schema: !!m.document?.schema, form: m.document?.form ?? null, decide: m.decide ?? null }); return send.call(this, m, ...rest); };
+  });
+  await openChat(page, '/');
+  // A message the lists don't take for a document: should the model choose one, it is asked for in the schema, its
+  // kind from the request's words (none here).
+  await page.locator('#input').fill('How long should the second rise take?');
+  await page.locator('#input').press('Enter');
+  if (await page.locator('#load').isVisible().catch(() => false)) await page.locator('#load').click().catch(() => {});
+  await expect(page.locator('.msg.bot .meta')).toHaveCount(1, { timeout: 30000 });
+  let asks = await page.evaluate(() => window.asks_);
+  expect(asks[0].decide).toMatchObject({ schema: true, kindWord: null });
+  // Packages off on the 0.8B: the invitation's form, not the schema.
+  await page.evaluate(() => { document.getElementById('packages').checked = false; });
+  await page.getByRole('button', { name: 'New chat' }).click().catch(() => {});
+  await page.locator('#input').fill('Create me some wedding invitations for Jayden & Conchita');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .file').last().locator('.fname')).toHaveText('jayden-conchita-wedding-invitation.pdf', { timeout: 30000 });
+  asks = await page.evaluate(() => window.asks_);
+  expect(asks.at(-1)).toMatchObject({ schema: false, form: 'invitation' });
+  // On again: the schema.
+  await page.evaluate(() => { document.getElementById('packages').checked = true; });
+  await page.getByRole('button', { name: 'New chat' }).click().catch(() => {});
+  await page.locator('#input').fill('Create me some wedding invitations for Jayden & Conchita');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .file').last().locator('.fname')).toHaveText('halcyon-q3-review.pdf', { timeout: 30000 });
+  asks = await page.evaluate(() => window.asks_);
+  expect(asks.at(-1)).toMatchObject({ schema: true, form: null });
+});
+
+test('a document in the schema is written by the documents package, and a change to its words is asked of it as a new request that keeps the look the page gave it', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.asks_ = [];
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (m, ...rest) { if (m?.type === 'ask') window.asks_.push({ revise: !!m.document?.revise, asks: m.document?.asks ?? null }); return send.call(this, m, ...rest); };
+  });
+  await openChat(page, '/');
+  await page.locator('#input').fill('Make an operations review report as a PDF');
+  await page.locator('#input').press('Enter');
+  if (await page.locator('#load').isVisible().catch(() => false)) await page.locator('#load').click().catch(() => {});
+  await expect(page.locator('.msg.bot .file')).toHaveCount(1, { timeout: 30000 });
+  await expect(page.locator('.route').first()).toContainText('documents package');
+  // A look of its own: laid out again by the page, no model.
+  await page.locator('#input').fill('make it elegant');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .file')).toHaveCount(2, { timeout: 30000 });
+  await expect(page.locator('.route').nth(1)).toContainText('no model needed');
+  // A change to its words: a new request of what was asked, the reply (in the stand-in, "look: party") in the look it
+  // had ("look: modern"; the page's own restyle stays the page's).
+  await page.locator('#input').fill('add a section about staffing');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .file')).toHaveCount(3, { timeout: 30000 });
+  await expect(page.locator('.route').nth(2)).toContainText('documents package');
+  const asks = await page.evaluate(() => window.asks_);
+  expect(asks.at(-1)).toEqual({ revise: true, asks: ['Make an operations review report as a PDF', 'make it elegant', 'add a section about staffing'] });
+  const kept = await page.evaluate(() => { const id = JSON.parse(localStorage.getItem('chat-open')); return JSON.parse(localStorage.getItem(`chat-${id}`)).chat; });
+  expect(front(kept[5])).toMatch(/look: modern/);
+  expect(front(kept[5])).not.toMatch(/look: party/);
+});
+
+test('a model alone whose base.json entry says "schema": false (the 2B, which copied the note\'s slots) asks for its documents as before the schema', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.asks_ = [];
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (m, ...rest) { if (m?.type === 'ask') window.asks_.push({ schema: !!m.document?.schema, form: m.document?.form ?? null, decide: m.decide ?? null }); return send.call(this, m, ...rest); };
+  });
+  await openChat(page, '/', { base: { packages: false, schema: false } });
+  await page.locator('#input').fill('Create me some wedding invitations for Jayden & Conchita');
+  await page.locator('#input').press('Enter');
+  if (await page.locator('#load').isVisible().catch(() => false)) await page.locator('#load').click().catch(() => {});
+  await expect(page.locator('.msg.bot .file').last().locator('.fname')).toHaveText('jayden-conchita-wedding-invitation.pdf', { timeout: 30000 });
+  const asks = await page.evaluate(() => window.asks_);
+  expect(asks.at(-1)).toMatchObject({ schema: false, form: 'invitation' });
 });
 
 test('a change to a document is written without thinking first, on a model answering alone too (the 4B thought 178 s to add a name)', async ({ page }) => {
@@ -360,7 +454,8 @@ test('"undo that" takes a document back to how it was before the last change, la
 });
 
 test('a document with a form (forms.js): the page asks for the form, and the reply\'s header is laid out as one, named from its fields', async ({ page }) => {
-  await openChat(page, '/');
+  // The documents before the layout schema (Markdown and forms.js's forms): `?schema=0`, and the 0.8B with packages off.
+  await openChat(page, '/?schema=0');
   await page.locator('#input').fill('Create me some wedding invitations for Jayden & Conchita');
   await page.locator('#input').press('Enter');
   if (await page.locator('#load').isVisible().catch(() => false)) await page.locator('#load').click().catch(() => {});
