@@ -127,8 +127,35 @@ export const FIRST_CAP = 2048;
 const CPU_MEMORY = 2 ** 32;
 // Helper threads the CPU model needs before replies draft with the MTP head (`useMtp`).
 const MTP_HELPERS = 3;
-// Guesses judged together, and tokens written without guesses when they weren't paying (`reply`).
-const DRAFT_WINDOW = 12, DRAFT_PAUSE = 8;
+// Guesses judged together, and tokens written without guesses when they weren't paying (`reply`): DRAFT_PAUSE after
+// the first window that didn't, doubled for each one after it, up to DRAFT_PAUSE_MOST.
+export const DRAFT_WINDOW = 12, DRAFT_PAUSE = 8, DRAFT_PAUSE_MOST = 256;
+
+/**
+ * How often a reply's guesses must be kept to pay on this device: a drafting step's time over a plain step's, less
+ * one, with a tenth to spare, from the device's steps so far (`costs`: each kind's stepCost, ms); before both are
+ * known, `fallback`. (Fixed at 0.5 on the GPU until 2026-11-08, when its faster kernels made a plain step 1.92 ms
+ * and a drafting one 3.26 on the RTX 4090, and the Radeon in a Ryzen 7950X, where two rows cost twice one, drafted at
+ * 71 ms a token against 57 without.)
+ */
+export function draftNeed(costs, fallback) {
+  return costs?.plain > 0 && costs?.draft > 0 ? costs.draft / costs.plain - 1 + 0.1 : fallback;
+}
+
+/** A kind of step's time on this device from its last `samples` (ms): their median once there are four, else 0 (not
+ *  known), so a step slowed by something else (the first after a drafting one encodes its own commands) doesn't
+ *  count. */
+export function stepCost(samples) {
+  if (!samples || samples.length < 4) return 0;
+  const a = [...samples].sort((x, y) => x - y);
+  return a.length % 2 ? a[a.length >> 1] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2;
+}
+
+/** Tokens to write without guesses after a window of them that didn't pay, `fails` windows in a row before it that
+ *  didn't either: the most at once where no guess could pay (`need` 1 or more). */
+export function draftPause(need, fails) {
+  return need >= 1 ? DRAFT_PAUSE_MOST : Math.min(DRAFT_PAUSE_MOST, DRAFT_PAUSE * 2 ** fails);
+}
 // States a hybrid model's sequence keeps to go back to (`checkpoint`): where the latest turns began, which is where a
 // next turn, follow-up questions or voice mode's reading ahead go back to.
 const CHECKPOINTS = 3;
@@ -1283,15 +1310,26 @@ export class ChatSession {
       let { t, end: over } = decide(mixed([await this.feed(p, next[0])]));
       // Where the head's rows go on from: each a position and the token after it.
       let from = p.ids.length - 1;
-      // A guess pays only when it is kept often enough to cover the second row's cost (about 0.45 of a step on the
-      // GPU, 0.16-0.28 on the CPU): below that over the last DRAFT_WINDOW guesses, the reply goes without for
-      // DRAFT_PAUSE tokens, then the head starts afresh from where it is and tries again.
-      const enough = m.gpu ? 0.5 : 0.25;
-      let kept = [], pause = 0;
+      // A guess pays only when it is kept often enough to cover the second row's cost (draftNeed, from this device's
+      // steps: about 0.7 of a step on the RTX 4090, 0.16-0.28 on the CPU, more than a step where the GPU reads the
+      // weights again for the second row): below that over the last DRAFT_WINDOW guesses, the reply goes without for
+      // a while (draftPause), then the head starts afresh from where it is and tries again.
+      // Each kind of step's last 16 times on this device (stepCost), kept on the model across replies; plain steps
+      // are timed again after every 256 drafting ones (they are timed only while the reply goes without).
+      const times = ((m.stepCosts ??= {})[m.gpu ? 'gpu' : 'cpu'] ??= { plain: [], draft: [], sincePlain: 0 });
+      const note = (k, ms) => {
+        times[k].push(ms);
+        if (times[k].length > 16) times[k].shift();
+        times.sincePlain = k === 'plain' ? 0 : times.sincePlain + 1;
+      };
+      let kept = [], pause = 0, fails = 0;
       while (!over && room(1)) {
         if (!room(2) || pause > 0) {
           // No room for a guess as well, or guesses not paying.
-          ({ t, end: over } = decide(mixed([await this.feed(p, [t])])));
+          const t0 = performance.now();
+          const l = await this.feed(p, [t]);
+          note('plain', performance.now() - t0);
+          ({ t, end: over } = decide(mixed([l])));
           if (pause > 0 && --pause === 0) {
             m.mtpBegin(seq);
             from = p.ids.length - 1;
@@ -1303,7 +1341,9 @@ export class ChatSession {
         const pairs = [];
         for (let at = from; at < p.ids.length; at++) pairs.push([at, at + 1 < p.ids.length ? p.ids[at + 1] : t]);
         from = p.ids.length;
+        const t0 = performance.now();
         const { logits: [l1, l2], d } = await m.stepDraft(seq, t, pairs, closing?.length ? closing[0] : null, true);
+        note('draft', performance.now() - t0);
         p.ids.push(t, d);
         this.drafted = (this.drafted ?? 0) + 1;
         const u = decide(mixed([l1]), d);
@@ -1319,7 +1359,11 @@ export class ChatSession {
           ({ t, end: over } = u);
         }
         if (kept.length >= DRAFT_WINDOW) {
-          if (kept.reduce((a, b) => a + b, 0) / kept.length < enough) pause = DRAFT_PAUSE;
+          const plain = stepCost(times.plain), need = draftNeed({ plain, draft: stepCost(times.draft) }, m.gpu ? 0.5 : 0.25);
+          // (A plain step's time not known on this device, or not lately: the pause measures it.)
+          if (!plain || times.sincePlain > 256) pause = DRAFT_PAUSE;
+          else if (kept.reduce((a, b) => a + b, 0) / kept.length < need) pause = draftPause(need, fails++);
+          else fails = 0;
           kept = [];
         }
         await tick();

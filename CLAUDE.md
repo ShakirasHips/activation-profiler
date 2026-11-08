@@ -144,8 +144,10 @@ file's "Current state" if that changes.
   about 78 tokens/s in Chromium on the desktop CPU (69 after 4,293 positions, where it was 27; 2026-11-04, `docs/chat.md`,
   *Sharing more than the products*; where the browser has relaxed SIMD, the 4-bit products take their inputs at 8 bits,
   a third faster on one thread, KL 0.0009, *Inputs at 8 bits*; with three helpers or more it drafts the token after
-  next with Qwen3.5's MTP head, 1.1-1.3x, *Drafting the token after next*) and on the GPU about 193 tokens/s, 1.1x more with drafting where its guesses are kept (138–141
-  before 2026-11-04's fused kernels, sparse readback and drafting there; *The GPU: fewer dispatches*). Firefox's
+  next with Qwen3.5's MTP head, 1.1-1.3x, *Drafting the token after next*) and on the GPU about 450 tokens/s on the RTX 4090 and 17 on the Radeon in the Ryzen 7950X (2026-11-08: the kernels
+  that kept the GPU waiting on memory rewritten and each step encoded while the last runs, `docs/chat.md` *The GPU's
+  kernels waiting on memory*; 193 and 10.5 before, 138–141 before 2026-11-04's fused kernels and sparse readback),
+  drafting there only where the device's own step times say it pays. Firefox's
   WebGPU answered each token's readback only on its 100 ms poll (at most 10 tokens/s); since 2026-11-08 (not released
   yet) the page submits nothing every millisecond while it waits there, a readback 100 -> 3 ms (`docs/chat.md`,
   *Firefox's 100 ms wait for the GPU*). Since 2026-11-02 (release

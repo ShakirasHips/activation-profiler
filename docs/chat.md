@@ -159,6 +159,62 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   in Firefox the worker keeps one core busy (a token's GPU time, about 5 ms). A whole reply in Firefox hasn't been
   timed yet (the GPU was busy with another job). `tests/unit/gpu-read.test.mjs` checks `read` and `pollsSlowly` on
   stand-in devices.
+- **The GPU's kernels waiting on memory** (2026-11-08; the user: "do you see a way of speeding up tokens/s for people
+  on gpu or cpu?"). The 2026-11-04 reading above (a token bound by the driver's cost per dispatch) was wrong: 137
+  dispatches that do nothing take 0.76 ms a token with the encoding and the readback, and timed one by one (each in
+  a pass of its own with timestamps, Dawn on the RTX 4090, 325 positions) the kernels took 4.0 ms of the 4.9. They
+  waited on memory, one load at a time, with too few threads to cover it: `attn_part` 207-255 us a layer (each
+  thread two 256-long dot products and then 512 values, a load each, in 8-32 workgroups), `logit_max` 230 us (one
+  workgroup of 64 reading all 91,683 logits), `matvec4` 30 us and `delta_layer` 25 (a thread a column walking a
+  head's 128 x 128 memory twice, a row at a time). On the Radeon in the Ryzen 7950X (2 compute units, RADV; Dawn
+  finds it beside the RTX 4090, and no display is on it), 95 ms a token, almost all the matrix products, at 2.7-4
+  GB/s: each workgroup of 64 loaded (and for `matvec4` and `gate_up_norm` normed) the whole input row for four
+  outputs, four times the bytes of its own weights. In `chat-gpu.js`:
+  - `attn_part`: a workgroup per key/value head (for its four query heads, so each key and value is read once, not
+    four times) and 128 positions, 256 threads: two a position for the scores (half the head each, four values a
+    load), one a pair of columns and every other position for the values (four positions a loop); `attn_join` with
+    256. 207 -> 27 us a layer at 325 positions, 278 -> 101 at 12,025.
+  - `logit_max`: a workgroup per 1,024 logits, `logit_pick` taking the largest of their maxima (the same
+    candidates). 228 -> 8 us. `draft_pick` with 256 threads.
+  - `delta_layer`: 256 threads, two a value column (each half the memory's rows, four at a time), and the memory
+    read once a row: the output Mᵀq after the update is decay · Mᵀq + δ (q · k) before it, so one pass gives Mᵀk and
+    Mᵀq, and the update's pass has nothing waiting on it. 25 -> 19 us.
+  - `matvec`, `matvec4` and `gate_up_norm`: workgroups of 256 for 16 outputs (`OUTS`), the input staged once in
+    workgroup memory as vectors of four (by `TILE`s for the unnormed products, whose input can be wider than it), the
+    norm with `rms_norm`'s sums; two groups (4-bit) or four words (int8) a loop with every load out before the sums,
+    in the order they were summed before. `matvec4` 30 -> 15 us, `gate_up_norm` 25 -> 14, the o, out and down
+    products 11.5 -> 11.2 (15 before the inputs were vectors: 64 workgroups for 1,024 outputs left half the RTX
+    4090 idle), the output layer 125 -> 113.
+  - Encoding ahead: right after a step is submitted, the next one-token step of the sequence is encoded with its
+    parameters written (`prepare`; the queue keeps them for after the step running), and the next `forward` submits
+    it with its token's row if it is that step (`takeAhead`: same sequence, length, room, package, buffers); any
+    other encoding drops it. Encoding a step took about 0.45 ms of the CPU's time, which the GPU had waited for.
+    Not after a speculative step (the next is one of two shapes) nor where a held-back update is pending.
+
+  Every logit within 2.6e-5 of the kernels before over a 1,500-token prompt and 300 tokens written (15 parts of
+  attention; `ab.mjs`-style, both on the RTX 4090 and on the Radeon), within 4.0e-5 / 6.1e-5 / 4.7e-5 of PyTorch on
+  the 0.8B's, 2B's and 4B's self-tests, greedy replies the same with and without drafting, a growing sequence and
+  going back exact, the 11,631-token recall passing. The pipelines are made under WebGPU's least limits (16 KB of
+  workgroup memory, 256 threads). Before -> after, the 0.8B:
+
+  | | RTX 4090 | Radeon (Ryzen 7950X) |
+  |---|---|---|
+  | a token, 325 positions | 4.90 -> 1.98 ms | 95.2 -> 57-59 ms |
+  | a token, 4,025 / 12,025 positions | 4.98 -> 2.19 / 5.53 -> 2.64 ms | |
+  | a reply through `ChatSession`, greedy / sampled at 0.7 | 197 -> 452 / 191 -> 418 tokens/s | |
+  | reading a prompt (the self-test's cases) | 521-694 -> 1,283-1,586 tokens/s | |
+
+  The 2B's prompts 642-768 tokens/s, the 4B's 277-325. Drafting stopped paying on the GPU: a drafting step 3.1-3.3
+  ms against a plain one's 1.9 on the RTX 4090 (its encoding isn't ahead, and its second row's DeltaNet waits for
+  the first), and on the Radeon 116 against 57 (every row reads the weights again, so where memory or arithmetic is
+  the limit two rows cost two steps; replies 71 ms a token with drafting, 57 without). So the pause rule now goes by
+  the device's own step times (below): drafting on the RTX 4090 within 3% of none either way (code 3% ahead, prose
+  2-3% behind), on the Radeon 5% behind on the first reply and then off. Left: a speculative step encoded ahead (both
+  of its next shapes) and products that read the weights once for every row of a step (drafting, and reading a
+  prompt: on the Radeon a row costs as much as a whole token, so a step of 64 rows takes about 4 s, and a command
+  buffer that long is near what a driver allows: the amdgpu driver reset the GPU on one of 10 s); 4-bit products
+  with 8-bit inputs (`dot4U8Packed` where WGSL has `packed_4x8_integer_dot_product`), for GPUs where the arithmetic
+  is the limit, as on the Radeon.
 - **Drafting the token after next** (2026-11-04, the CPU with three helpers or more; the GPU since the same evening,
   above): Qwen3.5's checkpoint has a
   multi-token prediction head (`mtp.*`: fc over the normed embedding of the next token and the normed final hidden
@@ -195,9 +251,13 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   `pick` and DRY only compare them) instead of a softmax over all 91,683 tokens, 12.26 -> 11.64 ms a token without
   drafting. The worker's `done` message says how many guesses a reply ran and kept (`drafts`). A guess pays only
   when it is kept often enough to cover the second row's cost, so (since the GPU's drafting) a reply judges its
-  guesses twelve at a time (`DRAFT_WINDOW`): kept less than half the time on the GPU, a quarter on the CPU
-  (`enough`, from the second row's cost on each), it writes the next eight tokens without (`DRAFT_PAUSE`), then
-  starts the head afresh from where it is and tries again.
+  guesses twelve at a time (`DRAFT_WINDOW`): kept less often than that (`draftNeed`: a drafting step's time over a
+  plain one's, less one, plus a tenth, each the median of the device's last 16, `stepCost`, kept on the model across
+  replies; until both are known 0.5 on the GPU and 0.25 on the CPU, as the rule was fixed at until 2026-11-08), it
+  writes the next eight tokens without (`DRAFT_PAUSE`), doubled for each window in a row that didn't pay, up to 256
+  (`DRAFT_PAUSE_MOST`, at once where no guess could: the Radeon's drafting step costs two plain ones), then starts
+  the head afresh from where it is and tries again. Plain steps are timed only while it goes without, so where one's
+  time isn't known, or not since 256 drafting steps, the pause measures it (`tests/unit/draft-rule.test.mjs`).
 - **Keys and values at half precision** (2026-11-04, the CPU): a hybrid model's sequence keeps them as IEEE halves
   (`Seq::kh`, `vh`; `to_half` rounds to nearest, ties to even, and saturates at ±65,504; `unhalf8` widens eight
   exactly, subnormals too, in four SIMD operations per four: the same as `Math.f16round` on 4,000,032 values with

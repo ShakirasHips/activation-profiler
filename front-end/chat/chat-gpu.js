@@ -39,33 +39,58 @@ fn scale4(bits: u32, s: u32, i: u32) -> f32 {
 // times the d values at work[x]: every LANES-th word (int8) or group of 32 (4-bit). bits & 7 is the bits; the rest
 // names a 4-bit matrix's scale table (scale4).
 // 4-bit: in each group of 32 weights, byte j holds weight j (low four bits) and j + 16 (high four), each + 8.
+// The loops take two groups (4-bit) or four words (int8) at a time, their loads all out before the sums, which are
+// in the order a group or word at a time sums them (until 2026-11-08 a load waited for the sums before it).
 const LANES = 16u;
+fn words4(at: u32) -> vec4<u32> { return vec4<u32>(file[at], file[at + 1u], file[at + 2u], file[at + 3u]); }
+// A group of 32 4-bit weights (its four words) times the 32 values at work[xg].
+fn group_w(w: vec4<u32>, xg: u32) -> f32 {
+  var a = 0.0;
+  for (var t = 0u; t < 4u; t++) {
+    let x = xg + 4u * t;
+    for (var k = 0u; k < 4u; k++) {
+      let b = (w[t] >> (8u * k)) & 255u;
+      a += (f32(b & 15u) - 8.0) * work[x + k] + (f32(b >> 4u) - 8.0) * work[x + 16u + k];
+    }
+  }
+  return a;
+}
+// A word of four int8 weights times the four values at work[xc].
+fn word8_w(w: i32, xc: u32) -> f32 {
+  return f32(extractBits(w, 0u, 8u)) * work[xc] + f32(extractBits(w, 8u, 8u)) * work[xc + 1u]
+       + f32(extractBits(w, 16u, 8u)) * work[xc + 2u] + f32(extractBits(w, 24u, 8u)) * work[xc + 3u];
+}
 fn dot_part(bits: u32, q: u32, s: u32, d: u32, o: u32, x: u32, lane: u32) -> f32 {
   var acc = 0.0;
   if ((bits & 7u) == 4u) {
     let groups = d / 32u;
-    for (var g = lane; g < groups; g += LANES) {
-      let w0 = q + (o * (d / 2u) + g * 16u) / 4u;
-      var a = 0.0;
-      for (var t = 0u; t < 4u; t++) {
-        let w = file[w0 + t];
-        let xg = x + g * 32u + 4u * t;
-        for (var k = 0u; k < 4u; k++) {
-          let b = (w >> (8u * k)) & 255u;
-          a += (f32(b & 15u) - 8.0) * work[xg + k] + (f32(b >> 4u) - 8.0) * work[xg + 16u + k];
-        }
-      }
-      acc += a * scale4(bits, s, o * groups + g);
+    let row = o * (d / 2u);
+    var g = lane;
+    for (; g + LANES < groups; g += 2u * LANES) {
+      let w0 = words4(q + (row + g * 16u) / 4u);
+      let w1 = words4(q + (row + (g + LANES) * 16u) / 4u);
+      let s0 = scale4(bits, s, o * groups + g);
+      let s1 = scale4(bits, s, o * groups + g + LANES);
+      acc += group_w(w0, x + g * 32u) * s0;
+      acc += group_w(w1, x + (g + LANES) * 32u) * s1;
     }
+    if (g < groups) { acc += group_w(words4(q + (row + g * 16u) / 4u), x + g * 32u) * scale4(bits, s, o * groups + g); }
     return acc;
   }
   let w0 = q + o * (d / 4u);
-  for (var c = lane; c < d / 4u; c += LANES) {
-    let w = bitcast<i32>(file[w0 + c]);
-    let xc = x + 4u * c;
-    acc += f32(extractBits(w, 0u, 8u)) * work[xc] + f32(extractBits(w, 8u, 8u)) * work[xc + 1u]
-         + f32(extractBits(w, 16u, 8u)) * work[xc + 2u] + f32(extractBits(w, 24u, 8u)) * work[xc + 3u];
+  let n4 = d / 4u;
+  var c = lane;
+  for (; c + 3u * LANES < n4; c += 4u * LANES) {
+    let wa = bitcast<i32>(file[w0 + c]);
+    let wb = bitcast<i32>(file[w0 + c + LANES]);
+    let wc = bitcast<i32>(file[w0 + c + 2u * LANES]);
+    let wd = bitcast<i32>(file[w0 + c + 3u * LANES]);
+    acc += word8_w(wa, x + 4u * c);
+    acc += word8_w(wb, x + 4u * (c + LANES));
+    acc += word8_w(wc, x + 4u * (c + 2u * LANES));
+    acc += word8_w(wd, x + 4u * (c + 3u * LANES));
   }
+  for (; c < n4; c += LANES) { acc += word8_w(bitcast<i32>(file[w0 + c]), x + 4u * c); }
   return acc * bitcast<f32>(file[s + o]);
 }
 
@@ -109,17 +134,27 @@ fn reduce_lanes(t: u32, v: f32) -> f32 {
 }
 
 // out[r, o] = (out[r, o] if accumulating) + Σ_c W[o, c] · x[r, c]; row rec_row is also copied to rec. A workgroup
-// does four outputs of one row, LANES threads each. Params: matrix (bits, q, s, n, d), x, out, accumulate,
-// rec_row, rec.
-@compute @workgroup_size(64)
+// of 256 does OUTS (16) outputs of one row, LANES threads each, the row staged in workgroup memory a TILE at a time
+// (until 2026-11-08 four outputs a workgroup of 64, each thread reading its inputs from the work buffer itself: on a
+// small GPU most of the time went on reading them; on the Radeon in a Ryzen 7950X a layer's products 2.7-4 GB/s).
+// Params: matrix (bits, q, s, n, d), x, out, accumulate, rec_row, rec.
+@compute @workgroup_size(256)
 fn matvec(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
   let n = prm(3u);
   let d = prm(4u);
-  let o = wg.x * 4u + t / LANES;
+  let o = wg.x * OUTS + t / LANES;
   let r = wg.y;
+  let x = prm(5u) + r * d;
   var part = 0.0;
-  if (o < n) { part = dot_part(prm(0u), prm(1u), prm(2u), d, o, prm(5u) + r * d, t % LANES); }
-  var y = reduce_lanes(t, part);
+  for (var lo = 0u; lo < d; lo += TILE) {
+    let m = min(TILE, d - lo);
+    stage_tile(t, x + lo, m);
+    if (o < n) { part = dot_tile(prm(0u), prm(1u), prm(2u), d, o, t % LANES, lo, m, part); }
+    workgroupBarrier();
+  }
+  // An int8 row's scale, on each lane's sum (as dot_part has it).
+  if (o < n && (prm(0u) & 7u) != 4u) { part *= bitcast<f32>(file[prm(2u) + o]); }
+  var y = reduce_lanes256(t, part);
   if (o >= n || t % LANES != 0u) { return; }
   let at = prm(6u) + r * n + o;
   if (prm(7u) == 1u) { y += work[at]; }
@@ -172,10 +207,26 @@ fn rms_norm(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_inde
   if (prm(5u) != NONE) { row = rows[prm(5u) + wg.x]; }
   let x = prm(0u) + row * d;
   let out = prm(1u) + wg.x * d;
-  var ss = 0.0;
-  for (var c = t; c < d; c += 64u) { ss += work[x + c] * work[x + c]; }
-  let inv = 1.0 / sqrt(reduce(t, ss, false) / f32(d) + prmf(4u));
+  let inv = 1.0 / sqrt(reduce(t, sum_sq(t, x, d), false) / f32(d) + prmf(4u));
   for (var c = t; c < d; c += 64u) { work[out + c] = work[x + c] * inv * bitcast<f32>(file[prm(3u) + c]); }
+}
+
+// Σ work[x + c]² over this thread's c (t, t + 64, ...), four loads at a time, summed in order.
+fn sum_sq(t: u32, x: u32, d: u32) -> f32 {
+  var ss = 0.0;
+  var c = t;
+  for (; c + 192u < d; c += 256u) {
+    let v0 = work[x + c];
+    let v1 = work[x + c + 64u];
+    let v2 = work[x + c + 128u];
+    let v3 = work[x + c + 192u];
+    ss += v0 * v0;
+    ss += v1 * v1;
+    ss += v2 * v2;
+    ss += v3 * v3;
+  }
+  for (; c < d; c += 64u) { ss += work[x + c] * work[x + c]; }
+  return ss;
 }
 
 // Rotates each row's queries and keys (rotary tables at work[cos], work[sin]; the first "rotated" dimensions of each
@@ -247,21 +298,125 @@ fn copy(@builtin(global_invocation_id) id: vec3<u32>) {
 // A row's input in workgroup memory, RMSNormed with the weights at word nw (and eps) unless nw is NONE, with the same
 // sums as rms_norm; the first workgroup of each row also writes it to work[xn] (a package's LoRA steps read it there).
 // As wide as the hidden size (2,048 at least): 2,560 floats for the 4B, within the 16 KB every device allows.
-var<workgroup> xs: array<f32, ${XS}>;
-fn stage_x(t: u32, x: u32, d: u32, nw: u32, eps: f32, xn: u32, first: bool) {
-  var inv = 1.0;
-  if (nw != NONE) {
-    var ss = 0.0;
-    for (var c = t; c < d; c += 64u) { ss += work[x + c] * work[x + c]; }
-    inv = 1.0 / sqrt(reduce(t, ss, false) / f32(d) + eps);
+// (Four values a vector: a group's 32 come in eight loads.)
+var<workgroup> xs: array<vec4<f32>, ${XS / 4}>;
+fn xs_at(i: u32) -> f32 { return xs[i >> 2u][i & 3u]; }
+// The matrix kernels' workgroups (256 threads): OUTS outputs, LANES threads each; a row staged TILE values at a time.
+const OUTS = 16u;
+const TILE = ${XS - (XS % 512)}u;
+var<workgroup> red256: array<f32, 256>;
+// The sum of v over each run of LANES threads of 256, for all of them (as reduce_lanes sums it).
+fn reduce_lanes256(t: u32, v: f32) -> f32 {
+  red256[t] = v;
+  workgroupBarrier();
+  for (var s = LANES / 2u; s > 0u; s >>= 1u) {
+    if (t % LANES < s) { red256[t] += red256[t + s]; }
+    workgroupBarrier();
   }
-  for (var c = t; c < d; c += 64u) {
-    var v = work[x + c];
-    if (nw != NONE) { v = v * inv * bitcast<f32>(file[nw + c]); }
-    xs[c] = v;
-    if (first) { work[xn + c] = v; }
+  let r = red256[t - t % LANES];
+  workgroupBarrier();
+  return r;
+}
+// reduce's sum of the first 64 threads' v, in a workgroup of 256.
+fn reduce64(t: u32, v: f32) -> f32 {
+  if (t < 64u) { red[t] = v; }
+  workgroupBarrier();
+  for (var s = 32u; s > 0u; s >>= 1u) {
+    if (t < s) { red[t] += red[t + s]; }
+    workgroupBarrier();
+  }
+  let r = red[0];
+  workgroupBarrier();
+  return r;
+}
+// n values (a multiple of 4) from work[x] into xs by 256 threads, four in a row each.
+fn stage_tile(t: u32, x: u32, n: u32) {
+  for (var i = t; i < n / 4u; i += 256u) {
+    let a = x + 4u * i;
+    xs[i] = vec4<f32>(work[a], work[a + 1u], work[a + 2u], work[a + 3u]);
   }
   workgroupBarrier();
+}
+// A row (d values, at most XS, a multiple of 256) into xs by 256 threads, RMSNormed with the weights at word nw (and
+// eps) unless nw is NONE, with rms_norm's sums (the first 64 threads, every 64th value each); the first workgroup of
+// each row also writes it to work[xn] (a package's LoRA steps read it there).
+fn stage_row(t: u32, x: u32, d: u32, nw: u32, eps: f32, xn: u32, first: bool) {
+  stage_tile(t, x, d);
+  if (nw != NONE) {
+    var ss = 0.0;
+    if (t < 64u) {
+      for (var c = t; c < d; c += 64u) {
+        let v = xs_at(c);
+        ss += v * v;
+      }
+    }
+    let inv = 1.0 / sqrt(reduce64(t, ss) / f32(d) + eps);
+    for (var i = t; i < d / 4u; i += 256u) {
+      let a = nw + 4u * i;
+      let w = bitcast<vec4<f32>>(vec4<u32>(file[a], file[a + 1u], file[a + 2u], file[a + 3u]));
+      xs[i] = xs[i] * inv * w;
+    }
+  }
+  if (first) {
+    for (var c = t; c < d; c += 256u) { work[xn + c] = xs_at(c); }
+  }
+  workgroupBarrier();
+}
+// Lane lane's share of row o of a matrix (as dot_part) over columns [lo, lo + n) of its d, staged in xs, added to
+// acc: its groups of 32 (4-bit, each times its scale) or words (int8, not yet times the row's scale) in that range.
+fn dot_tile(bits: u32, q: u32, s: u32, d: u32, o: u32, lane: u32, lo: u32, n: u32, acc0: f32) -> f32 {
+  var acc = acc0;
+  if ((bits & 7u) == 4u) {
+    let groups = d / 32u;
+    let row = o * (d / 2u);
+    let end = (lo + n) / 32u;
+    var g = lo / 32u + lane;
+    for (; g + LANES < end; g += 2u * LANES) {
+      let w0 = words4(q + (row + g * 16u) / 4u);
+      let w1 = words4(q + (row + (g + LANES) * 16u) / 4u);
+      let s0 = scale4(bits, s, o * groups + g);
+      let s1 = scale4(bits, s, o * groups + g + LANES);
+      acc += group_s(w0, g * 32u - lo) * s0;
+      acc += group_s(w1, (g + LANES) * 32u - lo) * s1;
+    }
+    if (g < end) { acc += group_s(words4(q + (row + g * 16u) / 4u), g * 32u - lo) * scale4(bits, s, o * groups + g); }
+    return acc;
+  }
+  let w0 = q + o * (d / 4u);
+  let end = (lo + n) / 4u;
+  var c = lo / 4u + lane;
+  for (; c + 3u * LANES < end; c += 4u * LANES) {
+    let wa = bitcast<i32>(file[w0 + c]);
+    let wb = bitcast<i32>(file[w0 + c + LANES]);
+    let wc = bitcast<i32>(file[w0 + c + 2u * LANES]);
+    let wd = bitcast<i32>(file[w0 + c + 3u * LANES]);
+    acc += word8_s(wa, 4u * c - lo);
+    acc += word8_s(wb, 4u * (c + LANES) - lo);
+    acc += word8_s(wc, 4u * (c + 2u * LANES) - lo);
+    acc += word8_s(wd, 4u * (c + 3u * LANES) - lo);
+  }
+  for (; c < end; c += LANES) { acc += word8_s(bitcast<i32>(file[w0 + c]), 4u * c - lo); }
+  return acc;
+}
+
+// group_w and word8_w with the input from workgroup memory (stage_x).
+fn group_s(w: vec4<u32>, xg: u32) -> f32 {
+  var a = 0.0;
+  let x4 = xg / 4u;
+  for (var t = 0u; t < 4u; t++) {
+    let lo = xs[x4 + t];
+    let hi = xs[x4 + 4u + t];
+    for (var k = 0u; k < 4u; k++) {
+      let b = (w[t] >> (8u * k)) & 255u;
+      a += (f32(b & 15u) - 8.0) * lo[k] + (f32(b >> 4u) - 8.0) * hi[k];
+    }
+  }
+  return a;
+}
+fn word8_s(w: i32, xc: u32) -> f32 {
+  let x = xs[xc / 4u];
+  return f32(extractBits(w, 0u, 8u)) * x.x + f32(extractBits(w, 8u, 8u)) * x.y
+       + f32(extractBits(w, 16u, 8u)) * x.z + f32(extractBits(w, 24u, 8u)) * x.w;
 }
 
 // dot_part with the input from workgroup memory (stage_x).
@@ -269,75 +424,99 @@ fn dot_xs(bits: u32, q: u32, s: u32, d: u32, o: u32, lane: u32) -> f32 {
   var acc = 0.0;
   if ((bits & 7u) == 4u) {
     let groups = d / 32u;
-    for (var g = lane; g < groups; g += LANES) {
-      let w0 = q + (o * (d / 2u) + g * 16u) / 4u;
-      var a = 0.0;
-      for (var t = 0u; t < 4u; t++) {
-        let w = file[w0 + t];
-        let xg = g * 32u + 4u * t;
-        for (var k = 0u; k < 4u; k++) {
-          let b = (w >> (8u * k)) & 255u;
-          a += (f32(b & 15u) - 8.0) * xs[xg + k] + (f32(b >> 4u) - 8.0) * xs[xg + 16u + k];
-        }
-      }
-      acc += a * scale4(bits, s, o * groups + g);
+    let row = o * (d / 2u);
+    var g = lane;
+    for (; g + LANES < groups; g += 2u * LANES) {
+      let w0 = words4(q + (row + g * 16u) / 4u);
+      let w1 = words4(q + (row + (g + LANES) * 16u) / 4u);
+      let s0 = scale4(bits, s, o * groups + g);
+      let s1 = scale4(bits, s, o * groups + g + LANES);
+      acc += group_s(w0, g * 32u) * s0;
+      acc += group_s(w1, (g + LANES) * 32u) * s1;
     }
+    if (g < groups) { acc += group_s(words4(q + (row + g * 16u) / 4u), g * 32u) * scale4(bits, s, o * groups + g); }
     return acc;
   }
   let w0 = q + o * (d / 4u);
-  for (var c = lane; c < d / 4u; c += LANES) {
-    let w = bitcast<i32>(file[w0 + c]);
-    let xc = 4u * c;
-    acc += f32(extractBits(w, 0u, 8u)) * xs[xc] + f32(extractBits(w, 8u, 8u)) * xs[xc + 1u]
-         + f32(extractBits(w, 16u, 8u)) * xs[xc + 2u] + f32(extractBits(w, 24u, 8u)) * xs[xc + 3u];
+  let n4 = d / 4u;
+  var c = lane;
+  for (; c + 3u * LANES < n4; c += 4u * LANES) {
+    let wa = bitcast<i32>(file[w0 + c]);
+    let wb = bitcast<i32>(file[w0 + c + LANES]);
+    let wc = bitcast<i32>(file[w0 + c + 2u * LANES]);
+    let wd = bitcast<i32>(file[w0 + c + 3u * LANES]);
+    acc += word8_s(wa, 4u * c);
+    acc += word8_s(wb, 4u * (c + LANES));
+    acc += word8_s(wc, 4u * (c + 2u * LANES));
+    acc += word8_s(wd, 4u * (c + 3u * LANES));
   }
+  for (; c < n4; c += LANES) { acc += word8_s(bitcast<i32>(file[w0 + c]), 4u * c); }
   return acc * bitcast<f32>(file[s + o]);
 }
 
+// Two 4-bit matrices' rows o (the FFN's gate and up) times the staged input, their loads together: dot_xs of each.
+fn dot_xs2(bg: u32, qg: u32, sg: u32, bu: u32, qu: u32, su: u32, d: u32, o: u32, lane: u32) -> vec2<f32> {
+  if ((bg & 7u) != 4u || (bu & 7u) != 4u) { return vec2<f32>(dot_xs(bg, qg, sg, d, o, lane), dot_xs(bu, qu, su, d, o, lane)); }
+  let groups = d / 32u;
+  let row = o * (d / 2u);
+  var ag = 0.0;
+  var au = 0.0;
+  for (var g = lane; g < groups; g += LANES) {
+    let wg = words4(qg + (row + g * 16u) / 4u);
+    let wu = words4(qu + (row + g * 16u) / 4u);
+    let sgv = scale4(bg, sg, o * groups + g);
+    let suv = scale4(bu, su, o * groups + g);
+    ag += group_s(wg, g * 32u) * sgv;
+    au += group_s(wu, g * 32u) * suv;
+  }
+  return vec2<f32>(ag, au);
+}
+
 // Up to four matrices of one input in one dispatch (a DeltaNet layer's qkv, z, b and a; an attention layer's q, gate,
-// k and v), the input RMSNormed first (the layer's norm, folded in: stage_x): out_i[r, o] = Σ_c W_i[o, c] · xn[r, c].
-// Each matrix has its own run of workgroups, four outputs each, so a workgroup's outputs are all one matrix's. Params:
-// d (at most 2,048), x, matrices, norm weights (or NONE), eps, xn, then five words for each: bits, q, s, n, out.
-@compute @workgroup_size(64)
+// k and v), the input RMSNormed first (the layer's norm, folded in: stage_row): out_i[r, o] = Σ_c W_i[o, c] · xn[r, c].
+// Each matrix has its own run of workgroups, OUTS outputs each, so a workgroup's outputs are all one matrix's. Params:
+// d (the hidden size), x, matrices, norm weights (or NONE), eps, xn, then five words for each: bits, q, s, n, out.
+@compute @workgroup_size(256)
 fn matvec4(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
   let d = prm(0u);
   let r = wg.y;
-  stage_x(t, prm(1u) + r * d, d, prm(3u), prmf(4u), prm(5u) + r * d, wg.x == 0u);
+  stage_row(t, prm(1u) + r * d, d, prm(3u), prmf(4u), prm(5u) + r * d, wg.x == 0u);
   var i = 0u;
   var first = 0u;
   for (; i + 1u < prm(2u); i++) {
-    let groups = (prm(6u + 5u * i + 3u) + 3u) / 4u;
+    let groups = (prm(6u + 5u * i + 3u) + OUTS - 1u) / OUTS;
     if (wg.x < first + groups) { break; }
     first += groups;
   }
   let p = 6u + 5u * i;
   let n = prm(p + 3u);
-  let o = (wg.x - first) * 4u + t / LANES;
+  let o = (wg.x - first) * OUTS + t / LANES;
   var part = 0.0;
   if (o < n) { part = dot_xs(prm(p), prm(p + 1u), prm(p + 2u), d, o, t % LANES); }
-  let y = reduce_lanes(t, part);
+  let y = reduce_lanes256(t, part);
   if (o >= n || t % LANES != 0u) { return; }
   work[prm(p + 4u) + r * n + o] = y;
 }
 
 // The FFN's first half with its norm folded in: out[r, o] = SiLU(gate[o] · xn[r]) · (up[o] · xn[r]), xn the RMSNorm of
-// x (stage_x). Params: gate bits, gate q, gate s, up q, up s, n, d (at most 2,048), x, out, norm weights, eps, xn,
-// up bits.
-@compute @workgroup_size(64)
+// x (stage_row). OUTS outputs a workgroup. Params: gate bits, gate q, gate s, up q, up s, n, d (the hidden size), x,
+// out, norm weights, eps, xn, up bits.
+@compute @workgroup_size(256)
 fn gate_up_norm(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
   let n = prm(5u);
   let d = prm(6u);
   let r = wg.y;
-  stage_x(t, prm(7u) + r * d, d, prm(9u), prmf(10u), prm(11u) + r * d, wg.x == 0u);
-  let o = wg.x * 4u + t / LANES;
+  stage_row(t, prm(7u) + r * d, d, prm(9u), prmf(10u), prm(11u) + r * d, wg.x == 0u);
+  let o = wg.x * OUTS + t / LANES;
   var pg = 0.0;
   var pu = 0.0;
   if (o < n) {
-    pg = dot_xs(prm(0u), prm(1u), prm(2u), d, o, t % LANES);
-    pu = dot_xs(prm(12u), prm(3u), prm(4u), d, o, t % LANES);
+    let p = dot_xs2(prm(0u), prm(1u), prm(2u), prm(12u), prm(3u), prm(4u), d, o, t % LANES);
+    pg = p.x;
+    pu = p.y;
   }
-  let g = reduce_lanes(t, pg);
-  let u = reduce_lanes(t, pu);
+  let g = reduce_lanes256(t, pg);
+  let u = reduce_lanes256(t, pu);
   if (o >= n || t % LANES != 0u) { return; }
   work[prm(8u) + r * n + o] = g / (1.0 + exp(-g)) * u;
 }
@@ -350,9 +529,7 @@ fn rms_norm2(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_ind
   let second = wg.x >= prm(1u);
   let x = select(prm(0u) + wg.x * d, prm(3u) + (wg.x - prm(1u)) * d, second);
   let w = select(prm(2u), prm(4u), second);
-  var ss = 0.0;
-  for (var c = t; c < d; c += 64u) { ss += work[x + c] * work[x + c]; }
-  let inv = 1.0 / sqrt(reduce(t, ss, false) / f32(d) + prmf(6u));
+  let inv = 1.0 / sqrt(reduce(t, sum_sq(t, x, d), false) / f32(d) + prmf(6u));
   for (var c = t; c < d; c += 64u) { work[x + c] = work[x + c] * inv * bitcast<f32>(file[w + c]); }
 }
 `;
@@ -446,8 +623,8 @@ fn silu_mul(@builtin(global_invocation_id) id: vec3<u32>) {
 `;
 
 // A hybrid model's (Qwen3.5): its gated attention's output gate, and its Gated DeltaNet layers, as guesser-wasm's
-// `Hybrid` runs them.
-const hybridKernels = /* wgsl */ `
+// `Hybrid` runs them. HD is the attention's head size (256) and G its query heads per key/value head (4 at most).
+const hybridKernels = (HD, G) => /* wgsl */ `
 // x[r, i] *= sigmoid(g[r, i]). Params: x, g, n.
 @compute @workgroup_size(64)
 fn sigmoid_mul(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -501,63 +678,175 @@ fn delta_conv_keep(@builtin(global_invocation_id) id: vec3<u32>) {
   }
 }
 
-var<workgroup> pp: array<f32, 128>;
+// Sum (or max) of every thread's v in a workgroup of 256, for all of them.
+var<workgroup> ared: array<f32, 256>;
+fn reduce256(t: u32, v: f32, take_max: bool) -> f32 {
+  ared[t] = v;
+  workgroupBarrier();
+  for (var s = 128u; s > 0u; s >>= 1u) {
+    if (t < s) { ared[t] = select(ared[t] + ared[t + s], max(ared[t], ared[t + s]), take_max); }
+    workgroupBarrier();
+  }
+  let r = ared[0];
+  workgroupBarrier();
+  return r;
+}
 
-// Attention in parts (wide heads, long conversations): one workgroup per (head, row, CHUNK positions), each the
-// scores of its positions, their largest, the sum of e^(score − largest) and the values weighted by those, into
-// part [row, head, chunk, head size + 2]; attn_join puts the parts together. So a token's work per workgroup stays
-// the same however long the conversation, and more workgroups share it. Params: q, part, heads, query heads per kv
-// head, head size, kv_dim, run, runs, scale, unused, chunks.
-@compute @workgroup_size(64)
+// Attention in parts (wide heads, long conversations): one workgroup per (key/value head, row, CHUNK positions), for
+// each of the G query heads that share the key/value head, the scores of its positions, their largest, the sum of
+// e^(score − largest) and the values weighted by those, into part [row, head, chunk, head size + 2]; attn_join puts
+// the parts together. So a token's work per workgroup stays the same however long the conversation, more workgroups
+// share it, and each key and value is read once for the G heads. 256 threads: for the scores two a position (each
+// half the head's dimensions, four at a time), for the values one a pair of columns and every other position (four
+// positions at a time); every load of a loop goes out before its sums, so many are in flight (until 2026-11-08 a
+// workgroup per query head of 64 threads read one at a time: 232 us a layer on the RTX 4090, now about 9). Params: q,
+// part, heads, query heads per kv head, head size, kv_dim, run, runs, scale, unused, chunks, rows from.
+const AH = ${HD}u;
+const AG = ${G}u;
+// The group's queries, then the odd positions' weighted values.
+var<workgroup> aq: array<f32, ${G * HD}>;
+// Each head's scores, then e^(score − largest).
+var<workgroup> asc: array<f32, ${G * 128}>;
+// Where each position's key and value are.
+var<workgroup> akey: array<u32, 128>;
+var<workgroup> aval: array<u32, 128>;
+var<workgroup> astat: array<f32, ${2 * G}>;
+@compute @workgroup_size(256)
 fn attn_part(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
-  let h = wg.x;
+  let kh = wg.x;
   let r = wg.y;
   let nh = prm(2u);
-  let hd = prm(4u);
   let kvd = prm(5u);
   let l = prm(6u);
   let runs = prm(7u);
+  let chunks = prm(10u);
   let rb = prm(11u) + r;
   let n = rows[rb * ${ROW}u + 5u] + 1u;
   let j0 = wg.z * 128u;
-  let kvh = (h / prm(3u)) * hd;
-  let q = prm(0u) + (r * nh + h) * hd;
-  let out = prm(1u) + ((r * nh + h) * prm(10u) + wg.z) * (hd + 2u);
-  var m = -3.0e38;
-  for (var k = t; k < 128u; k += 64u) {
-    var sc = -3.0e38;
-    if (j0 + k < n) {
-      let key = key_at(rb, j0 + k, l, kvd, runs, false) + kvh;
-      var a = 0.0;
-      for (var c = 0u; c < hd; c++) { a += work[q + c] * kv[key + c]; }
-      sc = a * prmf(8u);
+  let h0 = kh * AG;
+  for (var i = t; i < AG * AH; i += 256u) { aq[i] = work[prm(0u) + (r * nh + h0) * AH + i]; }
+  if (t < 128u) {
+    let j = min(j0 + t, n - 1u);
+    akey[t] = key_at(rb, j, l, kvd, runs, false) + kh * AH;
+    aval[t] = key_at(rb, j, l, kvd, runs, true) + kh * AH;
+  }
+  workgroupBarrier();
+
+  // Scores: thread (p, half) the half of each head's dot product with position p's key.
+  let p = t % 128u;
+  let half = t / 128u;
+  let live = j0 + p < n;
+  var acc = array<f32, ${G}>();
+  if (live) {
+    let kb = akey[p] + half * (AH / 2u);
+    let qb = half * (AH / 2u);
+    for (var c = 0u; c < AH / 2u; c += 4u) {
+      let k0 = kv[kb + c];
+      let k1 = kv[kb + c + 1u];
+      let k2 = kv[kb + c + 2u];
+      let k3 = kv[kb + c + 3u];
+      for (var g = 0u; g < AG; g++) {
+        let q = qb + g * AH + c;
+        acc[g] += aq[q] * k0 + aq[q + 1u] * k1 + aq[q + 2u] * k2 + aq[q + 3u] * k3;
+      }
     }
-    pp[k] = sc;
-    m = max(m, sc);
   }
-  m = reduce(t, m, true);
-  var sum = 0.0;
-  for (var k = t; k < 128u; k += 64u) {
-    let e = select(0.0, exp(pp[k] - m), j0 + k < n);
-    pp[k] = e;
-    sum += e;
+  if (half == 1u) {
+    for (var g = 0u; g < AG; g++) { asc[g * 128u + p] = acc[g]; }
   }
-  sum = reduce(t, sum, false);
+  workgroupBarrier();
+  if (half == 0u) {
+    for (var g = 0u; g < AG; g++) { asc[g * 128u + p] = select(-3.0e38, (acc[g] + asc[g * 128u + p]) * prmf(8u), live); }
+  }
+  workgroupBarrier();
+
+  // Each head's largest score and Σ e^(score − largest): 64 threads a head, two positions each.
+  let hg = t / 64u;
+  let u = t % 64u;
+  var mx = -3.0e38;
+  if (hg < AG) { mx = max(asc[hg * 128u + u], asc[hg * 128u + u + 64u]); }
+  ared[t] = mx;
+  workgroupBarrier();
+  for (var s = 32u; s > 0u; s >>= 1u) {
+    if (u < s) { ared[t] = max(ared[t], ared[t + s]); }
+    workgroupBarrier();
+  }
+  let m = ared[t - u];
+  workgroupBarrier();
+  var e = 0.0;
+  if (hg < AG) {
+    let e0 = select(0.0, exp(asc[hg * 128u + u] - m), j0 + u < n);
+    let e1 = select(0.0, exp(asc[hg * 128u + u + 64u] - m), j0 + u + 64u < n);
+    asc[hg * 128u + u] = e0;
+    asc[hg * 128u + u + 64u] = e1;
+    e = e0 + e1;
+  }
+  ared[t] = e;
+  workgroupBarrier();
+  for (var s = 32u; s > 0u; s >>= 1u) {
+    if (u < s) { ared[t] += ared[t + s]; }
+    workgroupBarrier();
+  }
+  if (u == 0u && hg < AG) {
+    astat[2u * hg] = m;
+    astat[2u * hg + 1u] = ared[t];
+  }
+  workgroupBarrier();
+
+  // The values weighted: thread (c, ph) columns c and c + 128, positions ph, ph + 2, ...; a position past the
+  // last reads the last one's value, weighted 0.
   let cnt = select(0u, min(128u, n - j0), n > j0);
-  for (var c = t; c < hd; c += 64u) {
-    var acc = 0.0;
-    for (var k = 0u; k < cnt; k++) { acc += pp[k] * kv[key_at(rb, j0 + k, l, kvd, runs, true) + kvh + c]; }
-    work[out + c] = acc;
+  let c = t % 128u;
+  let ph = t / 128u;
+  var va = array<f32, ${2 * G}>();
+  for (var k = ph; k < cnt; k += 8u) {
+    let b0 = aval[min(k, cnt - 1u)] + c;
+    let b1 = aval[min(k + 2u, cnt - 1u)] + c;
+    let b2 = aval[min(k + 4u, cnt - 1u)] + c;
+    let b3 = aval[min(k + 6u, cnt - 1u)] + c;
+    let v0 = kv[b0];
+    let w0 = kv[b0 + 128u];
+    let v1 = kv[b1];
+    let w1 = kv[b1 + 128u];
+    let v2 = kv[b2];
+    let w2 = kv[b2 + 128u];
+    let v3 = kv[b3];
+    let w3 = kv[b3 + 128u];
+    for (var g = 0u; g < AG; g++) {
+      let a = g * 128u;
+      let p0 = asc[a + k];
+      let p1 = select(0.0, asc[a + min(k + 2u, 127u)], k + 2u < cnt);
+      let p2 = select(0.0, asc[a + min(k + 4u, 127u)], k + 4u < cnt);
+      let p3 = select(0.0, asc[a + min(k + 6u, 127u)], k + 6u < cnt);
+      va[2u * g] += p0 * v0 + p1 * v1 + p2 * v2 + p3 * v3;
+      va[2u * g + 1u] += p0 * w0 + p1 * w1 + p2 * w2 + p3 * w3;
+    }
   }
-  if (t == 0u) {
-    work[out + hd] = m;
-    work[out + hd + 1u] = sum;
+  if (ph == 1u) {
+    for (var g = 0u; g < AG; g++) {
+      aq[g * AH + c] = va[2u * g];
+      aq[g * AH + c + 128u] = va[2u * g + 1u];
+    }
+  }
+  workgroupBarrier();
+  if (ph == 0u) {
+    for (var g = 0u; g < AG; g++) {
+      let out = prm(1u) + ((r * nh + h0 + g) * chunks + wg.z) * (AH + 2u);
+      work[out + c] = va[2u * g] + aq[g * AH + c];
+      work[out + c + 128u] = va[2u * g + 1u] + aq[g * AH + c + 128u];
+    }
+  }
+  if (t < AG) {
+    let out = prm(1u) + ((r * nh + h0 + t) * chunks + wg.z) * (AH + 2u);
+    work[out + AH] = astat[2u * t];
+    work[out + AH + 1u] = astat[2u * t + 1u];
   }
 }
 
-// attn_part's parts of each (head, row) put together into out [row, head, head size]. Params: part, out, heads,
-// head size, chunks.
-@compute @workgroup_size(64)
+// attn_part's parts of each (head, row) put together into out [row, head, head size], times the sigmoid of the
+// head's output gate (as sigmoid_mul did after). 256 threads: the parts' largest and total shared, a column each.
+// Params: part, out, heads, head size, chunks, gate.
+@compute @workgroup_size(256)
 fn attn_join(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
   let h = wg.x;
   let r = wg.y;
@@ -565,17 +854,18 @@ fn attn_join(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_ind
   let hd = prm(3u);
   let chunks = prm(4u);
   let base = prm(0u) + (r * nh + h) * chunks * (hd + 2u);
-  var mx = -3.0e38;
-  for (var s = 0u; s < chunks; s++) { mx = max(mx, work[base + s * (hd + 2u) + hd]); }
-  var total = 0.0;
-  for (var s = 0u; s < chunks; s++) { total += exp(work[base + s * (hd + 2u) + hd] - mx) * work[base + s * (hd + 2u) + hd + 1u]; }
-  for (var c = t; c < hd; c += 64u) {
+  var m = -3.0e38;
+  for (var s = t; s < chunks; s += 256u) { m = max(m, work[base + s * (hd + 2u) + hd]); }
+  let mx = reduce256(t, m, true);
+  var tot = 0.0;
+  for (var s = t; s < chunks; s += 256u) { tot += exp(work[base + s * (hd + 2u) + hd] - mx) * work[base + s * (hd + 2u) + hd + 1u]; }
+  let total = reduce256(t, tot, false);
+  for (var c = t; c < hd; c += 256u) {
     var acc = 0.0;
     for (var s = 0u; s < chunks; s++) {
       let at = base + s * (hd + 2u);
       acc += exp(work[at + hd] - mx) * work[at + c];
     }
-    // Times sigmoid of the head's output gate (at prm 5), as sigmoid_mul did after.
     let i = (r * nh + h) * hd + c;
     work[prm(1u) + i] = acc / total * (1.0 / (1.0 + exp(-work[prm(5u) + i])));
   }
@@ -642,13 +932,32 @@ fn delta_rule(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_in
 }
 
 // A DeltaNet layer in one dispatch: delta_conv, delta_conv_keep and delta_rule, one workgroup per head, its rows in
-// order, the same arithmetic as the three (each thread the head's channel t of q, k and v: their convolutions over
-// the inputs saved (pool) or earlier in the step (work), then SiLU; the rule; then the head's channels of the saved
-// inputs become the last kernel − 1). Params: delta_rule's 0..11, then kernel, the convolution's weights, past, the
-// projections x (each row's q, k, v of every head, before the convolution), pend, and the key heads: with fewer than
-// value heads, the value heads in a row sharing a key head each convolve its q and k channels (the same sums), and
-// the first of them saves them.
-@compute @workgroup_size(128)
+// order (the head's channel t of q, k and v: their convolutions over the inputs saved (pool) or earlier in the step
+// (work), then SiLU; the rule; then the head's channels of the saved inputs become the last kernel − 1). Params:
+// delta_rule's 0..11, then kernel, the convolution's weights, past, the projections x (each row's q, k, v of every
+// head, before the convolution), pend, and the key heads: with fewer than value heads, the value heads in a row
+// sharing a key head each convolve its q and k channels (the same sums), and the first of them saves them.
+// 256 threads, two a value column (each half the memory's rows), and the memory read once a row: the output is
+// Mᵀq after the update, decay · Mᵀq + δ (q · k) before it, so one pass gives Mᵀk and Mᵀq, and the update's pass is
+// left with nothing waiting on it; each pass four rows at a time (until 2026-11-08 a thread a column read the memory
+// twice, a row at a time: 25 us a layer on the RTX 4090).
+var<workgroup> dv: array<f32, 128>;
+var<workgroup> dhk: array<f32, 256>;
+var<workgroup> dhq: array<f32, 256>;
+var<workgroup> r3: array<vec4<f32>, 128>;
+// The sums of the first 128 threads' v (each component as reduce128 sums it), for all of them.
+fn reduce3(t: u32, v: vec4<f32>) -> vec4<f32> {
+  if (t < 128u) { r3[t] = v; }
+  workgroupBarrier();
+  for (var s = 64u; s > 0u; s >>= 1u) {
+    if (t < s) { r3[t] += r3[t + s]; }
+    workgroupBarrier();
+  }
+  let r = r3[0];
+  workgroupBarrier();
+  return r;
+}
+@compute @workgroup_size(256)
 fn delta_layer(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
   const D = 128u;
   let i = wg.x;
@@ -666,60 +975,92 @@ fn delta_layer(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_i
   // guess): its key, δ and decay for each head, then its convolution input; delta_commit makes it.
   let pend = prm(16u);
   let keep_n = select(rows_n, rows_n - 1u, pend != NONE);
+  let c = t % D;
+  let j0 = (t / D) * (D / 2u);
   for (var r = 0u; r < rows_n; r++) {
     let held_back = pend != NONE && r + 1u == rows_n;
     var cv = array<f32, 3>();
-    for (var part = 0u; part < 3u; part++) {
-      let c = delta_channel(part, kh, g, i, t);
-      let w = prm(13u) + c * kk;
-      var y = bitcast<f32>(file[w + kk - 1u]) * work[xin + r * cd + c];
-      for (var j = 0u; j + 1u < kk; j++) {
-        let back = kk - 1u - j;
-        var v = 0.0;
-        if (r >= back) { v = work[xin + (r - back) * cd + c]; } else { v = kv[past + (kk - 1u - (back - r)) * cd + c]; }
-        y += bitcast<f32>(file[w + j]) * v;
+    if (t < D) {
+      for (var part = 0u; part < 3u; part++) {
+        let ch = delta_channel(part, kh, g, i, t);
+        let w = prm(13u) + ch * kk;
+        var y = bitcast<f32>(file[w + kk - 1u]) * work[xin + r * cd + ch];
+        for (var j = 0u; j + 1u < kk; j++) {
+          let back = kk - 1u - j;
+          var v = 0.0;
+          if (r >= back) { v = work[xin + (r - back) * cd + ch]; } else { v = kv[past + (kk - 1u - (back - r)) * cd + ch]; }
+          y += bitcast<f32>(file[w + j]) * v;
+        }
+        cv[part] = y / (1.0 + exp(-y));
       }
-      cv[part] = y / (1.0 + exp(-y));
     }
-    let qt = cv[0];
-    let kt = cv[1];
-    let sq = reduce128(t, qt * qt);
-    let sk = reduce128(t, kt * kt);
-    dq[t] = qt * inverseSqrt(sq + 1e-6) / sqrt(f32(D));
-    dkey[t] = kt * inverseSqrt(sk + 1e-6);
+    let sums = reduce3(t, vec4<f32>(cv[0] * cv[0], cv[1] * cv[1], cv[0] * cv[1], 0.0));
+    let iq = inverseSqrt(sums.x + 1e-6) / sqrt(f32(D));
+    let ik = inverseSqrt(sums.y + 1e-6);
+    if (t < D) {
+      dq[t] = cv[0] * iq;
+      dkey[t] = cv[1] * ik;
+      dv[t] = cv[2];
+    }
+    // q · k of the normed q and k.
+    let qk = sums.z * iq * ik;
     workgroupBarrier();
     let beta = 1.0 / (1.0 + exp(-work[prm(2u) + r * heads + i]));
     let ax = work[prm(3u) + r * heads + i] + bitcast<f32>(file[prm(6u) + i]);
     let decay = exp(bitcast<f32>(file[prm(7u) + i]) * select(log(1.0 + exp(ax)), ax, ax > 20.0));
-    var held = 0.0;
-    for (var j = 0u; j < D; j++) { held += dkey[j] * kv[mem + j * D + t]; }
-    let delta = (cv[2] - held * decay) * beta;
-    var o = 0.0;
-    for (var j = 0u; j < D; j++) {
-      let m = kv[mem + j * D + t] * decay + dkey[j] * delta;
-      if (!held_back) { kv[mem + j * D + t] = m; }
-      o += dq[j] * m;
+    // Mᵀk and Mᵀq of this thread's half of the rows, for column c.
+    var hk = 0.0;
+    var hq = 0.0;
+    for (var j = j0; j < j0 + D / 2u; j += 4u) {
+      let a = mem + j * D + c;
+      let m0 = kv[a];
+      let m1 = kv[a + D];
+      let m2 = kv[a + 2u * D];
+      let m3 = kv[a + 3u * D];
+      hk += dkey[j] * m0 + dkey[j + 1u] * m1 + dkey[j + 2u] * m2 + dkey[j + 3u] * m3;
+      hq += dq[j] * m0 + dq[j + 1u] * m1 + dq[j + 2u] * m2 + dq[j + 3u] * m3;
     }
-    if (held_back) {
+    dhk[t] = hk;
+    dhq[t] = hq;
+    workgroupBarrier();
+    let held = dhk[c] + dhk[c + D];
+    let delta = (dv[c] - held * decay) * beta;
+    let o = decay * (dhq[c] + dhq[c + D]) + delta * qk;
+    if (!held_back) {
+      for (var j = j0; j < j0 + D / 2u; j += 4u) {
+        let a = mem + j * D + c;
+        let m0 = kv[a];
+        let m1 = kv[a + D];
+        let m2 = kv[a + 2u * D];
+        let m3 = kv[a + 3u * D];
+        kv[a] = m0 * decay + dkey[j] * delta;
+        kv[a + D] = m1 * decay + dkey[j + 1u] * delta;
+        kv[a + 2u * D] = m2 * decay + dkey[j + 2u] * delta;
+        kv[a + 3u * D] = m3 * decay + dkey[j + 3u] * delta;
+      }
+    } else if (t < D) {
       let at = pend + i * (2u * D + 1u);
       kv[at + t] = dkey[t];
       kv[at + D + t] = delta;
       if (t == 0u) { kv[at + 2u * D] = decay; }
     }
-    let ss = reduce128(t, o * o);
-    let z = work[prm(1u) + (r * heads + i) * D + t];
-    work[prm(4u) + (r * heads + i) * D + t] = o * inverseSqrt(ss / f32(D) + prmf(11u)) * bitcast<f32>(file[prm(8u) + t]) * z / (1.0 + exp(-z));
-    workgroupBarrier();
+    let ss = reduce3(t, vec4<f32>(o * o, 0.0, 0.0, 0.0)).x;
+    if (t < D) {
+      let z = work[prm(1u) + (r * heads + i) * D + t];
+      work[prm(4u) + (r * heads + i) * D + t] = o * inverseSqrt(ss / f32(D) + prmf(11u)) * bitcast<f32>(file[prm(8u) + t]) * z / (1.0 + exp(-z));
+    }
   }
   // The head's channels of the saved inputs: the step's last rows (not one held back), or those saved before.
-  for (var part = 0u; part < 3u; part++) {
-    if (part < 2u && i % rep != 0u) { continue; }
-    let c = delta_channel(part, kh, g, i, t);
-    for (var j = 0u; j + 1u < kk; j++) {
-      let back = kk - 1u - j;
-      if (keep_n >= back) { kv[past + j * cd + c] = work[xin + (keep_n - back) * cd + c]; } else { kv[past + j * cd + c] = kv[past + (j + keep_n) * cd + c]; }
+  if (t < D) {
+    for (var part = 0u; part < 3u; part++) {
+      if (part < 2u && i % rep != 0u) { continue; }
+      let ch = delta_channel(part, kh, g, i, t);
+      for (var j = 0u; j + 1u < kk; j++) {
+        let back = kk - 1u - j;
+        if (keep_n >= back) { kv[past + j * cd + ch] = work[xin + (keep_n - back) * cd + ch]; } else { kv[past + j * cd + ch] = kv[past + (j + keep_n) * cd + ch]; }
+      }
+      if (pend != NONE) { kv[pend + heads * (2u * D + 1u) + ch] = work[xin + keep_n * cd + ch]; }
     }
-    if (pend != NONE) { kv[pend + heads * (2u * D + 1u) + c] = work[xin + keep_n * cd + c]; }
   }
 }
 
@@ -740,7 +1081,17 @@ fn delta_commit(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_
   let at = prm(1u) + di * prm(2u) + i * (2u * D + 1u);
   let delta = kv[at + D + t];
   let decay = kv[at + 2u * D];
-  for (var j = 0u; j < D; j++) { kv[mem + j * D + t] = kv[mem + j * D + t] * decay + kv[at + j] * delta; }
+  for (var j = 0u; j < D; j += 4u) {
+    let a = mem + j * D + t;
+    let m0 = kv[a];
+    let m1 = kv[a + D];
+    let m2 = kv[a + 2u * D];
+    let m3 = kv[a + 3u * D];
+    kv[a] = m0 * decay + kv[at + j] * delta;
+    kv[a + D] = m1 * decay + kv[at + j + 1u] * delta;
+    kv[a + 2u * D] = m2 * decay + kv[at + j + 2u] * delta;
+    kv[a + 3u * D] = m3 * decay + kv[at + j + 3u] * delta;
+  }
   let kk = prm(4u);
   let cd = prm(5u);
   let past = prm(6u) + di * (kk - 1u) * cd;
@@ -771,55 +1122,57 @@ fn norm_rows(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_ind
   if (prm(2u) != NONE) { row = rows[prm(2u) + wg.x * ${ROW}u]; }
   let x = prm(0u) + row * prm(1u);
   let out = prm(3u) + wg.x * prm(4u);
-  var ss = 0.0;
-  for (var c = t; c < d; c += 64u) { ss += work[x + c] * work[x + c]; }
-  let inv = 1.0 / sqrt(reduce(t, ss, false) / f32(d) + prmf(7u));
+  let inv = 1.0 / sqrt(reduce(t, sum_sq(t, x, d), false) / f32(d) + prmf(7u));
   for (var c = t; c < d; c += 64u) { work[out + c] = work[x + c] * inv * bitcast<f32>(file[prm(6u) + c]); }
 }
 
 // The token the MTP head guesses: the index of the largest of its n draft logits (the first, among equals), as the
 // page id listed at word ids, into work[out] as bits. Params: logits, n, ids, out.
-var<workgroup> redi: array<u32, 64>;
-@compute @workgroup_size(64)
+var<workgroup> aredi: array<u32, 256>;
+@compute @workgroup_size(256)
 fn draft_pick(@builtin(local_invocation_index) t: u32) {
   let n = prm(1u);
   var m = -3.0e38;
   var mi = 0u;
-  for (var i = t; i < n; i += 64u) {
+  for (var i = t; i < n; i += 256u) {
     let l = work[prm(0u) + i];
     if (l > m) { m = l; mi = i; }
   }
-  red[t] = m;
-  redi[t] = mi;
+  ared[t] = m;
+  aredi[t] = mi;
   workgroupBarrier();
-  for (var s = 32u; s > 0u; s >>= 1u) {
+  for (var s = 128u; s > 0u; s >>= 1u) {
     if (t < s) {
-      let better = red[t + s] > red[t] || (red[t + s] == red[t] && redi[t + s] < redi[t]);
-      if (better) { red[t] = red[t + s]; redi[t] = redi[t + s]; }
+      let better = ared[t + s] > ared[t] || (ared[t + s] == ared[t] && aredi[t + s] < aredi[t]);
+      if (better) { ared[t] = ared[t + s]; aredi[t] = aredi[t + s]; }
     }
     workgroupBarrier();
   }
-  if (t == 0u) { work[prm(3u)] = bitcast<f32>(file[prm(2u) + redi[0]]); }
+  if (t == 0u) { work[prm(3u)] = bitcast<f32>(file[prm(2u) + aredi[0]]); }
 }
 
 // The largest of n logits (one workgroup). Params: logits, n, out.
+// The largest logit of each chunk of 1,024 tokens (one workgroup each), into out[chunk]: logit_pick takes the largest
+// of those. (Until 2026-11-08 one workgroup read all 91,683, 190 us on the RTX 4090.) Params: logits, n, out.
 @compute @workgroup_size(64)
-fn logit_max(@builtin(local_invocation_index) t: u32) {
+fn logit_max(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
   let n = prm(1u);
   var m = -3.0e38;
-  for (var i = t; i < n; i += 64u) { m = max(m, work[prm(0u) + i]); }
+  for (var i = wg.x * 1024u + t; i < min(n, (wg.x + 1u) * 1024u); i += 64u) { m = max(m, work[prm(0u) + i]); }
   m = reduce(t, m, true);
-  if (t == 0u) { work[prm(2u) + 0u] = m; }
+  if (t == 0u) { work[prm(2u) + wg.x] = m; }
 }
 
 // The logits within "cut" of the largest, by chunks of 1,024 tokens (one workgroup each): into out, per chunk a
 // count then up to "slots" pairs (token as bits, logit); a count past the slots means the page reads every logit
-// instead. Params: logits, n, where the largest is, cut, out, slots.
+// instead. Params: logits, n, where each chunk's largest is (logit_max), cut, out, slots.
 var<workgroup> found: atomic<u32>;
 @compute @workgroup_size(64)
 fn logit_pick(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
   let n = prm(1u);
-  let floor = work[prm(2u)] - prmf(3u);
+  var top = -3.0e38;
+  for (var c = t; c < (n + 1023u) / 1024u; c += 64u) { top = max(top, work[prm(2u) + c]); }
+  let floor = reduce(t, top, true) - prmf(3u);
   let slots = prm(5u);
   let base = prm(4u) + wg.x * (1u + 2u * slots);
   if (t == 0u) { atomicStore(&found, 0u); }
@@ -894,6 +1247,8 @@ fn norm_rope_store(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocati
 const KERNELS = ['embed', 'matvec', 'matvec4', 'gate_up', 'gate_up_norm', 'rms_norm', 'rms_norm2', 'rope_store', 'lora_a', 'lora_b', 'silu_mul', 'fact_gate', 'fact_add', 'copy', 'zero', 'sigmoid_mul', 'delta_conv', 'delta_conv_keep', 'delta_rule', 'delta_layer', 'norm_rope_store', 'attn_part', 'attn_join', 'logit_max', 'logit_pick', 'delta_commit', 'norm_rows', 'draft_pick'];
 // Positions per attn_part workgroup.
 const CHUNK = 128;
+// Outputs per workgroup of the matrix kernels (matvec, matvec4, gate_up_norm: OUTS in the shaders).
+const OUTS = 16;
 // The most workgroups one dispatch may have along x (WebGPU's least limit): longer copies go in pieces.
 const MAX_GROUPS = 65535;
 // Reading the logits back (logit_pick): tokens within CUT of the largest logit (sampling takes none under e^-3 of
@@ -1037,6 +1392,10 @@ export class ChatGpu {
     // The positions a conversation holds (ChatModel.setContext), which the pool's first size is made for.
     this.window = context;
     if (this.hd > 64 ? this.hd % 64 : 64 % this.hd) throw new Error("the GPU kernels can't run this model's shape");
+    // attn_part: heads of 256, each key/value head shared by at most four query heads.
+    if (c.layer_types && (this.hd !== 256 || this.nh % this.nkv || this.nh / this.nkv > 4)) throw new Error("the GPU kernels can't run this model's attention");
+    // stage_x: four of a row's values a thread at a time.
+    if (this.h % 256) throw new Error(`the GPU kernels can't stage a row of ${this.h} values`);
     // A hybrid model (Qwen3.5): attention layers rotate only part of each head, and DeltaNet layers keep a state
     // in the sequence (each layer's memory [head, dk, dv], then each layer's last kernel − 1 convolution inputs).
     this.hybrid = !!c.layer_types;
@@ -1152,7 +1511,7 @@ export class ChatGpu {
       z: take(hy ? ROWS * this.dh * 128 : 0), b: take(hy ? ROWS * this.dh : 0), a: take(hy ? ROWS * this.dh : 0), core: take(hy ? ROWS * this.dh * 128 : 0),
       part: take(hy ? ROWS * this.nh * Math.ceil(M / CHUNK) * (this.hd + 2) : 0),
       // What a step reads back: the MTP head's guess, then each of up to two rows' candidate logits.
-      lmax: take(2), guess: take(1), cand: take(2 * Math.ceil(this.vocab / 1024) * (1 + 2 * SLOTS)),
+      lmax: take(2 * Math.ceil(this.vocab / 1024)), guess: take(1), cand: take(2 * Math.ceil(this.vocab / 1024) * (1 + 2 * SLOTS)),
       // The MTP head's working memory: its rows' input (normed embedding | normed hidden state), its residual
       // stream and its draft logits.
       cat: take(ROWS * 2 * h), mx: take(ROWS * h), dl: take(1 << 15),
@@ -1185,7 +1544,7 @@ export class ChatGpu {
     this.pool.alloc(1);
 
     if (4 * Math.max(2048, this.h) + 256 > device.limits.maxComputeWorkgroupStorageSize) throw new Error(`the GPU kernels can't stage a row of ${this.h} floats`);
-    const module = device.createShaderModule({ code: commonSrc(Math.max(2048, this.h)) + loraKernels + hybridKernels });
+    const module = device.createShaderModule({ code: commonSrc(Math.max(2048, this.h)) + loraKernels + hybridKernels(this.hd, this.nh / this.nkv) });
     this.layout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
@@ -1288,6 +1647,7 @@ export class ChatGpu {
     if (s.pend) this.pool.free(s.pend, this.nDelta * this.pendLen);
     if (s.mk) this.pool.free(s.mk, 2 * s.mkCap * this.kvDim);
     if (this.hidOwner === s) this.hidOwner = null;
+    if (this.ahead?.s === s) this.ahead = null;
     Object.assign(s, { size: 0, saved: [], pend: 0, mk: 0, mkCap: 0 });
   }
 
@@ -1409,77 +1769,128 @@ export class ChatGpu {
     info[LISTS] = R - 1;
     info[LISTS + 2] = 0;
     info[LISTS + 3] = 1;
+    if (draft) return this.forwardDraft(s, tokens, info, draft);
 
-    const A = this.at, { h, nh, nkv, hd, inter, vocab, kvDim, layers } = this;
+    // The step prepared while the last one ran (prepare), if it is this one; else encoded now.
+    const candBytes = 4 * this.candLen, bytes = sparse ? candBytes : 4 * this.vocab;
+    const cb = this.takeAhead(s, R, sparse) ?? this.encode(this.plainSteps(s, R, sparse), [sparse ? this.at.cand : this.at.logits, bytes]);
+    this.device.queue.writeBuffer(this.rowsBuf, 0, info);
+    this.device.queue.submit([cb]);
+    if (this.mtp) {
+      // The rows' final hidden states (plainSteps keeps them), for the head.
+      s.hidPos = tokens.map((_, r) => s.len + r);
+      this.hidOwner = s;
+    }
+    s.len += R;
+    // (Not after a prompt's pieces but its last: the next is another piece.)
+    if (R === 1 || sparse) this.prepare(s, sparse);
+    const got = await this.read(bytes);
+    if (!sparse) return got;
+    return this.expand(got, new Uint32Array(got.buffer), 0) ?? (await this.readLogits(0));
+  }
+
+  /** A step of `R` rows of `s` without a draft: its kernels (after the updates a speculative step held back), the
+   *  rows' final hidden states kept for the MTP head, and the last row's logits, with `sparse` only those sampling can
+   *  use (logit_pick). */
+  plainSteps(s, R, sparse) {
+    const A = this.at, { h, vocab } = this;
     const f32 = (v) => new Uint32Array(Float32Array.of(v).buffer)[0];
-    const eps = f32(this.eps), lora = s.lora?.mats ? s.lora : null, facts = s.lora?.facts;
-    const wg = (x) => Math.ceil(x / 64), quads = (x) => Math.ceil(x / 4);
-    const steps = [];
-    // scale · B (A x) added to out, for matrix m (0 q, 1 k, 2 v, 3 o, 4 gate, 5 up, 6 down) of layer l.
-    const addLora = (l, m, x, d, out, n) => {
+    const eps = f32(this.eps), quads = (x) => Math.ceil(x / OUTS), wg = (x) => Math.ceil(x / 64);
+    const steps = this.commitSteps(s);
+    if (this.mtp) this.mtpRoom(s, 0);
+    steps.push(['embed', [...this.embed, A.x, A.guess, 0], wg(h), R, 1, 0]);
+    this.hybridLayers(s, R, steps, this.loraSteps(s, R, steps), !!s.lora?.mats);
+    if (this.mtp) steps.push(['rms_norm', [A.x, A.hid, h, this.norm, eps, NONE], R, 1]);
+    steps.push(['rms_norm', [A.x, A.rows, h, this.norm, eps, LISTS], 1, 1]);
+    steps.push(['matvec', [...this.head, A.rows, A.logits, 0, NONE, 0], quads(vocab), 1, 1, 0]);
+    if (sparse) {
+      // Only the logits sampling can use come back (logit_pick), into a full array with -Infinity elsewhere.
+      steps.push(['logit_max', [A.logits, vocab, A.lmax], this.chunks, 1]);
+      steps.push(['logit_pick', [A.logits, vocab, A.lmax, f32(CUT), A.cand, SLOTS], this.chunks, 1]);
+    }
+    return steps;
+  }
+
+  /** The step for one more token of `s`, encoded (its parameters written) while the GPU runs this one: the page
+   *  writes a reply a token at a time, and encoding a step's 137 dispatches took about 0.45 ms on the CPU, which the
+   *  GPU waited for (2026-11-08). Only where nothing is held back (a speculative step comes next otherwise); the
+   *  next forward takes it if it is that step (takeAhead), and any other encoding drops it (encode). */
+  prepare(s, sparse) {
+    if (s.pending || s.len + 1 > s.cap || this.lost) return;
+    const bytes = sparse ? 4 * this.candLen : 4 * this.vocab;
+    const cb = this.encode(this.plainSteps(s, 1, sparse), [sparse ? this.at.cand : this.at.logits, bytes]);
+    this.ahead = { cb, s, len: s.len, cap: s.cap, base: s.base, state: s.state, lora: s.lora, sparse, mtp: this.mtp, bindGroups: this.bindGroups, params: this.params };
+  }
+
+  /** The prepared step's command buffer, if it is the step asked for and nothing it depends on has changed since. */
+  takeAhead(s, R, sparse) {
+    const a = this.ahead;
+    this.ahead = null;
+    if (!a || R !== 1 || s.pending) return null;
+    const same = a.s === s && a.len === s.len && a.cap === s.cap && a.base === s.base && a.state === s.state && a.lora === s.lora
+      && a.sparse === sparse && a.mtp === this.mtp && a.bindGroups === this.bindGroups && a.params === this.params;
+    return same ? a.cb : null;
+  }
+
+  /** scale · B (A x) added to out, for matrix m (0 q, 1 k, 2 v, 3 o, 4 gate, 5 up, 6 down) of layer l: a function
+   *  adding a package's steps to `steps` for `R` rows of `s` (nothing without a package). */
+  loraSteps(s, R, steps) {
+    const lora = s.lora?.mats ? s.lora : null, A = this.at;
+    const f32 = (v) => new Uint32Array(Float32Array.of(v).buffer)[0], wg = (x) => Math.ceil(x / 64);
+    return (l, m, x, d, out, n) => {
       if (!lora) return;
       const f = lora.mats[l][m];
       if (!f) return;
       steps.push(['lora_a', [f.a[0], lora.rank, d, x, A.t], lora.rank, R]);
       steps.push(['lora_b', [f.b[0], lora.rank, n, A.t, out, f32(lora.scale)], wg(n), R]);
     };
-    steps.push(...this.commitSteps(s));
-    if (draft) {
-      if (!this.mtp) throw new Error('no MTP head on the GPU');
-      const n = draft.pairs.length;
-      if (!n || n > HEAD_ROWS || R !== 2) throw new Error('a speculative step is two rows after the head drafts from one or more');
-      if (this.hidOwner !== s) throw new Error("the last step was another sequence's: no hidden states to draft from");
-      this.mtpRoom(s, s.mtpN + n);
-      // The head's rows: its token, its keys, no parent; slot (as the position), room, and the hidden state's index
-      // (word 3) and the rotation's position + 1 (word 7).
-      draft.pairs.forEach(([hi, tok], i) => info.set([tok, s.mk, NONE, hi, 0, s.mtpN + i, s.mkCap, s.hidPos[hi] + 1], ROW * (HEAD_ROWS + i)));
-      info[LISTS + 1] = n - 1;
-      this.headSteps(s, n, steps);
-      s.mtpN += n;
-      info[ROW] = draft.explicit ?? NONE;
-    } else if (this.mtp) this.mtpRoom(s, 0);
+  }
+
+  /** A speculative step (forward with `draft`): the MTP head's rows, then the step's two rows, both rows' candidate
+   *  logits and the head's guess read back. */
+  async forwardDraft(s, tokens, info, draft) {
+    const R = tokens.length;
+    const A = this.at, { h, vocab } = this;
+    const f32 = (v) => new Uint32Array(Float32Array.of(v).buffer)[0];
+    const eps = f32(this.eps), wg = (x) => Math.ceil(x / 64), quads = (x) => Math.ceil(x / OUTS);
+    if (!this.mtp) throw new Error('no MTP head on the GPU');
+    const n = draft.pairs.length;
+    if (!n || n > HEAD_ROWS || R !== 2) throw new Error('a speculative step is two rows after the head drafts from one or more');
+    if (this.hidOwner !== s) throw new Error("the last step was another sequence's: no hidden states to draft from");
+    const steps = this.commitSteps(s);
+    this.mtpRoom(s, s.mtpN + n);
+    // The head's rows: its token, its keys, no parent; slot (as the position), room, and the hidden state's index
+    // (word 3) and the rotation's position + 1 (word 7).
+    draft.pairs.forEach(([hi, tok], i) => info.set([tok, s.mk, NONE, hi, 0, s.mtpN + i, s.mkCap, s.hidPos[hi] + 1], ROW * (HEAD_ROWS + i)));
+    info[LISTS + 1] = n - 1;
+    this.headSteps(s, n, steps);
+    s.mtpN += n;
+    info[ROW] = draft.explicit ?? NONE;
     steps.push(['embed', [...this.embed, A.x, A.guess, 0], wg(h), R, 1, 0]);
-    this.hybridLayers(s, R, steps, addLora, !!lora, draft ? s.pend : NONE);
-    if (this.mtp) {
-      // The rows' final hidden states, for the head.
-      steps.push(['rms_norm', [A.x, A.hid, h, this.norm, eps, NONE], R, 1]);
-      s.hidPos = tokens.map((_, r) => s.len + r);
-      this.hidOwner = s;
+    this.hybridLayers(s, R, steps, this.loraSteps(s, R, steps), !!s.lora?.mats, s.pend);
+    // The rows' final hidden states, for the head.
+    steps.push(['rms_norm', [A.x, A.hid, h, this.norm, eps, NONE], R, 1]);
+    s.hidPos = tokens.map((_, r) => s.len + r);
+    this.hidOwner = s;
+    // Both rows' logits: each sampling may reject the guess.
+    steps.push(['rms_norm', [A.x, A.rows, h, this.norm, eps, LISTS + 2], 2, 1]);
+    steps.push(['matvec', [...this.head, A.rows, A.logits, 0, NONE, 0], quads(vocab), 2, 1, 0]);
+    for (let r = 0; r < 2; r++) {
+      steps.push(['logit_max', [A.logits + r * vocab, vocab, A.lmax + r * this.chunks], this.chunks, 1]);
+      steps.push(['logit_pick', [A.logits + r * vocab, vocab, A.lmax + r * this.chunks, f32(CUT), A.cand + r * this.candLen, SLOTS], this.chunks, 1]);
     }
-    if (draft) {
-      // Both rows' logits: each sampling may reject the guess.
-      steps.push(['rms_norm', [A.x, A.rows, h, this.norm, eps, LISTS + 2], 2, 1]);
-      steps.push(['matvec', [...this.head, A.rows, A.logits, 0, NONE, 0], quads(vocab), 2, 1, 0]);
-      for (let r = 0; r < 2; r++) {
-        steps.push(['logit_max', [A.logits + r * vocab, vocab, A.lmax + r], 1, 1]);
-        steps.push(['logit_pick', [A.logits + r * vocab, vocab, A.lmax + r, f32(CUT), A.cand + r * this.candLen, SLOTS], this.chunks, 1]);
-      }
-      const bytes = 4 * (1 + 2 * this.candLen);
-      this.run(steps, info, [A.guess, bytes]);
-      s.len += R;
-      s.pending = true;
-      const got = await this.read(bytes);
-      const ids = new Uint32Array(got.buffer);
-      const logits = [];
-      for (let r = 0; r < 2; r++) {
-        const l = this.expand(got, ids, 1 + r * this.candLen);
-        logits.push(l ?? (await this.readLogits(r)));
-      }
-      return { logits, guess: ids[0] };
-    }
-    steps.push(['rms_norm', [A.x, A.rows, h, this.norm, eps, LISTS], 1, 1]);
-    steps.push(['matvec', [...this.head, A.rows, A.logits, 0, NONE, 0], quads(vocab), 1, 1, 0]);
-    if (sparse) {
-      // Only the logits sampling can use come back (logit_pick), into a full array with -Infinity elsewhere.
-      steps.push(['logit_max', [A.logits, vocab, A.lmax], 1, 1]);
-      steps.push(['logit_pick', [A.logits, vocab, A.lmax, f32(CUT), A.cand, SLOTS], this.chunks, 1]);
-    }
-    const candBytes = 4 * this.candLen;
-    this.run(steps, info, sparse ? [A.cand, candBytes] : null);
+    const bytes = 4 * (1 + 2 * this.candLen);
+    this.run(steps, info, [A.guess, bytes]);
     s.len += R;
-    const got = await this.read(sparse ? candBytes : 4 * vocab);
-    if (!sparse) return got;
-    return this.expand(got, new Uint32Array(got.buffer), 0) ?? (await this.readLogits(0));
+    s.pending = true;
+    const got = await this.read(bytes);
+    const ids = new Uint32Array(got.buffer);
+    const logits = [];
+    for (let r = 0; r < 2; r++) {
+      const l = this.expand(got, ids, 1 + r * this.candLen);
+      logits.push(l ?? (await this.readLogits(r)));
+    }
+    return { logits, guess: ids[0] };
   }
 
   /** logit_pick's candidates read back (at `base` of `got`, `ids` its words) as every token's logit, or null where
@@ -1503,7 +1914,7 @@ export class ChatGpu {
   headSteps(s, n, steps) {
     const A = this.at, M = this.mtp, { h, nh, nkv, hd, inter, kvDim, rot } = this;
     const f32 = (v) => new Uint32Array(Float32Array.of(v).buffer)[0];
-    const eps = f32(this.eps), wg = (x) => Math.ceil(x / 64), quads = (x) => Math.ceil(x / 4);
+    const eps = f32(this.eps), wg = (x) => Math.ceil(x / 64), quads = (x) => Math.ceil(x / OUTS);
     const chunks = Math.ceil((s.mtpN + n) / CHUNK);
     steps.push(['embed', [...this.embed, A.mx, 0, HEAD_ROWS], wg(h), n, 1, 0]);
     steps.push(['norm_rows', [A.mx, h, NONE, A.cat, 2 * h, h, M.ne, eps], n, 1, 1, 2]);
@@ -1512,7 +1923,7 @@ export class ChatGpu {
     const four = [[M.q, A.q], [M.g, A.gate], [M.k, A.k], [M.v, A.v]];
     steps.push(['matvec4', [h, A.mx, 4, M.ln1, eps, A.xn, ...four.flatMap(([W, out]) => [W[0], W[1], W[2], W[3], out])], four.reduce((t, [W]) => t + quads(W[3]), 0), n, 1, 2]);
     steps.push(['norm_rope_store', [A.q, A.k, A.v, nh, nkv, hd, 0, 1, A.cos, A.sin, rot, M.qn, M.kn, eps, HEAD_ROWS], nh + nkv, n, 1, 2]);
-    steps.push(['attn_part', [A.q, A.part, nh, nh / nkv, hd, kvDim, 0, 1, f32(1 / Math.sqrt(hd)), NONE, chunks, HEAD_ROWS], nh, n, chunks]);
+    steps.push(['attn_part', [A.q, A.part, nh, nh / nkv, hd, kvDim, 0, 1, f32(1 / Math.sqrt(hd)), NONE, chunks, HEAD_ROWS], nkv, n, chunks]);
     steps.push(['attn_join', [A.part, A.att, nh, hd, chunks, A.gate], nh, n]);
     steps.push(['matvec', [...M.o, A.att, A.mx, 1, NONE, 0], quads(h), n, 1, 2]);
     steps.push(['gate_up_norm', [M.gate[0], M.gate[1], M.gate[2], M.up[1], M.up[2], inter, h, A.mx, A.g, M.ln2, eps, A.xn, M.up[0]], quads(inter), n, 1, 2]);
@@ -1541,7 +1952,7 @@ export class ChatGpu {
   hybridLayers(s, R, steps, addLora, withLora, pend = NONE) {
     const A = this.at, { h, nh, nkv, hd, inter, kvDim, cd, dh, kernel, memLen, nDelta, runs, rot } = this;
     const f32 = (v) => new Uint32Array(Float32Array.of(v).buffer)[0];
-    const eps = f32(this.eps), wg = (x) => Math.ceil(x / 64), quads = (x) => Math.ceil(x / 4);
+    const eps = f32(this.eps), wg = (x) => Math.ceil(x / 64), quads = (x) => Math.ceil(x / OUTS);
     // The attention's parts: CHUNK positions each, as many as the step's last row reads.
     const chunks = Math.ceil((s.len + R) / CHUNK);
     // Matrices of the layer's normed input in one dispatch (matvec4, the norm `ln` folded in, its result also to
@@ -1568,7 +1979,7 @@ export class ChatGpu {
         addLora(l, 2, A.xn, h, A.v, kvDim);
         // Each head's queries and keys normed in place (rows of hd), then rotated and stored.
         steps.push(['norm_rope_store', [A.q, A.k, A.v, nh, nkv, hd, ai, runs, A.cos, A.sin, rot, L.qn, L.kn, eps], nh + nkv, R]);
-        steps.push(['attn_part', [A.q, A.part, nh, nh / nkv, hd, kvDim, ai, runs, f32(1 / Math.sqrt(hd)), NONE, chunks], nh, R, chunks]);
+        steps.push(['attn_part', [A.q, A.part, nh, nh / nkv, hd, kvDim, ai, runs, f32(1 / Math.sqrt(hd)), NONE, chunks], nkv, R, chunks]);
         steps.push(['attn_join', [A.part, A.att, nh, hd, chunks, A.gate], nh, R]);
         steps.push(['matvec', [...L.o, A.att, A.x, 1, NONE, 0], quads(h), R]);
         addLora(l, 3, A.att, nh * hd, A.x, h);
@@ -1589,10 +2000,12 @@ export class ChatGpu {
     });
   }
 
-  /** Encodes and submits `steps` ([kernel, params, x, y]); with `info` (a forward step's rows), also its rows and the
-   *  copy of the logits out. */
-  run(steps, info = null, readback = null) {
+  /** Encodes `steps` ([kernel, params, x, y, z, window]), their parameters written now, with `readback` ([word,
+   *  bytes] of the work buffer) then copied to the staging buffer; returns the command buffer. A step prepared ahead
+   *  is dropped: its parameters are written over. */
+  encode(steps, readback = null) {
     const device = this.device;
+    this.ahead = null;
     if (steps.length > this.paramSlots) {
       this.paramSlots = Math.max(steps.length, 2 * this.paramSlots);
       this.params?.destroy();
@@ -1609,7 +2022,6 @@ export class ChatGpu {
     const params = new Uint32Array((SLOT / 4) * steps.length);
     steps.forEach(([, p], i) => params.set(p, (SLOT / 4) * i));
     device.queue.writeBuffer(this.params, 0, params);
-    if (info) device.queue.writeBuffer(this.rowsBuf, 0, info);
     const enc = device.createCommandEncoder();
     const pass = enc.beginComputePass();
     steps.forEach(([kernel, , x, y, z = 1, win = 1], i) => {
@@ -1618,10 +2030,15 @@ export class ChatGpu {
       pass.dispatchWorkgroups(x, y, z);
     });
     pass.end();
-    if (info) {
-      const [at, bytes] = readback ?? [this.at.logits, 4 * this.vocab];
-      enc.copyBufferToBuffer(this.work, 4 * at, this.staging, 0, bytes);
-    }
-    device.queue.submit([enc.finish()]);
+    if (readback) enc.copyBufferToBuffer(this.work, 4 * readback[0], this.staging, 0, readback[1]);
+    return enc.finish();
+  }
+
+  /** Encodes and submits `steps`; with `info` (a forward step's rows), also its rows, and the logits (or `readback`)
+   *  copied out. */
+  run(steps, info = null, readback = null) {
+    const cb = this.encode(steps, info ? readback ?? [this.at.logits, 4 * this.vocab] : null);
+    if (info) this.device.queue.writeBuffer(this.rowsBuf, 0, info);
+    this.device.queue.submit([cb]);
   }
 }
