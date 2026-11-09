@@ -1,6 +1,7 @@
 // The chat page (chat.html): the conversation, what the router picked for each question, and the model's
-// download. The model runs in chat-worker.js. The server (router, packages, model) is this page's own origin, or
-// `?server=` in the address.
+// download. The model runs in chat-worker.js. The server (router, packages, model) is this page's own origin,
+// `?server=` in the address, or where a build for a copy elsewhere put them (`<meta name="data-server">`, with
+// `<meta name="router" content="device">` where there is no POST /route: vite.config.mjs, deploy/deploy-hf.sh).
 import { blocksOf, groupsOf, handOver, idOf } from '../code/web-code.js';
 import { headDuck } from '../guesser/head-duck.js';
 import { pickScene } from './duck.js';
@@ -13,13 +14,18 @@ import { render } from './md.js';
 import { Meter, meterElement } from './meter.js';
 import { TalkScreen } from './talk-screen.js';
 import { Voice } from './voice.js';
+import { pageFacts, watchBattery } from './tools.js';
+import { Timers } from './timers.js';
 
 // The documents' own fonts (a display serif and a script), loaded in the background: a document made before they are
 // in uses Times in their place.
 loadDocFonts().catch(() => {});
 
 const $ = (id) => document.getElementById(id);
-const server = new URLSearchParams(location.search).get('server') ?? location.origin;
+const meta = (name) => document.querySelector(`meta[name="${name}"]`)?.content || null;
+const server = new URLSearchParams(location.search).get('server') ?? meta('data-server') ?? location.origin;
+// No router beside the data (the Hugging Face copy): packages are picked here, as with "private" on.
+const routeHere = meta('router') === 'device';
 const worker = new Worker(new URL('./chat-worker.js', import.meta.url), { type: 'module' });
 // First, before anything below can fail: the worker learns where the model is, and which of the site's models was
 // chosen in the settings (`chat-model-path`; the site's own when none).
@@ -29,7 +35,7 @@ try {
   // `chat-helpers`: a number of helper threads to use instead of the model's own choice (measuring what they cost).
   helpersChoice = localStorage.getItem('chat-helpers');
 } catch {}
-worker.postMessage({ type: 'init', server, model: modelChoice, helpers: helpersChoice === null ? null : Number(helpersChoice) });
+worker.postMessage({ type: 'init', server, routeHere, model: modelChoice, helpers: helpersChoice === null ? null : Number(helpersChoice) });
 
 // Voice mode (voice.js): what it is doing, shown on the question box and on the talk screen (talk-screen.js) that
 // opens with it; what was heard is asked as if typed, and talking over a reply stops it.
@@ -1371,6 +1377,8 @@ function docAsks() {
 // `again`: Retry (the worker writes code a little less steadily then, so it can come out different).
 const askMessage = (id, chat, spoken, again = false) => ({ type: 'ask', id, chat, memo, temperature: Number($('temp').value), again, maxTokens: spoken ? 300 : 2000,
   packages: $('packages').checked && !alone, followUps: $('followups').checked && !spoken, spoken, onDevice: $('private').checked,
+  // Tools (tools.js): the model may look up the time and this device's details, with what the page sees of it now.
+  tools: $('tools').checked, facts: pageFacts(),
   // A picture asks for the drawing package by name (the base model draws where it isn't published).
   pin: current?.doc?.kind === 'svg' ? 'svg' : chosen,
   // Sent with every question, the first too (asked while the model downloads, before it says it can think): a model
@@ -1392,7 +1400,7 @@ const askMessage = (id, chat, spoken, again = false) => ({ type: 'ask', id, chat
   // one before, that it writes it again with the change).
   // A change to one part of a long document ("make the introduction clearer"): that part alone, rewritten
   // (documents.js's partOf; put back when the reply comes, withPart).
-  document: current?.doc ? { kind: current.doc.kind, revise: current.doc.revise, card: !!current.doc.theme?.card, piece: pieceOf(current.doc.about), form: schemaNow() ? null : current.doc.form ?? null, what: whatOf(current.doc.about, current.doc.form), list: isChecklist(current.doc.about), schema: schemaNow(), part: schemaNow() && current.doc.revise && !current.doc.restyle ? partOf(chat.at(-1), chat.at(-2))?.text ?? null : null, asks: schemaNow() && !alone && current.doc.revise ? docAsks() : null } : null,
+  document: current?.doc ? { kind: current.doc.kind, revise: current.doc.revise, card: !!current.doc.theme?.card, piece: pieceOf(current.doc.about), form: schemaNow() ? null : current.doc.form ?? null, what: whatOf(current.doc.about, current.doc.form), list: isChecklist(current.doc.about), schema: schemaNow(), part: schemaNow() && current.doc.revise && !current.doc.restyle ? partOf(chat.at(-1), chat.at(-2))?.text ?? null : null, asks: schemaNow() && current.doc.revise ? docAsks() : null } : null,
   // None named: the model is asked what the message wants back, where it asks for something (documents.js's
   // mightWantFile; "make me a handout", "is it possible to make me a CV?"). `card`: laid out as a card if a file.
   // A model answering alone (the 2B, the 4B) is asked of every message, and chooses the form too (docs/chat.md,
@@ -1620,6 +1628,25 @@ function onWorker({ data: m }) {
       d.append(sum, ...m.notes.map((n) => Object.assign(document.createElement('p'), { textContent: n.text })));
       current.route.append(d);
     }
+  } else if (m.type === 'tools' && current?.id === m.id) {
+    // The tools the model called for the question, in place of the router's line (such a turn is answered by the base
+    // model alone); what they gave opens on a tap.
+    const b = (text) => Object.assign(document.createElement('b'), { textContent: text });
+    const what = {
+      check_time: (a) => ['looked up ', b(a.timezone ? `the time in ${a.timezone.split('/').pop().replaceAll('_', ' ')}` : 'the time')],
+      system_info: () => ['looked up ', b("this device's details")],
+      calculate: (a) => ['worked out ', b(a.expression || 'a sum')],
+      timer: (a, c) => (c.timer ? ['set a timer for ', b(c.timer.label)] : ['tried to set a timer']),
+      random: () => ['picked ', b('at random')],
+    };
+    const d = document.createElement('details'), sum = document.createElement('summary');
+    sum.append(...m.calls.flatMap((c, i) => [...(i ? [' and '] : []), ...(what[c.name] ?? (() => ['used ', b(c.name)]))(c.args, c)]), ' on this device');
+    // A timer the model set: the page keeps it and rings it (timers.js); asked again (Retry), the new one takes its place.
+    for (const c of m.calls) if (c.timer) timers.add({ ...c.timer, turn: chat.length - 1 });
+    d.append(sum, ...m.calls.map((c) => Object.assign(document.createElement('p'), { textContent: c.result })),
+      Object.assign(document.createElement('p'), { textContent: `Nothing was sent anywhere; the base model answers with it, without packages (${Math.round(m.ms)} ms).` }));
+    current.route.className = 'route picked';
+    current.route.replaceChildren(d);
   } else if (m.type === 'compacting' && current?.id === m.id) {
     current.route.textContent = 'Summarising earlier messages to fit the context…';
   } else if (m.type === 'compacted' && current?.id === m.id) {
@@ -1986,6 +2013,18 @@ $('followups').onchange = () => {
     suggestions = null;
   }
 };
+// The timers the model sets (tools.js's timer), kept and rung here.
+const timers = new Timers($('timers'));
+// The tools switch (tools.js: the time, this device's details), on unless turned off before.
+try {
+  $('tools').checked = localStorage.getItem('chat-tools') !== 'off';
+} catch {}
+$('tools').onchange = () => {
+  try {
+    localStorage.setItem('chat-tools', $('tools').checked ? 'on' : 'off');
+  } catch {}
+};
+watchBattery();
 // Think: Auto (the model says, for each question, whether it wants thinking through first), On or Off, remembered
 // in this browser. On by default on a desktop (since 2026-11-02), Auto on a phone (2026-11-06, the user: "is there a
 // way to limit thinking for only when it needs it"; thinking costs most time there).

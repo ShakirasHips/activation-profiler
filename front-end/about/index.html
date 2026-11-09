@@ -95,7 +95,7 @@
  <i>YOUR DEVICE</i>                                    <i>tiny-ai.duckii.dev</i>
  +-----------------------------------+          +------------------------+
  |  "why is my sourdough so dense?"  |          |                        |
- |        |                          |          |   ROUTER  (Rust)       |
+ |        |                          |          |   ROUTER               |
  |        v                          |  <b>vectors</b> |   scores 15 subjects   |
  |   embedder  (4 MB)  -----------------------&gt; |   in about 0.1 ms      |
  |                                   | <b>"cooking"</b>|                        |
@@ -166,8 +166,8 @@
         <tr><td>Off-topic questions given no package</td><td>92%</td></tr>
       </tbody>
     </table></div>
-    <p class="muted small">The first two judged by Claude, blind: each of 40 typed questions answered both ways, labels
-    hidden, order random. The fact check splits answers to 550 typed questions into claims and has Qwen3-8B judge each
+    <p class="muted small">The first two judged blind: each of 40 typed questions answered both ways, labels hidden,
+    order random. The fact check splits answers to 550 typed questions into claims and has Qwen3-8B judge each
     on its own.</p>
     <p class="muted small">It is still a small model, and it can be confidently wrong, about law and money too.
     Packages mostly teach it how to answer a subject, not new facts: on exam questions they move its score by about a

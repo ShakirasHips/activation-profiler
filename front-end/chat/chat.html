@@ -283,6 +283,22 @@
   .voice-state[data-state="error"] { color: var(--error); }
   @keyframes listen { 50% { opacity: 0.25; } }
   @media (prefers-reduced-motion: reduce) { .voice-state[data-state="listening"]::before { animation: none; } }
+  /* The model's timers (timers.js), on the right above the question box: what each is for, the time left, cancel. */
+  .timers { position: absolute; right: 12px; top: -10px; transform: translateY(-100%); display: flex; flex-wrap: wrap-reverse;
+    justify-content: flex-end; gap: 6px; max-width: calc(100% - 24px); }
+  .timer { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 8px; font-size: 0.72rem; background: var(--raise);
+    border: 1px solid var(--line); border-radius: 3px; color: var(--muted); max-width: 100%; }
+  .timer .what { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 22ch; }
+  .timer .left { font-variant-numeric: tabular-nums; color: var(--accent); }
+  .timer button { padding: 0 6px; font-size: 0.7rem; line-height: 1.5; border-color: transparent; background: transparent; color: var(--muted); }
+  .timer button:hover { color: var(--text); }
+  .timer.ringing { border-color: var(--accent); background: var(--accent-dim); animation: ring 1s ease-in-out infinite; }
+  .timer.ringing .left { font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
+  .timer.ringing .cancel { color: var(--accent); border-color: var(--accent-line); }
+  @keyframes ring { 50% { border-color: var(--accent-line); } }
+  /* Above "Latest" while it shows, which a phone's width puts beside them. */
+  #form:has(#jump:not([hidden])) .timers { top: -44px; }
+  @media (prefers-reduced-motion: reduce) { .timer.ringing { animation: none; } }
   /* Shown on the question box while the conversation runs on below it. */
   #jump { position: absolute; left: 50%; top: -14px; transform: translate(-50%, -100%); padding: 2px 12px;
     background: var(--raise); border-color: var(--line); color: var(--muted); font-size: 0.7rem; }
@@ -376,6 +392,7 @@
     <button id="send" class="primary" type="submit">Send</button>
     <button id="stop" type="button" hidden title="Stop writing (Esc)" aria-keyshortcuts="Escape">Stop</button>
     <div id="voice-state" class="voice-state" hidden aria-live="polite"></div>
+    <div id="timers" class="timers" hidden aria-live="polite" aria-label="Timers"></div>
     <button id="jump" type="button" hidden title="Go to the end of the conversation">&darr; Latest</button>
     <span id="net" class="net" aria-hidden="true" title="Lights up when this page talks to the server (the router, or a package or the model downloading). What you type is never sent: the router gets numbers worked out from it here.">net</span>
   </form>
@@ -385,6 +402,7 @@
       <label id="packages-l" title="Fetch domain packages the router picks for each question; off, the base model answers alone and nothing leaves your device"><input id="packages" type="checkbox" checked> Packages</label>
       <label id="private-l" title="Keep the router and every package in this browser (about 14 MB, once) and pick packages on your device, so nothing about your questions leaves it"><input id="private" type="checkbox"> On device</label>
       <label title="After each reply, suggest a few questions to ask next (the model writes them on your device)"><input id="followups" type="checkbox" checked> Follow-ups</label>
+      <label title="Let the model use tools on this device when a question needs them: the date and time, this device's details (browser, screen, battery), a calculator with unit conversions, timers, and dice, coins and picks at random. Nothing is sent anywhere"><input id="tools" type="checkbox" checked> Tools</label>
       <label id="think-l" hidden title="Think the question through before answering: Auto lets the model decide for each question whether it needs that, On always does (slower; the thinking shows above the reply)"><select id="think"><option value="auto">Auto</option><option value="on">On</option><option value="off">Off</option></select> Think</label>
       <label id="think-tokens-l" hidden title="The most the model thinks before it answers, in tokens: more is slower, and a phone starts low"><select id="think-tokens"><option value="512">512</option><option value="1024">1K</option><option value="2048">2K</option><option value="3072">3K</option></select> thinking tokens</label>
       <label id="gpu-l" hidden title="Run the model on your graphics card with WebGPU"><input id="gpu" type="checkbox"> GPU</label>

@@ -13,6 +13,16 @@ in router.json's `packages` too: the router never picks it, the chat asks for it
 `--mmlu runs/profiles/mmlu-q35.json --evals runs/profiles/evals-q35-web6.json` (CLAUDE.md), which `packages.json`'s
 MMLU line, fact check and blind verdicts come from: without them the page loses those.
 
+**Packages of the site's other models** (2026-11-08). The 2B and 4B (base.json's `others`) can have packages of their
+own, trained on them (`pack-train --recompute`, `docs/packages.md`): `pack-publish --model-packs Qwen/Qwen3.5-2B=<folder>`
+(repeated for each model) publishes the smallest package of each domain in the folder, whatever the domain, into
+`packs/` as above and lists them in router.json's `models`, by the model's Hugging Face name (as base.json's `others`
+give it) and domain. No gate is applied to them: publish only what Claude has let through. Routing reads `packages`
+alone, so the server and the Lambda function don't change (an older one ignores `models`); the chat, when one of the
+other models is chosen, answers each pick of the router's with that model's own package for the domain, or that model
+alone where it has none (`chat-worker.js`'s `forModel`), and finds its documents package there too, also while it
+otherwise answers alone (`packages: false`).
+
 The conversation never leaves the device: the client embeds it and sends only vectors. `front-end/chat/chat-route.js` (with
 `front-end/embedder/embedder.js`'s tokenizer, which matches Hugging Face's) and `Embedder::route_vectors` in Rust work out the
 conversation's vector (earlier turns at `decay`) and, if it has earlier turns, the latest turn's alone. `POST
@@ -86,6 +96,33 @@ in the bucket, the zip can be read through CloudFront; it holds nothing that isn
 or all of it on new accounts limited to 10 or 50 (this one is 50), which then cap it themselves, so nothing is
 reserved. The deploy
 publishes from `runs/packs/`.
+
+**On Hugging Face** (2026-11-09, `deploy/deploy-hf.sh`; the data going up to `LilVague/tiny-ai-files`, the pages to `LilVague/tiny-ai` once the work in progress is merged). A copy of the chat
+with no AWS in it: the chat page (and the code page its Run opens) as a static Space and the published data in a model
+repo; the packages, About, memtest and 404 pages are left out (`SITE_PAGES=chat,code`, which `vite.config.mjs` builds
+alone, dropping the bar's links to the rest, and the chat's link to itself with them).
+`PARTS=data` or `PARTS=pages` does one of the two (both by default), and `SRC` is the checkout the pages are built
+from (the first one: the live commit plus these changes and the pages' wording fix, in `runs/build/hf-src`, so
+unreleased work in the working tree stays out). `HF_SPACE=<user>/<space> HF_DATA=<user>/<repo>
+sh deploy/deploy-hf.sh` (signed in with `hf auth login`; `runs/tts-venv312/bin/hf` where no `hf` is on the PATH)
+puts `SITE`'s packages, router, packages.json and the models base.json and voice.json name (4.7 GB from `runs/site`;
+the voice folders of before stay behind) in the model repo, with a model card (Apache 2.0, Qwen3.5 as the base, what
+we changed), then builds the pages from the working tree into `runs/build/hf-space` with `SITE_DATA` (the repo's
+`https://huggingface.co/<repo>/resolve/main`) and `SITE_ROUTER=device`, which `vite.config.mjs` puts in every page as
+`<meta name="data-server">` and `<meta name="router" content="device">`: the chat and the packages page fetch
+from there (`?server=` still wins), and since nothing there answers POST /route, both pick packages on the device
+with the router's centroids (the chat's router line says "picked on this device", as with "private"). The Space
+opens `index.html`, a copy of the chat's page (its `<base href="/chat/">` makes it work at `/`), and its README's
+`custom_headers` sends COOP, COEP and CORP, so at the Space's own address the page is cross-origin isolated;
+huggingface.co's files answer any origin's CORS (the CDN too, with ranges), which COEP needs of them. The last
+upload's assets stay in the Space for pages opened before it. Both uploads replace what was there (`--delete "*"`).
+In Hugging Face's frame around the Space the page can't be isolated, so the CPU path runs on one thread there; the
+GPU's doesn't care. Checked before any upload with the real model in headless Chromium, the pages and the data on two
+origins served as the Space and huggingface.co answer (isolated, the 0.8B loaded across origins, law picked on the
+device for a deposit question and answered, the packages page routing here, nothing failing), and the unit and e2e
+tests. Not there: the models' gzip copies (the 0.8B downloads 364 MB, not 341). Embedding the AWS site in a Space
+instead was looked at and not done: CloudFront sends `x-frame-options: SAMEORIGIN`, and framed it would lose the
+threads and share no storage with the site itself.
 
 **The packages page** (`front-end/packages/`, at `/packages/`)
 shows what is published. `pack-publish` also writes `runs/site/packages.json`: every routed domain with its

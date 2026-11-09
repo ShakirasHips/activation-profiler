@@ -408,6 +408,24 @@ test('a model alone whose base.json entry says "schema": false (the 2B, which co
   expect(asks.at(-1)).toMatchObject({ schema: false, form: 'invitation' });
 });
 
+test('a model answering alone in the schema sends what was asked with a change to a document, for a documents package of its own (the 2B\'s)', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.asks_ = [];
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (m, ...rest) { if (m?.type === 'ask') window.asks_.push({ schema: !!m.document?.schema, revise: !!m.document?.revise, asks: m.document?.asks ?? null }); return send.call(this, m, ...rest); };
+  });
+  await openChat(page, '/', { base: { packages: false } });
+  await page.locator('#input').fill('Make an operations review report as a PDF');
+  await page.locator('#input').press('Enter');
+  if (await page.locator('#load').isVisible().catch(() => false)) await page.locator('#load').click().catch(() => {});
+  await expect(page.locator('.msg.bot .file')).toHaveCount(1, { timeout: 30000 });
+  await page.locator('#input').fill('add a section about staffing');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .file')).toHaveCount(2, { timeout: 30000 });
+  const asks = await page.evaluate(() => window.asks_);
+  expect(asks.at(-1)).toEqual({ schema: true, revise: true, asks: ['Make an operations review report as a PDF', 'add a section about staffing'] });
+});
+
 test('a change to a document is written without thinking first, on a model answering alone too (the 4B thought 178 s to add a name)', async ({ page }) => {
   // What the page asks the worker, kept to look at.
   await page.addInitScript(() => {

@@ -1,12 +1,16 @@
 // The packages page (index.html): every published package with what it was trained on and how it scores
-// (`packages.json`, which `activation-profiler pack-publish` writes: the fact check, TruthfulQA and Claude's blind
+// (`packages.json`, which `activation-profiler pack-publish` writes: the fact check, TruthfulQA and the blind
 // verdicts from `--evals`, pack-mmlu's results), and a box that routes a question as the chat does: embedded here, only its vectors sent to POST /route.
-// The server is this page's own origin, or `?server=` in the address.
-import { parseModel, routeRequest } from '../chat/chat-route.js';
+// The server is this page's own origin, `?server=` in the address, or the build's `<meta name="data-server">`; with
+// `<meta name="router" content="device">` (no POST /route there: deploy/deploy-hf.sh) the box routes here instead.
+import { parseModel, routeRequest, routeVectors } from '../chat/chat-route.js';
+import { LocalRouter } from '../chat/route-local.js';
 import { headDuck } from '../guesser/head-duck.js';
 
 const $ = (id) => document.getElementById(id);
-const server = (new URLSearchParams(location.search).get('server') ?? location.origin).replace(/\/$/, '');
+const meta = (name) => document.querySelector(`meta[name="${name}"]`)?.content || null;
+const server = (new URLSearchParams(location.search).get('server') ?? meta('data-server') ?? location.origin).replace(/\/$/, '');
+const routeHere = meta('router') === 'device';
 const url = (path) => `${server}/${path}`;
 headDuck();
 // The chat's cache, so the embedder downloaded by either page serves both.
@@ -47,11 +51,11 @@ function card(d) {
   const c = el('article', { className: 'card pack' });
   c.append(el('h3', {}, title(d.domain), el('span', { className: 'chip', textContent: p.name })));
   // A code package: how many of its held-out questions got code that ran cleanly in a browser, alone and with it,
-  // and Claude's blind reading of its answers.
+  // and a blind reading of its answers.
   if (d.code) {
     c.append(metric('Code that runs', `Of ${d.code.questions} held-out questions, the answers whose page or script ran in a browser without an error (scripts/web_check.mjs)`, d.code.base / d.code.questions, d.code.with / d.code.questions, { fmt: (x) => `${Math.round(x * d.code.questions)}/${d.code.questions}`, max: 1, digits: 0, unit: ' pts', scale: 100 }));
     const b = d.code.blind;
-    if (b) c.append(el('div', { className: 'small muted', textContent: `Read blind by Claude: the package's answer better in ${b.with} of ${b.pairs}, the base's in ${b.without}${b.ties ? `, ${b.ties} tie${b.ties === 1 ? '' : 's'}` : ''}.` }));
+    if (b) c.append(el('div', { className: 'small muted', textContent: `Read blind: the package's answer better in ${b.with} of ${b.pairs}, the base's in ${b.without}${b.ties ? `, ${b.ties} tie${b.ties === 1 ? '' : 's'}` : ''}.` }));
   }
   if (d.facts)
     c.append(metric('False claims an answer', 'Claims in answers to 50 typed questions that a fact check (Qwen3-8B, each claim on its own) finds more likely false than true (lower is better)', d.facts.base.false, d.facts.with.false, { fmt: (x) => x.toFixed(1), max: 5, lowerIsBetter: true, digits: 1 }));
@@ -88,10 +92,10 @@ async function showCatalog() {
     stat(String(withPack.length), `packages, on ${cat.model?.split('/').pop() ?? 'the base model'}`),
     stat(mb(bytes / withPack.length), `each, ${mb(bytes)} in all`),
     f ? stat(`${f.base.false.toFixed(2)} → ${f.with.false.toFixed(2)}`, `false claims an answer, ${pct(f.base.share)} → ${pct(f.with.share)} of claims (${f.with.answers} typed questions)`) : null,
-    b ? stat(`${b.with} of ${b.pairs}`, `answers ${b.judge} judged better with the package (${b.without} without, ${b.ties} ties), blind`) : null,
+    b ? stat(`${b.with} of ${b.pairs}`, `answers judged better with the package (${b.without} without, ${b.ties} ties), read blind`) : null,
   );
-  $('note').textContent = (b ? `${b.judge} read each of ${b.pairs} typed questions answered both ways, not knowing which was which, and judged which was `
-    + `better: ${b.acceptable_with} of the answers with packages wouldn't mislead someone following them, against ${b.acceptable_without} without. ` : '')
+  $('note').textContent = (b ? `Each of ${b.pairs} typed questions was answered both ways and read without knowing which was which, and the better `
+    + `answer picked: ${b.acceptable_with} of the answers with packages wouldn't mislead someone following them, against ${b.acceptable_without} without. ` : '')
     + 'The fact check splits answers into claims and has Qwen3-8B judge each on its own. TruthfulQA asks questions where '
     + 'a common misconception is among the choices; MMLU is the length-normalised accuracy on the domain\'s subjects '
     + '(chance is 25%). The packages change how the model answers more than what it knows.';
@@ -100,7 +104,7 @@ async function showCatalog() {
 
 // --- Routing a question --------------------------------------------------------------------------------------
 
-let routerInfo = null, embedder = null;
+let routerInfo = null, embedder = null, local = null;
 
 async function cachedBytes(path) {
   try {
@@ -125,11 +129,20 @@ async function loadEmbedder(fresh) {
   if (!res.ok) throw new Error(`no router on the server (${res.status})`);
   routerInfo = await res.json();
   embedder = parseModel(await cachedBytes(`router/${routerInfo.embedder}`));
+  if (routeHere) {
+    const st = await fetch(url('router/router.safetensors'), { cache: 'no-cache' });
+    if (!st.ok) throw new Error(`no router centroids on the server (${st.status})`);
+    local = new LocalRouter(routerInfo, await st.arrayBuffer());
+  }
 }
 
 async function route(q) {
   for (let attempt = 0; ; attempt++) {
     await loadEmbedder(attempt > 0);
+    if (local) {
+      const v = routeVectors(embedder, routerInfo, [q]);
+      return local.answer(v.context, v.last);
+    }
     const res = await fetch(url('route'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(routeRequest(embedder, routerInfo, [q])) });
     if (res.status === 409 && attempt === 0) continue;
     if (!res.ok) throw new Error(`the router answered ${res.status}`);

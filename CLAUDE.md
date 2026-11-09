@@ -276,6 +276,18 @@ file's "Current state" if that changes.
   list of follow-ups finds most misreadings with no model time. Documents have fonts of their own (DM Serif Display
   and Great Vibes, OFL, embedded in the PDF and Word where used: `chat/doc-fonts.js`) and a printed piece one of
   three arrangements (centred, side panel, bold; `arrangementOf`), all since the evening of 2026-11-07.
+- **Tools** (2026-11-09, `front-end/chat/tools.js`, not released yet; `docs/chat.md` *Tools*): the model can look up
+  the time (`check_time`: any time zone, days until a named day) and the device (`system_info`: browser, system,
+  screen, battery, network, the model and where it runs), work out sums and unit conversions (`calculate`,
+  `chat/calc.js`), set timers that ring on the device (`timer`; `chat/timers.js` keeps them) and roll dice, flip
+  coins or pick at random (`random`), all in the page, in Qwen3.5's own tool format. The model says whether
+  (`ChatSession.toolCalls`, `<tool_call>` ahead by 1.5) and writes the values; the page writes "<function=" and each
+  parameter's opening (the 0.8B's cut vocabulary lost Qwen's tokens for them) and its word lists say which tool
+  (`toolsFor`). Such a turn is answered by the base alone, unrouted (the small-talk package ignored the result). On
+  the 4-bit 0.8B 27 of 27 tool questions right, 0 of 11 others called. **Tools** in the settings turns them off. Since the same day the build strips the WGSL shaders' comments (`front-end/wgsl-min.mjs`)
+  and every annotation comment, so the built chat worker has none; the packages and About pages no longer name
+  Claude or Rust, and `pack-publish` leaves the blind reader's name out of `packages.json` (`runs/site`'s copy edited
+  to match; it goes out with the next back-end release).
 - **The code page** (2026-11-02, `front-end/code/`, `docs/chat.md`): Run under a reply's HTML, CSS and JavaScript (one
   Run per page they make) opens them in a panel that slides in on the chat's right (a sheet over the chat on a phone): the
   code in an editor, coloured, beside the page it makes in a sandboxed frame, with its console; the chat's code
@@ -378,7 +390,9 @@ $B serve                                               # the package server, on 
 $B ask --gpu --model HuggingFaceTB/SmolLM2-360M-Instruct "My landlord kept my deposit. Can he do that?"
 $B pack-publish --packs runs/build/packs-q35-docs --out runs/site --allow-worse --answers-base /none --answers-packs /none --mmlu runs/profiles/mmlu-q35.json \
     --ifeval /none --truthfulqa /none --evals runs/profiles/evals-q35-web6.json   # the live packages (web6's and docschema) into runs/site
+#   another model's own packages: add --model-packs Qwen/Qwen3.5-2B=<folder> (router.json's `models`; docs/serving.md)
 sh deploy/bundle-site.sh "new law package"             # attach what runs/site has that the live site lacks; then Actions > Release
+HF_SPACE=<user>/<space> HF_DATA=<user>/<repo> sh deploy/deploy-hf.sh   # a copy on Hugging Face: pages as a Space, data in a model repo
 
 # Our own base (docs/packages.md)
 $B base-train --gpu --model HuggingFaceTB/SmolLM2-135M-Instruct --data "$DATA" --steps 24000 --batch 2 \
@@ -432,6 +446,10 @@ cargo test --release qwen35_matches_pytorch -- --ignored --nocapture
 $B pack-train --gpu --model runs/models/qwen35-page --data data/teacher-if/law --rank 2 --steps 4000 --batch 1 \
     --seq-len 512 --base-bits 4 --eval-every 500 --out runs/packs-q35/law-r2        # about 20 minutes a domain
 #   add --long 2048 to train conversations up to 2,048 tokens in 512-token pieces, each after the ones before it
+#   add --recompute for the 2B and 4B (each layer run again in the backward pass: a 2B step holds about 5 GB, a third
+#   more work; without it 384-token pieces ran the 24 GB GPU out); pack-dpo takes it too (docs/packages.md)
+$B pack-train --gpu --model runs/models/qwen35-2b-edit-l1519a4 --data data/teacher-if/law --rank 2 --steps 2000 --batch 1 \
+    --seq-len 512 --base-bits 4 --recompute --out runs/packs-q35-2b/law-r2      # the 2B's own (the 4B: runs/models/qwen35-4b-page)
 $B pack-answer --gpu --model runs/models/qwen35-page --packs runs/packs-q35 --data <folders> --system "..." --think ...
 # The layout schema (docs/chat.md, The layout schema): real documents through it and back, and its package's data
 node scripts/doc_data.mjs fetch doclaynet|crello runs/build/docschema 2000          # from the Hugging Face dataset server

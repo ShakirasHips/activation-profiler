@@ -170,3 +170,18 @@ flowchart LR
 the function's zip under a name from its contents, and updates the stack to it (`CodeKey`), so the function never
 names a package that isn't uploaded yet. router.json goes last, since it names the rest. The first deploy
 creates the stack with a placeholder function, because the bucket must exist before the zip can go in it.
+
+## A copy on Hugging Face
+
+`deploy/deploy-hf.sh` (run by hand, not by a workflow; `docs/serving.md`, *On Hugging Face*) puts the same site on
+Hugging Face with no AWS in it: the chat page and the code page its Run opens (no other pages), built from a
+checkout `SRC`, as a static Space, and `runs/site`'s published data in a model repo the chat fetches from across
+origins. Nothing there answers `POST /route`, so the chat picks packages on the device.
+
+```mermaid
+flowchart LR
+  site[("runs/site/")] -- "deploy-hf.sh: hf upload" --> repo[("Model repo HF_DATA<br/>models/ packs/ router/ packages.json")]
+  fe["front-end/ (Vite, SITE_DATA, SITE_ROUTER=device,<br/>SITE_PAGES=chat,code)"] -- "deploy-hf.sh: hf upload" --> space["Static Space HF_SPACE<br/>index.html = the chat, code/; COOP/COEP/CORP"]
+  space -- "pages" --> dev["User's device<br/>routes on the device"]
+  repo -- "resolve/main/..., CORS" --> dev
+```

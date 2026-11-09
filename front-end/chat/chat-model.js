@@ -13,6 +13,7 @@ import { blobView, describeFile, headLength, readFile, Tokenizer } from '../gues
 import { ChatGpu } from './chat-gpu.js';
 import { pieces } from './resume.js';
 import { applyDry, dryPenalties, inCode, inCodeBlock } from './dry.js';
+import { SPECIALS, TOOLS, TOOL_MARGIN, TOOL_MARK, TOOL_SYSTEM, parseCall, questionOf } from './tools.js';
 
 // A hybrid model's package matrices in guesser-wasm's eight places a layer (`Lora`): an attention layer's seven and its
 // output gate; a DeltaNet layer's qkv, z and out in the first three, and gate, up and down as any layer's.
@@ -703,17 +704,51 @@ export class ChatModel {
     this.system = text === undefined ? (this.chat.system ?? null) : text || null;
   }
 
+  /** The tokens tools are called with (tools.js), where the file has them: Qwen3.5's special tokens, kept at the end
+   *  of every vocabulary chat-export cuts and in the original's order there (<|im_start|> 23 before <think>,
+   *  <tool_call> 10 before it, <tool_response> 2), so found from the ones the file names. Null where they aren't. */
+  get toolIds() {
+    if (this._toolIds === undefined) {
+      const { im_start, im_end, think } = this.chat, t = think?.[0];
+      const ok = t != null && im_start === t - 23 && im_end === t - 22 && think[1] === t + 1;
+      this._toolIds = ok ? { call: t - 10, callEnd: t - 9, response: t - 2, responseEnd: t - 1 } : null;
+    }
+    return this._toolIds;
+  }
+
+  /** `text` with tools.js's SPECIALS as their tokens and the rest as text (for the page's own words only: the tools'
+   *  system prompt and a tool call's turns; never the user's). */
+  encodeSpecial(text) {
+    const tid = this.toolIds, { im_start, im_end, think } = this.chat;
+    const ids = new Map([[SPECIALS[0], im_start], [SPECIALS[1], im_end], [SPECIALS[2], think[0]], [SPECIALS[3], think[1]],
+      [SPECIALS[4], tid.call], [SPECIALS[5], tid.callEnd], [SPECIALS[6], tid.response], [SPECIALS[7], tid.responseEnd]]);
+    this._specialRe ??= new RegExp(`(${SPECIALS.map((x) => x.replace(/[|]/g, '\\|')).join('|')})`);
+    const out = [];
+    for (const part of text.split(this._specialRe)) if (part) out.push(...(ids.has(part) ? [ids.get(part)] : this.encode(part)));
+    return out;
+  }
+
   /** The conversation (user and assistant turns alternating, user first) as the chat template writes it, ready
    *  for the assistant's reply: the tokens `pack::chat_prompt` gives. With `thinking` (a model that `thinks`), the
-   *  reply starts by thinking: its <think> is left open, as Qwen's template does with thinking on. */
-  prompt(chat, { thinking = false } = {}) {
+   *  reply starts by thinking: its <think> is left open, as Qwen's template does with thinking on. A conversation in
+   *  which a tool was called (a user turn with tools.js's withTool) is read with the tools listed in the system prompt
+   *  before any other (`tools` lists them anyway), as Qwen's template writes it with tools; `system` in place of the
+   *  model's own. */
+  prompt(chat, { thinking = false, tools = false, system = this.system } = {}) {
     const { im_start: s, im_end: e, think } = this.chat;
-    const system = this.system;
-    const ids = system ? [s, ...this.encode(`system\n${system}`), e, ...this.encode('\n')] : [];
+    tools = !!this.toolIds && (tools || chat.some((t, i) => i % 2 === 0 && String(t).includes(TOOL_MARK)));
+    if (tools) system = system ? `${TOOL_SYSTEM}\n\n${system}` : TOOL_SYSTEM;
+    const ids = system ? [s, ...(tools ? this.encodeSpecial(`system\n${system}`) : this.encode(`system\n${system}`)), e, ...this.encode('\n')] : [];
     // Qwen's replies (`think`: its <think> and </think>) start after an empty thinking block, in earlier turns too
     // (pack::Template's reply_start).
     const reply = (t) => (think ? [s, ...this.encode('assistant\n'), think[0], ...this.encode('\n\n'), think[1], ...this.encode(`\n\n${t}`)] : [s, ...this.encode(`assistant\n${t}`)]);
-    chat.forEach((t, i) => ids.push(...(i % 2 ? reply(t) : [s, ...this.encode(`user\n${t}`)]), e, ...this.encode('\n')));
+    // A question and the tool calls made for it: the question as text, the calls and their results in the
+    // template's tokens.
+    const user = (t) => {
+      const at = tools ? t.indexOf(TOOL_MARK) : -1;
+      return at < 0 ? [s, ...this.encode(`user\n${t}`)] : [s, ...this.encode(`user\n${t.slice(0, at)}`), ...this.encodeSpecial(t.slice(at + TOOL_MARK.length))];
+    };
+    chat.forEach((t, i) => ids.push(...(i % 2 ? reply(t) : user(String(t))), e, ...this.encode('\n')));
     ids.push(...(thinking && think ? [s, ...this.encode('assistant\n'), think[0], ...this.encode('\n')] : reply('')));
     return ids;
   }
@@ -1123,6 +1158,112 @@ export class ChatSession {
    * token of the answer, may give text to write there instead of sampling (a form's header keys: forms.js's forcer).
    */
   /**
+   * The tools the last question of `chat` wants called (tools.js): [{ name, args }], none if it wants none. The base
+   * model is asked with the tools listed (the template's system prompt, about 400 tokens, read once for the session
+   * and its state kept, as needsThinking keeps its instruction), after the exchange before it for a follow-up: it calls
+   * one if its first token is <tool_call> by TOOL_MARGIN or more, and the calls are then written greedily to the end of
+   * its turn, the function's name chosen among `names` where they are given (docs/chat.md, *Tools*). `toolJudged`
+   * keeps how far it led or trailed, and how many tokens were read.
+   */
+  async toolCalls(chat, { names: allowed = null } = {}) {
+    const m = this.model, tid = m.toolIds;
+    if (!tid) return [];
+    // The question before, with the tools called for it: shown them, the 0.8B called get_time again for "and in New
+    // York?" (<tool_call> ahead by 3.2) where without them it trailed by 1.4.
+    const clip = (t, n) => {
+      const [q, ...calls] = String(t).split(TOOL_MARK);
+      return q.slice(0, n) + (calls.length ? TOOL_MARK + calls.join(TOOL_MARK) : '');
+    };
+    const turns = chat.length >= 3 ? [clip(chat.at(-3), 300), String(chat.at(-2)).slice(0, 300), questionOf(chat.at(-1)).slice(0, 1500)] : [questionOf(chat.at(-1)).slice(0, 1500)];
+    // The tools alone in the system prompt (not voice mode's or the file's), so the state kept is the same each time.
+    const ids = m.prompt(turns, { tools: true, system: null });
+    // Where the conversation's tokens begin: after the system prompt (the prompt of no turns is that and the reply's start).
+    if (!this.tools) this.tools = { cut: m.prompt([], { tools: true, system: null }).length - m.prompt([], { system: null }).length, seq: null };
+    const { cut } = this.tools;
+    let s = this.tools.seq;
+    if (!s || m.rewind(s, cut) !== cut) {
+      if (s) m.rewind(s, 0);
+      else s = this.tools.seq = m.newSeq(2048);
+      await m.forward(s, ids.slice(0, cut));
+      m.checkpoint(s);
+    }
+    let logits = await m.forward(s, ids.slice(cut));
+    const top = (l, but = -1) => {
+      let b = but === 0 ? 1 : 0;
+      for (let i = 0; i < l.length; i++) if (i !== but && l[i] > l[b]) b = i;
+      return b;
+    };
+    let t = top(logits);
+    this.toolJudged = { lead: logits[tid.call] - logits[top(logits, tid.call)], tokens: ids.length - cut };
+    if (t !== tid.call || this.toolJudged.lead < TOOL_MARGIN) return [];
+    // The calls: <tool_call>, then "<function=" written for the model, which chooses among the tools' names a token at
+    // a time, then the arguments. For a tool with required parameters the page writes each one's opening
+    // (<parameter=…>) and the model its value, to the "</" that ends it. The 0.8B's vocabulary, cut to the tokens
+    // English uses, lost Qwen's own tokens for these: "<parameter" (after <function=get_time> it wrote </parameter>),
+    // and "=set", "_timer" and "=random", so left to itself it called get_device for "set a timer for 10 minutes" and
+    // "pick a number between 1 and 50"; given "<function=" its likeliest next were "set" and "random". Other tools'
+    // calls are the model's to their </tool_call> (the 2B and 4B write a time zone).
+    const known = new Map(TOOLS.map((x) => [x.function.name, x.function]));
+    const calls = [];
+    let budget = 240;
+    const feed = async (ids) => {
+      logits = await m.forward(s, ids);
+      budget -= ids.length;
+      t = top(logits);
+    };
+    const room = () => budget > 0 && s.len + 24 < s.max;
+    const ends = (x) => x === tid.callEnd || x === tid.call || m.chat.stop.includes(x);
+    // The names it may choose among (`names`, from the page's word lists: tools.js's toolsFor), all where none are given.
+    const names = [...known.keys()].filter((n) => !allowed?.length || allowed.includes(n)).map((n) => ({ n, ids: m.encode(n) }));
+    while (t === tid.call && calls.length < 4 && room()) {
+      await feed([tid.call, ...m.encode('\n<function=')]);
+      // The likeliest of the names' next tokens, until one name is whole (none is the start of another).
+      let live = names;
+      for (let k = 0; live.length > 1 || k < live[0].ids.length; k++) {
+        const next = [...new Set(live.filter((x) => x.ids.length > k).map((x) => x.ids[k]))];
+        const best = next.reduce((a, b) => (logits[b] > logits[a] ? b : a));
+        live = live.filter((x) => x.ids[k] === best);
+        await feed([best]);
+        if (live.length > 1 && live.some((x) => x.ids.length === k + 1)) live = live.filter((x) => x.ids.length === k + 1);
+      }
+      const name = live[0].n, f = known.get(name);
+      await feed(m.encode('>\n'));
+      const text = `<function=${name}>\n`;
+      const need = f.parameters?.required ?? [];
+      const args = {};
+      if (need.length) {
+        for (const k of need) {
+          await feed(m.encode(`<parameter=${k}>\n`));
+          const val = [];
+          while (room() && !ends(t) && val.length < 80) {
+            val.push(t);
+            await feed([t]);
+            if (m.decode(val).includes('</')) break;
+          }
+          const v = m.decode(val), at = v.indexOf('</');
+          args[k] = (at < 0 ? v : v.slice(0, at)).trim();
+          // The rest of its closing, as the template writes it.
+          const close = '\n</parameter>\n', wrote = at < 0 ? '' : v.slice(at);
+          await feed(m.encode(close.slice(1).startsWith(wrote) ? close.slice(1 + wrote.length) : close));
+        }
+        await feed([...m.encode('</function>\n'), tid.callEnd]);
+      } else {
+        const rest = [];
+        while (room() && !ends(t) && rest.length < 40) {
+          rest.push(t);
+          await feed([t]);
+        }
+        Object.assign(args, parseCall(text + m.decode(rest))[0]?.args ?? {});
+        if (t === tid.callEnd) await feed([tid.callEnd]);
+      }
+      calls.push({ name, args });
+      // Between calls a new line; then another <tool_call>, or the end.
+      while (room() && !ends(t) && !m.decode([t]).trim()) await feed([t]);
+    }
+    return calls;
+  }
+
+  /**
    * Whether the last question of `chat` wants thinking through before it is answered: the model's own one-word
    * judgement (Think set to Auto, 2026-11-06; the user: "is there a way to limit thinking for only when it needs
    * it"). A short prompt (JUDGE) with the question, and the question before it for a follow-up, answered after an
@@ -1214,7 +1355,7 @@ export class ChatSession {
   }
 
   async reply(chat, mix, { temperature = 0.7, maxTokens = 300, onText = () => {}, shouldStop = () => false, rand = Math.random, dry = null, thinking = false, onThinking = () => {}, thinkTokens = THINK_TOKENS, force = null } = {}) {
-    const m = this.model;
+    const m = this.model, tid = m.toolIds;
     thinking = thinking && m.thinks;
     const ids = m.prompt(chat, { thinking });
     if (ids.length + 8 > m.context) throw new Error('the conversation is too long');
@@ -1267,6 +1408,9 @@ export class ChatSession {
         }
         // After thinking, no ending until the answer has a word.
         if (thinking && !inThought && !out.length) for (const s of m.chat.stop) probs[s] = 0;
+        // A reply never calls a tool itself: the page calls them before it (toolCalls), and a conversation where it
+        // did lists the tools in its system prompt.
+        if (tid) probs[tid.call] = probs[tid.callEnd] = probs[tid.response] = probs[tid.responseEnd] = 0;
         // Where `force` asks for a value first (after a form's key), no new line or ending yet, if anything else is
         // likely at all.
         if (force?.noBreak?.(outText) && !inThought) {
@@ -1427,7 +1571,7 @@ export class ChatSession {
   close() {
     for (const p of this.parts.values()) this.model.freeSeq(p.seq);
     this.parts.clear();
-    for (const key of ['judge', 'formats', 'documents']) {
+    for (const key of ['judge', 'formats', 'documents', 'tools']) {
       if (this[key]?.seq) this.model.freeSeq(this[key].seq);
       this[key] = null;
     }

@@ -5,7 +5,8 @@
 // network, for the page's light), route,
 // thinking, text, done, followups, device, context, private, error (see chat-app.js). An ask with `thinking` has a
 // model that can (Qwen's) think first, its thoughts sent as `thinking`; with `thinking: 'auto'` the model says first
-// whether the question wants that (ChatSession.needsThinking). `private` keeps the router and every
+// whether the question wants that (ChatSession.needsThinking). An ask with `tools` lets the model call tools.js's
+// (the time, the device; `facts`: what the page sees of it), answered by `tools` before the reply. `private` keeps the router and every
 // published package in the browser's cache, and an `ask` with `onDevice` then picks packages here (route-local.js), so
 // nothing about the question leaves the device; without the network, packages are picked here too, from what is kept.
 // Asks run one at a time, in the order they came; `stop` with an ask's `id` stops that one (or skips it, if it hasn't
@@ -37,11 +38,14 @@ import { pictureNote } from './picture-note.js';
 import { formNote, forcer } from './forms.js';
 import { freshRequest, schemaDocNote } from './schema.js';
 import { CHECKS } from './model-checks.js';
+import { TOOL_MARK, mightWantTool, pageCalls, placeOf, toolsFor, useTool, withTool } from './tools.js';
 
 const CACHE = 'tiny-ai-chat-v1';
 // `base` is models/base.json, and `baseReady` settles once it is read: it exists from the start, so a message that
 // comes before 'init' (or while base.json is on its way) waits for it rather than reading a null `base`.
 let server = '', base = null, model = null, loading = null, session = null, stop = false;
+// The page's `routeHere`: no POST /route beside the data (a copy of the site elsewhere), so packages are picked here.
+let routeHere = false;
 let gotBase;
 const baseReady = new Promise((resolve, reject) => (gotBase = { resolve, reject }));
 baseReady.catch(() => {});
@@ -107,8 +111,8 @@ const documentNote = (doc, question = '') => {
   if (kind === 'svg') return pictureNote(!!doc?.revise);
   // The layout schema (schema.js; `?schema=1` on the page, 2026-11-07): the document written in it, laid out by the
   // page. A model answering alone is told the looks there are (the 0.8B's package learnt them; the 2B and 4B made
-  // their own up).
-  if (doc?.schema && kind !== 'xlsx') return schemaDocNote(doc, question, base?.packages === false);
+  // their own up), unless it writes with a documents package of its own (`pkg`), which learnt the package's note.
+  if (doc?.schema && kind !== 'xlsx') return schemaDocNote(doc, question, base?.packages === false && !doc.pkg);
   // A document with a form (forms.js: a card, an invitation, a CV, an invoice…): the header of fields to fill, then its body.
   if (doc?.form && (kind === 'pdf' || kind === 'docx')) return formNote(doc.form, kind, !!doc.revise);
   if (!SHAPES[kind]) return '';
@@ -120,6 +124,11 @@ const documentNote = (doc, question = '') => {
 // The questions asked by voice (their place in the conversation, and their text), which keep SPOKEN in the
 // conversation the model reads from then on.
 const spokenTurns = new Map();
+// The questions a tool was called for (their place in the conversation: the question as asked, and the calls with
+// their results), read with them from then on (`asAsked`).
+const toolTurns = new Map();
+// The page's turns as text: the mark tools.js puts between a question and its tool calls is the worker's own.
+const clean = (chat) => chat.map((t) => String(t).replaceAll(TOOL_MARK, ''));
 // The longest reply the page asks for (it sends it with every question).
 let maxReply = 1000;
 // Room kept for a reply: a whole one, or half the context if that is less (a long reply then stops at the
@@ -468,15 +477,33 @@ async function loadRouter(fresh = false) {
 // documents package (the layout schema's) and the drawing package (pictures).
 const DOCS = 'docschema';
 const ASKED_BY_NAME = new Set([DOCS, 'svg']);
+// The packages published for the model in use, by domain, when it isn't the site's own: another of the site's
+// models (base.json's `others`) has its own (router.json's `models`, from pack-publish --model-packs; none, none).
+function ownPackages() {
+  if (!base?.chosen) return null;
+  return routerInfo?.models?.[base.model] ?? {};
+}
+
+// The router's picks (the site model's packages) as the model in use answers them: with its own package for the
+// domain, or alone.
+function forModel(r) {
+  const own = ownPackages();
+  if (!own) return r;
+  return { ...r, picked: r.picked.map(({ domain, score }) => (own[domain] ? { domain, score, ...own[domain] } : { domain, score })) };
+}
+
 // The published packages, one per domain the base doesn't answer: [{domain, name, path, files, bytes, rank}].
 function packageList() {
+  const own = ownPackages();
+  if (own) return Object.entries(own).map(([domain, p]) => ({ domain, ...p }));
   if (local) return local.packages();
   const baseOnly = new Set(routerInfo?.base_only ?? []);
   return Object.entries(routerInfo?.packages ?? {}).filter(([d]) => !baseOnly.has(d)).map(([domain, p]) => ({ domain, ...p }));
 }
 
 // Which packages the conversation's user turns need: embedded here, and only the vectors sent to the server. With
-// `onDevice`, scored here and sent nowhere; and if the server can't be reached, scored here too (`offline`).
+// `onDevice`, or where the server has no router (`routeHere`), scored here and sent nowhere; and if the server
+// can't be reached, scored here too (`offline`).
 async function routeTurns(users, onDevice = false) {
   const here = (extra) => {
     const v = routeVectors(embedder, routerInfo, users);
@@ -484,7 +511,7 @@ async function routeTurns(users, onDevice = false) {
   };
   for (let attempt = 0; ; attempt++) {
     await loadRouter(attempt > 0);
-    if (onDevice) {
+    if (onDevice || routeHere) {
       if (!local) throw new Error("the router's centroids couldn't be loaded, so packages can't be picked on this device");
       return here({ here: true });
     }
@@ -628,6 +655,16 @@ function asSpoken(kept, length) {
   return kept.map((t, j) => (j % 2 === 0 && j < kept.length - 1 && spokenTurns.get(at0 + j) === t ? `${t}${SPOKEN}` : t));
 }
 
+// As asSpoken, and earlier questions a tool was called for with their calls and results (tools.js's withTool), as
+// they were read when asked.
+function asAsked(kept, length) {
+  const at0 = length - kept.length;
+  return asSpoken(kept, length).map((t, j) => {
+    const k = toolTurns.get(at0 + j);
+    return j % 2 === 0 && j < kept.length - 1 && k?.asked === kept[j] ? withTool(t, k.done) : t;
+  });
+}
+
 // The parts of the model a reply is written with: the base and each package picked (two domains answered by the
 // base are one part).
 function mixOf(picks) {
@@ -647,7 +684,8 @@ async function prepare({ chat, memo = null, packages = true, onDevice = false, p
   maxReply = 300;
   systemFor(true);
   const from = memo?.upTo ?? 0;
-  const kept = asSpoken(chat.slice(from), chat.length);
+  chat = clean(chat);
+  const kept = asAsked(chat.slice(from), chat.length);
   // A conversation that must be summarised first is the ask's to do.
   if (!fitsWith(replyRoom())(withMemoLast(kept, memo))) return;
   const picks = [];
@@ -655,7 +693,7 @@ async function prepare({ chat, memo = null, packages = true, onDevice = false, p
     if (onDevice && !local) return;
     await loadRouter();
     const users = chat.slice(from).filter((_, i) => i % 2 === 0);
-    const r = pin ? { picked: packageList().filter((x) => x.domain === pin) } : keepCode(await routeTurns(users, onDevice), users);
+    const r = pin ? { picked: packageList().filter((x) => x.domain === pin) } : keepCode(forModel(await routeTurns(users, onDevice)), users);
     for (const p of r.picked) picks.push(p.path ? { ...p, ...(await pack(p)) } : { ...p, lora: null });
   }
   await session.prefill(withMemoLast(kept, memo), mixOf(picks));
@@ -696,7 +734,8 @@ function keepCode(r, users) {
   return p ? { ...r, picked: [{ ...p, score: r.picked[0]?.score ?? null }], kept: lang } : r;
 }
 
-async function ask({ id, chat, memo = null, temperature, again = false, maxTokens, packages = true, followUps = false, spoken = false, onDevice = false, pin = null, dry = true, thinking = false, thinkTokens = undefined, document = null, decide = null }) {
+async function ask({ id, chat, memo = null, temperature, again = false, maxTokens, packages = true, followUps = false, spoken = false, onDevice = false, pin = null, dry = true, thinking = false, thinkTokens = undefined, document = null, decide = null, tools = false, facts = {} }) {
+  chat = clean(chat);
   const m0 = memo;
   // Still summarising ahead of this question: say so while it finishes.
   if (early && !early.memo) post({ type: 'compacting', id });
@@ -730,18 +769,18 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
   if (memo && memo.upTo !== (m0?.upTo ?? 0)) post({ type: 'compacted', id, memo });
   let kept = chat.slice(from);
   // A last exchange too long even so: dropped.
-  while (kept.length > 1 && !fits(withMemoLast(kept, memo))) kept = kept.slice(2);
+  while (kept.length > 1 && !fits(withMemoLast(asAsked(kept, chat.length), memo))) kept = kept.slice(2);
   // Routed by what the user wrote, without the notes.
   const users = kept.filter((_, i) => i % 2 === 0);
   if (spoken) spokenTurns.set(chat.length - 1, chat.at(-1));
-  kept = asSpoken(kept, chat.length);
+  kept = asAsked(kept, chat.length);
   let turns = withMemoLast(kept, memo);
   // No kind of file named (documents.js's lists): the model chooses what the message wants back, before the routing
   // (a picture is asked of the drawing package, with no thinking first). About half a second on the CPU.
   // A model answering alone (the 2B, the 4B) chooses the form too (`forms`: ChatSession.documentOf, 2026-11-07; on 30
   // fresh requests the 2B's choice, asked of every message the lists don't make a file, was right 28 times, the page's
   // 19; the 0.8B's choice among so many is worse than its lists', docs/chat.md).
-  const forms = base.packages === false;
+  const forms = base.packages === false || !!base.chosen;
   if (decide && (forms || decide.might !== false) && !document && !spoken && !stop) {
     const t = performance.now();
     const f = forms ? await session.documentOf(chat) : await session.formatOf(chat);
@@ -757,6 +796,40 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
     }
     post({ type: 'format', id, kind: f.kind, form: f.form ?? null, ms: performance.now() - t });
   }
+  // Tools (tools.js): where the question might want the time or the device (its words say so, or a tool was called
+  // for the question before it), the base model says first whether it calls one, and the worker runs it with what the
+  // page saw (`facts`). The calls and their results go in the question's turn as Qwen's template writes them, kept
+  // for the questions after (`toolTurns`). Such a turn is answered by the base model alone, unrouted: the packages
+  // learnt without tools, and given the time the small-talk one answered "That's a pretty interesting date! November
+  // 9th is a bit of a special time of year" (docs/chat.md, *Tools*).
+  let used = null;
+  if (tools && !document && !stop && (mightWantTool(chat.at(-1)) || toolTurns.has(chat.length - 3))) {
+    const t0 = performance.now();
+    // The model says whether, the question's words which (tools.js's toolsFor).
+    let calls = await session.toolCalls([...kept.slice(0, -1), chat.at(-1)], { names: toolsFor(chat.at(-1)) });
+    // Days the page can count, a pick or a sum the question makes by itself (tools.js's pageCalls): called whether the
+    // model asks for them or not.
+    for (const c of pageCalls(chat.at(-1))) if (!calls.some((x) => x.name === c.name)) calls = [...calls, c];
+    if (calls.length) {
+      const seen = { ...facts, question: chat.at(-1), model: String(base.model ?? '').split('/').pop(), runsOn: model.gpu ? 'the GPU (WebGPU)' : 'the CPU (WebAssembly)' };
+      // A place the question names, where the model gave no time zone (the 0.8B can't: tools.js's placeOf).
+      const place = placeOf(chat.at(-1));
+      const now = new Date();
+      // Calls a tool can't use are dropped (tools.js's useTool). A timer is the page's to keep and ring
+      // (chat-app.js): it comes with its call.
+      used = calls.map((c) => {
+        const args = c.name === 'check_time' && !c.args.timezone && place ? { ...c.args, timezone: place } : c.args;
+        const { result, applies, timer } = useTool(c.name, args, seen, now);
+        return applies ? { name: c.name, args, result, ...(timer ? { timer } : {}) } : null;
+      }).filter(Boolean);
+      if (!used.length) used = null;
+    }
+    if (used) {
+      toolTurns.set(chat.length - 1, { asked: chat.at(-1), done: used });
+      post({ type: 'tools', id, calls: used, ms: performance.now() - t0, lead: session.toolJudged?.lead });
+    }
+  }
+  if (!used) toolTurns.delete(chat.length - 1);
   // A document in the layout schema is written by the documents package where it is published (2026-11-08; the 0.8B:
   // 233 of 235 held-out documents fit to use with it, 17 without), not by the topic's. It learnt without thinking, as
   // it was measured. It learnt only new documents, so a change to one is asked of it as one (`fresh`): what the user
@@ -767,20 +840,32 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
   // packages; the base alone ran away twice (docs/chat.md, *The layout schema for everyone*). Not a change to one
   // part of a long document (its Markdown alone comes back). The conversation's own choice of package (`pin`) comes
   // first.
-  const docPin = !pin && packages && !!document?.schema && (!document.revise || (!document.part && !!document.asks?.length)) && document.kind !== 'svg' && document.kind !== 'xlsx';
+  // Another of the site's models answering alone (the 2B) may have a documents package of its own (router.json's
+  // `models`): it writes with it, and the rest alone.
+  const docPin = !pin && (packages || !!base.chosen) && !!document?.schema && (!document.revise || (!document.part && !!document.asks?.length)) && document.kind !== 'svg' && document.kind !== 'xlsx';
   const picks = [];
   // A change asked of the documents package as a new request: the user's messages from the document's first.
   let fresh = null;
-  if (packages) {
+  let docs = null;
+  if (docPin && !packages) {
+    try {
+      await loadRouter();
+      docs = packageList().find((x) => x.domain === DOCS) ?? null;
+    } catch (e) {
+      if (!offline(e)) throw e;
+    }
+  }
+  if (!used && (packages || docs)) {
     const t = performance.now();
-    if (onDevice) await keepAll();
+    if (onDevice && packages) await keepAll();
     let r;
     try {
       if (docPin) await loadRouter();
-      const docs = docPin ? packageList().find((x) => x.domain === DOCS) : null;
+      docs ??= docPin ? packageList().find((x) => x.domain === DOCS) : null;
       if (docs) {
         r = { picked: [{ ...docs, score: null }], scores: [], docs: true };
         thinking = false;
+        document = { ...document, pkg: true };
         if (document.revise) fresh = freshRequest(document.asks);
       } else if (pin) {
         // Chosen for this conversation: no routing.
@@ -788,7 +873,7 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
         const p = packageList().find((x) => x.domain === pin);
         r = { picked: p ? [{ ...p, score: null }] : [], scores: [] };
       } else {
-        r = await routeTurns(users, onDevice);
+        r = forModel(await routeTurns(users, onDevice));
         r = keepCode(keepScript(r, kept), users);
       }
     } catch (e) {
@@ -818,14 +903,15 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
     const notes = found.map(({ text, from }) => ({ text, from }));
     post({ type: 'route', id, ms: routeMs, threshold: r.threshold, scored: r.scored, scores: r.scores, picks: picks.map(({ lora, notes, ...p }) => p), notes,
       choices: packageList().filter(({ domain }) => !ASKED_BY_NAME.has(domain)).map(({ domain, name }) => ({ domain, name })), pinned: pin, docs: !!r.docs, fresh: !!fresh, here: !!r.here, offline: !!r.offline });
-  } else {
+  } else if (!used) {
     // Off: no router call and no downloads; the base model answers alone.
     post({ type: 'route', id, off: true });
   }
   const unique = mixOf(picks);
   const code = picks.some((p) => p.lora && CODE.has(p.domain));
   if (code) temperature = Math.min(temperature, again ? CODE_AGAIN : CODE_TEMPERATURE);
-  if ((code || !packages) && !spoken) maxTokens = Math.max(maxTokens, CODE_TOKENS);
+  // Code by a model without a web package of its own (the 2B with packages for other topics) runs as long.
+  if ((code || !packages || picks.some((p) => CODE.has(p.domain))) && !spoken) maxTokens = Math.max(maxTokens, CODE_TOKENS);
   // A picture is code too: written steadily.
   // A form's fields want care more than flair (forms.js).
   if (document?.form) temperature = Math.min(temperature, again ? 0.6 : 0.4);
@@ -844,6 +930,8 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
     thinking = !spoken && !stop && (await session.needsThinking(turns));
     judgeMs = performance.now() - t0;
   }
+  // The tools called for the question, after it (and after voice mode's words for it).
+  if (used) turns = [...turns.slice(0, -1), withTool(turns.at(-1), used)];
   const start = performance.now();
   let written = '';
   // Answer tokens, thinking tokens, and when the first of either came (writing speed leaves out reading the prompt).
@@ -904,6 +992,7 @@ self.onmessage = async ({ data: m }) => {
   try {
     if (m.type === 'init') {
       server = m.server.replace(/\/$/, '');
+      routeHere = m.routeHere === true;
       if (Number.isFinite(m.helpers)) helpersOverride = m.helpers;
       (async () => {
         const res = await fetch(url('models/base.json'), { cache: 'no-cache' });
@@ -959,6 +1048,7 @@ self.onmessage = async ({ data: m }) => {
       }
     } else if (m.type === 'reset') {
       spokenTurns.clear();
+      toolTurns.clear();
       dropEarly = true;
       early = null;
       await quiet();

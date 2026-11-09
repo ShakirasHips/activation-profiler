@@ -649,6 +649,87 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     (156 words, 1.50, 22%) and the brief prompt (55 words, 1.14, 19%) each more than halve them, as SmolLM2 with
     packages did (184 words, 1.46, 19%). Thinking cuts them less (1.98) and is slow. Qwen3-8B rates the packages
     highest (6.12, against 5.67 alone); Llama-3.1-8B rates Qwen alone highest (7.92) and the shortest answers lowest.
+- **Tools** (2026-11-09, `chat/tools.js`, not released yet; the user: "add tooling to the page so the model can know
+  the time and whatever it can get access to"). The model can call two: `check_time` (the date, time and day of the week
+  where the user is, or in another time zone) and `system_info` (system, browser, screen, light or dark, language,
+  network, battery where the browser tells it, processor threads, memory, and the model and whether it runs on the
+  GPU or the CPU). The page reads it all itself (`pageFacts`, sent with each question as `facts`); nothing is sent
+  anywhere, and **Tools** in the settings turns them off (remembered as `chat-tools`). Qwen3.5 calls tools in its own
+  format, its template's: the tools listed in the system prompt (`TOOL_SYSTEM`, the template's words, each tool as
+  Python's `json.dumps` writes it), `<tool_call><function=…><parameter=…>…</parameter></function></tool_call>`, and the
+  result as a user turn of `<tool_response>…</tool_response>`. Those are special tokens every vocabulary chat-export
+  cuts keeps, at fixed places from `<think>` (`ChatModel.toolIds`), so no model file changed; the page's prompts for a
+  conversation with a call give the template's text exactly (checked against `apply_chat_template`).
+  - *Asked first, as Think on Auto is.* The packages learnt without a system prompt, so the tools aren't in what a
+    reply reads unless one was called. Where the question's words might want one (`mightWantTool`: the time, dates,
+    days, the device, the browser; 600 characters at most), or a tool was called for the question before, the base
+    model is asked with the tools listed (`ChatSession.toolCalls`; the system prompt, about 400 tokens, read once a
+    session and its state kept) whether its first token is `<tool_call>`, which must lead by 1.5 (`TOOL_MARGIN`); then
+    it writes the calls greedily. In PyTorch (bf16 0.8B) it called the right tool for 9 of 10 questions about the
+    time or the device ("what time is it in Tokyo right now?" with `timezone` Asia/Tokyo) and none for 9 others. On
+    the page's 4-bit 0.8B `<tool_call>` led by 2.0-5.0 on all ten, and by at most 1.36 on 15 others ("Good morning!"
+    1.36, Japan's best season 1.0, a GPU for games 0.95, all below the margin). A follow-up is asked with the call
+    before it shown: "and in New York?" led by 3.2 that way and trailed by 1.4 without.
+  - *What the page does for it.* The 4-bit 0.8B can't write a parameter: its vocabulary lost Qwen's `<parameter`
+    token, so after `<function=check_time>` it writes `</parameter>`. The place comes from the question instead
+    (`placeOf`: "in Tokyo", "the time in the UK", "London time"; `zoneOf` knows IANA names, cities, countries and
+    abbreviations). It can't count days either: given only the date on 9 November it said Christmas was 13 days
+    away, so a question about a day the page can count to (Christmas, New Year, Easter, US Thanksgiving, a weekday,
+    "3 March") gets the count in the result ("46 days until Christmas Day (Friday 25 December 2026)"), and such a
+    question (`wantsCount`) looks the date up even where the model doesn't ask (mid-conversation it answered "how
+    many days until christmas?" from an earlier date, "approximately 13 days").
+  - *The answer.* The call and its result go in the question's turn as the template writes them (`withTool`, after a
+    private mark the worker strips from the page's text), the conversation then read with the tools listed, and the
+    worker keeps them for the questions after (`toolTurns`, as `spokenTurns`), so the keys and values still match. A
+    turn with a tool is answered by the base model alone, unrouted: given the time, the small-talk package answered
+    "That's a pretty interesting date! November 9th is a bit of a special time of year", the base "It is currently
+    **14:05** on Monday, November 9, 2026, in London time (UTC+00:00)". Told the result in a note after the question
+    instead, it doubted it ("This date is in the future relative to the current real-world date (which is November
+    2025)"). A reply never writes a tool token itself. The router's line says what was looked up ("looked up the
+    time in Tokyo on this device"), its result on a tap.
+  - *Measured in the real page* (the Vite build, headless Chromium, the CPU, a Melbourne time zone): "what time is it
+    in Tokyo?" 9:31 AM Monday, right; "and in New York?" 7:31 PM Sunday, right; "what browser am I using?" Chrome 156;
+    "how many days until christmas?" 46 days; "How do I boil an egg?" no tool. Asking costs about 0.4 s where no tool
+    is called and 0.8 s where one is (about 1.7 s the first time a session, reading the system prompt); other
+    messages nothing. "is it the weekend yet?" late in that conversation called none and answered from the dates
+    above it, right in the end ("not yet a weekend") but muddled.
+  - *A calculator, timers and chance* (the same day; the user: "lets do calculator and unit conversion and timers and
+    randompicks"). Three more tools: `calculate` (`chat/calc.js`: a parser of its own, not eval: arithmetic,
+    percentages, "84 + 15%", powers, roots, factorials, and conversions of length, mass, volume (US cups unless named
+    imperial), area, speed, time, data, energy, pressure, power, temperature and fuel economy), `timer` (a while or a
+    time of day, within a day; the page keeps it: a chip above the question box with the time left and a cancel
+    button, kept in localStorage through a reload, waited for by a dedicated worker, `timer-worker.js`, since a tab in
+    the background runs its own timeouts once a minute; it rings with beeps, the tab's title, a vibration and a
+    notification where allowed: `chat/timers.js`), and `random` (dice, coins, a number in a range, a pick or a
+    shuffle, from the browser's cryptographic random numbers). Each needs a value, and the 0.8B can't open a
+    parameter (`<parameter` was cut), so the page writes each required parameter's opening and the model only its
+    value, to the `</` that ends it. Names were the next trap: Qwen writes `<function=set_timer>` and `random` with
+    tokens the cut vocabulary lost ("=set", "_timer", "=random"), so the 0.8B called `get_device` for "set a timer
+    for 10 minutes"; with "<function=" written for it, it chose by its first token, and "check" (of `check_time`)
+    leads there on nearly any question (21-26 against `calculate`'s 23 on sums), so it called `check_time` for
+    "roll a d20". So the tools were renamed to names Qwen writes as "=" and kept tokens (`get_time` -> `check_time`,
+    `get_device` -> `system_info`, `set_timer` -> `timer`), and **the model says whether, the question's words which**
+    (`toolsFor`: a list a tool; where several match it chooses among those, where none match, among all, as for "and
+    in New York?"). The page also checks what it is given: `random` counts the question's own words first (asked to
+    "roll a d20" the 0.8B asked for 2d6, the description's example) and the model's options only where the question
+    names them ("pizza or tacos": it added sushi); a timer's label is the question's ("remind me to check the oven":
+    the model made up "Breakfast reminder"); a call the tool can't use is dropped (`useTool`'s `applies`: "tell me a
+    random fact", "how many calories are in an apple?"), and a pick or a sum the question makes by itself is called
+    whatever the model says (`pageCalls`: "shuffle these names: Ana, Ben, Cal, Dee" led by only 1.29). On the page's
+    4-bit 0.8B (CPU), 27 questions for a tool and 11 not: all 27 called the right tool with the right value and got
+    the right answer ("17 times 23 equals 391", "A 20% tip on $46.50 is $9.30", "350 °F is equivalent to
+    approximately 176.67 °C", "I've set a reminder to check the oven in 20 minutes", "I rolled a 20-sided die (d20)
+    and got a 6", "It is currently 9:05 … in New York time"), none of the 11 called one. In the real page (the Vite
+    build, headless Chromium, the CPU) a 20-second timer rang (chip "pasta DONE", title "Timer: pasta"), no console
+    errors. Asking costs 0.4 s where no tool is called and about 1 s where one is.
+- **No comments in the built scripts** (2026-11-09; the user: "remove all the comments from chat-worker js and run it
+  through a minify"). The build already minified the worker (identifiers renamed, comments dropped), but a minifier
+  leaves a string's insides alone, and chat-gpu.js's shaders are template literals marked `/* wgsl */`: 177 lines of
+  WGSL comments went out in the live worker. `front-end/wgsl-min.mjs` (a Vite plugin, for the pages and the workers)
+  takes their comments, indentation and blank lines out (63,340 -> 43,010 characters), and the scripts go out with
+  `comments: { legal: true, annotation: false, jsdoc: false }` (no `@__PURE__` notes; licences kept). The sources keep
+  their comments. The minified shaders compile on the Radeon (Dawn, the 0.8B's and 4B's shapes, every pipeline), only
+  whitespace and comments differ (`unit/wgsl-min.test.mjs`), and the built page runs the real model.
 - **The page** (`chat.html`, `chat-app.js`) shows the model's download, the packages loaded, and under each question
   what the router picked and whether the package was downloaded or already there. `chat-worker.js` runs the model
   off the page's thread and keeps the packages in the Cache API and the model as a file (below; every file is named by
