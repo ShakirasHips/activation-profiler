@@ -141,7 +141,8 @@ flowchart LR
 
 Releases run in GitHub Actions, in two workflows started by hand on main, one release at a time:
 
-- **Release back-end** (`release-backend.yml`): `deploy/bundle-site.sh` attaches `runs/site/` to a GitHub Release
+- **Release back-end** (`release-backend.yml`): `deploy/bundle-site.sh` attaches what `runs/site/` has that the live site lacks (since
+  2026-11-09; `FULL=1` all of it) to a GitHub Release
   (`site-<date>-<time>`); the workflow runs the router's tests (`router-core`, `router-server`), unpacks the
   newest bundle, builds the Lambda zip from that commit and runs `deploy-backend.sh` with `PUBLISH=0`: the stack,
   the function and the published data (packages, the model, the router's files, packages.json).

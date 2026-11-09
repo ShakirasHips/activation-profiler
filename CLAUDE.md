@@ -6,7 +6,7 @@ are in `docs/` (see "Where the details are", below). README.md is the short publ
 `docs/architecture.md` diagrams the deployed system (AWS stacks, the router, how a question and a package travel).
 Every release goes through GitHub, in two workflows run by hand from the Actions tab (or `gh workflow run`), on main: **Release back-end**
 deploys the stack, the router and the published data from that commit with the newest site bundle (`sh
-deploy/bundle-site.sh` attaches the site's large files to a GitHub Release), and **Release front-end** deploys the
+deploy/bundle-site.sh` attaches the files the live site lacks to a GitHub Release; `FULL=1` all of `runs/site`), and **Release front-end** deploys the
 pages. A change that needs both releases the back end first.
 Update it in the same change as anything that adds, removes or rewires a service, bucket, endpoint or deploy step.
 
@@ -174,7 +174,7 @@ file's "Current state" if that changes.
   since the same day (bundle `site-20261109-0016`, front end 83d0a5a) numbers, units and abbreviations are read as
   said with a bigger lexicon, voice mode has its own system prompt (replies 54 -> 45 words, no lists), the voice's
   pitch moves 1.35x as far (its decoder flattened it to 79% of Kokoro's), and the voice files are in two folders; the
-  small-talk package retrained without "I'm just a computer program" is queued (`runs/logs/smalltalk-v2.sh`) (`docs/chat.md`, *Reading as a person says it*, *Less robotic*).
+  small-talk package was retrained without unasked "I'm just a computer program" (bundle `site-20261109-0228`) (`docs/chat.md`, *Reading as a person says it*, *Less robotic*).
   Replies are sampled with a repetition guard (DRY; measured on Qwen3.5 on 2026-11-08, #41:
   the judge +0.09 without Think and +0.23 with it, IFEval the same without Think and 47.7% against 44.4% with it). The chat installs as an app and works offline once its files are kept. Since 2026-11-03 the
   model is kept as a file (OPFS, `chat/model-file.js`), not in the Cache API, which in Safari held it whole in the
@@ -378,7 +378,7 @@ $B serve                                               # the package server, on 
 $B ask --gpu --model HuggingFaceTB/SmolLM2-360M-Instruct "My landlord kept my deposit. Can he do that?"
 $B pack-publish --packs runs/build/packs-q35-docs --out runs/site --allow-worse --answers-base /none --answers-packs /none --mmlu runs/profiles/mmlu-q35.json \
     --ifeval /none --truthfulqa /none --evals runs/profiles/evals-q35-web6.json   # the live packages (web6's and docschema) into runs/site
-sh deploy/bundle-site.sh "new law package"             # attach runs/site as it is to a GitHub Release; then Actions > Release
+sh deploy/bundle-site.sh "new law package"             # attach what runs/site has that the live site lacks; then Actions > Release
 
 # Our own base (docs/packages.md)
 $B base-train --gpu --model HuggingFaceTB/SmolLM2-135M-Instruct --data "$DATA" --steps 24000 --batch 2 \

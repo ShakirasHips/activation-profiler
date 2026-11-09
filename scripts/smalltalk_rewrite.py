@@ -16,14 +16,17 @@ import json, os, re, sys
 SELF = re.compile(r"computer program|language model|\bI'm an AI\b|\bI am an AI\b|\bas an AI\b|\bI'm just an AI\b|"
                   r"don't have (?:personal|feelings|emotions)|\bas a computer\b|\bjust a computer\b", re.I)
 SYSTEM = (
-    "You edit a friendly chat assistant's replies. Rewrite the reply you are given so it no longer says it is a "
-    "computer program, an AI or a language model, or that it has no feelings, body, taste or experiences. If the "
-    "person asked about the assistant itself (whether it sleeps, how it is, its plans), answer that part lightly in "
-    "a few words, the way a cheerful friend would brush it off without claiming a human life (for example: \"No sleep "
-    "for me, but I'm all ears!\"), then turn back to them. Keep everything else the reply does: its suggestions, its "
-    "warmth, its question back, and any format the person asked for (quotation marks, a title in double angle "
-    "brackets, a word limit, capitals). Keep it about as long as it was, or shorter. Write only the new reply."
+    "You edit a friendly chat assistant's replies. In the reply you are given, find where it says it is a computer "
+    "program, an AI or a language model, or that it has no feelings, body, taste or experiences, and cut that part "
+    "out. Keep the rest of the reply exactly as it is, with its own words, only mending the sentence where you cut. "
+    "Add nothing new. Only if the person asked about the assistant itself, keep a short, honest answer to that "
+    "question in a few words of your own that fit what they asked, without claiming a human life, then the rest. "
+    "Keep any format the person asked for (quotation marks, a title in double angle brackets, a word limit, "
+    "capitals). Write only the edited reply."
 )
+
+
+STOCK = ("all ears", "no sleep for me", "ready to chat", "i'm just here")
 
 
 def rows(path):
@@ -59,6 +62,7 @@ def merge(src, work, dest):
         done[ask] = new.strip()
     os.makedirs(dest, exist_ok=True)
     kept = rewritten = dropped = 0
+    made = []
     why = {}
     with open(os.path.join(dest, "train.jsonl"), "w") as f:
         for r in rows(os.path.join(src, "train.jsonl")):
@@ -74,17 +78,27 @@ def merge(src, work, dest):
                 ("talks about the rewrite" if re.search(r"\brewrit|\bthe reply\b|here's the", new, re.I) else None) or \
                 ("lost its quotation marks" if a.strip().startswith('"') and a.strip().endswith('"') and not (new.startswith('"') and new.endswith('"')) else None) or \
                 ("lost its title" if a.strip().startswith("<<") and not new.startswith("<<") else None)
+            # A stock line the teacher repeats from rewrite to rewrite (the first run copied the instruction's
+            # example, "No sleep for me, but I'm all ears!", into 610 of 856).
+            bad = bad or next((f"stock line: {k}" for k in STOCK if k in new.lower() and k not in a.lower()), None)
             if bad:
                 dropped += 1
                 why[bad] = why.get(bad, 0) + 1
                 continue
             f.write(json.dumps({"messages": [{"role": "user", "content": q}, {"role": "assistant", "content": new}]}) + "\n")
+            made.append(new)
             rewritten += 1
     for name in ("eval.jsonl",):
         # The held-out conversations as they were: the package's numbers stay comparable with the live one's.
         with open(os.path.join(src, name)) as i, open(os.path.join(dest, name), "w") as o:
             o.write(i.read())
     print(f"{dest}: {kept} kept as they were, {rewritten} rewritten, {dropped} left out {why}")
+    # The sentences most often written in the rewrites: none should recur much.
+    seen = {}
+    for text in made:
+        for x in re.split(r"(?<=[.!?])\s+", text):
+            seen[x.strip().lower()] = seen.get(x.strip().lower(), 0) + 1
+    print("most repeated sentences:", sorted(seen.items(), key=lambda kv: -kv[1])[:5])
 
 
 if __name__ == "__main__":

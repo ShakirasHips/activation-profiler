@@ -2261,7 +2261,13 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       should I make for dinner?" -> "I'm an AI, I don't have taste buds"); every other topic has 0-13. It says "I'm
       just a computer program" to a "Good morning!". `scripts/smalltalk_rewrite.py` has Qwen3-8B rewrite those answers
       without it (a few light words where the person asked about the assistant itself), and `runs/logs/smalltalk-v2.sh`
-      trains the package again on them as the live one was (queued behind the other GPU work).
+      trains the package again on them as the live one was. The first rewrite copied its instruction's example ("No
+      sleep for me, but I'm all ears!" in 610 of 856), and the package answered "What should I make for dinner?"
+      with it, so it wasn't released; told only to cut that part and keep the rest, the teacher rewrote 514 (412 that
+      still said it left out, no sentence in more than 12). Released 2026-11-09 (bundle `site-20261109-0228`, Release
+      back-end 42551216516): on the 50 voice questions "I'm a program" 4% -> 0%, 45.3 -> 41.7 words; typed, the
+      small-talk replies 8% -> 0%, and "Tell me a joke." gets a joke, not "I'm an AI, just a computer program, no
+      brain or feelings". Where someone asks about it ("what are you having for dinner?") it still says it doesn't eat.
     - How it sounds. Measured on the audio itself (YIN), the student's pitch moved 2.25 semitones on 40 held-out
       clips where Kokoro's moved 2.84, though the pitch it predicts moves 94% as much as Kokoro's: its decoder
       flattens what it is given. The runner now moves the predicted pitch further from its own mean, in log F0 over

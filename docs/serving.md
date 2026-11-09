@@ -42,7 +42,11 @@ conversations the page's way gives the same picks through `serve` as Rust routin
 0.1 ms. The local server logs only what it picked. A package download still tells the server the topic, the first time; after that
 it comes from the cache. A vector isn't the text, but potion's is a weighted average of word vectors, so roughly
 which words were used can be recovered from it. **Releasing.** `deploy/bundle-site.sh` packs `runs/site/` as it is (since 2026-11-05; `PUBLISH=1` runs `pack-publish` from `runs/packs` first, SmolLM2's packages, which emptied the site's packs once by mistake: the live ones are published by hand from their folder with `--allow-worse`), that is (about 230 MB, nearly all the chat model)
-into `site.tar` and attaches it to a new GitHub Release, `site-<date>-<time>`; nothing goes live. Two workflows,
+into `site.tar` and attaches it to a new GitHub Release, `site-<date>-<time>`; nothing goes live. Since 2026-11-09 a
+bundle holds only the files the live site doesn't serve yet (each looked for with a HEAD request: everything under
+`models/` and `packs/` is named by its contents and nothing deletes it from the bucket), with the router, `packages.json`,
+`base.json` and `voice.json` always: a package's change went from a 4.8 GB bundle (33-60 minutes to upload) to 5.7 MB
+(19 s). `FULL=1` bundles all of `runs/site`, `DRY=1` lists what would go. Two workflows,
 each started by hand from the Actions tab, on main only, one release at a time, put it online. **Release back-end**
 (`.github/workflows/release-backend.yml`) runs the router's tests, builds its Lambda function from that commit,
 unpacks the newest bundle (or the one named) into `runs/site/`, deploys with `PUBLISH=0 sh deploy/deploy-backend.sh`
