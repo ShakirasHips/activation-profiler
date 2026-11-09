@@ -2222,3 +2222,54 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     now go in the cache storage as the model does (`voice-files.js`, `tiny-ai-voice-v1`), named by their folder's
     contents; those `voice.json` no longer names are deleted when voice mode opens, and "Downloading" shows only
     when something is.
+  - *A warmer voice* (2026-11-09, issue #44, live in bundle `site-20261108-2203`, Release back-end 42531132715): the
+    user auditioned Kokoro's stock voices and blends and chose af_sky at 0.7 with af_nicole at 0.3 (an original blend,
+    not anyone's voice). `scripts/tts_data.py --voice af_sky:0.7,af_nicole:0.3` read the same texts, `voice/train.py`
+    trained the student as before (`runs/logs/voice-sky.sh`, `runs/voice/sky`) and `voice/export.py --eval` checked it:
+    held-out mel L1 0.2267 (af_heart's student 0.2435), pitch off by 15.2 Hz (18.6). The old voice is in
+    `runs/voice/web-v1`.
+  - *Reading as a person says it* (2026-11-09, after the user: "i want it to be better then kokoro"; not released
+    yet): misaki, and so Kokoro, reads "20–30%" as "twenty thirty percent", "e.g." as "ee-gee", "°F" letter by
+    letter and "$5,000/month" as "five thousand dollars slash month". `speech-text.js`'s `spoken()` writes a sentence
+    out as it is said before the G2P sees it (ranges, units singular or plural by what they count, temperatures,
+    money with "million", fractions, times, abbreviations, symbols, slashes as "or"), and `plain()` drops Markdown's
+    escapes (`\$`). `g2p.js` tells more words said two ways apart from the words around them (`twoWays`: read,
+    close, live, present, produce, record…; `nounOrVerb` for the rest), says a spoken symbol as its word ("degrees",
+    not spelled), and reads a word with accents as the word without them where only that is known. The lexicon was
+    made again from the replies, the teacher's answers and the Wikipedia text (`voice/lexicon.py --extra 200000
+    --min-count 2 --also ...`): 138,330 words beyond misaki's dictionaries (25,432 before), 2.5 MB. Measured with
+    `scripts/speech_check.mjs` on lines from real replies (`tests/fixtures/speech`, each with what a person would
+    say): the tuning set 163 of 163 said right (Kokoro's own reading 62), the held-out set 56 of 59 before it was
+    looked at (Kokoro 16; 59 after its three were fixed); against misaki on 8,299 reply sentences the words said two
+    ways agree 84.9% -> 91.6%; `g2p-check` clips exactly as misaki 276 -> 285 of 300 held out; words spelled letter
+    by letter in the replies 4,879 -> 52.
+  - *Less robotic* (2026-11-09, the user: "the voice and conversation still feels robotic"; not released yet):
+    - What it says. `scripts/voice_replies.mjs` asks the chat's model and packages, routed as the chat routes, 50
+      questions as people say them (40 conversations, ten with a follow-up), as voice mode asks them, and measures
+      the replies. With the note voice mode adds to a question alone: 53.8 words a reply (up to 132), lists in 2%,
+      "I'm just a computer program" in 10%, 87% of contractions made. Another note did worse (64.2 words, lists
+      10%); the base alone, without packages, wrote 57.2 words with half its contractions spelled out. A system prompt
+      for voice mode (`chat-worker.js`'s `VOICE_SYSTEM`: talking out loud, like a friend on the phone, one to three
+      sentences, no lists, greetings answered warmly without going on about being a program) with the note: 45.3
+      words, no lists, 4% "I'm a program", 95% of contractions. Voice mode's questions and its reading ahead use it
+      (`systemFor`); typed questions and summaries keep the model's own, so switching between typing and talking
+      reads the conversation again once. Checked in headless Chromium with the real model: three spoken questions
+      answered in three sentences each, the same typed question still a numbered list.
+    - Most of the rest is the small-talk package: 936 of the 3,879 answers it learnt from (Llama-3.1-8B's, under a
+      system prompt that asked it to say lightly that it is an AI when asked) bring it up, mostly unasked ("What
+      should I make for dinner?" -> "I'm an AI, I don't have taste buds"); every other topic has 0-13. It says "I'm
+      just a computer program" to a "Good morning!". `scripts/smalltalk_rewrite.py` has Qwen3-8B rewrite those answers
+      without it (a few light words where the person asked about the assistant itself), and `runs/logs/smalltalk-v2.sh`
+      trains the package again on them as the live one was (queued behind the other GPU work).
+    - How it sounds. Measured on the audio itself (YIN), the student's pitch moved 2.25 semitones on 40 held-out
+      clips where Kokoro's moved 2.84, though the pitch it predicts moves 94% as much as Kokoro's: its decoder
+      flattens what it is given. The runner now moves the predicted pitch further from its own mean, in log F0 over
+      the voiced hops (`voice-wasm`'s `widen_pitch`, `speak`'s `range`): 1.4 gives 3.02 semitones, Moonshine tiny
+      hearing as many words right (2.0% wrong at 1, 2.3% at 1.4). The page uses 1.35 (`student-voice-worker.js`'s
+      `PITCH_RANGE`; `?pitch=1` for the voice as it was). At 1 the runner is unchanged (`voice-selftest.mjs`, 81-83 dB
+      against PyTorch). Its pace, 161-173 words a minute with the pauses, is a person's, so the speed stays.
+      `scripts/voice_render.mjs` speaks replies as voice mode does (pieces, `spoken()`, trimming, pauses) to WAV files,
+      for hearing a change before it ships.
+    - Downloads: `fetch_voice.py` now puts the student voice (`voice.bin`, the lexicon: 16.8 MB) and the speech
+      detector and recogniser (`vad.bin`, `stt.bin`: 29.0 MB) in folders of their own, each named by its files, so a
+      new voice or lexicon costs 16.8 MB to download again, not all 45.8 MB (the first release with it moves both).

@@ -53,33 +53,37 @@ def main():
         names[name] = f"models/{folder}"
         size = sum(os.path.getsize(os.path.join(src, p)) for p in files)
         print(f"{name}: {names[name]} ({size / 1e6:.1f} MB)")
+    # The student voice (voice.bin and its lexicon) in one folder, the speech detector and recogniser (vad.bin,
+    # stt.bin) in another, each named by its own files: a new voice or lexicon is then 16 MB to download again, not
+    # the 45 MB of all four (2026-11-09).
     student = os.path.join("runs", "voice", "web")
-    files = ["voice.bin", "lexicon.txt.gz", "vad.bin", "stt.bin"]
-    if all(os.path.exists(os.path.join(student, f)) for f in files):
-        h = hashlib.sha256()
-        for path in files:
-            h.update(path.encode())
-            with open(os.path.join(student, path), "rb") as f:
-                for block in iter(lambda: f.read(1 << 20), b""):
-                    h.update(block)
-        folder = f"student-voice-{h.hexdigest()[:16]}"
-        out = os.path.join(site, "models", folder)
-        if not os.path.isdir(out):
-            os.makedirs(out)
+    groups = {"student-voice": ["voice.bin", "lexicon.txt.gz"], "voice-listen": ["vad.bin", "stt.bin"]}
+    if all(os.path.exists(os.path.join(student, f)) for fs in groups.values() for f in fs):
+        for name, files in groups.items():
+            h = hashlib.sha256()
             for path in files:
-                shutil.copy(os.path.join(student, path), out)
-        names["student"] = f"models/{folder}"
-        print(f"student voice: {names['student']} ({sum(os.path.getsize(os.path.join(student, p)) for p in files) / 1e6:.1f} MB)")
+                h.update(path.encode())
+                with open(os.path.join(student, path), "rb") as f:
+                    for block in iter(lambda: f.read(1 << 20), b""):
+                        h.update(block)
+            folder = f"{name}-{h.hexdigest()[:16]}"
+            out = os.path.join(site, "models", folder)
+            if not os.path.isdir(out):
+                os.makedirs(out)
+                for path in files:
+                    shutil.copy(os.path.join(student, path), out)
+            names[name] = f"models/{folder}"
+            print(f"{name}: {names[name]} ({sum(os.path.getsize(os.path.join(student, p)) for p in files) / 1e6:.1f} MB)")
     voice = {
         "tts": names["kokoro-82m"], "voices": {"af_heart": "Heart (US, female)", "am_michael": "Michael (US, male)"},
         "voice": "af_heart", "stt": names["moonshine-tiny"], "vad": f"{names['silero-vad']}/onnx/model.onnx",
     }
-    if "student" in names:
-        voice["student"] = names["student"]
+    if "student-voice" in names:
+        voice["student"] = names["student-voice"]
         # The page's own runner reads vad_wasm and stt_wasm; `vad` and `stt` (for the ONNX runtime) stay for pages
         # loaded before it.
-        voice["vad_wasm"] = f"{names['student']}/vad.bin"
-        voice["stt_wasm"] = f"{names['student']}/stt.bin"
+        voice["vad_wasm"] = f"{names['voice-listen']}/vad.bin"
+        voice["stt_wasm"] = f"{names['voice-listen']}/stt.bin"
     with open(os.path.join(site, "models", "voice.json"), "w") as f:
         json.dump(voice, f, indent=1)
         f.write("\n")

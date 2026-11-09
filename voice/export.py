@@ -88,10 +88,13 @@ def rounded(m):
     return r.eval()
 
 
+EVAL = "runs/tts-data/eval"
+
+
 def eval_clips(n):
     sys.path.insert(0, os.path.dirname(__file__))
     from train import load
-    return load("runs/tts-data/eval")[:n]
+    return load(EVAL)[:n]
 
 
 def compare(m, n=40):
@@ -133,7 +136,10 @@ def main():
     ap.add_argument("checkpoint")
     ap.add_argument("out")
     ap.add_argument("--compare", action="store_true")
+    ap.add_argument("--eval", default="runs/tts-data/eval", help="the held-out clips --compare reads (a voice's own tts_data.py --eval)")
     args = ap.parse_args()
+    global EVAL
+    EVAL = args.eval
     torch.set_num_threads(8)
     m = Student()
     m.load_state_dict(torch.load(args.checkpoint, map_location="cpu", weights_only=False)["model"])

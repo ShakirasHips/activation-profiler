@@ -462,9 +462,18 @@ class Lexicon {
   /** Where misaki asks eSpeak: the words voice/lexicon.py worked out, then two known words, then the letters. */
   fallback(t) {
     const w = t.text.replaceAll('’', "'");
-    if (w in SPOKEN) return this.lookup(SPOKEN[w], null, null, null);
+    // getWord, not lookup: "degrees" and "times" are found from their stems, and lookup spelled them letter by letter.
+    if (w in SPOKEN) return this.getWord(SPOKEN[w], null, null, { futureVowel: null, futureTo: false });
     const known = this.extra.exact(w) ?? this.extra.exact(w.toLowerCase()) ?? this.extra.exact(capitalize(w));
     if (known) return [known, 1];
+    // A word with accents the dictionaries lack ("sauté", "Düsseldorf"), as its letters without them.
+    const plainLetters = w.normalize('NFD').replace(/\p{M}/gu, '');
+    if (plainLetters !== w && /^[\p{L}'-]+$/u.test(plainLetters) && /^[\x00-\x7f]+$/.test(plainLetters)) {
+      const t2 = { ...t, text: plainLetters };
+      const [ps] = this.call(t2, { futureVowel: null, futureTo: false });
+      if (ps != null) return [ps, 2];
+      return this.fallback(t2);
+    }
     if (/^\p{L}+$/u.test(w) && w.length >= 6) {
       const ctx = { futureVowel: null, futureTo: false };
       for (let i = w.length - 3; i >= 3; i--) {
@@ -512,7 +521,7 @@ function tokenize(text) {
     pieces.forEach(([p, at], i) => out.push({ text: p, at, whitespace: i === pieces.length - 1 ? ws.length ? ' ' : '' : '' }));
   }
   const starts = (i) => i === 0 || /^[.!?:]$/.test(out[i - 1].text) || out[i - 1].tag === '``' || out[i - 1].tag === '-LRB-';
-  out.forEach((t, i) => (t.tag = tag(t, out[i - 1], out[i + 1], starts(i))));
+  out.forEach((t, i) => (t.tag = tag(t, out[i - 1], out[i + 1], starts(i), out, i)));
   return out.map((t) => tk(t.text, t.tag, t.whitespace));
 }
 
@@ -520,7 +529,81 @@ function tokenize(text) {
 const ABBREVIATIONS = new Set(['Dr.', 'Mr.', 'Mrs.', 'Ms.', 'St.', 'etc.', 'vs.', 'Jr.', 'Sr.', 'Prof.', 'approx.', 'Mt.', 'No.', 'Inc.', 'Ltd.', 'Co.']);
 const BE = new Set(['be', 'is', 'are', 'was', 'were', 'been', 'being', "it's", 'get', 'gets', 'got', 'getting']);
 
-function tag({ text: w, at }, prev, next, sentenceStart) {
+// Words said two ways (the dictionary has both under part-of-speech tags), where misaki asks spaCy: rules from the
+// words around them, for those common in the chat's replies (front-end/tests/fixtures/speech/tricky.jsonl). Each
+// gives a tag the dictionary entry has, or null to leave the word to the rules below.
+const OBJECT_START = new Set(['the', 'a', 'an', 'it', 'its', 'your', 'my', 'our', 'their', 'his', 'her', 'all', 'any', 'this',
+  'that', 'these', 'those', 'them', 'him', 'me', 'us', 'every', 'each', 'some', 'out', 'down', 'off', 'up']);
+const SUBJECT = new Set(['i', 'you', 'we', 'they', 'he', 'she', 'it', 'who', 'people']);
+const ONE_SUBJECT = new Set(['he', 'she', 'it', 'who']);
+const PERFECT = new Set(['have', 'has', 'had', "i've", "you've", "we've", "they've", "i'd", "you'd", "he'd", "she'd", "we'd",
+  "they'd", 'was', 'were', 'been', 'being', 'is', 'are', 'be', 'well', 'widely', 'poorly', 'badly', 'easily']);
+const ADVERBS = new Set(['just', 'also', 'only', 'never', 'always', 'often', 'still', 'really', 'actually', 'already', 'ever', 'once',
+  'not', 'first', 'then', 'usually', 'carefully', 'quickly', 'all', 'both', 'easily']);
+const PAST = /^(yesterday|ago|last|earlier|once|already|recently)$|^(19|20)\d\d$/;
+const COPULA = new Set([...BE_WORDS(), 'go', 'goes', 'went', 'going', "it's", "that's", "is", "isn't", "wasn't", "aren't"]);
+const PLACE = new Set(['in', 'on', 'at', 'with', 'near', 'here', 'there', 'together', 'alone', 'abroad', 'by', 'off', 'longer', 'a', 'an', 'the', 'for', 'like', 'without', 'through']);
+const LIVE_NOUNS = new Set(['music', 'show', 'shows', 'stream', 'streams', 'streaming', 'event', 'events', 'chat', 'broadcast', 'performance',
+  'wire', 'wires', 'bait', 'plants', 'animals', 'updates', 'audience', 'band', 'recording', 'demo', 'version', 'feed', 'site', 'tv',
+  'sports', 'coverage', 'concert', 'concerts', 'mode', 'preview', 'data', 'traffic', 'cultures', 'yogurt', 'insects', 'prey', 'theater', 'theatre',
+  'web', 'flight', 'flights', 'video', 'videos', 'support', 'agent', 'agents', 'person', 'help', 'class', 'classes', 'lessons', 'map',
+  'scores', 'results', 'weather', 'prices', 'news', 'search', 'internet', 'access', 'content', 'camera', 'cam', 'webcam', 'q', 'game',
+  'games', 'match', 'matches', 'tv', 'radio', 'sound', 'audio', 'circuit', 'circuits', 'electrical', 'ammunition', 'rounds', 'oak', 'trees',
+  'fish', 'feeder', 'food', 'foods', 'crickets', 'worms', 'mice', 'rats', 'chickens', 'lobster', 'crabs', 'sessions', 'tracking', 'status', 'view', 'feedback']);
+const CONTENT_ADJ = new Set([...BE_WORDS(), 'am', "i'm", "you're", "we're", "they're", "he's", "she's", 'feel', 'feels', 'felt', 'seem',
+  'seems', 'seemed', 'remain', 'remains', 'stay', 'stays', 'perfectly', 'quite', 'very', 'more', 'less', 'so', 'look', 'looks']);
+const PRODUCE_NOUN = new Set(['fresh', 'local', 'organic', 'seasonal', 'farm', 'frozen', 'canned', 'raw', 'leftover']);
+const EXTRACT_NOUN = new Set(['vanilla', 'almond', 'lemon', 'peppermint', 'mint', 'orange', 'coffee', 'yeast', 'herbal', 'plant', 'fruit', 'seed', 'leaf', 'garlic', 'malt', 'beef', 'chicken', 'tea']);
+function BE_WORDS() { return ['be', 'is', 'are', 'was', 'were', 'been', 'being', "'s", 'am']; }
+
+function twoWays(l, prev, next, sentenceStart, words, i) {
+  const p = prev?.text.toLowerCase(), n = next?.text.toLowerCase(), pp = words?.[i - 2]?.text.toLowerCase();
+  const verbHere = (sentenceStart || MODALS.has(p) || p === 'to') && OBJECT_START.has(n);
+  switch (l) {
+    case 'read': {
+      const q = ADVERBS.has(p) ? pp : p;
+      if (q === 'to' || ['will', 'can', 'could', 'should', 'must', 'may', 'might', 'shall', 'do', 'does', "don't", "doesn't", "didn't", 'did', 'please', "let's", "won't", "can't"].includes(q)) return 'VB';
+      if (PERFECT.has(q)) return 'VBN';
+      if (ONE_SUBJECT.has(p) || (prev && /^\p{Lu}\p{Ll}/u.test(prev.text) && !sentenceStart && i > 1)) return 'VBD';
+      if (SUBJECT.has(p) && words?.some((w, j) => j > i && PAST.test(w.text.toLowerCase()))) return 'VBD';
+      return null;
+    }
+    case 'close': return verbHere || (OBJECT_START.has(n) && !COPULA.has(p) && !['very', 'too', 'quite', 'really', 'pretty', 'fairly', 'come', 'came', 'get', 'got', 'stay', 'keep'].includes(p)) ? 'VB' : 'JJ';
+    case 'record': case 'records': return verbHere || (SUBJECT.has(p) && p !== 'it') ? 'VB' : null;
+    case 'present': return verbHere ? 'VB' : null;
+    case 'tear': case 'tears':
+      return MODALS.has(p) || p === 'to' || ONE_SUBJECT.has(p) || ['up', 'down', 'off', 'apart', 'out', 'open', 'through', 'into'].includes(n) || (p === 'and' && pp === 'wear') ? 'VB' : null;
+    case 'live': case 'lives':
+      if (l === 'lives' && (DETS.has(p) || p === 'our' || p === 'their')) return null;
+      if (LIVE_NOUNS.has(n) || DETS.has(p) || (COPULA.has(p) && !PLACE.has(n)) || /^[\p{L}]{4,}(?:tions?|ments?|ances?|ences?|ings?|ures?)$/u.test(n ?? '')) return 'JJ';
+      return 'VB';
+    case 'wound': return SUBJECT.has(p) || PERFECT.has(p) || ['up', 'down', 'around', 'round', 'tightly'].includes(n) ? 'VBD' : null;
+    case 'content': return CONTENT_ADJ.has(p) || n === 'with' || n === 'to' ? 'JJ' : 'NN';
+    case 'produce': return ['these', 'those', 'they', 'we', 'you', 'which', 'that', 'who'].includes(p) ? 'VB' : PRODUCE_NOUN.has(p) || DETS.has(p) ? 'NN' : null;
+    case 'extract': case 'extracts': return EXTRACT_NOUN.has(p) || DETS.has(p) ? 'NN' : 'VB';
+    case 'closer': case 'invalid': return 'JJ';
+    case 'wind': return n === 'up' || n === 'down' || (verbHere && n !== 'the') ? 'VB' : null;
+    default: return null;
+  }
+}
+
+// Noun or verb for a word the rules above don't settle (it matters only to words the dictionary says two ways):
+// a verb after "which" or "that", or with an object after it ("affects the dish", "estimate the cost"); a noun with a
+// determiner a few words back through adjectives, nouns and numbers ("a rough estimate", "the full tax refund").
+const AFTER_NOUN = new Set(['of', 'for', 'in', 'on', 'at', 'to', 'with', 'from', 'by', 'and', 'or', 'are', 'were', 'can', 'will', 'may', 'should', 'that', 'which', 'like', 'such', 'than', 'is', 'was']);
+function nounOrVerb(p, n, words, i) {
+  if (p === 'which' || p === 'that' || p === 'who') return 'VB';
+  if (OBJECT_START.has(n) || n === 'how' || n === 'what' || n === 'whether') return 'VB';
+  for (let j = i - 2; j >= Math.max(0, i - 4); j--) {
+    const t = words[j].text.toLowerCase();
+    // "the system uses various sensors": a word in -s with more after it is the noun phrase's verb.
+    if (DETS.has(t) && !['of', 'for', 'with', 'on', 'in', 'at', 'from'].includes(t)) return words[i].text.endsWith('s') && n && /^[\p{L}\d]/u.test(n) && !AFTER_NOUN.has(n) ? 'VB' : 'NN';
+    if (!/^[\p{L}\d'-]+$/u.test(t) || MODALS.has(t) || BE.has(t) || t === 'to') break;
+  }
+  return null;
+}
+
+function tag({ text: w, at }, prev, next, sentenceStart, words, i) {
   if (/^[.!?]+$/.test(w)) return '.';
   if (w === ',') return ',';
   if (/^(:|;|\.\.\.|…|—|–|-|--)$/.test(w)) return ':';
@@ -539,12 +622,17 @@ function tag({ text: w, at }, prev, next, sentenceStart) {
   if (l === 'to') return 'TO';
   if (l === 'in') return 'IN';
   if (l === 'used') return BE.has(prev?.text.toLowerCase()) ? 'VBN' : 'VBD';
+  const two = twoWays(l, prev, next, sentenceStart, words, i);
+  if (two) return two;
   if (l === 'that' || l === "that's") return sentenceStart || !next || /^[.!?,;:]/.test(next.text) ? 'DT' : 'X';
   if (w.length > 1 && w === w.toUpperCase() && /\p{L}/u.test(w)) return 'NNP';
   if (!sentenceStart && /^\p{Lu}/u.test(w)) return 'NNP';
   const p = prev?.text.toLowerCase();
   if (p && MODALS.has(p)) return 'VB';
+  // "This affects the result": this and that as the subject of a verb, not a determiner.
+  if ((p === 'this' || p === 'that') && l.length >= 4 && l.endsWith('s') && next && /^[\p{L}"“]/u.test(next.text)) return 'VB';
   if (p && DETS.has(p)) return 'NN';
+  if (l.length >= 4 && words) return nounOrVerb(p, next?.text.toLowerCase(), words, i) ?? 'X';
   return 'X';
 }
 

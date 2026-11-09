@@ -63,13 +63,14 @@ export class VoiceModel {
     return m;
   }
 
-  /** Audio for phoneme ids (with the opening and closing 0), as a Float32Array; `speed` over 1 is faster. */
-  speak(ids, speed = 1) {
+  /** Audio for phoneme ids (with the opening and closing 0), as a Float32Array; `speed` over 1 is faster, and
+   *  `range` over 1 moves the pitch more than predicted (livelier). */
+  speak(ids, speed = 1, range = 1) {
     if (ids.length > this.positions) throw new Error(`at most ${this.positions} phonemes at once`);
     // The address first: making room can grow the memory, which detaches a buffer read before it.
     const at = this.x.input(ids.length);
     new Uint32Array(this.x.memory.buffer, at, ids.length).set(ids);
-    const n = this.x.speak(ids.length, speed);
+    const n = this.x.speak(ids.length, speed, range);
     return new Float32Array(this.x.memory.buffer, this.x.audio(), n).slice();
   }
 

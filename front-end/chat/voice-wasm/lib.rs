@@ -610,8 +610,9 @@ impl Model {
         }
     }
 
-    /// Audio for phoneme ids, everything predicted; `logdur` gets the durations' outputs.
-    fn speak(&self, ids: &[u32], speed: f32, logdur_out: &mut Vec<f32>) -> Vec<f32> {
+    /// Audio for phoneme ids, everything predicted; `logdur` gets the durations' outputs. `range` widens the
+    /// predicted pitch's movement around its own mean (log F0, voiced hops only; 1: as predicted).
+    fn speak(&self, ids: &[u32], speed: f32, range: f32, logdur_out: &mut Vec<f32>) -> Vec<f32> {
         let d = self.dim;
         let (x, logdur) = self.encode(ids);
         let dur: Vec<usize> = logdur.iter().map(|&l| ((l.exp_m1() / speed).round_ties_even().max(1.0)) as usize).collect();
@@ -635,7 +636,10 @@ impl Model {
         for b in &self.prosody {
             self.convnext(b, &mut h, d, hops);
         }
-        let f0n = conv(&self.prosody_out, &h, d, hops); // [hops, 4]: pitch / 100, loudness
+        let mut f0n = conv(&self.prosody_out, &h, d, hops); // [hops, 4]: pitch / 100, loudness
+        if range.is_finite() && range > 0.0 && (range - 1.0).abs() > 1e-6 {
+            widen_pitch(&mut f0n, 4, range);
+        }
         // The decoder reads the hop features with pitch and loudness.
         let cs = up16(d + 2);
         let mut dx = vec![0.0; hops * cs];
@@ -688,6 +692,29 @@ impl Model {
         }
         let pad = (n - RATE_HOP) / 2;
         (0..hops * RATE_HOP).map(|i| y[pad + i] / env[pad + i].max(1e-8)).collect()
+    }
+}
+
+/// Pitch (the first of every `stride` values, F0 / 100) moved `k` times as far from its mean, in log F0 over the
+/// voiced hops (above 60 Hz: Kokoro's pitch is near 0 where there is no voice), kept within 50 to 500 Hz. The
+/// student's audio moves its pitch about 79% as much as Kokoro's (measured with YIN on 40 held-out clips,
+/// 2026-11-09), though the pitch it predicts moves 94% as much: its decoder flattens it.
+fn widen_pitch(f0n: &mut [f32], stride: usize, k: f32) {
+    let (mut sum, mut n) = (0.0f64, 0usize);
+    for v in f0n.iter().step_by(stride) {
+        if *v > 0.6 {
+            sum += (*v as f64).ln();
+            n += 1;
+        }
+    }
+    if n == 0 {
+        return;
+    }
+    let mu = (sum / n as f64) as f32;
+    for v in f0n.iter_mut().step_by(stride) {
+        if *v > 0.6 {
+            *v = (mu + k * (v.ln() - mu)).exp().clamp(0.5, 5.0);
+        }
     }
 }
 
@@ -874,14 +901,15 @@ pub extern "C" fn input(words: usize) -> *mut u32 {
     b.as_mut_ptr()
 }
 
-/// Speaks the `n` phoneme ids in `input` (opening and closing with 0, as Kokoro's), faster for `speed` over 1.
-/// Answers how many samples (24 kHz) are at `audio()`.
+/// Speaks the `n` phoneme ids in `input` (opening and closing with 0, as Kokoro's), faster for `speed` over 1, its
+/// pitch moving `range` times as much as predicted (1, or not a number: as predicted). Answers how many samples
+/// (24 kHz) are at `audio()`.
 #[unsafe(no_mangle)]
-pub extern "C" fn speak(n: usize, speed: f32) -> usize {
+pub extern "C" fn speak(n: usize, speed: f32, range: f32) -> usize {
     let st = state();
     let m = st.model.as_ref().expect("init first");
     let ids = &st.input[..n.min(m.positions)];
-    st.audio = m.speak(ids, speed, &mut st.logdur);
+    st.audio = m.speak(ids, speed, range, &mut st.logdur);
     st.audio.len()
 }
 

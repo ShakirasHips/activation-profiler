@@ -6,9 +6,10 @@
 // then cut where its first phoneme starts (the durations say exactly where) and trimmed of the silence the model
 // leaves at either end (a third of a second before every piece, a little after it), so voice.js decides the pauses
 // between pieces.
-// { type: 'init', url } → 'ready'; { type: 'say', id, seq, text, speed } → { type: 'said', id, seq, audio, ms };
+// { type: 'init', url } → 'ready'; { type: 'say', id, seq, text, speed, range? } → { type: 'said', id, seq, audio, ms };
 // { type: 'cancel' } drops the sentences waiting, after an interruption.
 import { G2P, parseLexicon } from './g2p.js';
+import { spoken } from './speech-text.js';
 import { RATE, VoiceModel } from './voice-tts.js';
 import { kept } from './voice-files.js';
 
@@ -18,6 +19,11 @@ let queue = Promise.resolve(), ticket = 0;
 const FRAME = 600; // samples a duration frame (two 12.5 ms hops at 24 kHz)
 const QUIET = 0.003; // RMS under this (about -50 dBFS) is silence
 const WIN = 120; // 5 ms windows for finding it
+// How much more the pitch moves than the voice predicts. Its decoder flattens the pitch it is given: on 40 held-out
+// clips its audio's pitch moved 2.25 semitones (YIN) where Kokoro's moved 2.84, though the pitch it predicts moves
+// 94% as much as Kokoro's; 1.35 brings it to Kokoro's and a little past, with Moonshine hearing as many words right
+// (2026-11-09: "the voice and conversation still feels robotic"). `?pitch=` on the page sets another (1: as before).
+const PITCH_RANGE = 1.35;
 
 async function fetchBytes(url, onProgress) {
   const { res, fresh } = await kept(url);
@@ -57,7 +63,9 @@ async function load(url) {
 
 /** `text`'s phonemes as [char, id] pairs, in chunks that fit the model (cut at a space, else anywhere). */
 function chunks(text) {
-  const ps = [...g2p.phonemize(text)].map((c) => [c, vocab.get(c)]).filter(([, i]) => i !== undefined);
+  // spoken: ranges, units, money, fractions, times and abbreviations as a person says them (misaki reads "3-4" as
+  // three four and "e.g." as ee-gee).
+  const ps = [...g2p.phonemize(spoken(text))].map((c) => [c, vocab.get(c)]).filter(([, i]) => i !== undefined);
   const most = model.positions - 2, out = [];
   for (let at = 0; at < ps.length;) {
     let end = Math.min(ps.length, at + most);
@@ -79,9 +87,9 @@ const rms = (a, from, to) => {
 
 /** Audio for `chunk` ([char, id] pairs), trimmed of the silence at either end, with a short fade in and out so it
  *  never clicks. */
-function speak(chunk, speed) {
+function speak(chunk, speed, range) {
   const ids = [0, ...chunk.map(([, i]) => i), 0];
-  const audio = model.speak(ids, speed);
+  const audio = model.speak(ids, speed, range);
   // As voice-wasm rounds them: frames of the opening pad, ties to even, at least one.
   const f = Math.expm1(model.logdur(ids.length)[0]) / speed, r = Math.round(f);
   const start = Math.max(1, Math.abs(f % 1) === 0.5 && r % 2 ? r - 1 : r) * FRAME;
@@ -100,8 +108,8 @@ function speak(chunk, speed) {
   return out;
 }
 
-function say(text, speed) {
-  const parts = chunks(text).map((chunk) => speak(chunk, speed));
+function say(text, speed, range) {
+  const parts = chunks(text).map((chunk) => speak(chunk, speed, range));
   // Chunks of one long piece, as between words.
   const gap = Math.round(0.08 * RATE);
   const audio = new Float32Array(parts.reduce((n, p) => n + p.length, 0) + gap * Math.max(0, parts.length - 1));
@@ -123,7 +131,7 @@ self.onmessage = ({ data: m }) => {
       await ready;
       const t = performance.now();
       try {
-        const audio = say(m.text, m.speed ?? 1);
+        const audio = say(m.text, m.speed ?? 1, m.range ?? PITCH_RANGE);
         if (mine === ticket) post({ type: 'said', id: m.id, seq: m.seq, audio, ms: performance.now() - t }, [audio.buffer]);
       } catch (e) {
         post({ type: 'error', id: m.id, message: e.message ?? String(e) });

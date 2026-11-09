@@ -64,6 +64,15 @@ const stopIds = new Set();
 const NEXT_QUESTION = 160;
 // Added to a question asked in voice mode (only in what the model reads; the conversation keeps the question).
 const SPOKEN = '\n\n(Answer briefly, in one to three short sentences, as in a conversation. No lists or headings.)';
+// The system prompt for a conversation in voice mode (its questions and the reading ahead of them), in place of the
+// model's own. On 50 questions as people say them (scripts/voice_replies.mjs, 2026-11-09, after the user: "the voice
+// and conversation still feels robotic"): replies 53.8 -> 45.3 words, lists 2% -> 0%, "I'm just a computer program"
+// 10% -> 4%, 87% -> 95% of contractions made; another note on the question alone did worse (64 words, lists 10%).
+// Switching between typing and talking in one conversation reads it again once (its first tokens differ).
+const VOICE_SYSTEM = 'You are talking with someone out loud, like a friend on the phone. Keep every reply short: one to three sentences, warm and natural, in everyday words. Never use lists, headings or formatting. When someone greets you or shares how they feel, answer like a friendly person would, without talking about being a program.';
+// The model's own system prompt (base.json's, or its file's), for everything that isn't spoken.
+let ownSystem = null;
+const systemFor = (spoken) => model.setSystem(spoken ? VOICE_SYSTEM : ownSystem);
 // A question for a document (documents.js): the reply is turned into the file, so the model writes the document
 // itself and nothing about making or saving one (asked for a PDF, Qwen3.5-0.8B wrote "I cannot directly generate or
 // send a downloadable PDF file" and a "How to save this as a PDF" section, 2026-11-06). A follow-up about it
@@ -328,6 +337,7 @@ function load(gpu = false, context = null) {
     // base.json may give the system prompt (a model file is named by its contents, so changing the prompt there would
     // mean downloading the whole model again).
     if ('system' in base) model.setSystem(base.system);
+    ownSystem = model.system;
     if (context) model.setContext(context);
     // On the GPU already where it could be (its self-check still to pass), else `gpuError` says why not.
     const gpuError = gpu ? (model.gpuError ?? await tryGpu()) : null;
@@ -558,6 +568,17 @@ async function suggest(id, chat, mix) {
 
 // A summary of turns [from, to) of `chat` and the summary before them, by the base model alone, greedy.
 async function summarise(chat, from, to, summary = null, shouldStop = () => stop) {
+  // In the model's own voice, whatever the conversation's.
+  const was = model.system;
+  model.setSystem(ownSystem);
+  try {
+    return await summariseWith(chat, from, to, summary, shouldStop);
+  } finally {
+    model.setSystem(was);
+  }
+}
+
+async function summariseWith(chat, from, to, summary, shouldStop) {
   let text = transcript(chat, from, to, summary);
   // Too long to summarise at once: its oldest part goes.
   while (model.prompt([summaryRequest(text)]).length + SUMMARY_TOKENS + 8 > model.context) text = text.slice(Math.ceil(text.length / 8));
@@ -624,6 +645,7 @@ async function prepare({ chat, memo = null, packages = true, onDevice = false, p
   // The published packages are for another base model (base.json's `packages: false`): it answers alone.
   if (base.packages === false) packages = false;
   maxReply = 300;
+  systemFor(true);
   const from = memo?.upTo ?? 0;
   const kept = asSpoken(chat.slice(from), chat.length);
   // A conversation that must be summarised first is the ask's to do.
@@ -684,6 +706,7 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
   await load();
   if (base.packages === false) packages = false;
   maxReply = maxTokens;
+  systemFor(spoken);
   const room = replyRoom();
   const fits = fitsWith(room);
   // `memo`: the turns before `memo.upTo`, from an earlier compaction.

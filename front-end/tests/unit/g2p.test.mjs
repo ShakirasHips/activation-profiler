@@ -10,6 +10,11 @@ const gold = {
   eighty: 'ˈAti', four: 'fˈɔɹ', first: 'fˈɜɹst', point: 'pˈYnt', good: 'ɡˈʊd', percent: 'pəɹsˈɛnt', equals: 'ˈikwᵊlz',
   use: { DEFAULT: 'jˈuz', NOUN: 'jˈus' }, used: { DEFAULT: 'jˈuzd', VBD: 'jˈust' }, I: 'ˈI', A: 'ˈA', B: 'bˈi', C: 'sˈi',
   that: { DEFAULT: 'ðæt', DT: 'ðˈæt' }, great: 'ɡɹˈAt',
+  degree: 'dəɡɹˈi', she: 'ʃˌi', yesterday: 'jˈɛstəɹdˌA', have: 'hæv', door: 'dˈɔɹ', the_: 'ðə',
+  read: { ADJ: 'ɹˈɛd', DEFAULT: 'ɹˈid', VBD: 'ɹˈɛd', VBN: 'ɹˈɛd', VBP: 'ɹˈɛd' }, close: { DEFAULT: 'klˈOs', NOUN: 'klˈOz', VERB: 'klˈOz' },
+  live: { DEFAULT: 'lˈIv', VERB: 'lˈɪv' }, show: 'ʃˈO', they: 'ðˌA', here: 'hˈɪɹ', rough: 'ɹˈʌf', estimate: { DEFAULT: 'ˈɛstəmˌAt', NOUN: 'ˈɛstəmət' },
+  system: 'sˈɪstəm', uses: { DEFAULT: 'jˈuzᵻz', NOUN: 'jˈusᵻz' }, sensors: 'sˈɛnsəɹz', which: 'wˌɪʧ', affects: { DEFAULT: 'ˈæfˌɛkts', VERB: 'əfˈɛkts' },
+  dish: 'dˈɪʃ', fresh: 'fɹˈɛʃ', produce: { DEFAULT: 'pɹədˈus', NOUN: 'pɹˈOdˌus' }, these: 'ðˌiz', gases: 'ɡˈæsᵻz', to_: 'tu',
 };
 const g2p = new G2P({ gold, silver: {}, extra: { Zhukov: 'ʒˈukɔf' } });
 const say = (t) => g2p.phonemize(t);
@@ -45,4 +50,20 @@ test('symbols, unknown words and punctuation', () => {
   assert.equal(say('B = C'), 'bˈi ˈikwᵊlz sˈi');
   assert.equal(say('Zhukov, good!'), 'ʒˈukɔf, ɡˈʊd!');
   assert.equal(say('“good”'), '“ɡˈʊd”');
+});
+
+test('a word said two ways, from the words around it', () => {
+  assert.equal(say('She read it yesterday.'), 'ʃˌi ɹˈɛd ɪt jˈɛstəɹdˌA.');
+  assert.equal(say('I have read it.'), 'ˌI hæv ɹˈɛd ɪt.');
+  assert.equal(say('I read it.'), 'ˌI ɹˈid ɪt.');
+  assert.equal(say('Close the door.'), 'klˈOz ðə dˈɔɹ.');
+  assert.equal(say('the door is close'), 'ðə dˈɔɹ ˈɪz klˈOs');
+  assert.equal(say('They live here, a live show.'), 'ðˌA lˈɪv hˈɪɹ, ɐ lˈIv ʃˈO.');
+  assert.equal(say('a rough estimate.'), 'ɐ ɹˈʌf ˈɛstəmət.');
+  assert.equal(say('the system uses sensors, which affects the dish.'), 'ðə sˈɪstəm jˈuzᵻz sˈɛnsəɹz, wˌɪʧ əfˈɛkts ðə dˈɪʃ.');
+  assert.equal(say('fresh produce, these produce gases'), 'fɹˈɛʃ pɹˈOdˌus, ðˌiz pɹədˈus ɡˈæsᵻz');
+});
+
+test('a symbol said as a word in the plural is found from its stem, not spelled', () => {
+  assert.equal(say('5°'), 'fˈIv dəɡɹˈiz');
 });

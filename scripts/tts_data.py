@@ -79,7 +79,7 @@ def main():
     ap.add_argument("--hours", type=float, default=10)
     ap.add_argument("--clips", type=int, default=0, help="stop after this many clips (instead of --hours)")
     ap.add_argument("--eval", action="store_true", help="the held-out answers (eval.jsonl)")
-    ap.add_argument("--voice", default="af_heart")
+    ap.add_argument("--voice", default="af_heart", help="a Kokoro voice, or a blend of them: af_sky:0.7,af_nicole:0.3 (each voicepack weighted)")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
@@ -88,7 +88,12 @@ def main():
     todo = texts("eval" if args.eval else "train", rng)
     pipe = KPipeline(lang_code="a", device="cuda", repo_id="hexgrad/Kokoro-82M")
     model = pipe.model
-    voice = pipe.load_voice(args.voice).to("cuda")
+    if ":" in args.voice:
+        # A blend: each stock voicepack (its style vector for every length) weighted, then summed.
+        parts = [(name, float(w)) for name, w in (p.split(":") for p in args.voice.split(","))]
+        voice = sum(w * pipe.load_voice(name) for name, w in parts).to("cuda")
+    else:
+        voice = pipe.load_voice(args.voice).to("cuda")
 
     # Kokoro's own stages, from its forward_with_tokens: durations, then pitch and loudness, then the audio.
     captured = {}

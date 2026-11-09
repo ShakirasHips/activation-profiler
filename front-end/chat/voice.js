@@ -48,6 +48,16 @@ const FILLERS = {
   again: ['Just a moment.', 'Let me see.', 'One moment.'],
 };
 const fillerSpeed = (t) => (/^(hmm|mm)/i.test(t) ? 0.9 : 1);
+// `?pitch=` on the page: how much more the student voice's pitch moves than it predicts (its own default otherwise,
+// student-voice-worker.js's PITCH_RANGE; 1 is the voice as it was before 2026-11-09).
+const PITCH = (() => {
+  try {
+    const v = Number(new URLSearchParams(location.search).get('pitch'));
+    return v > 0 && v < 4 ? v : null;
+  } catch {
+    return null;
+  }
+})();
 
 /** The user's words carried on from what they said before (a question taken back): a thought left hanging loses the
  *  full stop the recogniser gave it. */
@@ -172,7 +182,7 @@ class WorkerSpeaker {
   make(text, { speed = 1 } = {}) {
     const seq = this.seq++;
     const made = new Promise((r) => this.made.set(seq, r));
-    this.worker.postMessage({ type: 'say', id: seq, seq, text, voice: this.voice, speed });
+    this.worker.postMessage({ type: 'say', id: seq, seq, text, voice: this.voice, speed, ...(PITCH ? { range: PITCH } : {}) });
     return made.finally(() => this.made.delete(seq));
   }
 
