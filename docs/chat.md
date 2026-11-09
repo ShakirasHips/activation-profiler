@@ -2228,8 +2228,8 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     trained the student as before (`runs/logs/voice-sky.sh`, `runs/voice/sky`) and `voice/export.py --eval` checked it:
     held-out mel L1 0.2267 (af_heart's student 0.2435), pitch off by 15.2 Hz (18.6). The old voice is in
     `runs/voice/web-v1`.
-  - *Reading as a person says it* (2026-11-09, after the user: "i want it to be better then kokoro"; not released
-    yet): misaki, and so Kokoro, reads "20–30%" as "twenty thirty percent", "e.g." as "ee-gee", "°F" letter by
+  - *Reading as a person says it* (2026-11-09, after the user: "i want it to be better then kokoro";
+    released the same day: bundle `site-20261109-0016`, Release back-end 42542347775, Release front-end 42542853651): misaki, and so Kokoro, reads "20–30%" as "twenty thirty percent", "e.g." as "ee-gee", "°F" letter by
     letter and "$5,000/month" as "five thousand dollars slash month". `speech-text.js`'s `spoken()` writes a sentence
     out as it is said before the G2P sees it (ranges, units singular or plural by what they count, temperatures,
     money with "million", fractions, times, abbreviations, symbols, slashes as "or"), and `plain()` drops Markdown's
@@ -2243,7 +2243,8 @@ node front-end/chat/chat-selftest.mjs                                     # the 
     looked at (Kokoro 16; 59 after its three were fixed); against misaki on 8,299 reply sentences the words said two
     ways agree 84.9% -> 91.6%; `g2p-check` clips exactly as misaki 276 -> 285 of 300 held out; words spelled letter
     by letter in the replies 4,879 -> 52.
-  - *Less robotic* (2026-11-09, the user: "the voice and conversation still feels robotic"; not released yet):
+  - *Less robotic* (2026-11-09, the user: "the voice and conversation still feels robotic";
+    released the same day: bundle `site-20261109-0016`, Release back-end 42542347775, Release front-end 42542853651):
     - What it says. `scripts/voice_replies.mjs` asks the chat's model and packages, routed as the chat routes, 50
       questions as people say them (40 conversations, ten with a follow-up), as voice mode asks them, and measures
       the replies. With the note voice mode adds to a question alone: 53.8 words a reply (up to 132), lists in 2%,
@@ -2270,6 +2271,9 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       against PyTorch). Its pace, 161-173 words a minute with the pauses, is a person's, so the speed stays.
       `scripts/voice_render.mjs` speaks replies as voice mode does (pieces, `spoken()`, trimming, pauses) to WAV files,
       for hearing a change before it ships.
+    - The user's listening, before it shipped (six replies as voice mode said them before and after these changes,
+      made with it, `runs/build/voice-talk/listen`): after better 4 times, the same twice, before never; of the pitch
+      at 1, 1.35 and 1.6, 1.35.
     - Downloads: `fetch_voice.py` now puts the student voice (`voice.bin`, the lexicon: 16.8 MB) and the speech
       detector and recogniser (`vad.bin`, `stt.bin`: 29.0 MB) in folders of their own, each named by its files, so a
       new voice or lexicon costs 16.8 MB to download again, not all 45.8 MB (the first release with it moves both).

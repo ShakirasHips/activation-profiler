@@ -170,11 +170,11 @@ file's "Current state" if that changes.
   mode (Silero VAD and Moonshine tiny in our own WebAssembly, and a voice distilled from Kokoro, its files kept in
   the browser's cache) is a conversation, not turns (2026-11-01): it reads the question while it is said and
   answers it ahead, waits longer after words that go on, covers a wait with a "Hmm,", and can be talked over (a
-  "yeah" lets it go on). Since 2026-11-09 the voice is an original blend of Kokoro's af_sky and af_nicole (live, issue #44); not
-  released yet: numbers, units and abbreviations read as said and a bigger lexicon, voice mode's own system prompt
-  (replies 54 -> 45 words, no lists), the voice's pitch moved 1.35x as far (its decoder flattened it to 79% of
-  Kokoro's), the voice files in two folders, and the small-talk package retrained without "I'm just a computer
-  program" (queued, `runs/logs/smalltalk-v2.sh`) (`docs/chat.md`, *Reading as a person says it*, *Less robotic*).
+  "yeah" lets it go on). Since 2026-11-09 the voice is an original blend of Kokoro's af_sky and af_nicole (live, issue #44), and
+  since the same day (bundle `site-20261109-0016`, front end 83d0a5a) numbers, units and abbreviations are read as
+  said with a bigger lexicon, voice mode has its own system prompt (replies 54 -> 45 words, no lists), the voice's
+  pitch moves 1.35x as far (its decoder flattened it to 79% of Kokoro's), and the voice files are in two folders; the
+  small-talk package retrained without "I'm just a computer program" is queued (`runs/logs/smalltalk-v2.sh`) (`docs/chat.md`, *Reading as a person says it*, *Less robotic*).
   Replies are sampled with a repetition guard (DRY; measured on Qwen3.5 on 2026-11-08, #41:
   the judge +0.09 without Think and +0.23 with it, IFEval the same without Think and 47.7% against 44.4% with it). The chat installs as an app and works offline once its files are kept. Since 2026-11-03 the
   model is kept as a file (OPFS, `chat/model-file.js`), not in the Cache API, which in Safari held it whole in the
