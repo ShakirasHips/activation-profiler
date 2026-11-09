@@ -695,7 +695,7 @@ impl KvBuf {
 }
 
 /// Keys and values of earlier positions for every layer, so generation only has to run each new token.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct KvCache {
     slots: Vec<KvSlot>,
     /// Positions already processed.
@@ -1376,19 +1376,106 @@ impl Model {
                 }
             }
         }
-        let eps = self.cfg.rms_norm_eps;
-        for (i, layer) in self.hybrid.iter().enumerate() {
-            let lora = masks.lora.get(i).and_then(Option::as_ref);
-            let x = norm(&layer.ln1, &h, eps, self.grad)?;
-            let a = match &layer.mixer {
-                Mixer::Attn(at) => at.forward(&x, cos, sin, mask, None, None, lora, cache.as_deref_mut().map(|c| c.slot(i)), self.grad)?.0,
-                Mixer::Delta(d) => d.forward(&x, lora, cache.as_deref_mut().map(|c| c.delta_slot(i)), valid.as_ref())?,
-            };
-            let h1 = (&h + a)?;
-            let (m, _) = layer.mlp.forward(&norm(&layer.ln2, &h1, eps, self.grad)?, None, None, lora)?;
-            h = (h1 + m)?;
+        for i in 0..self.hybrid.len() {
+            h = self.hybrid_layer(i, &h, masks, cache.as_deref_mut(), cos, sin, mask, valid.as_ref())?;
         }
         Ok(h)
+    }
+
+    /// Qwen3.5 layer `i` on the residual stream `h`, as `forward_hybrid` runs it.
+    #[allow(clippy::too_many_arguments)]
+    fn hybrid_layer(&self, i: usize, h: &Tensor, masks: &Masks, mut cache: Option<&mut KvCache>, cos: &Tensor, sin: &Tensor, mask: Option<&Tensor>, valid: Option<&Tensor>) -> Result<Tensor> {
+        let layer = &self.hybrid[i];
+        let eps = self.cfg.rms_norm_eps;
+        let lora = masks.lora.get(i).and_then(Option::as_ref);
+        let x = norm(&layer.ln1, h, eps, self.grad)?;
+        let a = match &layer.mixer {
+            Mixer::Attn(at) => at.forward(&x, cos, sin, mask, None, None, lora, cache.as_deref_mut().map(|c| c.slot(i)), self.grad)?.0,
+            Mixer::Delta(d) => d.forward(&x, lora, cache.as_deref_mut().map(|c| c.delta_slot(i)), valid)?,
+        };
+        let h1 = (h + a)?;
+        let (m, _) = layer.mlp.forward(&norm(&layer.ln2, &h1, eps, self.grad)?, None, None, lora)?;
+        h1 + m
+    }
+
+    /// A training step's loss and gradients on a Qwen3.5 model with its layers checkpointed: the forward pass keeps
+    /// only each layer's input, and the backward pass runs the layers again one at a time, last first, each given the
+    /// gradient of what it put out. A step then holds one layer's intermediates at a time instead of every layer's
+    /// (the 2B's DeltaNet layers, twice the 0.8B's width, ran a 24 GB GPU out at 384 tokens), for one more forward
+    /// pass of work. `ids` follow the positions in `cache` (context already read and detached, which is left as it
+    /// was), as with `forward_cached`; `loss` makes the step's loss from the logits. Set `grad`, as for `forward`.
+    /// Returns the loss (detached) and the gradients of `vars` (the package's), and only theirs: each part's backward
+    /// pass also works out gradients for the frozen weights it reads, which are let go with the part.
+    pub fn backward_checkpointed(&self, ids: &Tensor, masks: &Masks, cache: Option<&KvCache>, vars: &[Var], loss: &mut dyn FnMut(&Tensor) -> Result<Tensor>) -> Result<(Tensor, candle_core::backprop::GradStore)> {
+        if !self.is_hybrid() {
+            candle_core::bail!("checkpointed training is for Qwen3.5 models");
+        }
+        if masks.skip.iter().any(|&x| x) || masks.attn.iter().any(Option::is_some) || masks.mlp.iter().any(Option::is_some) || masks.ffn_linear.iter().any(Option::is_some)
+            || masks.memory.iter().any(Option::is_some) || masks.facts.iter().any(Option::is_some) || masks.ffn.iter().any(Option::is_some) || masks.heads.iter().any(Option::is_some)
+            || !self.added.is_empty()
+        {
+            candle_core::bail!("a Qwen3.5 model trains with packages' LoRA updates only");
+        }
+        if cache.is_some_and(|c| c.pad.is_some()) {
+            candle_core::bail!("checkpointed training reads no padded batch");
+        }
+        let t = ids.dim(1)?;
+        let offset = cache.map_or(0, |c| c.len);
+        if offset + t > self.cfg.max_position_embeddings {
+            candle_core::bail!("{} positions is more than the model's {}", offset + t, self.cfg.max_position_embeddings);
+        }
+        let ids = match &self.vocab_map {
+            Some(m) => m.to_model.index_select(&ids.flatten_all()?, 0)?.reshape(ids.shape())?,
+            None => ids.clone(),
+        };
+        let mut h = self.embed.forward(&ids)?.detach();
+        let (cos, sin) = (self.cos.narrow(0, offset, t)?, self.sin.narrow(0, offset, t)?);
+        let mask = causal_mask(t, offset, h.dtype(), &self.device)?;
+        // Each run of a layer reads the context as it was before this step (attention joins its keys and values to
+        // a copy, a DeltaNet replaces its state), so the run in the backward pass is the forward pass's.
+        let layer = |i: usize, h: &Tensor| -> Result<Tensor> {
+            let mut c = cache.cloned();
+            self.hybrid_layer(i, h, masks, c.as_mut(), &cos, &sin, mask.as_ref(), None)
+        };
+        let n = self.hybrid.len();
+        let mut inputs = Vec::with_capacity(n);
+        for i in 0..n {
+            let out = layer(i, &h)?.detach();
+            inputs.push(std::mem::replace(&mut h, out));
+        }
+        let last = Var::from_tensor(&h)?;
+        drop(h);
+        let mut grads = candle_core::backprop::GradStore::default();
+        let mut gather = |part: &mut candle_core::backprop::GradStore| -> Result<()> {
+            for v in vars {
+                if let Some(g) = part.remove(v.as_tensor()) {
+                    let sum = match grads.remove(v.as_tensor()) {
+                        Some(before) => (before + g)?,
+                        None => g,
+                    };
+                    grads.insert(v.as_tensor(), sum);
+                }
+            }
+            Ok(())
+        };
+        let l = loss(&self.head(&norm(&self.norm, last.as_tensor(), self.cfg.rms_norm_eps, self.grad)?)?)?;
+        let mut gh = l.backward()?;
+        let mut g = gh.remove(last.as_tensor()).ok_or_else(|| candle_core::Error::Msg("no gradient reached the last layer".into()))?;
+        gather(&mut gh)?;
+        drop(gh);
+        for i in (0..n).rev() {
+            let x = Var::from_tensor(&inputs.pop().expect("one input a layer"))?;
+            // A loss whose gradient with respect to the layer's output is `g`: the layer's share of the step.
+            let share = (layer(i, x.as_tensor())?.to_dtype(DType::F32)? * g.to_dtype(DType::F32)?)?.sum_all()?;
+            let mut gi = share.backward()?;
+            drop(share);
+            if i > 0 {
+                g = gi.remove(x.as_tensor()).ok_or_else(|| candle_core::Error::Msg(format!("no gradient reached layer {i}'s input")))?;
+            }
+            gather(&mut gi)?;
+        }
+        drop(gather);
+        Ok((l.detach(), grads))
     }
 
     /// Full-sequence forward pass returning logits `[b, t, vocab]`.

@@ -177,6 +177,7 @@ pub fn run(s: &Settings) -> Result<()> {
             out: lora.clone(),
             base_bits: Some(4),
             long: 0,
+            recompute: false,
             teacher: None,
             kd: 1.0,
             text: None,

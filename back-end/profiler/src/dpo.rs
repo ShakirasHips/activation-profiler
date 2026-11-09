@@ -31,6 +31,8 @@ pub struct DpoSettings {
     pub lr: f64,
     /// Tokens a question and its reply may take (pairs with a longer one are left out).
     pub window: usize,
+    /// Qwen3.5: each layer run again in the backward pass (`Model::backward_checkpointed`), so longer windows fit.
+    pub recompute: bool,
 }
 
 #[derive(Deserialize)]
@@ -54,16 +56,24 @@ fn chats(pairs: &[Pair], tok: &tokenizers::Tokenizer, which: fn(&Pair) -> &str, 
 
 /// Each row's summed log-probability of its scored tokens, for `chats` run as one batch: `[n]`.
 fn reply_logps(model: &Model, masks: &Masks, chats: &[&Chat], pad: u32) -> Result<Tensor> {
-    let dev = &model.device;
+    let (ids, w) = batch(chats, pad, &model.device)?;
+    Ok(logps_of(&model.forward(&ids, masks, None)?, &ids, &w)?)
+}
+
+/// `chats` padded to one length: their ids `[b, t]`, and 1 at each next token scored (a reply's) `[b, t − 1]`.
+fn batch(chats: &[&Chat], pad: u32, dev: &candle_core::Device) -> Result<(Tensor, Tensor)> {
     let t = chats.iter().map(|c| c.ids.len()).max().unwrap_or(1);
     let ids: Vec<Vec<u32>> = chats.iter().map(|c| c.ids.iter().copied().chain(std::iter::repeat_n(pad, t - c.ids.len())).collect()).collect();
     let w: Vec<Vec<f32>> = chats.iter().map(|c| c.scored.iter().map(|&s| s as u8 as f32).chain(std::iter::repeat_n(0.0, t - c.ids.len())).collect()).collect();
-    let ids = Tensor::new(ids, dev)?;
-    let w = Tensor::new(w, dev)?.narrow(1, 1, t - 1)?;
-    let logits = model.forward(&ids, masks, None)?;
+    Ok((Tensor::new(ids, dev)?, Tensor::new(w, dev)?.narrow(1, 1, t - 1)?))
+}
+
+/// Each row's summed log-probability of its scored tokens `[b]`, from the logits.
+fn logps_of(logits: &Tensor, ids: &Tensor, w: &Tensor) -> candle_core::Result<Tensor> {
+    let t = ids.dim(1)?;
     let logp = candle_nn::ops::log_softmax(&logits.narrow(1, 0, t - 1)?.to_dtype(DType::F32)?, D::Minus1)?;
     let lp = logp.gather(&ids.narrow(1, 1, t - 1)?.contiguous()?.unsqueeze(2)?, 2)?.squeeze(2)?;
-    Ok((lp * w)?.sum(1)?)
+    (lp * w)?.sum(1)
 }
 
 pub fn train(s: &DpoSettings) -> Result<()> {
@@ -139,6 +149,14 @@ pub fn train(s: &DpoSettings) -> Result<()> {
         // g = −β·σ(−x).
         let mut grad_of = |chat: &Chat| -> Result<(f64, Vec<Option<Tensor>>)> {
             let masks = on_base(pack.masks(nl, DType::BF16)?);
+            if s.recompute {
+                let (ids, w) = batch(&[chat], pad, &dev)?;
+                model.grad = true;
+                let out = model.backward_checkpointed(&ids, &masks, None, &vars, &mut |logits| logps_of(logits, &ids, &w)?.sum_all());
+                model.grad = false;
+                let (lp, g) = out?;
+                return Ok((lp.to_scalar::<f32>()? as f64, vars.iter().map(|x| g.get(x.as_tensor()).cloned()).collect()));
+            }
             model.grad = true;
             let lp = reply_logps(&model, &masks, &[chat], pad)?;
             model.grad = false;

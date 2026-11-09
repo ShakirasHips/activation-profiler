@@ -210,6 +210,7 @@ impl App {
             out: p.out().into(),
             base_bits: None,
             long: 0,
+            recompute: false,
             teacher: None,
             kd: 1.0,
             text: None,

@@ -320,7 +320,7 @@ impl Router {
     }
 
     fn file(&self) -> RouterFile {
-        RouterFile { settings: self.settings.clone(), dims: self.embedder.dims, domains: self.domains.clone(), owner: self.owner.clone(), left_out: self.left_out.clone(), packages: BTreeMap::new() }
+        RouterFile { settings: self.settings.clone(), dims: self.embedder.dims, domains: self.domains.clone(), owner: self.owner.clone(), left_out: self.left_out.clone(), packages: BTreeMap::new(), models: BTreeMap::new() }
     }
 }
 
@@ -1070,7 +1070,35 @@ fn fnv64(b: &[u8]) -> u64 {
 /// uploaded; router.json is the one file to check for updates.
 /// `allow_worse`: publish packages `judge::rejection` would hold back (their domains are otherwise answered by the
 /// base model).
-pub fn publish(packs: &Path, out: &Path, evals: &crate::judge::CatalogSources, allow_worse: bool, on: &mut dyn FnMut(String)) -> Result<()> {
+/// Writes the package in `dir` at 4 bits (with its notes, if any) into `out`/packs, in a folder named by a hash of its
+/// contents, and says where.
+fn publish_one(dir: &Path, out: &Path) -> Result<Published> {
+    let (pack, info) = pack::Package::load(dir, &Device::Cpu)?;
+    let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+    let tmp = out.join("packs").join(format!("{name}.tmp"));
+    pack.save_q4(&tmp, &info)?;
+    let mut bytes = std::fs::read(tmp.join("pack.q4.safetensors"))?;
+    let mut files = vec!["pack.json".to_string(), "pack.q4.safetensors".to_string()];
+    // Notes (make-package's passages, which the chat finds by their words) go with it, and into its hash.
+    if dir.join("notes.jsonl").is_file() {
+        std::fs::copy(dir.join("notes.jsonl"), tmp.join("notes.jsonl"))?;
+        bytes.extend(std::fs::read(tmp.join("notes.jsonl"))?);
+        files.push("notes.jsonl".into());
+    }
+    let path = format!("packs/{name}-{:08x}", fnv64(&bytes) as u32);
+    let dest = out.join(&path);
+    if dest.exists() {
+        std::fs::remove_dir_all(&dest)?;
+    }
+    std::fs::rename(&tmp, &dest)?;
+    let total = bytes.len() + std::fs::metadata(dest.join("pack.json"))?.len() as usize;
+    Ok(Published { name, path, files, bytes: total, rank: info.rank })
+}
+
+/// Publishes `packs`' router and packages into `out` (see `serve`), and each of `model_packs`' folders as that
+/// model's own packages (router.json's `models`: the smallest package of each domain in it, whichever domains; Claude
+/// decides which go out, so no gate is applied to them).
+pub fn publish(packs: &Path, out: &Path, evals: &crate::judge::CatalogSources, allow_worse: bool, model_packs: &[(String, PathBuf)], on: &mut dyn FnMut(String)) -> Result<()> {
     let f: RouterFile = serde_json::from_slice(&std::fs::read(packs.join("router.json")).with_context(|| format!("no router in {}: run `route-build`", packs.display()))?)?;
     let mut packages = BTreeMap::new();
     let mut dirs = BTreeMap::new();
@@ -1096,35 +1124,39 @@ pub fn publish(packs: &Path, out: &Path, evals: &crate::judge::CatalogSources, a
             }
             on(format!("{d}: {} published although {why} (--allow-worse)", dir.display()));
         }
-        let (pack, info) = pack::Package::load(&dir, &Device::Cpu)?;
+        let info: pack::PackInfo = serde_json::from_slice(&std::fs::read(dir.join("pack.json"))?)?;
         if info.memory.is_some() {
             on(format!("{d}: {} not published, since the browser chat doesn't run memory layers yet; the base model answers", dir.display()));
             continue;
         }
-        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
-        let tmp = out.join("packs").join(format!("{name}.tmp"));
-        pack.save_q4(&tmp, &info)?;
-        let mut bytes = std::fs::read(tmp.join("pack.q4.safetensors"))?;
-        let mut files = vec!["pack.json".to_string(), "pack.q4.safetensors".to_string()];
-        // Notes (make-package's passages, which the chat finds by their words) go with it, and into its hash.
-        if dir.join("notes.jsonl").is_file() {
-            std::fs::copy(dir.join("notes.jsonl"), tmp.join("notes.jsonl"))?;
-            bytes.extend(std::fs::read(tmp.join("notes.jsonl"))?);
-            files.push("notes.jsonl".into());
-        }
-        let path = format!("packs/{name}-{:08x}", fnv64(&bytes) as u32);
-        let dest = out.join(&path);
-        if dest.exists() {
-            std::fs::remove_dir_all(&dest)?;
-        }
-        std::fs::rename(&tmp, &dest)?;
-        let total = bytes.len() + std::fs::metadata(dest.join("pack.json"))?.len() as usize;
-        on(format!("{d}: {name} at 4 bits, {:.2} MB -> {path}", total as f64 / 1e6));
-        packages.insert(d.clone(), Published { name, path, files, bytes: total, rank: info.rank });
+        let p = publish_one(&dir, out)?;
+        on(format!("{d}: {} at 4 bits, {:.2} MB -> {}", p.name, p.bytes as f64 / 1e6, p.path));
+        packages.insert(d.clone(), p);
         dirs.insert(d, dir);
     }
+    let mut models: BTreeMap<String, BTreeMap<String, Published>> = BTreeMap::new();
+    for (model, folder) in model_packs {
+        let mut best: BTreeMap<String, (PathBuf, pack::PackInfo)> = BTreeMap::new();
+        for (p, i) in pack::list(folder) {
+            if best.get(&i.domain).is_none_or(|(_, b)| i.rank < b.rank) {
+                best.insert(i.domain.clone(), (p, i));
+            }
+        }
+        if best.is_empty() {
+            anyhow::bail!("--model-packs {model}={}: no packages there", folder.display());
+        }
+        let own = models.entry(model.clone()).or_default();
+        for (d, (dir, info)) in best {
+            if info.memory.is_some() {
+                anyhow::bail!("{model}'s {d} ({}) has memory layers, which the browser chat doesn't run", dir.display());
+            }
+            let p = publish_one(&dir, out)?;
+            on(format!("{model}, {d}: {} (trained on {}) at 4 bits, {:.2} MB -> {}", p.name, info.base, p.bytes as f64 / 1e6, p.path));
+            own.insert(d, p);
+        }
+    }
     // Package folders no domain uses any more (replaced, or now answered by the base model).
-    let used: HashSet<String> = packages.values().map(|p| p.path.clone()).collect();
+    let used: HashSet<String> = packages.values().chain(models.values().flat_map(|m| m.values())).map(|p| p.path.clone()).collect();
     for e in std::fs::read_dir(out.join("packs")).into_iter().flatten().flatten() {
         let path = format!("packs/{}", e.file_name().to_string_lossy());
         if !used.contains(&path) {
@@ -1147,7 +1179,7 @@ pub fn publish(packs: &Path, out: &Path, evals: &crate::judge::CatalogSources, a
     }
     std::fs::write(r.join(&embedder), bytes)?;
     let settings = Settings { embedder, ..f.settings.clone() };
-    let f = RouterFile { packages, settings, ..f };
+    let f = RouterFile { packages, models, settings, ..f };
     std::fs::write(r.join("router.json"), serde_json::to_string_pretty(&f)?)?;
     // The packages page's data: what each package is and how it scored.
     let catalog = crate::judge::catalog(&f, &f.packages, &dirs, evals)?;
@@ -1327,12 +1359,57 @@ mod tests {
         }
         let none = PathBuf::from("/none");
         let evals = crate::judge::CatalogSources { answers_base: none.clone(), answers_packs: none.clone(), mmlu: none.clone(), ifeval: none.clone(), truthfulqa: none, evals: None };
-        publish(&packs, &out, &evals, true, &mut |_| {}).unwrap();
+        publish(&packs, &out, &evals, true, &[], &mut |_| {}).unwrap();
         let f: RouterFile = serde_json::from_slice(&std::fs::read(out.join("router/router.json")).unwrap()).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(f.packages.keys().map(String::as_str).collect::<Vec<_>>(), ["a", "docschema"]);
         // The smallest of a domain's packages, as for the router's domains; never routed to.
         assert_eq!(f.packages["docschema"].name, "docschema-r2");
         assert_eq!(f.domains, ["a", "talk"]);
+        assert!(f.models.is_empty());
+    }
+
+    /// Another model's own packages (`--model-packs`, 2026-11-08: the 2B's) go into router.json's `models` under its
+    /// name, the smallest of each domain whatever the domain, beside the site model's, and their folders are kept.
+    #[test]
+    fn another_models_packages_are_published_under_its_name() {
+        let dir = std::env::temp_dir().join(format!("publish-models-{}", std::process::id()));
+        let (packs, big, out) = (dir.join("packs"), dir.join("packs-2b"), dir.join("site"));
+        std::fs::create_dir_all(&packs).unwrap();
+        let json = serde_json::json!({
+            "embedder": "e.bin", "tokenizer": "t", "decay": 0.5, "threshold": 0.5, "margin": 0.02,
+            "dims": 2, "domains": ["a", "b"], "owner": [0, 1],
+        });
+        std::fs::write(packs.join("router.json"), json.to_string()).unwrap();
+        std::fs::write(packs.join("router.safetensors"), b"centroids").unwrap();
+        std::fs::write(packs.join("e.bin"), b"embedder").unwrap();
+        let model = crate::model::tests::tiny_model();
+        let save = |folder: &Path, name: &str, domain: &str, rank: usize, seed: f64| {
+            let pack = pack::Package::new(&model, rank, &Device::Cpu).unwrap();
+            // Packages of the same name for different models differ, so their folders (named by their contents) do.
+            for (_, b) in pack.factors.iter().flatten() {
+                b.set(&(b.as_tensor().ones_like().unwrap() * seed).unwrap()).unwrap();
+            }
+            let info = pack::PackInfo { domain: domain.into(), base: "t".into(), layers: model.cfg.num_hidden_layers, rank, scale: pack.scale, params: pack.params(), bytes_4bit: 0, train_tokens: 0, steps: 0, base_ppl: 0.0, ppl: 0.0, base_bits: None, teacher: None, text: None, memory: None, facts: None };
+            pack.save(&folder.join(name), &info).unwrap();
+        };
+        save(&packs, "a-r2", "a", 2, 0.1);
+        save(&packs, "docschema-r2", "docschema", 2, 0.1);
+        save(&big, "docschema-r2", "docschema", 2, 0.2);
+        save(&big, "docschema-r4", "docschema", 4, 0.2);
+        save(&big, "b-r2", "b", 2, 0.2);
+        let none = PathBuf::from("/none");
+        let evals = crate::judge::CatalogSources { answers_base: none.clone(), answers_packs: none.clone(), mmlu: none.clone(), ifeval: none.clone(), truthfulqa: none, evals: None };
+        publish(&packs, &out, &evals, true, &[("Qwen/Qwen3.5-2B".into(), big.clone())], &mut |_| {}).unwrap();
+        let f: RouterFile = serde_json::from_slice(&std::fs::read(out.join("router/router.json")).unwrap()).unwrap();
+        let kept = |p: &Published| out.join(&p.path).join("pack.q4.safetensors").is_file();
+        let own = &f.models["Qwen/Qwen3.5-2B"];
+        let all_kept = f.packages.values().chain(own.values()).all(kept);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(f.packages.keys().map(String::as_str).collect::<Vec<_>>(), ["a", "docschema"]);
+        assert_eq!(own.keys().map(String::as_str).collect::<Vec<_>>(), ["b", "docschema"]);
+        assert_eq!(own["docschema"].rank, 2);
+        assert_ne!(own["docschema"].path, f.packages["docschema"].path);
+        assert!(all_kept, "a published package's folder was removed");
     }
 }

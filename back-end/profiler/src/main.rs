@@ -207,6 +207,10 @@ struct PackDpoArgs {
     /// Tokens a question and its reply may take; a pair with a longer one is left out (Qwen3.5 fits 512 on 24 GB).
     #[arg(long, default_value_t = 768)]
     window: usize,
+    /// Qwen3.5: run each layer again in the backward pass, so a step holds one layer's intermediates (longer windows
+    /// fit; a third more work).
+    #[arg(long)]
+    recompute: bool,
 }
 
 #[derive(Args)]
@@ -236,6 +240,11 @@ struct PackPublishArgs {
     /// Publish packages that don't make the model better too (see `judge::rejection`).
     #[arg(long)]
     allow_worse: bool,
+    /// Another of the site's models' own packages, as MODEL=FOLDER (MODEL its Hugging Face name, as base.json's
+    /// `others` give it; e.g. Qwen/Qwen3.5-2B=runs/packs-q35-2b), repeated for each: the chat answers with them when
+    /// that model is chosen (router.json's `models`). No gate: publish only what Claude has let through.
+    #[arg(long)]
+    model_packs: Vec<String>,
 }
 
 #[derive(Args)]
@@ -544,6 +553,10 @@ struct PackTrainArgs {
     /// ones before it as context only, up to this many tokens in all (with --batch 1). 0: cut at --seq-len.
     #[arg(long, default_value_t = 0)]
     long: usize,
+    /// Qwen3.5: keep only each layer's input in a step and run the layer again in the backward pass, so a step holds
+    /// one layer's intermediates at a time (a third more work). What lets the 2B and 4B train on a 24 GB GPU.
+    #[arg(long)]
+    recompute: bool,
     /// Learn from this model's next-token distribution (same tokenizer as --model, e.g.
     /// HuggingFaceTB/SmolLM2-1.7B-Instruct for the 360M).
     #[arg(long)]
@@ -1763,7 +1776,7 @@ fn main() -> Result<()> {
         Cmd::WordScore(a) => word_score(a),
         Cmd::PackTrain(a) => {
             let domain = a.domain.clone().unwrap_or_else(|| a.data.file_name().map_or("domain".into(), |n| n.to_string_lossy().into_owned()));
-            let s = pack::TrainSettings { common: a.common, domain, data: a.data, rank: a.rank, steps: a.steps, batch: a.batch, lr: a.lr, eval_every: a.eval_every, out: a.out, base_bits: a.base_bits, long: a.long,
+            let s = pack::TrainSettings { common: a.common, domain, data: a.data, rank: a.rank, steps: a.steps, batch: a.batch, lr: a.lr, eval_every: a.eval_every, out: a.out, base_bits: a.base_bits, long: a.long, recompute: a.recompute,
                 teacher: a.teacher, kd: a.kd, text: a.text, text_share: a.text_share, save_every: a.save_every,
                 memory: (!a.mem_layers.is_empty()).then(|| pack::MemorySettings {
                     info: memory::MemoryInfo { layers: a.mem_layers, keys: a.mem_keys, heads: a.mem_heads, key_dim: a.mem_key_dim, value_dim: a.mem_value_dim, topk: a.mem_topk },
@@ -2036,10 +2049,11 @@ fn main() -> Result<()> {
         Cmd::ChatExport(a) => chat_web::export(&chat_web::ExportSettings { model: a.model, out: a.out, context: a.context, packs: a.packs, eval: a.eval, gpu: a.gpu, selftest: a.selftest, embed_bits: a.embed_bits, scale_bits: a.scale_bits, input_stats: a.input_stats, rounded: a.rounded, keep_tokens: a.keep_tokens, rust_model: a.rust_model, as_other: a.as_other }),
         Cmd::PackPublish(a) => {
             let evals = judge::CatalogSources { answers_base: a.answers_base, answers_packs: a.answers_packs, mmlu: a.mmlu, ifeval: a.ifeval, truthfulqa: a.truthfulqa, evals: a.evals };
-            router::publish(&a.packs, &a.out, &evals, a.allow_worse, &mut |m| eprintln!("{m}"))
+            let model_packs = a.model_packs.iter().map(|s| s.split_once('=').map(|(m, f)| (m.to_string(), PathBuf::from(f))).ok_or_else(|| anyhow::anyhow!("--model-packs {s}: give MODEL=FOLDER"))).collect::<Result<Vec<_>>>()?;
+            router::publish(&a.packs, &a.out, &evals, a.allow_worse, &model_packs, &mut |m| eprintln!("{m}"))
         }
         Cmd::Serve(a) => serve::run(&a.site, a.port),
-        Cmd::PackDpo(a) => dpo::train(&dpo::DpoSettings { common: a.common, pack: a.pack, pairs: a.pairs, out: a.out, steps: a.steps, beta: a.beta, lr: a.lr, window: a.window }),
+        Cmd::PackDpo(a) => dpo::train(&dpo::DpoSettings { common: a.common, pack: a.pack, pairs: a.pairs, out: a.out, steps: a.steps, beta: a.beta, lr: a.lr, window: a.window, recompute: a.recompute }),
         Cmd::RetrieveBuild(a) => retrieve::build(&retrieve::BuildSettings { router: a.router, qa: a.qa, docs: a.docs, key: a.key, chars: a.chars, notes_only: a.notes_only, out: a.out }),
         Cmd::RetrieveEval(a) => {
             let r = retrieve::eval(&retrieve::Store::load(&a.store, a.search)?, &a.tests, a.k, a.min)?;
@@ -3363,6 +3377,69 @@ mod hf_tests {
                 layer.iter().zip(names).any(|((a, _), n)| *n == want && grads.get(a).is_some_and(|g| g.abs().unwrap().sum_all().unwrap().to_scalar::<f32>().unwrap() > 0.0))
             });
             assert!(reached, "no gradient reached the {want} factors");
+        }
+    }
+
+    /// `pack-train --recompute` (`Model::backward_checkpointed`) on Qwen3.5 (the page's weights, `Q35_MODEL` or
+    /// runs/models/qwen35-page, on the CPU) gives the loss and every factor's gradient that the plain backward pass
+    /// gives: for a window alone, and for a piece read after 96 tokens of context (`--long`); both longer than a DeltaNet chunk.
+    /// `cargo test --release qwen35_recompute -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn qwen35_recompute_matches_plain_backward() {
+        use crate::model::KvCache;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let folder = std::env::var("Q35_MODEL").map(PathBuf::from).unwrap_or(root.join("runs/models/qwen35-page"));
+        let common = Common { model: folder.display().to_string(), seq_len: 256, max_windows: None, gpu: false };
+        let (mut model, _) = load_as(&common, Some(DType::F32)).unwrap();
+        let (nl, dev) = (model.cfg.num_hidden_layers, model.device.clone());
+        let pack = pack::Package::new(&model, 2, &dev).unwrap();
+        for (_, b) in pack.factors.iter().flatten() {
+            b.set(&Tensor::randn(0f32, 0.02, b.shape(), &dev).unwrap()).unwrap();
+        }
+        let ids: Vec<u32> = (0..176u32).map(|i| 100 + (i * 7919) % 90_000).collect();
+        let row = |r: std::ops::Range<usize>| Tensor::new(&ids[r], &dev).unwrap().unsqueeze(0).unwrap();
+        // Next-token cross-entropy on every position, as training's loss.
+        let loss_of = |logits: &Tensor, x: &Tensor| -> candle_core::Result<Tensor> {
+            let t = x.dim(1)?;
+            let lp = candle_nn::ops::log_softmax(&logits.narrow(1, 0, t - 1)?.squeeze(0)?, candle_core::D::Minus1)?;
+            lp.gather(&x.narrow(1, 1, t - 1)?.squeeze(0)?.unsqueeze(1)?, 1)?.mean_all()?.neg()
+        };
+        for prefix in [0usize, 96] {
+            let x = row(prefix..176);
+            let mut cache = None;
+            if prefix > 0 {
+                let mut c = KvCache::new();
+                model.forward_cached(&row(0..prefix), &pack.masks_detached(nl, DType::F32).unwrap(), &mut c).unwrap();
+                c.detach().unwrap();
+                cache = Some(c);
+            }
+            let masks = pack.masks(nl, DType::F32).unwrap();
+            model.grad = true;
+            let logits = match cache.clone() {
+                None => model.forward(&x, &masks, None).unwrap(),
+                Some(mut c) => model.forward_cached(&x, &masks, &mut c).unwrap(),
+            };
+            let plain = loss_of(&logits, &x).unwrap();
+            let gp = plain.backward().unwrap();
+            drop(logits);
+            let vars: Vec<candle_core::Var> = pack.factors.iter().flatten().flat_map(|(a, b)| [a.clone(), b.clone()]).collect();
+            let (ck, gc) = model.backward_checkpointed(&x, &masks, cache.as_ref(), &vars, &mut |l| loss_of(l, &x)).unwrap();
+            model.grad = false;
+            let scalar = |t: &Tensor| t.to_scalar::<f32>().unwrap();
+            println!("after {prefix} tokens: loss {} plain, {} recomputed", scalar(&plain), scalar(&ck));
+            assert!((scalar(&plain) - scalar(&ck)).abs() < 1e-4);
+            let (mut worst, mut n) = (0f32, 0);
+            for (a, b) in pack.factors.iter().flatten() {
+                for v in [a, b] {
+                    let (p, c) = (gp.get(v).expect("plain gradient"), gc.get(v).expect("recomputed gradient"));
+                    let scale = scalar(&p.abs().unwrap().max_all().unwrap()).max(1e-12);
+                    worst = worst.max(scalar(&(p - c).unwrap().abs().unwrap().max_all().unwrap()) / scale);
+                    n += 1;
+                }
+            }
+            println!("  {n} factors: largest gradient difference {worst:e} of the gradient's largest entry");
+            assert!(worst < 1e-3, "{worst}");
         }
     }
 

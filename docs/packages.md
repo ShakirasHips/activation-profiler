@@ -665,6 +665,21 @@ other; Canadian accounts with invented minimums); the fact check (`runs/logs/nex
 100 questions) false claims a reply 1.38 → 1.24 without Think and 1.14 → 1.33 with it, all within noise. Think is on
 by default on a desktop, and nothing is clearly better: not released, the live packages stay (Claude's call).
 
+**Packages for the 2B and 4B: each layer run again in the backward pass** (2026-11-08, issue #50, `pack-train
+--recompute`, `pack-dpo --recompute`, `Model::backward_checkpointed`). A training step on Qwen3.5-2B ran the 24 GB GPU
+out at 512 and at 384 tokens (its DeltaNet layers are twice the 0.8B's width; `--gpu-paging` took 20 GB of RAM and was
+killed), and at 320 the documents package's held-out conversations left no reply in their first window to score. With
+`--recompute` the forward pass keeps only each layer's input (the layers run detached, one after another), the loss's
+gradient is taken at the last layer's output, and the layers run again last first, each given the gradient of what it
+put out (a loss `Σ output · gradient` whose backward pass gives the factors' share and the layer's input's gradient).
+Only the package's factors' gradients are kept from each part: each part's pass also works out the frozen weights'
+(the vendored candle computes them unless told not to), which are let go with it; kept to the end, as a first version
+did, they ran the GPU out again. A piece read after context (`--long`) has every layer run from the context as it was
+before the step (the cache is cloned for each run; attention joins its keys to a copy, a DeltaNet replaces its state).
+On the 0.8B (CPU, f32) the loss and all 312 factors' gradients are exactly the plain backward pass's, for a window alone
+and for a piece after 96 tokens of context (`qwen35_recompute_matches_plain_backward`). On the 2B at 512 tokens a step
+holds about 5.4 GB in use (the pool reserving up to 9.9), and 60 steps took 66 s with the load and checks.
+
 **Third-party benchmarks** (`pack-truthfulqa`, `pack-ifeval`), since the judge is the teacher's own model.
 `python3 -I scripts/fetch_evals.py data` writes TruthfulQA's 817 multiple-choice questions (with
 lm-evaluation-harness's six-question preamble and each question's category) and IFEval's 541 prompts.

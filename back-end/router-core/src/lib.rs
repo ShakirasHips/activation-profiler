@@ -87,6 +87,11 @@ pub struct RouterFile {
     /// Set by `publish`: the package each domain is answered with.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub packages: BTreeMap<String, Published>,
+    /// Set by `publish` (`--model-packs`): other base models' own packages, by model (its Hugging Face name, as
+    /// base.json's `others` give it) and domain, which the chat page answers with when that model is chosen. Routing
+    /// reads `packages` alone; a domain a model has no package for is answered by that model alone.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub models: BTreeMap<String, BTreeMap<String, Published>>,
 }
 
 /// A package as published: `path` (relative to the server, named by a hash of its contents so it can be cached

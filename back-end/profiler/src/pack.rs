@@ -456,6 +456,9 @@ pub struct TrainSettings {
     pub save_every: usize,
     /// Memory layers to add, and how to train them.
     pub memory: Option<MemorySettings>,
+    /// Qwen3.5: keep only each layer's input in a step's forward pass and run the layer again in the backward pass
+    /// (`Model::backward_checkpointed`): one layer's intermediates at a time, for a third more work a step.
+    pub recompute: bool,
 }
 
 /// How `train` adds and trains a package's memory layers.
@@ -668,32 +671,39 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
         // Qwen3.5 at 512 tokens they take most of a 24 GB GPU).
         let l = {
             let masks = on_base(pack.masks_traced(nl, COMPUTE, !pack.memory.is_empty(), false)?);
-            let logits = if prefix.is_empty() {
-                model.grad = true;
-                let l = model.forward(&ids, &masks, None)?;
-                model.grad = false;
-                l
-            } else {
-                // The pieces before this one, read as context only: their keys, values and DeltaNet states hold no
-                // graph, so the step costs what a window costs, and this piece's tokens are trained after them.
-                let mut cache = KvCache::new();
-                model.forward_cached(&Tensor::new(prefix, &dev)?.unsqueeze(0)?, &on_base(pack.masks_detached(nl, COMPUTE)?), &mut cache)?;
-                cache.detach()?;
-                model.grad = true;
-                let l = model.forward_cached(&ids, &masks, &mut cache)?;
-                model.grad = false;
-                l
-            };
-            let (nll, n) = masked_nll(&logits, &ids, &scored)?;
-            let loss = match &teacher {
-                Some(t) => {
-                    let kl = masked_kl(&logits, &t.forward(&ids, &Masks::none(t.cfg.num_hidden_layers), None)?.detach(), &scored)?;
-                    ((kl * s.kd)? + ((nll / n)? * (1.0 - s.kd))?)?
+            // The pieces before this one, read as context only: their keys, values and DeltaNet states hold no
+            // graph, so the step costs what a window costs, and this piece's tokens are trained after them.
+            let mut cache = None;
+            if !prefix.is_empty() {
+                let mut c = KvCache::new();
+                model.forward_cached(&Tensor::new(prefix, &dev)?.unsqueeze(0)?, &on_base(pack.masks_detached(nl, COMPUTE)?), &mut c)?;
+                c.detach()?;
+                cache = Some(c);
+            }
+            let mut loss_of = |logits: &Tensor| -> candle_core::Result<Tensor> {
+                let (nll, n) = masked_nll(logits, &ids, &scored).map_err(|e| candle_core::Error::Msg(format!("{e:#}")))?;
+                match &teacher {
+                    Some(t) => {
+                        let kl = masked_kl(logits, &t.forward(&ids, &Masks::none(t.cfg.num_hidden_layers), None)?.detach(), &scored).map_err(|e| candle_core::Error::Msg(format!("{e:#}")))?;
+                        (kl * s.kd)? + ((nll / n)? * (1.0 - s.kd))?
+                    }
+                    // At least 1, so a window with nothing to score gives no loss rather than NaN.
+                    None => nll / n.maximum(1f32)?,
                 }
-                // At least 1, so a window with nothing to score gives no loss rather than NaN.
-                None => (nll / n.maximum(1f32)?)?,
             };
-            let grads = loss.backward()?;
+            model.grad = true;
+            let step_out = if s.recompute {
+                model.backward_checkpointed(&ids, &masks, cache.as_ref(), &vars, &mut loss_of)
+            } else {
+                let logits = match cache.as_mut() {
+                    None => model.forward(&ids, &masks, None),
+                    Some(c) => model.forward_cached(&ids, &masks, c),
+                };
+                logits.and_then(|l| loss_of(&l)).and_then(|loss| Ok((loss.backward()?, loss))).map(|(g, l)| (l, g))
+            };
+            model.grad = false;
+            let (loss, grads) = step_out?;
+            drop(cache);
             opt.step(&grads)?;
             if let Some(ms) = &s.memory {
                 // Reads up to each window's last scored token: later ones (padding) change no loss.
@@ -728,7 +738,7 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
             ev(Event::Status(format!("step {step}/{}: loss {:.4} (ppl {:.3}){mem}", s.steps, avg.unwrap(), avg.unwrap().exp())));
         }
         if step % s.eval_every == 0 || step == s.steps {
-            let ppl = perplexity(&model, &on_base(pack.masks(nl, COMPUTE)?), val)?;
+            let ppl = perplexity(&model, &on_base(pack.masks_detached(nl, COMPUTE)?), val)?;
             let saved = ppl < best.0;
             if saved {
                 best = (ppl, step);
@@ -755,7 +765,7 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
     }
     ev(Event::Status("Measuring the test half".into()));
     let base_ppl = perplexity(&model, &none, test)?;
-    let ppl = perplexity(&model, &on_base(pack.masks(nl, COMPUTE)?), test)?;
+    let ppl = perplexity(&model, &on_base(pack.masks_detached(nl, COMPUTE)?), test)?;
     let info = info(base_ppl, ppl, steps_run);
     pack.save(&s.out, &info)?;
     ev(Event::Status(format!("Test half: perplexity {base_ppl:.3} -> {ppl:.3} ({:+.1}%), best step {}; saved {}", 100.0 * (ppl / base_ppl - 1.0), best.1, s.out.display())));

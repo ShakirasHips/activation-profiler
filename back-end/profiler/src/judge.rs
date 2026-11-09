@@ -727,7 +727,14 @@ pub fn catalog(
         "mmlu_general": mmlu.get("general"),
         // Over every question: the fact check alone and with the packages, and Claude's blind verdicts.
         "facts": evals.get("facts").map(|f| json!({ "base": f["base"], "with": f["with"] })),
-        "blind": evals.get("blind"),
+        // The verdicts without who read them (the site doesn't name the reader).
+        "blind": evals.get("blind").map(|b| {
+            let mut b = b.clone();
+            if let Some(o) = b.as_object_mut() {
+                o.remove("judge");
+            }
+            b
+        }),
         "domains": rows,
     }))
 }
