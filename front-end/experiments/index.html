@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Experiments · tiny-ai</title>
+<meta name="application-name" content="tiny-ai">
+<meta name="description" content="Everything tried while building tiny-ai, with what each experiment measured and whether it shipped: training recipes, teachers, the router, speed in the browser.">
+<link rel="canonical" href="https://tiny-ai.duckii.dev/experiments/">
+<meta property="og:title" content="Experiments · tiny-ai">
+<meta property="og:description" content="Everything tried while building tiny-ai, with what each experiment measured and whether it shipped.">
+<meta property="og:site_name" content="tiny-ai">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://tiny-ai.duckii.dev/experiments/">
+<meta property="og:image" content="https://tiny-ai.duckii.dev/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="An ASCII duck beside a tiny-ai chat answering a question.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0b0e12" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f2efe6" media="(prefers-color-scheme: light)">
+<link rel="preload" href="/fonts/geist-mono-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/site.css">
+<script>try{var t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<style>
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 0; }
+  .filters button { font-size: 0.78rem; padding: 3px 10px; }
+  .filters button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); background: var(--accent-dim); }
+  .group { margin: 34px 0 0; }
+  .group h2 { margin: 0 0 6px; }
+  .group > p { margin: 0 0 6px; max-width: 78ch; }
+  .exp { padding: 14px 0 12px; border-bottom: 1px dashed var(--line); }
+  .exp h3 { margin: 0 0 4px; font-size: 0.95rem; color: var(--strong); display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
+  .exp p { margin: 0; font-size: 0.86rem; max-width: 78ch; }
+  .exp .chip { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 400; white-space: nowrap; }
+  .chip.s-live { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .chip.s-no { border-color: var(--error-line); color: var(--error); }
+  .chip.s-open, .chip.s-run { border-color: var(--accent-line); color: var(--accent); }
+  .chip.s-built { color: var(--muted); }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="Pages"><div><span class="brand">tiny-ai</span><a href="/">Chat</a><a href="/packages/">Packages</a><a href="/experiments/" aria-current="page">Experiments</a><a href="/about/">About</a></div></nav>
+<main>
+  <header>
+    <pre class="duck" aria-hidden="true">  __
+&lt;(o )___
+ ( ._&gt; /
+  `---'</pre>
+    <div>
+      <p class="kicker">34 experiments &middot; what worked and what didn't</p>
+      <h1>Experiments</h1>
+      <p class="lede">What we have tried while building tiny-ai, with what each one measured. Most things don't help;
+        those are listed too.</p>
+    </div>
+  </header>
+
+  <div class="filters" id="filters" aria-label="Show"><button data-f="" aria-pressed="true">All <span class="muted">34</span></button><button data-f="live" aria-pressed="false">On the site <span class="muted">13</span></button><button data-f="no" aria-pressed="false">Didn't help <span class="muted">15</span></button><button data-f="open" aria-pressed="false">Unsettled <span class="muted">2</span></button><button data-f="built" aria-pressed="false">Measured <span class="muted">4</span></button></div>
+
+  <section class="group">
+    <h2>Teaching the model to write programs</h2>
+    <p class="muted small">The JavaScript package is scored on 200 requests it has never seen: one answer each, run in a browser, and counted when the page shows something and changes when it is used. The live package scores 83. Two trainings that differ only in their random seed land about 13 apart, so smaller differences mean nothing.</p>
+    <article class="exp" data-s="built">
+      <h3>Asking four times and keeping one that works <span class="chip s-built">Measured</span></h3>
+      <p>The same package, asked four times for each request: one answer taken at random works for about 66 of the 200, and at least one of the four works for 136. The only gain here that is clearly outside the noise. The model can write the working program; it just doesn&#x27;t write it first. In a coding tool we are building, a page that fails in the browser is thrown away and written again: 2 of 10 pages worked on the first try, 5 of 10 within four.</p>
+    </article>
+    <article class="exp" data-s="open">
+      <h3>Training for twice as long <span class="chip s-open">Unsettled</span></h3>
+      <p>A bigger package (rank 16) trained for 20,000 steps scored 99, against 83 to 86 for three trainings of 10,000. One training only, so not settled.</p>
+    </article>
+    <article class="exp" data-s="open">
+      <h3>A second training target (JEPA) <span class="chip s-open">Unsettled</span></h3>
+      <p>Besides predicting the next word, the model is pulled towards its own picture of a program that answers the request. At 10,000 steps it scored 101, 92 and 88 against 83, 83 and 86 without it; the gain shrank with each seed (18, 9, 2) and fell short of significance (p = 0.06). At 20,000 steps it was worse than plain training: 79 to 82 against 99. It also costs more per step.</p>
+    </article>
+    <article class="exp" data-s="no">
+      <h3>A stronger teacher <span class="chip s-no">Didn't help</span></h3>
+      <p>The package learns from a bigger model&#x27;s programs. The teacher we use writes working programs for 117 of the 200 requests; a larger hosted model manages 167. Trained on the larger model&#x27;s programs the package got worse, 58 and 62: they are 1.7 times as long, and the small model, copying their length, ran on in loops. With only that teacher&#x27;s short programs it scored 80, and with both teachers&#x27; together 86. No gain from the better teacher.</p>
+    </article>
+    <article class="exp" data-s="no">
+      <h3>Teaching it to prefer its own working programs (DPO) <span class="chip s-no">Didn't help</span></h3>
+      <p>The package answered 3,270 training requests four times each; 32% of the 13,080 programs worked, and every request with one working and one failing answer became a pair to learn a preference from. The pairs only fitted our graphics card at 640 tokens, which kept the short programs alone, and the result scored 41: it now ran on where a long program was wanted. Not a fair test of the idea.</p>
+    </article>
+    <article class="exp" data-s="no">
+      <h3>Keeping the words code is written in <span class="chip s-no">Didn't help</span></h3>
+      <p>The chat&#x27;s model has its vocabulary cut to the tokens English uses, which drops pieces of code such as .getElementById, so packages learn to spell them out. With those tokens kept, the same training scored 75 and 84, against 84 and 80: the same.</p>
+    </article>
+    <article class="exp" data-s="no">
+      <h3>Changing only part of each layer <span class="chip s-no">Didn't help</span></h3>
+      <p>A package that changes only the attention scored 67, clearly worse. One that changes only the feed-forward part scored 96 and 83, the same as changing everything, within the seed spread.</p>
+    </article>
+    <article class="exp" data-s="no">
+      <h3>Replacing whole layers <span class="chip s-no">Didn't help</span></h3>
+      <p>Four middle layers&#x27; feed-forward matrices changed outright, not through a small update: 24.8 MB where the live package is under 1 MB. It scored 73, and 81 with the second training target.</p>
+    </article>
+    <article class="exp" data-s="no">
+      <h3>A layer of its own <span class="chip s-no">Didn't help</span></h3>
+      <p>A copy of one layer is added to the model, silent to begin with, for the package to train. 82: the same.</p>
+    </article>
+    <article class="exp" data-s="no">
+      <h3>One package for each kind of program <span class="chip s-no">Didn't help</span></h3>
+      <p>Programs drawn on a canvas and apps made of buttons and lists are taught as two fixed shapes. Two specialist packages, with every test request sent to the right one, scored 89, against 84 and 80 for the one package that does both: inside the seed spread, and a real router would send some requests to the wrong one.</p>
+    </article>
+    <article class="exp" data-s="built">
+      <h3>The models with no package <span class="chip s-built">Measured</span></h3>
+      <p>On the same 200 requests the 0.8B alone scores 0, the 2B 52 and the 4B 81: the 0.8B with its package is level with a model five times its size without one.</p>
+    </article>
+    <article class="exp" data-s="live">
+      <h3>Programs in one shape <span class="chip s-live">On the site</span></h3>
+      <p>The teacher writes every program in one of two fixed layouts, so the package learns a shape to fill in. Of 64 answers to eight test requests, 17 to 18 show something and change when used; the package before managed 3.</p>
+    </article>
+    <article class="exp" data-s="live">
+      <h3>The repetition guard was bending code <span class="chip s-live">On the site</span></h3>
+      <p>The guard that stops a reply repeating itself was changing names in code (canvas.getContext became canvas.getContext &#x27;2d&#x27;, ball.radius became ball.Radius), which was most of why programs failed. Inside code it now counts only long repeats: 3 working answers of 64 became 13.</p>
+    </article>
+    <article class="exp" data-s="no">
+      <h3>Preferring code that runs (DPO) <span class="chip s-no">Didn't help</span></h3>
+      <p>An earlier round paired answers whose code ran with ones whose code threw an error. It undid something else the package had learnt, asking for code that was never pasted, and was not released.</p>
+    </article>
+  </section>
+  <section class="group">
+    <h2>Packages for subjects</h2>
+    <p class="muted small">Small add-ons the chat model pulls in by subject, each trained on a bigger model&#x27;s answers.</p>
+    <article class="exp" data-s="live">
+      <h3>Subject packages <span class="chip s-live">On the site</span></h3>
+      <p>On 550 questions as people type them, packages cut the model&#x27;s false claims from 3.56 an answer to 1.50 (43% of claims to 22%).</p>
+    </article>
+    <article class="exp" data-s="live">
+      <h3>Learning from its own judged answers <span class="chip s-live">On the site</span></h3>
+      <p>Each package answers training questions twice, a judge rates both, and the package is trained to prefer the better. On the model the site ran before, the judge&#x27;s mean went from 6.87 to 7.43.</p>
+    </article>
+    <article class="exp" data-s="no">
+      <h3>Notes looked up for each question <span class="chip s-no">Didn't help</span></h3>
+      <p>Passages from Wikipedia given with the question help when the passage holds the answer, and nothing we tried picks those questions out. On short typed questions answers with notes were judged 0.59 worse, so the chat gives none.</p>
+    </article>
+    <article class="exp" data-s="no">
+      <h3>Teaching it to say it isn&#x27;t sure <span class="chip s-no">Didn't help</span></h3>
+      <p>Packages trained to hedge rather than guess: nothing measurable on 991 questions. Not released.</p>
+    </article>
+    <article class="exp" data-s="no">
+      <h3>Retraining the packages on the edited model <span class="chip s-no">Didn't help</span></h3>
+      <p>After the model was edited to stop its thinking going round in circles, ten packages were trained again on it: within noise on the judge, the blind reading and the fact check. Not released.</p>
+    </article>
+    <article class="exp" data-s="no">
+      <h3>A learned writer of facts <span class="chip s-no">Didn't help</span></h3>
+      <p>A small network that writes a new fact into the model&#x27;s memory in one go, in place of several optimisation steps per fact. Three designs all failed: the best recalled 27.5% where step-by-step writing recalls 94.5%.</p>
+    </article>
+  </section>
+  <section class="group">
+    <h2>The router</h2>
+    <p class="muted small">Which package a question gets, decided from a vector of the question that never leaves as text.</p>
+    <article class="exp" data-s="live">
+      <h3>A trained classifier beside the centroids <span class="chip s-live">On the site</span></h3>
+      <p>On 376 requests as people type them the classifier picks the right subject for 92.0%, where nearest-centroid matching alone got 78.7%.</p>
+    </article>
+    <article class="exp" data-s="live">
+      <h3>Small talk as a subject of its own <span class="chip s-live">On the site</span></h3>
+      <p>Chit-chat used to go to the model alone; it now goes to a small-talk package.</p>
+    </article>
+  </section>
+  <section class="group">
+    <h2>The model in the browser</h2>
+    <p class="muted small">Making a language model small and fast enough to run in a web page.</p>
+    <article class="exp" data-s="live">
+      <h3>Stopping thinking that goes round in circles <span class="chip s-live">On the site</span></h3>
+      <p>Two small changes to the model&#x27;s weights, found from its own looping thoughts. Its thinking now ends by itself, it is given three times as many tokens to think in, and with thinking on the judge rates the model 0.29 higher.</p>
+    </article>
+    <article class="exp" data-s="live">
+      <h3>Bigger models in the settings <span class="chip s-live">On the site</span></h3>
+      <p>The 2B (about 1 GB) and the 4B (about 2.3 GB) run in the page too. The 2B needed its own edit against looping thoughts: 5 of 22 of them ended by themselves before it, 20 of 22 after.</p>
+    </article>
+    <article class="exp" data-s="live">
+      <h3>Faster on the processor <span class="chip s-live">On the site</span></h3>
+      <p>Threads, half-precision memory, 8-bit inputs to the 4-bit products, and drafting the token after next: about 78 tokens a second in Chromium on a desktop processor, and still 69 after 4,293 positions, where it was 27.</p>
+    </article>
+    <article class="exp" data-s="live">
+      <h3>Faster on the graphics card <span class="chip s-live">On the site</span></h3>
+      <p>The kernels that kept the card waiting on memory rewritten, and each step encoded while the last runs: about 500 tokens a second on an RTX 4090 and 44 on a laptop-class Radeon; prompts are read 2.2 and 5 times faster.</p>
+    </article>
+    <article class="exp" data-s="live">
+      <h3>Scales stored as a byte <span class="chip s-live">On the site</span></h3>
+      <p>Each group of 4-bit weights shares a scale; storing it as a byte into a table costs nothing in quality and took the file from 379 MB to 364.</p>
+    </article>
+    <article class="exp" data-s="no">
+      <h3>Three bits in place of four <span class="chip s-no">Didn't help</span></h3>
+      <p>Too costly on any kind of matrix: on the attention alone the distance from the original model grew from 0.060 to 0.080.</p>
+    </article>
+    <article class="exp" data-s="no">
+      <h3>Healing the rounded weights <span class="chip s-no">Didn't help</span></h3>
+      <p>Fine-tuning the 4-bit weights back towards the original recovered a tenth of what rounding cost. Not worth shipping.</p>
+    </article>
+    <article class="exp" data-s="no">
+      <h3>The small model drafting for a bigger one <span class="chip s-no">Didn't help</span></h3>
+      <p>The 0.8B guessing ahead for the 2B: 1.35 times faster at best on the processor, and slower on the graphics card. Not built.</p>
+    </article>
+    <article class="exp" data-s="built">
+      <h3>Against other ways to run it in a browser <span class="chip s-built">Measured</span></h3>
+      <p>The same model in two widely used browser runtimes: on a desktop processor ours writes 95 tokens a second and the slower of them 2.7; on the Radeon, 40 against 17.</p>
+    </article>
+  </section>
+  <section class="group">
+    <h2>What the chat can make</h2>
+    <article class="exp" data-s="live">
+      <h3>Documents from a layout it writes <span class="chip s-live">On the site</span></h3>
+      <p>The model writes a document as a small layout language (sections, charts, columns, no positions) and the page lays it out as a PDF, Word file or slides. 2,000 real documents and 2,000 designs go through it and back keeping over 90% of their words; with its package, 233 of 235 held-out documents were fit to use, against 17 without.</p>
+    </article>
+    <article class="exp" data-s="live">
+      <h3>Pages changed after they were written <span class="chip s-live">On the site</span></h3>
+      <p>A follow-up such as &quot;make it blue&quot; used to get a new page; trained on changed pages, the model kept the page 28 times of 36, where it had kept it 15.</p>
+    </article>
+    <article class="exp" data-s="built">
+      <h3>Tools in the page <span class="chip s-built">Measured</span></h3>
+      <p>The time, sums and unit conversions, timers, dice: the model says whether a question wants one and the page runs it. 27 of 27 tool questions answered right, and none of 11 others called one.</p>
+    </article>
+  </section>
+
+  <p class="muted small" style="margin-top:28px">Last updated 13 November 2026. Scores from one training are marked as unsettled:
+  the same training with another random seed can land 13 programs in 200 away.</p>
+</main>
+<footer class="sitefoot"><span>tiny-ai.duckii.dev</span><span>The model runs on your device</span><a href="/about/">About</a></footer>
+<script type="module">
+  import { headDuck } from '/guesser/head-duck.js';
+  headDuck();
+  // The buttons show one kind of outcome; a group with none left is put away with them.
+  const buttons = [...document.querySelectorAll('#filters button')];
+  for (const b of buttons) b.addEventListener('click', () => {
+    for (const o of buttons) o.setAttribute('aria-pressed', String(o === b));
+    for (const e of document.querySelectorAll('.exp')) e.classList.toggle('hidden', !!b.dataset.f && e.dataset.s !== b.dataset.f);
+    for (const g of document.querySelectorAll('.group')) g.classList.toggle('hidden', !g.querySelector('.exp:not(.hidden)'));
+  });
+</script>
+<script type="module" src="/site.js"></script>
+</body>
+</html>

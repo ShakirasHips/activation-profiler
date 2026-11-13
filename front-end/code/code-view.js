@@ -167,7 +167,7 @@ function build(root) {
   if (EMBED) {
     const tab = button('New tab', { title: 'Open this in a tab of its own' });
     tab.onclick = () => {
-      window.open(`/code/${location.hash}`, '_blank');
+      window.open(`/code/index.html${location.hash}`, '_blank');
       tell('close');
     };
     const close = button('Close', { title: 'Close the code beside the chat' });

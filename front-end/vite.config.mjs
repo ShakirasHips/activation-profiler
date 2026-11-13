@@ -11,7 +11,7 @@ import { defineConfig } from 'vite';
 import { wgslMin } from './wgsl-min.mjs';
 
 const root = import.meta.dirname;
-const PAGES = ['chat/chat.html', 'packages/index.html', 'about/index.html', 'code/index.html', 'memtest/index.html', '404.html'];
+const PAGES = ['chat/chat.html', 'packages/index.html', 'about/index.html', 'experiments/index.html', 'code/index.html', 'memtest/index.html', '404.html'];
 // SITE_PAGES (a list such as chat,code: each page by its folder, 404 for 404.html) builds only those (the Hugging Face
 // copy is the chat and the code page its Run opens), and the bar links to no page left out.
 const ONLY = process.env.SITE_PAGES?.split(',').map((x) => x.trim());

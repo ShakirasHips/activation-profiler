@@ -229,6 +229,29 @@ async function main() {
     console.log(`${PROMPTS.length} prompts in ${args[0]}/js/train.jsonl`);
     return;
   }
+  if (cmd === 'page') {
+    // One HTML file as it is on disk (the coding agent's check of a page it wrote, agent/): its local scripts and
+    // stylesheets are put inline, it is run and used as `probe` does, and the result is one line of JSON:
+    // {works, why, console}.
+    const { dirname, join } = await import('path');
+    const { existsSync } = await import('fs');
+    const dir = dirname(args[0]);
+    const local = (name) => (/^[a-z]+:|^\/\//i.test(name) ? null : join(dir, name.split(/[?#]/)[0]));
+    let html = readFileSync(args[0], 'utf8');
+    html = html.replace(/<script\b([^>]*)\bsrc=["']([^"']+)["']([^>]*)>\s*<\/script>/gi, (all, a, src, b) => {
+      const f = local(src);
+      return f && existsSync(f) ? `<script${a}${b}>\n${readFileSync(f, 'utf8')}\n</script>` : all;
+    });
+    html = html.replace(/<link\b[^>]*\bhref=["']([^"']+\.css)["'][^>]*>/gi, (all, href) => {
+      const f = local(href);
+      return f && existsSync(f) ? `<style>\n${readFileSync(f, 'utf8')}\n</style>` : all;
+    });
+    const browser = await chromium.launch();
+    const r = await check(browser, '```html\n' + html + '\n```', GENERIC);
+    await browser.close();
+    console.log(JSON.stringify({ works: !!r.works, why: r.why ?? null, console: (r.console ?? []).slice(0, 3) }));
+    return;
+  }
   if (cmd === 'probe') {
     // Training conversations ({messages}): kept when the last reply's program does something (GENERIC).
     const [src, dst] = args;
@@ -249,6 +272,8 @@ async function main() {
     const why = {};
     for (const r of res) if (!r.works) { const k = r.why.slice(0, 50); why[k] = (why[k] ?? 0) + 1; }
     console.log(`${src}: kept ${kept.length} of ${rows.length}`);
+    // PROBE_WHY=<file>: each conversation's result, a line each ({works, why}), for scripts/web_repair.py.
+    if (process.env.PROBE_WHY) writeFileSync(process.env.PROBE_WHY, res.map((r) => JSON.stringify({ works: !!r.works, why: r.why ?? null, console: (r.console ?? []).slice(0, 3) })).join('\n') + '\n');
     for (const [k, n] of Object.entries(why).sort((a, b) => b[1] - a[1]).slice(0, 10)) console.log(`  ${n}  ${k}`);
     return;
   }
@@ -294,7 +319,7 @@ async function main() {
   if (cmd !== 'score') throw new Error('usage: web_behave.mjs prompts <folder> | score <answers.jsonl>... [--show] | fixround <state> <fixes|-> <state out> <questions folder>');
   const show = args.includes('--show');
   const files = args.filter((a) => a !== '--show');
-  const rows = files.flatMap((f) => readJsonl(f).map((r) => {
+  const rows = files.flatMap((f) => readJsonl(f).map((r, n) => {
     const q = r.question ?? r.messages?.find((m) => m.role === 'user')?.content ?? '';
     const answer = r.answer ?? r.messages?.filter((m) => m.role === 'assistant').at(-1)?.content ?? '';
     // Answers of several runs share package names: each is told by its file's folder when more than one file is read
@@ -303,7 +328,7 @@ async function main() {
     const sameFolder = new Set(files.map((x) => x.split('/').at(-2))).size < files.length;
     const where = sameFolder ? f.split('/').at(-1).replace(/\.jsonl$/, '') : f.split('/').at(-2);
     const setup = files.length > 1 ? `${where}:${who}` : who;
-    return { spec: PROMPTS.find((p) => p.prompt.trim() === q.trim()), answer, setup };
+    return { spec: PROMPTS.find((p) => p.prompt.trim() === q.trim()), answer, setup, file: f, n };
   })).filter((r) => r.spec);
   const browser = await chromium.launch();
   const res = new Array(rows.length);
@@ -315,6 +340,8 @@ async function main() {
     }
   }));
   await browser.close();
+  // BEHAVE_OUT=<file>: each answer's result ({file, n: its line, prompt, works, why}).
+  if (process.env.BEHAVE_OUT) writeFileSync(process.env.BEHAVE_OUT, rows.map((r, i) => JSON.stringify({ file: r.file, n: r.n, prompt: r.spec.id, works: !!res[i].works, why: res[i].why ?? null })).join('\n') + '\n');
   const setups = [...new Set(rows.map((r) => r.setup))].sort();
   console.log(['prompt', ...setups].map((x, i) => (i ? x.padStart(Math.max(12, x.length + 2)) : x.padEnd(16))).join(''));
   for (const p of PROMPTS) {

@@ -20,6 +20,7 @@ mod paging;
 mod router;
 mod search;
 mod serve;
+mod chat_serve;
 mod sparsity;
 mod tiny;
 mod train;
@@ -110,6 +111,11 @@ enum Cmd {
     /// Train a domain package: a LoRA update to every matrix of a chat model, on one domain's conversations,
     /// with the model frozen. Use --seq-len 1024 (conversations are packed whole into windows of that length).
     PackTrain(PackTrainArgs),
+    /// How much a model already knows, where a reply would start, of what the reply will be: trains only the
+    /// joint-embedding term's head on a frozen model and scores held-out requests; with --answers, scores candidates.
+    ViewProbe(ViewProbeArgs),
+    /// The frozen base's states of whole replies, written out (does a state say a program works?)
+    ViewDump(ViewDumpArgs),
     /// Score packages on held-out conversations: the base, each package alone, and all of them mixed.
     PackEval(PackEvalArgs),
     /// Build the package router: centroids of each domain's user turns, embedded with a static embedding
@@ -175,6 +181,9 @@ enum Cmd {
     /// Serve the published site (the chat page, its model, the packages) and the router's POST /route here, as the
     /// cloud does, on http://localhost:<port>.
     Serve(ServeArgs),
+    /// Serve a model (with packages, if given) as an OpenAI-style chat endpoint, POST /v1/chat/completions, on this
+    /// machine: what `agent/` and any other OpenAI client talks to.
+    ChatServe(ChatServeArgs),
     /// A store of passages (the teacher's answers, Wikipedia articles) embedded with the router's embedder, to give
     /// the model as notes in front of a question (`ask --notes`, pack-test's `+notes`).
     RetrieveBuild(RetrieveBuildArgs),
@@ -331,6 +340,27 @@ struct ChatExportArgs {
     /// Write the model as one of the site's other models (base.json's `others`, offered in the chat's settings) rather than the one the chat starts with; the published packages aren't for it
     #[arg(long)]
     as_other: bool,
+}
+
+#[derive(Args)]
+struct ChatServeArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Package folders that answer with the model (their next-token distributions averaged); none: the model alone.
+    #[arg(long, value_delimiter = ',')]
+    pack: Vec<PathBuf>,
+    #[arg(long, default_value_t = 8792)]
+    port: u16,
+    /// A reply's tokens at most, where the request gives no max_tokens.
+    #[arg(long, default_value_t = 2000)]
+    max_tokens: usize,
+    /// A package server whose router picks the packages for a request that asks (`"route"`): the live site when
+    /// given without a value. Packages are for the 0.8B the site runs.
+    #[arg(long, num_args = 0..=1, default_missing_value = "https://tiny-ai.duckii.dev")]
+    route: Option<String>,
+    /// Where routed packages are kept.
+    #[arg(long, default_value = "runs/packs-cache")]
+    cache: PathBuf,
 }
 
 #[derive(Args)]
@@ -523,6 +553,49 @@ struct RouteArgs {
 }
 
 #[derive(Args)]
+struct ViewDumpArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Conversations ({messages}) or pack-answer files, in the order their rows are written.
+    #[arg(long, value_delimiter = ',', required = true)]
+    files: Vec<PathBuf>,
+    #[arg(long, value_delimiter = ',', default_value = "8,16,24")]
+    layers: Vec<usize>,
+    /// The most tokens of a reply read.
+    #[arg(long, default_value_t = 2048)]
+    len: usize,
+    #[arg(long)]
+    out: PathBuf,
+}
+
+#[derive(Args)]
+struct ViewProbeArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Folder with train.jsonl: its requests with several replies are what the head learns from.
+    #[arg(long)]
+    data: PathBuf,
+    /// Read the requests under this package (default: the base alone).
+    #[arg(long)]
+    pack: Option<PathBuf>,
+    #[arg(long, default_value_t = 16)]
+    layer: usize,
+    /// The most tokens of a reply read.
+    #[arg(long, default_value_t = 320)]
+    len: usize,
+    #[arg(long, default_value_t = 2)]
+    min: usize,
+    #[arg(long, default_value_t = 3000)]
+    steps: usize,
+    /// pack-answer files whose answers to score against their questions.
+    #[arg(long, value_delimiter = ',')]
+    answers: Vec<PathBuf>,
+    /// Where the answers' cosines go (JSON lines).
+    #[arg(long)]
+    out: Option<PathBuf>,
+}
+
+#[derive(Args)]
 struct PackTrainArgs {
     #[command(flatten)]
     common: Common,
@@ -557,6 +630,53 @@ struct PackTrainArgs {
     /// one layer's intermediates at a time (a third more work). What lets the 2B and 4B train on a 24 GB GPU.
     #[arg(long)]
     recompute: bool,
+    /// Weight of a joint-embedding term beside the next-token loss (after LLM-JEPA): a step also reads one request
+    /// alone and one of its replies alone, and pulls what a small head makes of the state where the reply would start
+    /// toward the frozen base's mean state over that reply. 0: none.
+    #[arg(long, default_value_t = 0.0)]
+    jepa: f64,
+    /// The most tokens of a reply the joint-embedding term reads (the request may have the rest of --seq-len).
+    #[arg(long, default_value_t = 320)]
+    jepa_len: usize,
+    /// The joint-embedding term on every this-many-th step.
+    #[arg(long, default_value_t = 4)]
+    jepa_every: usize,
+    /// The layer whose output the joint-embedding term reads.
+    #[arg(long, default_value_t = 16)]
+    jepa_layer: usize,
+    /// Only requests the data answers at least this many times take part in the joint-embedding term.
+    #[arg(long, default_value_t = 2)]
+    jepa_min: usize,
+    /// The term as a contrast: a file of requests with programs written for each that work and that fail
+    /// (scripts/jepa_pairs.py); a request's state is brought to the working ones'.
+    #[arg(long)]
+    jepa_pairs: Option<PathBuf>,
+    /// The most tokens of a program read for the contrast's targets.
+    #[arg(long, default_value_t = 2048)]
+    jepa_code_len: usize,
+    /// Layers whose feed-forward matrices (gate, up, down) the package changes whole, e.g. 8,9,10,11: a block to
+    /// swap in, where the other matrices get --rank (0: nothing else). Not published yet: scored in Rust only.
+    #[arg(long, value_delimiter = ',')]
+    blocks: Vec<usize>,
+    /// The scale of a whole matrix's change: AdamW's step on it is --lr times this.
+    #[arg(long, default_value_t = pack::BLOCK_SCALE)]
+    block_scale: f64,
+    /// Go on from a copy saved on the way (--save-every: <out>-step<N>): its weights and the schedule from its step,
+    /// with the same options as the run it came from. The optimiser starts afresh behind 200 steps of warm-up, so
+    /// it is close to the run uninterrupted, not the same.
+    #[arg(long)]
+    resume: Option<PathBuf>,
+    /// Give the package's update only to these matrices (comma-separated): mixer (a layer's attention or DeltaNet
+    /// matrices), ffn (gate, up, down), or single names (q, k, v, o, qkv, z, out, g, gate, up, down). Default: all
+    #[arg(long, value_delimiter = ',')]
+    only: Vec<String>,
+    /// With --blocks: those layers' mixers' output projections whole too (attention's o, a DeltaNet's out), for a
+    /// layer added with its outputs zeroed (scripts/add_layer.py), which the package then owns
+    #[arg(long)]
+    block_mixer: bool,
+    /// Another order of the windows and other starting factors (29: as every package so far).
+    #[arg(long, default_value_t = 29)]
+    train_seed: u64,
     /// Learn from this model's next-token distribution (same tokenizer as --model, e.g.
     /// HuggingFaceTB/SmolLM2-1.7B-Instruct for the 360M).
     #[arg(long)]
@@ -1774,9 +1894,11 @@ fn main() -> Result<()> {
         Cmd::Tiny(args) => tiny(args),
         Cmd::WebExport(a) => web::export(&a.student, &a.out, a.eval.as_deref(), a.words, &a.trigram_text),
         Cmd::WordScore(a) => word_score(a),
+        Cmd::ViewDump(a) => pack::view_dump(&a.common, &a.files, &a.layers, a.len, &a.out, &mut |m| println!("{m}")),
+        Cmd::ViewProbe(a) => pack::view_probe(&pack::ProbeSettings { common: a.common, data: a.data, pack: a.pack, layer: a.layer, len: a.len, min: a.min, steps: a.steps, answers: a.answers, out: a.out }, &mut |m| println!("{m}")),
         Cmd::PackTrain(a) => {
             let domain = a.domain.clone().unwrap_or_else(|| a.data.file_name().map_or("domain".into(), |n| n.to_string_lossy().into_owned()));
-            let s = pack::TrainSettings { common: a.common, domain, data: a.data, rank: a.rank, steps: a.steps, batch: a.batch, lr: a.lr, eval_every: a.eval_every, out: a.out, base_bits: a.base_bits, long: a.long, recompute: a.recompute,
+            let s = pack::TrainSettings { common: a.common, domain, data: a.data, rank: a.rank, steps: a.steps, batch: a.batch, lr: a.lr, eval_every: a.eval_every, out: a.out, base_bits: a.base_bits, long: a.long, recompute: a.recompute, jepa: a.jepa, jepa_len: a.jepa_len, jepa_every: a.jepa_every, jepa_layer: a.jepa_layer, jepa_min: a.jepa_min, jepa_pairs: a.jepa_pairs, jepa_code_len: a.jepa_code_len, blocks: a.blocks, block_scale: a.block_scale, resume: a.resume, only: a.only, block_mixer: a.block_mixer, seed: a.train_seed,
                 teacher: a.teacher, kd: a.kd, text: a.text, text_share: a.text_share, save_every: a.save_every,
                 memory: (!a.mem_layers.is_empty()).then(|| pack::MemorySettings {
                     info: memory::MemoryInfo { layers: a.mem_layers, keys: a.mem_keys, heads: a.mem_heads, key_dim: a.mem_key_dim, value_dim: a.mem_value_dim, topk: a.mem_topk },
@@ -2053,6 +2175,7 @@ fn main() -> Result<()> {
             router::publish(&a.packs, &a.out, &evals, a.allow_worse, &model_packs, &mut |m| eprintln!("{m}"))
         }
         Cmd::Serve(a) => serve::run(&a.site, a.port),
+        Cmd::ChatServe(a) => chat_serve::run(a.common, a.pack, a.port, a.max_tokens, a.route, a.cache),
         Cmd::PackDpo(a) => dpo::train(&dpo::DpoSettings { common: a.common, pack: a.pack, pairs: a.pairs, out: a.out, steps: a.steps, beta: a.beta, lr: a.lr, window: a.window, recompute: a.recompute }),
         Cmd::RetrieveBuild(a) => retrieve::build(&retrieve::BuildSettings { router: a.router, qa: a.qa, docs: a.docs, key: a.key, chars: a.chars, notes_only: a.notes_only, out: a.out }),
         Cmd::RetrieveEval(a) => {

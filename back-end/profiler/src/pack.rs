@@ -54,6 +54,10 @@ const COMPUTE: DType = DType::BF16;
 /// The matrices a package can update, in the order its files list them: a Llama layer's seven, then a Qwen3.5
 /// DeltaNet's query-key-value, z and output projections and an attention layer's output gate (`Model::lora_shapes`).
 const MATRICES: [&str; 11] = ["q", "k", "v", "o", "gate", "up", "down", "qkv", "z", "out", "g"];
+/// A block's matrices: a layer's feed-forward part, changed whole (`Package::with_blocks`).
+const BLOCK_MATRICES: [&str; 3] = ["gate", "up", "down"];
+/// The scale of a whole matrix's change, unless the package says another.
+pub const BLOCK_SCALE: f64 = 0.05;
 
 #[derive(Deserialize)]
 struct Message {
@@ -137,6 +141,10 @@ pub struct Package {
     pub factors: Vec<Vec<(Var, Var)>>,
     /// Which matrix each of `factors[layer]` updates (in `MATRICES`' order).
     pub names: Vec<Vec<&'static str>>,
+    /// Which of `factors[layer]` are whole matrices (a block, `with_blocks`): `b` is the matrix's full change
+    /// `[out, in]`, `a` the identity (never trained, never saved), and its scale is `block_scale`.
+    pub full: Vec<Vec<bool>>,
+    pub block_scale: f64,
     pub memory_info: Option<MemoryInfo>,
     /// One per layer in `memory_info.layers`, in that order.
     pub memory: Vec<MemoryVars>,
@@ -161,7 +169,79 @@ impl Package {
             names.push(named);
         }
         // LoRA's alpha / rank with alpha = 2·rank.
-        Ok(Self { scale: 2.0, factors, names, memory_info: None, memory: Vec::new(), facts: None })
+        let full = names.iter().map(|n| vec![false; n.len()]).collect();
+        Ok(Self { scale: 2.0, factors, names, full, block_scale: BLOCK_SCALE, memory_info: None, memory: Vec::new(), facts: None })
+    }
+
+    /// A package whose feed-forward matrices (gate, up, down) in the layers `blocks` are changed whole, the other
+    /// matrices at `rank` (0: not at all). A whole matrix's change starts at zero and is scaled by `block_scale`,
+    /// so AdamW's step on it is the learning rate times that (a whole matrix wants a far smaller step than a
+    /// factor: at 3e-4 and 0.05, 1.5e-5 an element).
+    pub fn with_blocks(model: &Model, rank: usize, blocks: &[usize], block_scale: f64, dev: &Device) -> Result<Self> {
+        Self::with_blocks_of(model, rank, blocks, false, block_scale, dev)
+    }
+
+    /// `with_blocks`, and with `mixer` the layers' mixers' output projections (attention's `o`, a DeltaNet's `out`)
+    /// whole too: what a layer added with its outputs zeroed (scripts/add_layer.py) needs to say anything.
+    pub fn with_blocks_of(model: &Model, rank: usize, blocks: &[usize], mixer: bool, block_scale: f64, dev: &Device) -> Result<Self> {
+        let nl = model.cfg.num_hidden_layers;
+        if let Some(l) = blocks.iter().find(|&&l| l >= nl) {
+            bail!("no layer {l} to make a block of (the model has {nl})");
+        }
+        let mut pack = Self::new(model, rank, dev)?;
+        if blocks.is_empty() {
+            return Ok(pack);
+        }
+        if rank == 0 {
+            (pack.factors, pack.names, pack.full) = ((0..nl).map(|_| Vec::new()).collect(), vec![Vec::new(); nl], vec![Vec::new(); nl]);
+        }
+        for &l in blocks {
+            for (name, (out, inp)) in model.lora_shapes(l)?.into_iter().filter(|(n, _)| BLOCK_MATRICES.contains(n) || (mixer && ["o", "out"].contains(n))) {
+                let pair = (Var::from_tensor(&Tensor::eye(inp, DType::F32, dev)?)?, Var::from_tensor(&Tensor::zeros((out, inp), DType::F32, dev)?)?);
+                match pack.names[l].iter().position(|n| *n == name) {
+                    Some(j) => (pack.factors[l][j], pack.full[l][j]) = (pair, true),
+                    None => {
+                        pack.factors[l].push(pair);
+                        pack.names[l].push(name);
+                        pack.full[l].push(true);
+                    }
+                }
+            }
+        }
+        pack.block_scale = block_scale;
+        Ok(pack)
+    }
+
+    /// Leaves the package its whole matrices and, of the others, only the matrices named (`MATRICES`' names; "mixer": a layer's attention or DeltaNet
+    /// matrices, "ffn": its feed-forward ones), for asking which part of a layer a package needs.
+    pub fn keep_only(&mut self, only: &[String]) -> Result<()> {
+        let mut names: Vec<&str> = Vec::new();
+        for o in only {
+            match o.as_str() {
+                "mixer" => names.extend(["q", "k", "v", "o", "qkv", "z", "out", "g"]),
+                "ffn" => names.extend(BLOCK_MATRICES),
+                n if MATRICES.contains(&n) => names.push(MATRICES[MATRICES.iter().position(|m| *m == n).unwrap()]),
+                n => bail!("no matrix called {n} (mixer, ffn, or one of {MATRICES:?})"),
+            }
+        }
+        for l in 0..self.names.len() {
+            let keep: Vec<bool> = self.names[l].iter().zip(&self.full[l]).map(|(n, &full)| full || names.contains(n)).collect();
+            let mut k = keep.iter();
+            self.factors[l].retain(|_| *k.next().unwrap());
+            let mut k = keep.iter();
+            self.names[l].retain(|_| *k.next().unwrap());
+            let mut k = keep.iter();
+            self.full[l].retain(|_| *k.next().unwrap());
+        }
+        if self.factors.iter().all(Vec::is_empty) {
+            bail!("--only {only:?} leaves the package no matrix");
+        }
+        Ok(())
+    }
+
+    /// The layers with a whole matrix.
+    pub fn blocks(&self) -> Vec<usize> {
+        self.full.iter().enumerate().filter(|(_, f)| f.iter().any(|&x| x)).map(|(l, _)| l).collect()
     }
 
     /// Adds a new memory (values zero, so still no change) at each of `info.layers`.
@@ -173,7 +253,7 @@ impl Package {
     }
 
     pub fn params(&self) -> usize {
-        self.factors.iter().flatten().map(|(a, b)| a.elem_count() + b.elem_count()).sum::<usize>()
+        self.factors.iter().flatten().zip(self.full.iter().flatten()).map(|((a, b), &full)| if full { b.elem_count() } else { a.elem_count() + b.elem_count() }).sum::<usize>()
             + self.memory.iter().map(MemoryVars::params).sum::<usize>()
             + self.fact_tensors().iter().map(|(_, t)| t.elem_count()).sum::<usize>()
     }
@@ -187,7 +267,7 @@ impl Package {
 
     /// The variables AdamW trains: all but the memory values, which train sparsely.
     pub fn dense_vars(&self) -> Vec<Var> {
-        let mut v: Vec<Var> = self.factors.iter().flatten().flat_map(|(a, b)| [a.clone(), b.clone()]).collect();
+        let mut v: Vec<Var> = self.factors.iter().flatten().zip(self.full.iter().flatten()).flat_map(|((a, b), &full)| if full { vec![b.clone()] } else { vec![a.clone(), b.clone()] }).collect();
         v.extend(self.memory.iter().flat_map(MemoryVars::dense_vars));
         v
     }
@@ -225,8 +305,9 @@ impl Package {
         }
         for (l, (layer, names)) in self.factors.iter().zip(&self.names).enumerate() {
             let mut lora = LayerLora::default();
-            for (name, (a, b)) in names.iter().zip(layer) {
-                *lora.slot_mut(name).context("a matrix packages don't update")? = Some(Lora { a: a.as_tensor().to_dtype(dtype)?, b: b.as_tensor().to_dtype(dtype)?, scale: self.scale });
+            for ((name, (a, b)), &full) in names.iter().zip(layer).zip(&self.full[l]) {
+                let (a, scale) = if full { (a.as_tensor().detach(), self.block_scale) } else { (a.as_tensor().clone(), self.scale) };
+                *lora.slot_mut(name).context("a matrix packages don't update")? = Some(Lora { a: a.to_dtype(dtype)?, b: b.as_tensor().to_dtype(dtype)?, scale });
             }
             masks.lora[l] = Some(lora);
         }
@@ -237,10 +318,15 @@ impl Package {
         std::fs::create_dir_all(dir)?;
         let mut t = HashMap::new();
         for (l, layer) in self.factors.iter().enumerate() {
-            for (m, (a, b)) in self.names[l].iter().zip(layer) {
-                t.insert(format!("layers.{l}.{m}.a"), a.as_tensor().copy()?);
+            for ((m, (a, b)), &full) in self.names[l].iter().zip(layer).zip(&self.full[l]) {
+                if !full {
+                    t.insert(format!("layers.{l}.{m}.a"), a.as_tensor().copy()?);
+                }
                 t.insert(format!("layers.{l}.{m}.b"), b.as_tensor().copy()?);
             }
+        }
+        if !self.blocks().is_empty() {
+            t.insert("block_scale".into(), Tensor::new(&[self.block_scale as f32], &Device::Cpu)?);
         }
         for (k, v) in self.memory_tensors() {
             t.insert(k, v.as_tensor().copy()?);
@@ -260,9 +346,15 @@ impl Package {
         let mut t = HashMap::new();
         let mut named = Vec::new();
         for (l, layer) in self.factors.iter().enumerate() {
-            for (m, (a, b)) in self.names[l].iter().zip(layer) {
-                named.extend([(format!("layers.{l}.{m}.a"), a), (format!("layers.{l}.{m}.b"), b)]);
+            for ((m, (a, b)), &full) in self.names[l].iter().zip(layer).zip(&self.full[l]) {
+                if !full {
+                    named.push((format!("layers.{l}.{m}.a"), a));
+                }
+                named.push((format!("layers.{l}.{m}.b"), b));
             }
+        }
+        if !self.blocks().is_empty() {
+            t.insert("block_scale".into(), Tensor::new(&[self.block_scale as f32], &Device::Cpu)?);
         }
         let named: Vec<(String, &Tensor)> = named.into_iter().chain(self.memory_tensors()).map(|(k, v)| (k, v.as_tensor())).collect();
         // A fact book decides by cosine, which 4-bit keys would move by a few hundredths: keys and edits at f16,
@@ -301,12 +393,28 @@ impl Package {
             Ok(Var::from_tensor(&x)?)
         };
         // Each layer's matrices are the ones its file has (a Llama layer's seven; a Qwen3.5 layer's by its kind).
-        let names: Vec<Vec<&'static str>> = (0..info.layers).filter(|_| info.rank > 0).map(|l| MATRICES.iter().copied().filter(|m| t.contains_key(&format!("layers.{l}.{m}.a"))).collect()).collect();
+        // A whole matrix (a block) has no `a` in the file: the identity.
+        let blocks = t.contains_key("block_scale");
+        let names: Vec<Vec<&'static str>> = (0..info.layers).filter(|_| info.rank > 0 || blocks).map(|l| MATRICES.iter().copied().filter(|m| t.contains_key(&format!("layers.{l}.{m}.b"))).collect()).collect();
+        let full: Vec<Vec<bool>> = names.iter().enumerate().map(|(l, ms)| ms.iter().map(|m| !t.contains_key(&format!("layers.{l}.{m}.a"))).collect()).collect();
         let factors = names
             .iter()
             .enumerate()
-            .map(|(l, ms)| ms.iter().map(|m| Ok((get(format!("layers.{l}.{m}.a"))?, get(format!("layers.{l}.{m}.b"))?))).collect::<Result<Vec<_>>>())
+            .map(|(l, ms)| {
+                ms.iter()
+                    .zip(&full[l])
+                    .map(|(m, &whole)| {
+                        let b = get(format!("layers.{l}.{m}.b"))?;
+                        let a = if whole { Var::from_tensor(&Tensor::eye(b.dim(1)?, DType::F32, dev)?)? } else { get(format!("layers.{l}.{m}.a"))? };
+                        Ok((a, b))
+                    })
+                    .collect::<Result<Vec<_>>>()
+            })
             .collect::<Result<Vec<_>>>()?;
+        let block_scale = match t.get("block_scale") {
+            Some(x) => x.to_dtype(DType::F32)?.to_vec1::<f32>()?[0] as f64,
+            None => BLOCK_SCALE,
+        };
         let mut memory = Vec::new();
         for &l in info.memory.iter().flat_map(|m| &m.layers) {
             let k = |p: &str| format!("memory.{l}.{p}");
@@ -328,7 +436,7 @@ impl Package {
             }
             None => None,
         };
-        Ok((Self { scale: info.scale, factors, names, memory_info: info.memory.clone(), memory, facts }, info))
+        Ok((Self { scale: info.scale, factors, names, full, block_scale, memory_info: info.memory.clone(), memory, facts }, info))
     }
 
     /// The fact book's tensors with their names in the package's files (none while it is empty).
@@ -459,6 +567,401 @@ pub struct TrainSettings {
     /// Qwen3.5: keep only each layer's input in a step's forward pass and run the layer again in the backward pass
     /// (`Model::backward_checkpointed`): one layer's intermediates at a time, for a third more work a step.
     pub recompute: bool,
+    /// Weight of a joint-embedding term beside the next-token loss (0: none; after LLM-JEPA, arXiv 2509.14252): a step
+    /// also reads one request alone and one of the replies the data has for it alone, and pulls what a small head
+    /// (trained with the package, then thrown away) makes of the model's state where the reply would start toward the
+    /// frozen base's mean state over that reply (1 - their cosine, each side less a fixed mean).
+    pub jepa: f64,
+    /// The most tokens of a reply that term reads; a request may have what is left of `seq_len`.
+    pub jepa_len: usize,
+    /// The term on every this-many-th step.
+    pub jepa_every: usize,
+    /// The layer whose output both states are read from.
+    pub jepa_layer: usize,
+    /// What the order of the windows and the package's starting factors are drawn from (29: as every package so far).
+    pub seed: u64,
+    /// Only requests the data answers at least this many times take part: with 2, a request's target is any of
+    /// several programs written for it, so what they share and not one's wording.
+    pub jepa_min: usize,
+    /// The term as a contrast (`scripts/jepa_pairs.py`'s file: a request with programs written for it that work and
+    /// that fail): the request's state is brought to the working ones' and away from the failing ones' and others'.
+    pub jepa_pairs: Option<PathBuf>,
+    /// The most tokens of a program read for the contrast's targets.
+    pub jepa_code_len: usize,
+    /// Layers whose feed-forward matrices the package changes whole (`Package::with_blocks`), and that change's scale.
+    pub blocks: Vec<usize>,
+    pub block_scale: f64,
+    /// A copy saved on the way (`save_every`: `<out>-step<N>`) to go on from: its weights, the schedule from its
+    /// step, the optimiser afresh behind a short warm-up, and the term's head if the copy has one.
+    pub resume: Option<PathBuf>,
+    /// Only these matrices get the package's update (`Package::keep_only`); empty: all.
+    pub only: Vec<String>,
+    /// The blocks' mixers' output projections whole too (`Package::with_blocks_of`).
+    pub block_mixer: bool,
+}
+
+/// A conversation's two views for the joint-embedding term: everything up to where its first reply starts (the
+/// reply's opening included, which stands for LLM-JEPA's predictor tokens), and that reply alone, cut at `code_cap`.
+/// None for a request longer than `text_cap` or a reply too short to say anything.
+fn views(c: &Chat, text_cap: usize, code_cap: usize) -> Option<(Vec<u32>, Vec<u32>)> {
+    let first = c.scored.iter().position(|&x| x)?;
+    let end = c.scored[first..].iter().position(|&x| !x).map_or(c.ids.len(), |n| first + n);
+    (first >= 4 && first <= text_cap && end - first >= 16).then(|| (c.ids[..first].to_vec(), c.ids[first..end.min(first + code_cap)].to_vec()))
+}
+
+/// The head of the joint-embedding term: `x + w2 · gelu(w1 · x + b1)`, starting as no change.
+struct ViewHead {
+    w1: Var,
+    b1: Var,
+    w2: Var,
+}
+
+impl ViewHead {
+    fn new(hidden: usize, dev: &Device) -> candle_core::Result<Self> {
+        let mid = 256.min(hidden);
+        Ok(Self { w1: Var::randn(0f32, 0.02, (mid, hidden), dev)?, b1: Var::zeros(mid, DType::F32, dev)?, w2: Var::zeros((hidden, mid), DType::F32, dev)? })
+    }
+
+    fn vars(&self) -> Vec<Var> {
+        vec![self.w1.clone(), self.b1.clone(), self.w2.clone()]
+    }
+
+    /// For one state `[hidden]` or several `[n, hidden]`.
+    fn forward(&self, x: &Tensor) -> candle_core::Result<Tensor> {
+        if x.rank() == 1 {
+            return self.forward(&x.unsqueeze(0)?)?.squeeze(0);
+        }
+        let mid = x.matmul(&self.w1.t()?)?.broadcast_add(self.b1.as_tensor())?.gelu()?;
+        x + mid.matmul(&self.w2.t()?)?
+    }
+}
+
+/// Layer `layer`'s output over `ids` read alone under `masks`, each position scaled to unit root-mean-square
+/// (`[t, hidden]`, f32).
+fn view_state(model: &Model, masks: &Masks, ids: &[u32], layer: usize) -> candle_core::Result<Tensor> {
+    let h = model.forward_upto(&Tensor::new(ids, &model.device)?.unsqueeze(0)?, masks, layer)?.squeeze(0)?.to_dtype(DType::F32)?;
+    h.broadcast_div(&(h.sqr()?.mean_keepdim(1)? + 1e-6)?.sqrt()?)
+}
+
+/// The state at a request's last token under `masks`, and the frozen base's (`base`) mean state over a reply read
+/// alone, which gets no gradient (both `[hidden]`).
+fn view_states(model: &Model, masks: &Masks, base: &Masks, text: &[u32], code: &[u32], layer: usize) -> candle_core::Result<(Tensor, Tensor)> {
+    Ok((view_state(model, masks, text, layer)?.narrow(0, text.len() - 1, 1)?.squeeze(0)?, view_state(model, base, code, layer)?.mean(0)?.detach()))
+}
+
+fn cosine(a: &Tensor, b: &Tensor) -> candle_core::Result<Tensor> {
+    (a * b)?.sum_all()? / (a.sqr()?.sum_all()?.sqrt()? * b.sqr()?.sum_all()?.sqrt()?)?
+}
+
+/// Over `pairs` (a request and one of its replies): the mean cosine of what `head` makes of a request's state with
+/// that reply's state and with the next pair's, each side less `centre`'s means (or, without one, its mean over these
+/// pairs, which is returned): whether the term tells a request's replies from another's.
+fn view_gap(model: &Model, masks: &Masks, base: &Masks, head: &ViewHead, pairs: &[(&[u32], &[u32])], layer: usize, centre: Option<&(Tensor, Tensor)>) -> Result<(f64, f64, (Tensor, Tensor))> {
+    let n = pairs.len();
+    let states = pairs.iter().map(|(t, c)| view_states(model, masks, base, t, c, layer)).collect::<candle_core::Result<Vec<_>>>()?;
+    let mean = |side: Vec<Tensor>| Tensor::stack(&side, 0)?.mean(0)?.detach().copy();
+    let (ma, mb) = match centre {
+        Some(c) => c.clone(),
+        None => (mean(states.iter().map(|s| s.0.clone()).collect())?, mean(states.iter().map(|s| s.1.clone()).collect())?),
+    };
+    let (mut own, mut other) = (0f64, 0f64);
+    for i in 0..n {
+        let a = head.forward(&(&states[i].0 - &ma)?)?;
+        own += cosine(&a, &(&states[i].1 - &mb)?)?.to_scalar::<f32>()? as f64;
+        other += cosine(&a, &(&states[(i + 1) % n].1 - &mb)?)?.to_scalar::<f32>()? as f64;
+    }
+    drop(states);
+    // Its blocks are other shapes than a step's: handed back, so the pool isn't fragmented when the steps go on.
+    crate::trim_gpu_pool(&model.device);
+    Ok((own / n.max(1) as f64, other / n.max(1) as f64, (ma, mb)))
+}
+
+/// The joint-embedding term as a contrast: requests, each with the rows of `bank` that are programs written for it
+/// that work and that fail; `bank` holds the frozen base's mean state over every program, less their mean and of
+/// unit length; `ma` is the mean of the base's request states.
+struct Contrast {
+    groups: Vec<(Vec<u32>, Vec<u32>, Vec<u32>)>,
+    held: Vec<(Vec<u32>, Vec<u32>, Vec<u32>)>,
+    bank: Tensor,
+    ma: Tensor,
+}
+
+const CONTRAST_TEMPERATURE: f64 = 0.1;
+
+fn unit_rows(x: &Tensor) -> candle_core::Result<Tensor> {
+    x.broadcast_div(&(x.sqr()?.sum_keepdim(1)? + 1e-12)?.sqrt()?)
+}
+
+impl Contrast {
+    /// Reads `path` ({question, good: [..], bad: [..]} a line), the last 48 requests held out.
+    fn read(path: &Path, tok: &Tokenizer, model: &Model, none: &Masks, layer: usize, text_cap: usize, code_len: usize, on: &mut dyn FnMut(String)) -> Result<Self> {
+        let enc = |t: &str| -> Result<Vec<u32>> { Ok(tok.encode(t, false).map_err(anyhow::Error::msg)?.get_ids().to_vec()) };
+        let tpl = Template::of(tok);
+        let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let mut groups = Vec::new();
+        let mut bank = Vec::new();
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            let v: serde_json::Value = serde_json::from_str(line)?;
+            let mut ids = enc(&format!("<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n{}", v["question"].as_str().unwrap_or(""), tpl.reply_start))?;
+            let keep = ids.len().saturating_sub(text_cap);
+            ids.drain(..keep);
+            let mut rows = |key: &str| -> Result<Vec<u32>> {
+                let mut at = Vec::new();
+                for a in v[key].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
+                    let mut code = enc(&format!("{}<|im_end|>", a.as_str().unwrap_or("")))?;
+                    code.truncate(code_len);
+                    at.push(bank.len() as u32);
+                    bank.push(view_state(model, none, &code, layer)?.mean(0)?.detach());
+                    if bank.len() % 500 == 0 {
+                        on(format!("  {} programs read for the contrast", bank.len()));
+                    }
+                }
+                Ok(at)
+            };
+            let (good, bad) = (rows("good")?, rows("bad")?);
+            if !good.is_empty() && !bad.is_empty() {
+                groups.push((ids, good, bad));
+            }
+        }
+        if groups.len() < 100 {
+            bail!("--jepa-pairs: only {} requests have a program that works and one that fails", groups.len());
+        }
+        let bank = Tensor::stack(&bank, 0)?;
+        let bank = unit_rows(&bank.broadcast_sub(&bank.mean_keepdim(0)?)?)?.detach();
+        let some = groups.iter().take(256).map(|g| view_state(model, none, &g.0, layer)?.narrow(0, g.0.len() - 1, 1)?.affine(1.0, 0.0)?.detach().squeeze(0)).collect::<candle_core::Result<Vec<_>>>()?;
+        let ma = Tensor::stack(&some, 0)?.mean_keepdim(0)?.detach();
+        let held = groups.split_off(groups.len() - 48);
+        Ok(Self { groups, held, bank, ma })
+    }
+
+    /// One request's loss (the working programs' share of the softmax over them, the failing ones and `others`, as
+    /// minus its log), and its highest cosine with a working and with a failing program.
+    fn loss(&self, model: &Model, masks: &Masks, head: &ViewHead, g: &(Vec<u32>, Vec<u32>, Vec<u32>), others: &[u32], layer: usize) -> candle_core::Result<(Tensor, f32, f32)> {
+        let a = view_state(model, masks, &g.0, layer)?.narrow(0, g.0.len() - 1, 1)?;
+        let x = unit_rows(&head.forward(&a.broadcast_sub(&self.ma)?)?)?;
+        let idx: Vec<u32> = g.1.iter().chain(&g.2).chain(others).copied().collect();
+        let cos = self.bank.index_select(&Tensor::new(idx.as_slice(), &model.device)?, 0)?.matmul(&x.t()?)?.squeeze(1)?;
+        let e = (&cos / CONTRAST_TEMPERATURE)?.exp()?;
+        let loss = (e.sum_all()?.log()? - e.narrow(0, 0, g.1.len())?.sum_all()?.log()?)?;
+        let c = cos.detach().to_vec1::<f32>()?;
+        let best = |r: std::ops::Range<usize>| c[r].iter().copied().fold(f32::MIN, f32::max);
+        Ok((loss, best(0..g.1.len()), best(g.1.len()..g.1.len() + g.2.len())))
+    }
+
+    /// Over the held-out requests: how often the best working program is nearer than the best failing one, and the
+    /// two's mean cosines.
+    fn held_out(&self, model: &Model, masks: &Masks, head: &ViewHead, layer: usize) -> Result<(f64, f64, f64)> {
+        let (mut right, mut good, mut bad) = (0f64, 0f64, 0f64);
+        for g in &self.held {
+            let (_, a, b) = self.loss(model, masks, head, g, &[], layer)?;
+            right += if a > b { 1.0 } else if a == b { 0.5 } else { 0.0 };
+            good += a as f64;
+            bad += b as f64;
+        }
+        crate::trim_gpu_pool(&model.device);
+        let n = self.held.len().max(1) as f64;
+        Ok((right / n, good / n, bad / n))
+    }
+}
+
+/// `chats`' requests of at most `text_cap` tokens, each with the replies the data has for it (cut at `code_cap`), those
+/// with at least `min` of them, in the data's order.
+fn view_groups(chats: &[Chat], text_cap: usize, code_cap: usize, min: usize) -> Vec<(Vec<u32>, Vec<Vec<u32>>)> {
+    let mut groups: Vec<(Vec<u32>, Vec<Vec<u32>>)> = Vec::new();
+    let mut at = std::collections::HashMap::<Vec<u32>, usize>::new();
+    for (text, code) in chats.iter().filter_map(|c| views(c, text_cap, code_cap)) {
+        let i = *at.entry(text.clone()).or_insert_with(|| {
+            groups.push((text, Vec::new()));
+            groups.len() - 1
+        });
+        groups[i].1.push(code);
+    }
+    groups.retain(|g| g.1.len() >= min.max(1));
+    groups
+}
+
+/// What `view_probe` reads and writes.
+pub struct ProbeSettings {
+    pub common: Common,
+    /// Folder with train.jsonl, whose requests with several replies the head learns from (the last 48 held out).
+    pub data: PathBuf,
+    /// The package the requests' states are read under (none: the base alone). Replies are always read by the base.
+    pub pack: Option<PathBuf>,
+    pub layer: usize,
+    pub len: usize,
+    pub min: usize,
+    pub steps: usize,
+    /// Answers to score (`pack-answer`'s {question, answer}), and where each one's cosine goes.
+    pub answers: Vec<PathBuf>,
+    pub out: Option<PathBuf>,
+}
+
+/// How much a model already knows, where a reply would start, of what the reply will be: only the joint-embedding
+/// term's head is trained (the model, and the package if one is given, frozen) to bring a request's state at `layer`
+/// to the frozen base's mean state over a program written for it; then, on requests held out, the cosine with their
+/// own programs and with others', and how often a program's best-matching request is its own. With `answers`, each
+/// answer's cosine with what the head makes of its question's state (the head as a judge of candidates).
+pub fn view_probe(s: &ProbeSettings, on: &mut dyn FnMut(String)) -> Result<()> {
+    let (model, tok) = load_as(&s.common, Some(COMPUTE))?;
+    let dev = model.device.clone();
+    let nl = model.cfg.num_hidden_layers;
+    let none = rounded_base(&model)?;
+    let masks = match &s.pack {
+        Some(dir) => {
+            let mut m = load_masks(&model, dir)?;
+            (m.attn, m.mlp) = (none.attn.clone(), none.mlp.clone());
+            m
+        }
+        None => rounded_base(&model)?,
+    };
+    let _ = nl;
+    let seq = s.common.seq_len;
+    let text_cap = seq.saturating_sub(s.len);
+    let train = read_chats(&s.data.join("train.jsonl"), &tok, 2048.max(seq), None)?;
+    let mut groups = view_groups(&train, text_cap, s.len, s.min);
+    if groups.len() < 100 {
+        bail!("only {} requests of at most {text_cap} tokens have {} replies or more", groups.len(), s.min);
+    }
+    let held = groups.split_off(groups.len() - 48);
+    on(format!("{} requests with {} replies or more ({} replies), 48 more held out; states at layer {}{}", groups.len(), s.min, groups.iter().map(|g| g.1.len()).sum::<usize>(), s.layer, s.pack.as_ref().map_or(String::new(), |p| format!(", requests read under {}", p.display()))));
+    let request = |ids: &[u32]| -> candle_core::Result<Tensor> { view_state(&model, &masks, ids, s.layer)?.narrow(0, ids.len() - 1, 1)?.squeeze(0)?.detach().copy() };
+    let reply = |ids: &[u32]| -> candle_core::Result<Tensor> { view_state(&model, &none, ids, s.layer)?.mean(0)?.detach().copy() };
+    // Every state once: [requests, hidden], and every reply's with its request's row.
+    let read = |groups: &[(Vec<u32>, Vec<Vec<u32>>)]| -> candle_core::Result<(Tensor, Tensor, Vec<u32>)> {
+        let a = Tensor::stack(&groups.iter().map(|g| request(&g.0)).collect::<candle_core::Result<Vec<_>>>()?, 0)?;
+        let mut owner = Vec::new();
+        let mut b = Vec::new();
+        for (i, g) in groups.iter().enumerate() {
+            for c in &g.1 {
+                b.push(reply(c)?);
+                owner.push(i as u32);
+            }
+        }
+        Ok((a, Tensor::stack(&b, 0)?, owner))
+    };
+    let (a, b, owner) = read(&groups)?;
+    let (ha, hb, howner) = read(&held)?;
+    let (ma, mb) = (a.mean_keepdim(0)?, b.mean_keepdim(0)?);
+    let (a, b, ha, hb) = (a.broadcast_sub(&ma)?, b.broadcast_sub(&mb)?, ha.broadcast_sub(&ma)?, hb.broadcast_sub(&mb)?);
+    let unit = |x: &Tensor| x.broadcast_div(&(x.sqr()?.sum_keepdim(1)? + 1e-12)?.sqrt()?);
+    // Held-out requests against held-out replies: mean cosine with their own and with the others', and how often a
+    // reply's best request is its own.
+    let score = |head: &ViewHead| -> candle_core::Result<(f64, f64, f64)> {
+        let sim = unit(&head.forward(&ha)?)?.matmul(&unit(&hb)?.t()?)?.to_vec2::<f32>()?;
+        let (mut own, mut other, mut n_other, mut right) = (0f64, 0f64, 0usize, 0usize);
+        for (r, &g) in howner.iter().enumerate() {
+            let best = (0..sim.len()).max_by(|&x, &y| sim[x][r].total_cmp(&sim[y][r])).unwrap();
+            right += (best == g as usize) as usize;
+            for (q, row) in sim.iter().enumerate() {
+                if q == g as usize {
+                    own += row[r] as f64;
+                } else {
+                    other += row[r] as f64;
+                    n_other += 1;
+                }
+            }
+        }
+        let n = howner.len() as f64;
+        Ok((own / n, other / n_other.max(1) as f64, right as f64 / n))
+    };
+    let head = ViewHead::new(model.cfg.hidden_size, &dev)?;
+    let (own, other, right) = score(&head)?;
+    on(format!("before any training: cosine of a held-out request with its own programs {own:.4}, with others' {other:.4}; a program's best request is its own {:.1}% of the time (chance {:.1}%)", 100.0 * right, 100.0 / held.len() as f64));
+    let mut opt = AdamW::new(head.vars(), ParamsAdamW { lr: 1e-3, weight_decay: 0.0, ..Default::default() })?;
+    let mut rng = Lcg(31);
+    let n = owner.len();
+    for step in 1..=s.steps {
+        let pick: Vec<u32> = (0..64).map(|_| ((rng.next() * n as f32) as usize % n) as u32).collect();
+        let rows = Tensor::new(pick.as_slice(), &dev)?;
+        let reqs = Tensor::new(pick.iter().map(|&r| owner[r as usize]).collect::<Vec<_>>().as_slice(), &dev)?;
+        let (x, y) = (unit(&head.forward(&a.index_select(&reqs, 0)?)?)?, unit(&b.index_select(&rows, 0)?)?);
+        let loss = ((x * y)?.sum(1)?.mean(0)?.affine(-1.0, 1.0))?;
+        opt.backward_step(&loss)?;
+        if step % 500 == 0 || step == s.steps {
+            let (own, other, right) = score(&head)?;
+            on(format!("head step {step}: 1 - cosine {:.4} in training; held out: own {own:.4}, others' {other:.4}, best request its own {:.1}%", loss.to_scalar::<f32>()?, 100.0 * right));
+        }
+    }
+    if let Some(out) = &s.out {
+        let enc = |t: &str| -> Result<Vec<u32>> { Ok(tok.encode(t, false).map_err(anyhow::Error::msg)?.get_ids().to_vec()) };
+        let tpl = Template::of(&tok);
+        let mut lines = Vec::new();
+        for f in &s.answers {
+            let text = std::fs::read_to_string(f).with_context(|| format!("reading {}", f.display()))?;
+            for (i, line) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
+                let v: serde_json::Value = serde_json::from_str(line)?;
+                let (q, ans) = (v["question"].as_str().unwrap_or(""), v["answer"].as_str().unwrap_or(""));
+                let mut text = enc(&format!("<|im_start|>user\n{q}<|im_end|>\n<|im_start|>assistant\n{}", tpl.reply_start))?;
+                let keep = text.len().saturating_sub(text_cap);
+                text.drain(..keep);
+                let mut code = enc(&format!("{ans}<|im_end|>"))?;
+                code.truncate(s.len);
+                let x = unit(&head.forward(&request(&text)?.unsqueeze(0)?.broadcast_sub(&ma)?)?)?;
+                let y = unit(&reply(&code)?.unsqueeze(0)?.broadcast_sub(&mb)?)?;
+                let cos = (x * y)?.sum_all()?.to_scalar::<f32>()?;
+                lines.push(serde_json::json!({ "file": f, "n": i, "question": q, "cosine": cos }).to_string());
+            }
+        }
+        std::fs::write(out, lines.join("\n") + "\n")?;
+        on(format!("{} answers' cosines in {}", lines.len(), out.display()));
+    }
+    Ok(())
+}
+
+/// The frozen base's states of whole programs, for asking outside whether a state says a program works: for each
+/// conversation ({messages}) or answer ({question, answer}) of `files`, the reply read alone up to `len` tokens, its
+/// mean state and its last token's at each of `layers`, as `mean<layer>` and `last<layer>` (`[rows, hidden]`, in the
+/// files' order) in `out`.
+pub fn view_dump(common: &Common, files: &[PathBuf], layers: &[usize], len: usize, out: &Path, on: &mut dyn FnMut(String)) -> Result<()> {
+    let (model, tok) = load_as(common, Some(COMPUTE))?;
+    let none = rounded_base(&model)?;
+    let mut rows: Vec<Vec<u32>> = Vec::new();
+    for f in files {
+        let text = std::fs::read_to_string(f).with_context(|| format!("reading {}", f.display()))?;
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            let v: serde_json::Value = serde_json::from_str(line)?;
+            let ans = match v["answer"].as_str() {
+                Some(a) => a,
+                None => v["messages"].as_array().and_then(|m| m.iter().rev().find(|m| m["role"] == "assistant")).and_then(|m| m["content"].as_str()).unwrap_or(""),
+            };
+            let mut ids = tok.encode(format!("{ans}<|im_end|>"), false).map_err(anyhow::Error::msg)?.get_ids().to_vec();
+            ids.truncate(len);
+            rows.push(ids);
+        }
+    }
+    let top = layers.iter().copied().max().unwrap_or(0);
+    let mut kept: Vec<Vec<Tensor>> = vec![Vec::new(); 2 * layers.len()];
+    for (i, ids) in rows.iter().enumerate() {
+        for (k, &l) in layers.iter().enumerate() {
+            let h = view_state(&model, &none, ids, l)?;
+            kept[2 * k].push(h.mean(0)?.detach().to_device(&Device::Cpu)?);
+            kept[2 * k + 1].push(h.narrow(0, ids.len() - 1, 1)?.squeeze(0)?.affine(1.0, 0.0)?.detach().to_device(&Device::Cpu)?);
+        }
+        if (i + 1) % 200 == 0 {
+            on(format!("{} of {} replies read (layers up to {top})", i + 1, rows.len()));
+        }
+    }
+    let mut named = std::collections::HashMap::new();
+    for (k, &l) in layers.iter().enumerate() {
+        named.insert(format!("mean{l}"), Tensor::stack(&kept[2 * k], 0)?);
+        named.insert(format!("last{l}"), Tensor::stack(&kept[2 * k + 1], 0)?);
+    }
+    candle_core::safetensors::save(&named, out)?;
+    on(format!("{} replies' states at layers {layers:?} in {}", rows.len(), out.display()));
+    Ok(())
+}
+
+/// `grads` with only `vars`' gradients, detached. A backward pass also leaves a gradient for every frozen weight, each
+/// made from the pass's activations and keeping their graph alive (18 of a 24 GB GPU after a 512-token Qwen3.5 step):
+/// dropped here, so the pass's memory is free before another runs.
+fn only_vars(grads: candle_core::backprop::GradStore, vars: &[Var], dev: &Device) -> candle_core::Result<candle_core::backprop::GradStore> {
+    let mut clean = Var::zeros((), DType::F32, dev)?.backward()?;
+    for v in vars {
+        if let Some(g) = grads.get(v) {
+            clean.insert(v, g.detach());
+        }
+    }
+    Ok(clean)
 }
 
 /// How `train` adds and trains a package's memory layers.
@@ -579,8 +1082,49 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
     let eval = read_chats(&s.data.join("eval.jsonl"), &tok, seq, None)?;
     let (val, test) = eval.split_at(eval.len() / 2);
     on(format!("{}: {} conversations ({train_tokens} reply tokens) in {} windows of {seq}; {} + {} held out", s.domain, train.len(), windows.len(), val.len(), test.len()));
+    // The joint-embedding term's requests, each with the replies the data has for it; 48 of them are kept out of the
+    // term (not of the next-token loss) to see whether it tells a request's replies from another's.
+    let text_cap = seq.saturating_sub(s.jepa_len);
+    let mut groups: Vec<(Vec<u32>, Vec<Vec<u32>>)> = Vec::new();
+    if s.jepa > 0.0 && s.jepa_pairs.is_none() {
+        groups = view_groups(&train, text_cap, s.jepa_len, s.jepa_min);
+        if groups.len() < 100 {
+            bail!("--jepa: only {} requests of at most {text_cap} tokens have {} replies or more", groups.len(), s.jepa_min);
+        }
+    }
+    let held: Vec<(Vec<u32>, Vec<Vec<u32>>)> = groups.split_off(groups.len().saturating_sub(48));
+    if s.jepa > 0.0 && s.jepa_pairs.is_none() {
+        on(format!("Joint-embedding term, weight {} on every {} step(s), layer {}: {} requests with {} replies or more ({} replies; a request at most {text_cap} tokens, a reply cut at {}), 48 more held out", s.jepa, s.jepa_every, s.jepa_layer, groups.len(), s.jepa_min, groups.iter().map(|g| g.1.len()).sum::<usize>(), s.jepa_len));
+    }
+    let held_pairs: Vec<(&[u32], &[u32])> = held.iter().map(|g| (g.0.as_slice(), g.1[g.1.len() - 1].as_slice())).collect();
 
-    let mut pack = Package::new(&model, s.rank, &dev)?;
+    if s.seed != 29 {
+        dev.set_seed(s.seed)?;
+    }
+    let mut pack = Package::with_blocks_of(&model, s.rank, &s.blocks, s.block_mixer, s.block_scale, &dev)?;
+    if !s.only.is_empty() {
+        pack.keep_only(&s.only)?;
+        on(format!("Only the matrices {:?}", s.only));
+    }
+    if !s.blocks.is_empty() {
+        on(format!("Whole feed-forward matrices in layers {:?} (scale {}), the rest at rank {}", s.blocks, s.block_scale, s.rank));
+    }
+    let mut start = 0usize;
+    if let Some(dir) = &s.resume {
+        let (saved, saved_info) = Package::load(dir, &dev)?;
+        if saved.names != pack.names || saved.full != pack.full || saved_info.rank != s.rank {
+            bail!("{} isn't a copy of this run: its rank, matrices or blocks differ", dir.display());
+        }
+        if s.memory.is_some() {
+            bail!("--resume doesn't go on with memory layers");
+        }
+        if saved_info.steps == 0 || saved_info.steps >= s.steps {
+            bail!("{} was saved at step {}, and the run has {} steps", dir.display(), saved_info.steps, s.steps);
+        }
+        start = saved_info.steps;
+        pack = saved;
+        on(format!("Going on from {} at step {start}", dir.display()));
+    }
     let background = match &s.memory {
         Some(m) => {
             pack.add_memory(&model, &m.info, &dev)?;
@@ -643,15 +1187,49 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
     let copy = |vars: &[Var]| vars.iter().map(|v| v.as_tensor().copy()).collect::<candle_core::Result<Vec<_>>>();
     let mut best = (base_val, 0usize);
     let mut snapshot = copy(&vars)?;
-    let mut rng = Lcg(29);
+    // Going on from a saved copy takes another order of the windows, not the first steps' again.
+    let mut rng = Lcg(s.seed + start as u64);
+    // Its own generator, so the windows picked are the same with and without the term.
+    let mut view_rng = Lcg(31);
+    let mut view_avg = None::<f64>;
+    // The term's target is the frozen base's state of a reply, and both sides have a fixed mean taken off (the base's,
+    // over 256 training pairs). With the package's own state of the reply as the target every request was brought to
+    // every reply within forty steps (cosine 0.94 with its own, 0.92 with another's), and with running means the
+    // states ran ahead of them (1 - cosine 0.02 while held-out pairs stayed at 0.17).
+    let head = ViewHead::new(model.cfg.hidden_size, &dev)?;
+    let head_vars = head.vars();
+    if let Some(f) = s.resume.as_ref().map(|d| d.join("head.safetensors")).filter(|f| f.is_file()) {
+        let t = candle_core::safetensors::load(&f, &dev)?;
+        for (i, v) in head_vars.iter().enumerate() {
+            v.set(t.get(&format!("head.{i}")).with_context(|| format!("{} has no head.{i}", f.display()))?)?;
+        }
+    }
+    let mut head_opt = AdamW::new(head_vars.clone(), ParamsAdamW { lr: 1e-3, weight_decay: 0.0, ..Default::default() })?;
+    let mut centre = None::<(Tensor, Tensor)>;
+    let mut contrast = None::<Contrast>;
+    if let (true, Some(path)) = (s.jepa > 0.0, &s.jepa_pairs) {
+        let c = Contrast::read(path, &tok, &model, &none, s.jepa_layer, text_cap.max(seq / 2), s.jepa_code_len, &mut |m| ev(Event::Status(m)))?;
+        ev(Event::Status(format!("Joint-embedding term as a contrast, weight {} on every {} step(s), layer {}: {} requests with a program that works and one that fails ({} programs, cut at {} tokens), 48 more held out", s.jepa, s.jepa_every, s.jepa_layer, c.groups.len(), c.bank.dim(0)?, s.jepa_code_len)));
+        let (right, good, bad) = c.held_out(&model, &none, &head, s.jepa_layer)?;
+        ev(Event::Status(format!("  held-out requests: the working program nearer than the failing one {:.1}% of the time (cosine {good:.4} against {bad:.4})", 100.0 * right)));
+        contrast = Some(c);
+    }
+    if s.jepa > 0.0 && s.jepa_pairs.is_none() {
+        let some: Vec<(&[u32], &[u32])> = groups.iter().take(256).map(|g| (g.0.as_slice(), g.1[0].as_slice())).collect();
+        centre = Some(view_gap(&model, &none, &none, &head, &some, s.jepa_layer, None)?.2);
+        let (own, other, _) = view_gap(&model, &none, &none, &head, &held_pairs, s.jepa_layer, centre.as_ref())?;
+        ev(Event::Status(format!("  centred cosine of a held-out request with a reply of its own {own:.4}, with another's {other:.4}")));
+    }
     let (mut avg, mut steps_run) = (None::<f64>, 0);
     let warm = (s.steps / 20).max(1);
-    for step in 1..=s.steps {
+    for step in start + 1..=s.steps {
         if stop.load(Ordering::Relaxed) {
             break;
         }
         // Linear warm-up, then linear decay to a tenth.
         let lr = if step <= warm { s.lr * step as f64 / warm as f64 } else { s.lr * (1.0 - 0.9 * (step - warm) as f64 / (s.steps - warm).max(1) as f64) };
+        // Going on from a saved copy, AdamW starts afresh: 200 steps up to the schedule's rate.
+        let lr = if start > 0 { lr * ((step - start) as f64 / 200.0).min(1.0) } else { lr };
         opt.set_learning_rate(lr);
         let picked: Vec<(&Chat, &[u32])> = (0..s.batch)
             .map(|_| {
@@ -702,8 +1280,53 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
                 logits.and_then(|l| loss_of(&l)).and_then(|loss| Ok((loss.backward()?, loss))).map(|(g, l)| (l, g))
             };
             model.grad = false;
-            let (loss, grads) = step_out?;
+            let (loss, mut grads) = step_out.context("the step's pass")?;
             drop(cache);
+            // The step's graph is let go before the views are read: the two don't fit the GPU together.
+            let l = loss.to_scalar::<f32>()? as f64;
+            drop(loss);
+            if (!groups.is_empty() || contrast.is_some()) && step % s.jepa_every.max(1) == 0 {
+                grads = only_vars(grads, &vars, &dev)?;
+                model.grad = true;
+                let out = match &contrast {
+                    Some(c) => {
+                        let g = &c.groups[(view_rng.next() * c.groups.len() as f32) as usize % c.groups.len()];
+                        let n = c.bank.dim(0)?;
+                        let others: Vec<u32> = (0..16).map(|_| ((view_rng.next() * n as f32) as usize % n) as u32).filter(|r| !g.1.contains(r) && !g.2.contains(r)).collect();
+                        c.loss(&model, &masks, &head, g, &others, s.jepa_layer).and_then(|(l, _, _)| {
+                            let lj = (l * s.jepa)?;
+                            Ok((lj.backward()?, lj))
+                        })
+                    }
+                    None => {
+                        let (text, codes) = &groups[(view_rng.next() * groups.len() as f32) as usize % groups.len()];
+                        let code = &codes[(view_rng.next() * codes.len() as f32) as usize % codes.len()];
+                        let (ma, mb) = centre.as_ref().expect("the views' means");
+                        view_states(&model, &masks, &none, text, code, s.jepa_layer).and_then(|(a, b)| {
+                            let lj = cosine(&head.forward(&(&a - ma)?)?, &(&b - mb)?)?.affine(-s.jepa, s.jepa)?;
+                            Ok((lj.backward()?, lj))
+                        })
+                    }
+                };
+                model.grad = false;
+                let (g2, lj) = out.context("the joint-embedding term's pass")?;
+                let all: Vec<Var> = vars.iter().chain(&head_vars).cloned().collect();
+                let g2 = only_vars(g2, &all, &dev)?;
+                for v in &vars {
+                    if let Some(g) = g2.get(v) {
+                        let sum = match grads.remove(v) {
+                            Some(g1) => (g1 + g)?,
+                            None => g.clone(),
+                        };
+                        grads.insert(v, sum);
+                    }
+                }
+                head_opt.set_learning_rate(1e-3 * lr / s.lr);
+                head_opt.step(&g2)?;
+                let lj = lj.to_scalar::<f32>()? as f64 / s.jepa;
+                view_avg = Some(view_avg.map_or(lj, |a| 0.95 * a + 0.05 * lj));
+                drop(g2);
+            }
             opt.step(&grads)?;
             if let Some(ms) = &s.memory {
                 // Reads up to each window's last scored token: later ones (padding) change no loss.
@@ -722,7 +1345,7 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
             // Without waiting for the GPU here, the memory pool doesn't reuse the step's freed blocks but reserves
             // new ones: at 1,024 tokens a step uses 11.8 GB, yet the pool grew by 0.5–1.7 GB a step until it ran out.
             dev.synchronize()?;
-            loss.to_scalar::<f32>()? as f64
+            l
         };
         avg = Some(avg.map_or(l, |a| 0.95 * a + 0.05 * l));
         steps_run = step;
@@ -735,7 +1358,8 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
         if step % 20 == 0 {
             ev(Event::Step { step, loss: avg.unwrap() as f32 });
             let mem = crate::gpu_pool_usage(&dev).map_or(String::new(), |(u, r)| format!(", GPU pool {:.1} / {:.1} GB", u as f64 / 1e9, r as f64 / 1e9));
-            ev(Event::Status(format!("step {step}/{}: loss {:.4} (ppl {:.3}){mem}", s.steps, avg.unwrap(), avg.unwrap().exp())));
+            let view = view_avg.map_or(String::new(), |v| format!(", {} {v:.4}", if contrast.is_some() { "contrast" } else { "1 - centred cosine" }));
+            ev(Event::Status(format!("step {step}/{}: loss {:.4} (ppl {:.3}){view}{mem}", s.steps, avg.unwrap(), avg.unwrap().exp())));
         }
         if step % s.eval_every == 0 || step == s.steps {
             let ppl = perplexity(&model, &on_base(pack.masks_detached(nl, COMPUTE)?), val)?;
@@ -746,6 +1370,13 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
             }
             ev(Event::Eval { step, ppl, saved });
             ev(Event::Status(format!("  validation perplexity {ppl:.3} (base {base_val:.3}){}", if saved { ", kept" } else { "" })));
+            if let Some(c) = &contrast {
+                let (right, good, bad) = c.held_out(&model, &on_base(pack.masks_detached(nl, COMPUTE)?), &head, s.jepa_layer)?;
+                ev(Event::Status(format!("  held-out requests: the working program nearer than the failing one {:.1}% of the time (cosine {good:.4} against {bad:.4})", 100.0 * right)));
+            } else if s.jepa > 0.0 {
+                let (own, other, _) = view_gap(&model, &on_base(pack.masks_detached(nl, COMPUTE)?), &none, &head, &held_pairs, s.jepa_layer, centre.as_ref())?;
+                ev(Event::Status(format!("  centred cosine of a held-out request with a reply of its own {own:.4}, with another's {other:.4}")));
+            }
             if !pack.memory.is_empty() {
                 let trained: Vec<String> = sparse.iter().map(|o| o.rows_trained().to_string()).collect();
                 bg = read_background(&model, &on_base(pack.masks_traced(nl, COMPUTE, true, true)?), &pack, &background)?;
@@ -757,6 +1388,10 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
             let ppl = perplexity(&model, &on_base(pack.masks(nl, COMPUTE)?), val)?;
             let dir = PathBuf::from(format!("{}-step{step}", s.out.display()));
             pack.save(&dir, &info(base_val, ppl, step))?;
+            if s.jepa > 0.0 {
+                let t: HashMap<String, Tensor> = head_vars.iter().enumerate().map(|(i, v)| Ok((format!("head.{i}"), v.as_tensor().copy()?))).collect::<candle_core::Result<_>>()?;
+                candle_core::safetensors::save(&t, dir.join("head.safetensors"))?;
+            }
             ev(Event::Status(format!("  saved step {step} as {}", dir.display())));
         }
     }
@@ -874,8 +1509,14 @@ pub fn chat_prompt_as(tok: &Tokenizer, chat: &[String], system: Option<&str>, th
 /// and calls `on` with the reply so far after every token. Stops at the end of the reply or after `max_tokens`.
 #[allow(clippy::too_many_arguments)]
 pub fn reply(model: &Model, tok: &Tokenizer, mix: &[(&Masks, f64)], chat: &[String], max_tokens: usize, temperature: f64, seed: u64, stop: &AtomicBool, on: &mut dyn FnMut(&str)) -> Result<String> {
-    let prompt = chat_prompt(tok, chat);
-    let ids = tok.encode(prompt.as_str(), false).map_err(anyhow::Error::msg)?.get_ids().to_vec();
+    reply_to(model, tok, mix, &chat_prompt(tok, chat), max_tokens, temperature, seed, stop, on)
+}
+
+/// `reply` from a prompt already written out (`chat-serve` writes its own: any roles, a system prompt), which must
+/// end where the reply starts.
+#[allow(clippy::too_many_arguments)]
+pub fn reply_to(model: &Model, tok: &Tokenizer, mix: &[(&Masks, f64)], prompt: &str, max_tokens: usize, temperature: f64, seed: u64, stop: &AtomicBool, on: &mut dyn FnMut(&str)) -> Result<String> {
+    let ids = tok.encode(prompt, false).map_err(anyhow::Error::msg)?.get_ids().to_vec();
     let end = [tok.token_to_id("<|im_end|>"), tok.token_to_id("<|endoftext|>")];
     let total: f64 = mix.iter().map(|m| m.1).sum::<f64>().max(1e-9);
     let mut caches: Vec<KvCache> = mix.iter().map(|_| KvCache::new()).collect();
@@ -1111,6 +1752,32 @@ mod tests {
 
     /// A package loaded to answer with gives the same output as its training masks, from factors that keep no
     /// autograd graph: a Qwen3.5 DeltaNet state carried between tokens would otherwise hold every token's activations.
+    /// The joint-embedding term's views are the request up to where the reply starts and the reply alone, and the
+    /// term gives the package's factors a gradient.
+    #[test]
+    fn views_split_a_conversation_and_their_cosine_trains() {
+        let model = { let mut m = crate::model::tests::tiny_model(); m.grad = true; m };
+        let ids: Vec<u32> = (1..41).collect();
+        let scored: Vec<bool> = (0..40).map(|i| (10..34).contains(&i)).collect();
+        let (text, code) = views(&Chat { ids: ids.clone(), scored: scored.clone() }, 16, 20).unwrap();
+        assert_eq!(text, ids[..10]);
+        assert_eq!(code, ids[10..30]);
+        assert!(views(&Chat { ids, scored }, 8, 20).is_none());
+        let dev = Device::Cpu;
+        let pack = Package::new(&model, 2, &dev).unwrap();
+        // b starts at zero, so a's gradient is zero and b's is not.
+        let masks = pack.masks_traced(model.cfg.num_hidden_layers, model.dtype(), false, false).unwrap();
+        let (a, b) = view_states(&model, &masks, &Masks::none(model.cfg.num_hidden_layers), &text, &code, 2).unwrap();
+        let head = ViewHead::new(model.cfg.hidden_size, &dev).unwrap();
+        assert!(max_diff(&head.forward(&a).unwrap(), &a) == 0.0, "the head starts as no change");
+        let cos = cosine(&head.forward(&a).unwrap(), &b).unwrap();
+        let c = cos.to_scalar::<f32>().unwrap();
+        assert!((-1.0..=1.0).contains(&c));
+        let grads = cos.affine(-1.0, 1.0).unwrap().backward().unwrap();
+        let moved = pack.vars().iter().filter(|v| grads.get(v).is_some_and(|g| g.abs().unwrap().sum_all().unwrap().to_scalar::<f32>().unwrap() > 0.0)).count();
+        assert!(moved > 0, "no factor got a gradient");
+    }
+
     #[test]
     fn loaded_package_keeps_no_graph() {
         let model = tiny_model();
@@ -1271,6 +1938,51 @@ mod tests {
         let reference = model.forward(&ids, &merged, None).unwrap();
         assert!(max_diff(&base, &with) > 1e-2, "the update should change the output");
         assert!(max_diff(&with, &reference) < 1e-4, "LoRA path differs from merged weights by {}", max_diff(&with, &reference));
+    }
+
+    /// A package of whole blocks: it starts as no change, is the layer with its feed-forward matrices replaced, trains
+    /// only those matrices' changes, and comes back from its file the same.
+    #[test]
+    fn block_package_is_its_replaced_ffn() {
+        let model = tiny_model();
+        let dev = Device::Cpu;
+        let nl = model.cfg.num_hidden_layers;
+        let ids = Tensor::new(&[[3u32, 7, 1, 20, 4, 9]], &dev).unwrap();
+        let base = model.forward(&ids, &Masks::none(nl), None).unwrap();
+        let pack = Package::with_blocks(&model, 0, &[1], 0.5, &dev).unwrap();
+        assert_eq!(pack.blocks(), vec![1]);
+        assert!(max_diff(&base, &model.forward(&ids, &pack.masks(nl, DType::F32).unwrap(), None).unwrap()) == 0.0);
+        let w = model.layer_weights(1);
+        assert_eq!(pack.params(), w.gate.elem_count() + w.up.elem_count() + w.down.elem_count());
+        assert_eq!(pack.dense_vars().len(), 3, "only the three changes train, not the identities");
+
+        for (_, b) in pack.factors.iter().flatten() {
+            b.set(&Tensor::randn(0f32, 0.3, b.shape(), &dev).unwrap()).unwrap();
+        }
+        let with = model.forward(&ids, &pack.masks(nl, DType::F32).unwrap(), None).unwrap();
+        let mut replaced = Masks::none(nl);
+        let m = |name: &str, w: &Tensor| -> Tensor {
+            let j = pack.names[1].iter().position(|n| *n == name).unwrap();
+            (w + (pack.factors[1][j].1.as_tensor() * 0.5).unwrap()).unwrap()
+        };
+        replaced.mlp[1] = Some(MlpWeights { ln2: w.ln2.clone(), gate: m("gate", &w.gate), up: m("up", &w.up), down: m("down", &w.down) });
+        let reference = model.forward(&ids, &replaced, None).unwrap();
+        assert!(max_diff(&base, &with) > 1e-2, "the block should change the output");
+        assert!(max_diff(&with, &reference) < 1e-4, "the block differs from the replaced matrices by {}", max_diff(&with, &reference));
+
+        let dir = std::env::temp_dir().join(format!("ap-block-{}", std::process::id()));
+        let info = PackInfo { domain: "t".into(), base: "t".into(), layers: nl, rank: 0, scale: pack.scale, params: pack.params(), bytes_4bit: 0, train_tokens: 0, steps: 0, base_ppl: 0.0, ppl: 0.0, base_bits: None, teacher: None, text: None, memory: None, facts: None };
+        pack.save(&dir, &info).unwrap();
+        let (loaded, _) = Package::load(&dir, &dev).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((loaded.blocks(), loaded.block_scale), (vec![1], 0.5));
+        assert!(max_diff(&with, &model.forward(&ids, &loaded.masks(nl, DType::F32).unwrap(), None).unwrap()) < 1e-6);
+
+        // With thin factors on the other matrices too: the block's three replace that layer's three.
+        let both = Package::with_blocks(&model, 2, &[1], 0.5, &dev).unwrap();
+        assert_eq!(both.names[1].len(), both.names[0].len());
+        assert_eq!(both.full[1].iter().filter(|&&f| f).count(), 3);
+        assert!(both.full[0].iter().all(|&f| !f));
     }
 
     /// Summed updates: one package alone is itself, two copies at half weight each are it too, and two different

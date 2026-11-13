@@ -141,6 +141,7 @@ dependencies = [
  "candle-nn",
  "clap",
  "eframe",
+ "futures-util",
  "half",
  "hf-hub",
  "nalgebra",

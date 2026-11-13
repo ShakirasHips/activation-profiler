@@ -655,6 +655,239 @@ that work are what the user asked for, and it is close on the rest), published f
 the cards in `runs/profiles/evals-q35-web6.json`: the first sampling's code that ran under the rule, HTML 50, CSS 51,
 JS 51 of 60, Qwen alone measured under it too, 19 / 30 / 7 (20 / 24 / 3 under the old guard).
 
+**A joint-embedding term** (2026-11-10, both forms dropped: the second didn't repeat on a second seed; `pack-train --jepa`, `runs/logs/jepa.sh`, `runs/build/jepa`,
+`runs/packs-jepa`; after reading arXiv 2610.39302, which argues next-token prediction learns from weak pairs, and
+LLM-JEPA, arXiv 2509.14252, which adds such a term to a language model). Beside the next-token loss, each step reads
+one conversation's request alone and its reply alone (the first 320 tokens) and adds 1 − the cosine between the
+package's state where the reply would start and the reply's mean state. As LLM-JEPA has it, with the package's own
+state of the reply as the target, forty steps brought every request to every reply (held-out cosine 0.94 with its own
+reply, 0.92 with another's: nothing learnt about which); with a running mean taken off each side the states ran ahead
+of the mean (1 − cosine 0.02 in training, held-out pairs at 0.17). What was run: the target is the frozen base's state
+of the reply, no gradient, and both sides have a fixed mean taken off (the base's, over 256 training pairs); the
+held-out cosine with a request's own reply then rose 0.15 → 0.81 over the run and with another's stayed at −0.05. So
+this is "predict the base's summary of the answer before writing it", not LLM-JEPA as published (which also takes each
+side's last token, appends predictor tokens and trains far more weights than rank 2); its exact form wasn't run. The
+JavaScript package trained as web6 was (same data, rank 2, 10,000 steps, the same windows in the same order) plus the
+term at weight 1: test perplexity 1.388 against web6's 1.358, and on the behaviour test, both with the same binary,
+8 of 64 without Think and 12 with it against web6's 17 and 17 (the balls 2 of 8 against 8 without Think, the starfield
+4 against 8). One training run each; web6's own count has moved between 15 and 18. Worse on every count, so it was
+dropped. (The run also found that a backward pass's gradient
+store keeps a gradient for every frozen weight, each holding the pass's graph: 18 of the 24 GB after a 512-token
+step; `only_vars` in `pack.rs` drops them where a second pass follows.)
+
+A control (`runs/logs/jepa-control.sh`: the same training with the same binary and no term) reproduced web6: test
+perplexity 1.358, 17 of 64 without Think and 14–16 with it (the pages are run live; the same answers scored 14 once
+and 16 again). The second form (`runs/logs/jepa2.sh`, `runs/packs-jepa/v2`; what `--jepa` is now): the states are read
+at layer 16 of 24 (`Model::forward_upto`, each position at unit root-mean-square), a small head trained with the
+package and thrown away (`ViewHead`: x + W2·gelu(W1·x), starting as no change) stands between the request's state and
+the target, the target is the frozen base's state of any one of the programs the data has for that request (528
+requests with 3 to 6 programs, 48 more held out; `--jepa-min 2`), and the term has weight 0.25 on every fourth step
+(`--jepa-every 4`). Test perplexity 1.360; the held-out cosine with one of a request's own programs 0.07 → 0.77,
+with another's −0.02. The behaviour test: 21 of 64 without Think (pong 4 of 8 against 1, the clock 1 against 0) and
+14 with it (orbits 1 against 5), against the control's 17 and 16: no difference in the count. The bouncing balls,
+all 8 passing the check for both: read against the request (gravity added to the vertical speed, a bounce that turns
+it round, a ball a click), 5 of the second form's 8 do what was asked and 1 of the control's 8 (3 multiply the speed
+by gravity, 3 add a ball every frame, 1 never turns round). One training seed, and at temperature 0.1 a package's
+eight answers are variants of one or two programs, so a second seed of both is what decides
+(`runs/logs/jepa-seed2.sh`, `pack-train --train-seed 7`).
+The second seed (`runs/build/jepa/seed2-scores.txt`): the term 20 of 64 without Think and 24 with it, the control
+19 and 15; test perplexity 1.360 both. Read against the request, neither's ball programs do what was asked: the
+term's add gravity and never meet the floor (4), multiply the speed by it (3 without Think, 7 with it, 6 of which
+pass the check) or declare a hundred variables; the control's add gravity and turn round only at the side walls. So
+the first seed's 5 of 8 against 1 was one program repeated, not the term. Over both seeds the term's 79 of 256
+against the control's 67 is inside what one seed moves a single prompt (orbits 1 to 5, balls 0 to 8 under Think).
+Held-out cosine 0.77 and perplexity are the same on both seeds: the term trains what it is asked to and the programs
+don't follow. Not kept; nothing published.
+A wider test of the same four packages (`runs/logs/jepa-wide.sh`: the 200 held-out requests of the one-shape
+programs, one answer each, kept when the program shows something and changes when used) agrees: the term 77 and 89
+of 200, the control 84 and 80, so 166 of 400 against 164. It is the test to use from here: 200 independent programs a
+package, about five minutes.
+What the term's target was: the base's mean state over a reply's first 320 tokens (`--jepa-len`), which for these
+programs is the page's head, its style and the first declarations, not what the program does. And a state over the
+whole program does say whether the program works (`view-dump`, `scripts/works_probe.py`, `runs/logs/jepa-works.sh`): a
+logistic regression on the base's mean state over each of the teacher's 3,269 one-shape programs (1,808 pass the
+behaviour probe) has an area under the curve of 0.78-0.79 on a fifth of them held out, 0.82-0.83 on the 199 programs
+of held-out requests, and 0.71-0.75 on the four packages' own answers above, which it never saw (layers 8 and 16; the
+last token's state alone 0.60-0.75). `view-dump` first kept each program's every state in RAM (19 GB: candle's
+`copy` and `to_device` copy a narrowed tensor's whole buffer; `affine(1, 0)` makes one of its own size).
+**The term as a contrast** (2026-11-10/11; `pack-train --jepa-pairs`, `scripts/jepa_pairs.py`, `runs/logs/jepa-own.sh`,
+`jepa3.sh`, `jepa-night.sh`). The control package answered its 3,270 training requests (1,208 programs pass the
+behaviour probe); with the teacher's programs that gives 1,412 requests with a program that works and one that
+fails (2,824 programs). The term: a request's last state at layer 16, through the head, against the base's mean state
+over each whole program (2,048 tokens) written for it and 16 others'; minus the log of the working ones' share of the
+softmax (temperature 0.1); weight 0.05 on every fourth step. On 48 requests held out the working program is nearer
+than the failing one 46% of the time before training and 77-81% after. On the wide test (the controls 84 and 80 of
+200):
+
+| Package | Wide test, of 200 | Test perplexity |
+|---|---|---|
+| control, rank 2 (seeds 29, 7) | 84, 80 | 1.358, 1.360 |
+| the second form (own request's other programs) | 77, 89 | 1.360, 1.360 |
+| the contrast | 81, 84 | 1.358, 1.359 |
+| the contrast at weight 0.2 | 69 | 1.360 |
+| the package's own working programs as training data, no term | 92, 85 | 1.363, 1.362 |
+| rank 16, no term | 83, 83 | 1.399, 1.405 |
+| rank 16 with the contrast | 101, 92 | 1.401, 1.405 |
+
+At rank 2 the contrast changes nothing (19 and 21 of 64 on the 8-prompt test against 17 and 19) and four times the
+weight costs 12 to 15 programs; the package's own working programs as data are 4.5 above the controls on average,
+inside the seeds' spread. At rank 16 the contrast is 18 and 9 above its control (`runs/logs/jepa-r16s7.sh` the second seed): 193 of 400
+against 166. Request by request, 88 work only with the term and 61 only without (sign test p = 0.03): two packages'
+programs differ on three requests in eight whatever is done, so this wants a third seed (`runs/logs/jepa-r16s3.sh`)
+before it is called the term's. The third seed (2026-11-11): 88 with the term, 86 without (perplexity 1.412, 1.422).
+Over the three seeds 281 of 600 against 252, 122 requests working only with the term and 93 only without (sign test
+p = 0.06): the gain shrank each seed (18, 9, 2), so it is about 10 programs in 200 at most and not settled. The combination (`runs/logs/jepa-combo.sh`: rank 16, the
+contrast, and the package's own working programs added to the data) gives 102 and 89 (perplexity 1.404, 1.406), the
+contrast alone on the same seeds 101 and 92: the own programs add nothing to it. Four answers from the first rank-16
+contrast package at temperature 0.7 (`pick-r16con.txt`): one at random works for 66.8 requests, any of two 107, of
+three 124, of four 136 (the rank-2 control: 64.5 and 140).
+
+**More steps, and the package's own failures repaired** (2026-11-11). Rank 16 with the contrast at 20,000 steps
+(`runs/logs/jepa-r16long.sh`): 81 and, tested again, 79 of 200 (the test moves by about 2), test perplexity 1.411, where
+10,000 steps gave 101 on the same seed; the 20,000-step run without the term ran out of GPU memory twice beside
+another job and is run again after. Repairs (`scripts/web_repair.py`, `runs/logs/jepa-repair.sh`): the control
+package's 2,061 failing programs to the training requests, less 174 cut off or with no page, went to the teacher each
+with its request and what the probe saw (`web_behave.mjs probe` with `PROBE_WHY`: the console's error, nothing drawn,
+nothing that changes); 774 of the 1,884 repairs work. Trained on web6's data and those 774, with the contrast's pairs
+grown by each repair against the program it repairs (1,743 requests), rank 16, 20,000 steps: 87 of 200, perplexity
+1.409. The steps saved on the way (`--save-every 4000`) score 29, 28, 59 and 59 at 4,000 to 16,000: programs that
+work come as the learning rate falls (3e-4 to 3e-5, linear), not with the steps, so a third of the rate was tried
+(`runs/logs/jepa-lr2.sh`, `--lr 0.0001`, the contrast, 10,000 steps): 95 and 96 of 200 on the seeds that gave 101 and
+92, no difference. The 20,000-step run without the term (2026-11-12, `runs/logs/jepa-r16long2.sh`; stopped at step
+17,000 and gone on from its step-16,000 copy): **99 of 200**, test perplexity 1.403 (validation 1.661, 1.560, 1.519,
+1.450, 1.392 at each 4,000). So more steps help the plain package (83, 83, 86 at 10,000) and the term's gain at
+10,000 steps is gone or reversed at 20,000 (79-82, 87 with repairs); one seed, and a run gone on with reads its
+windows in another order, so a second seed is wanted before it is a candidate to release.
+
+`pack-train --resume <a --save-every copy>` goes on from a saved step: the copy's weights, the schedule from its step,
+the rate warmed up again over 200 steps for the fresh AdamW, the contrast's head from the copy's `head.safetensors`
+(saved beside each copy when `--jepa` is on); it refuses a copy of another rank, other matrices or blocks, memory
+layers, or a step at or past `--steps`. The loss went on where it was (0.27-0.38 before the stop, 0.23 at the first
+report after).
+
+**A package as whole blocks** (`pack-train --blocks 10,11,12,13`, `Package::with_blocks`; 2026-11-11, a pilot, scored in
+Rust only: the page can't load one and `pack-publish` isn't taught it). The feed-forward matrices (gate, up, down) of
+the layers named are changed whole, the other matrices at `--rank` (0: not at all). A whole matrix's change is stored
+as the update's `b` with the identity for `a` (never trained or saved; the file's `block_scale` marks such a package),
+scaled by `--block-scale` (0.05), so AdamW's step on it is the rate times that. Four layers of Qwen3.5-0.8B are 44 M
+parameters, 24.8 MB at 4 bits. `runs/logs/jepa-blocks2.sh` trained layers 10-13 (rank 0 elsewhere, 10,000 steps, seed
+29) without the contrast and with it (2026-11-12): 73 and 81 of 200, under rank 16's 83-86 and 88-101 at a quarter of
+the size, though their perplexity is the best of any package here (test 1.358 and 1.359; validation 1.451 at step
+2,000, which rank 16 reached at 16,000). What fails is what fails for the others (66 and 60 nothing that changes, 18
+and 17 nothing drawn). Perplexity and programs that work part further here than anywhere; not taken further in this
+form.
+
+**Which part of a layer a package needs** (`pack-train --only mixer|ffn|<names>`, `Package::keep_only`; 2026-11-12,
+`runs/logs/jepa-only.sh`, `jepa-ffn20k.sh`; rank 16, no term, seed 29, one run each):
+
+| Rank 16 on | Steps | Size at 4 bits | Test perplexity | Wide test (of 200) |
+|---|---|---|---|---|
+| every matrix | 10,000 | 5.8 MB | 1.40 | 83, 83, 86 |
+| every matrix | 20,000 | 5.8 MB | 1.403 | 99 |
+| the mixers only (attention's q, k, v, o, g; DeltaNet's qkv, z, out) | 10,000 | 2.8 MB | 1.362 | 67 |
+| the feed-forward matrices only | 10,000 | 3.0 MB | 1.375 | 96 |
+| the feed-forward matrices only | 20,000 | 3.0 MB | 1.376 | 96 |
+
+Changing the mixers costs programs that work: alone they give the fewest (67) with nearly the best perplexity, and
+leaving them out gives in 10,000 steps what every matrix needs 20,000 for, at half the size. More steps add nothing
+to the feed-forward package. With the contrast runs (101, 92, 88; 95 and 96 at a third of the rate) everything that
+does well lands at 96 to 101, where the teacher's own answers get 117 of 199: no change to where or how long a package
+trains has passed that. The wide test's 2,000-token cap isn't hiding any: the 99 package at 4,000 tokens scores 99
+(cut off 16 -> 8, none of those eight more working).
+
+The feed-forward package as a candidate to release (`runs/logs/jepa-gate.sh`): a second seed scores 83 of 200, as the
+live package itself does (`runs/packs-web6`, rank 2, 0.8 MB: 83), so 96 was in part the seed; seeds of one recipe lie
+up to 13 apart here (101, 92, 88 with the contrast), which is most of what separates the rows above, the mixers' 67
+aside. On the 8 behaviour prompts (8 answers each) it gets 16 of 64 with Think off and 14 with it on, the live one 17
+and 16: paint 7 of 8 where the live one has none, the bouncing balls 2 where the live one has 8. Not released.
+
+**A layer the package owns** (`scripts/add_layer.py`, `pack-train --blocks 16 --block-mixer`,
+`Package::with_blocks_of`; 2026-11-12, `runs/logs/jepa-add.sh`, scored in Rust only). The model with a copy of layer 15
+(full attention) put after it, its `down_proj` and `o_proj` zeroed (`runs/models/qwen35-page-wsp-add16`: the base's
+perplexity exactly, 2.552); the package is that layer's feed-forward matrices and attention output whole and rank 16
+on every layer's feed-forward matrices, 10.4 MB at 4 bits. 10,000 steps, seed 29: test perplexity 1.377, 82 of 200
+(the same without the layer 96 and 83). Nothing gained.
+
+**The models alone, and a bigger teacher** (2026-11-12, `runs/logs/jepa-bigger.sh`, `jepa-27b2.sh`,
+`outpost/answers.py`). The wide test's 200 requests answered with no package and no instructions: the 0.8B 0 (113
+cut off: its vocabulary lacks code's tokens), the 2B 52, the 4B 81, where the 0.8B with the live package gets 83.
+Qwen3.8-27B at 4 bits (`outpost/`) under the teacher's own instructions (`web_programs.py system answer`), one answer
+each, 2,500 tokens at most: **154 of 200** (28 nothing that changes, 12 cut off, 6 errors), where Qwen3-8B's work for
+117 of 199. Its first build scored 0: its vocabulary was the English one of 2026-11-02, which leaves out code's
+tokens (`document.getElelmentByI d`), so it was rounded again on the rule of 2026-11-05 (`OUTPOST_VOCAB=
+runs/outpost/vocab-code.json`, 140,765 tokens, `OUTPOST_OUT=runs/outpost/qwen3.8-27b-q4-code`; 7.6 minutes, likeliest
+token the same as the original's 93.3%, 15.6 GB on the GPU, 42 tokens/s). The repository's main has moved since the
+download, so these run with `HF_HUB_OFFLINE=1` and the cache's `refs/main` at the downloaded revision.
+
+A hosted teacher (`scripts/teacher_api.py`, any OpenAI-style endpoint; OpenRouter, the key in `~/.openrouter`, the
+user's $10 of credit; `runs/logs/api-test.sh`, `api-train.sh`): GLM 5.3 (`z-ai/glm-5.3`), reasoning low and left out
+of the reply, answers the 200 requests in 3 minutes for $0.46 and **167 of 200** work (27 nothing that changes).
+DeepSeek v4 Pro was stopped at 36 answers (four times the cost), Kimi K2.7 Code and Qwen3.8 Max left out for
+theirs. GLM then wrote the 3,270 training requests' programs, 3,250 before the credit ran out ($8.10): 2,702 work
+(Qwen3-8B's 1,808), which replace Qwen3-8B's in web6's data (`runs/build/web7/train/js`, 11,222 conversations).
+`runs/logs/jepa-glm.sh` trains rank 2 on every matrix and the feed-forward matrices at ranks 4 and 16 on it, two seeds
+each. The 27B's own run over the training requests (`runs/logs/jepa-27b-train.sh`, 29 hours) was stopped for it.
+
+**The better teacher's programs made every shape worse** (2026-11-13; of 200, seeds 29 and 7):
+
+| Shape | on web6's data (Qwen3-8B's programs) | on web7's (GLM's) |
+|---|---|---|
+| rank 2, every matrix (the live shape) | 84, 80 | 58, 62 |
+| feed-forward only, rank 4 | | 54, 63 |
+| feed-forward only, rank 16 | 96, 83 | 61, 82 |
+
+GLM's programs are 1.7 times as long (median 2,994 characters against 1,760; nine tenths under 4,763 against 2,886),
+and the packages' answers follow (median 2,787 against 1,633). Rank 2's 142 failures: 38 cut off at the 2,000 tokens
+where web6's feed-forward package had 10 (nearly all of them a loop: their last 1,500 characters compress to a fifth
+or less), 41 nothing that changes, 8 nothing drawn, the rest errors. `runs/logs/jepa-glm2.sh` checks whether it is
+the length: GLM's programs of 2,600 characters or fewer in place of Qwen3-8B's (929; `runs/build/web7short`), and
+GLM's beside Qwen3-8B's (`runs/build/web7both`, 13,030), rank 2, seed 29. The short ones alone: **80** (12 cut
+off); both teachers': **86** (16 cut off). So it was the length, and with it gone GLM's programs give what Qwen3-8B's
+gave (84, 80), from half as many (929 against 1,808): the teacher's quality is not what holds the package at 80-odd
+either.
+
+**DPO on which of its own programs work** (2026-11-13, `runs/logs/jepa-dpo.sh`, `runs/packs-jepa/dpo`): worse, **41
+of 200** where the package it started from has 86. That package (`glm-both-r2`) answered the 3,270 training
+requests four times at temperature 0.7 (4.4 hours); 4,175 of the 13,080 programs work (32%: 3,384 nothing that
+changes, 1,069 nothing drawn, 422 cut off); 995 requests have no working answer, 2,153 some, 122 all four, which
+gives 2,889 pairs of a working and a failing answer to one request. `pack-dpo --recompute` ran out of the GPU at
+1,536, 1,024 and 768 tokens a pair and fitted at 640, where only 752 pairs are whole (674 trained on, 78 held out):
+the short programs. 2,000 steps, the chosen favoured 94-100% in training and in 66.7% of the held-out pairs more than
+by the reference. On the wide test 80 of its 200 answers are cut off at 2,000 tokens (16 before): trained on short
+pairs alone at beta 0.1 it learnt to prefer them, and a program the length the test asks for now runs on. Not a test
+of the idea at the length the programs have: that needs the pairs to fit (a pair's two passes one after the other,
+or 4-bit activations), or a beta that holds it nearer the reference.
+
+**The 0.8B on the vocabulary that keeps code's tokens**, alone (`runs/models/qwen35-page-wsp-code`,
+`runs/logs/jepa-vocab.sh`): 9 of 200 (the live vocabulary 0): 83 cut off, 42 nothing that changes, 24 no page.
+With rank 2 trained on web6's data against it (10,000 steps, seeds 29 and 7): **75 and 84 of 200**, where the
+live vocabulary's have 84 and 80: the same. The tokens English leaves out are not what holds the package at 80-odd
+on this test (they do show elsewhere: the model alone on the live vocabulary wrote `shown.t` for `shown.textContent`
+in the coding agent, `agent/README.md`).
+
+**A package a shape** (`runs/logs/jepa-vocab.sh`, `runs/packs-jepa/shape-canvas`, `shape-app`; rank 2, 10,000
+steps, seed 29, each on web6's data less the other shape's programs): each of the 200 requests answered by its
+shape's package (the shape read from the hosted teacher's answer: 121 canvas, 79 app), **89 of 200**: 58 of the
+canvas requests and 31 of the app ones, where the one package for both has 54 and 30, and 48 and 32 with the other
+seed. Within the seed spread, and that with every request sent to the right package, which a router would only
+do less well: not worth a second routing step.
+
+Rank 16's perplexity is worse than rank 2's (1.40 against 1.36) and its programs no
+better without the term (83 against 82).
+The classifier as a chooser (`scripts/works_pick.py`): the control package's 4 answers at temperature 0.7 to each of
+the 200 requests (258 of 800 work). The top-scored answer works for 75 requests, one at random 64.5, the
+lowest-scored 46; within a request a working answer scores above a failing one 60% of the time. For 140 of the 200
+at least one of the four works: running each and keeping one that works is worth far more than any score.
+
+How much a model already knows (`view-probe`, `runs/logs/jepa-probe.sh`: only the head trained, 3,000 steps, the model
+frozen): for the 48 held-out requests, a program's best-matching request is its own 39–42% of the time on the base
+(chance 2%), 51–55% under the control package and 72–74% under the second form's (75% before its head is trained at
+all). So where a reply starts the base already holds much of which program is coming, ordinary training adds to it,
+and the term adds more. The head as a judge of candidates does not work: over the behaviour answers, a program that
+works and one that fails have the same cosine with their question's predicted state (0.53 against 0.53, 0.65 against
+0.66; the top-scored of 8 works on 2 of 8 prompts where picking at random expects 1.6 to 2.6). The state says what
+kind of program a reply is, not whether it is right.
+
 **Retrained on the edited base** (2026-11-06/08, `runs/logs/wsp-packs.sh`, `runs/packs-q35-wsp`, staged in
 `runs/build/packs-q35-web7`; `docs/chat.md`, *Thinking that goes round in circles*). The topic packages were trained
 on Qwen3.5 before its loop edit, and on the edited base Qwen3-8B's judge had them −0.16 without Think. Ten topics

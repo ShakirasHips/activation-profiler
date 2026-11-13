@@ -3,7 +3,9 @@
 # opens; no packages or About page, and no links to them) as a static Space, and the published data (the models, packages, router and packages.json) in a model repo, which the pages fetch from
 # huggingface.co (its files answer any origin's CORS). Nothing there answers POST /route, so the pages pick packages
 # on the device (the router's centroids come beside router.json), and the Space sends COOP and COEP (its README's
-# custom_headers), so at its own address the model runs on several CPU threads. The AWS site is untouched.
+# custom_headers), so the model runs on several CPU threads (in Hugging Face's frame too, which passes isolation on).
+# Static Spaces serve no folder's index.html (/code/ goes to huggingface.co/code), so the pages name files, not
+# folders. The AWS site is untouched.
 #
 #   HF_SPACE=<user>/<space> HF_DATA=<user>/<model repo> sh deploy/deploy-hf.sh
 #
@@ -100,7 +102,13 @@ sdk: static
 app_file: index.html
 fullWidth: true
 header: mini
-short_description: A small chat model that runs in your browser
+short_description: Browser-only Qwen3.5 chat with on-device LoRA routing
+tags:
+  - lora
+  - on-device
+  - webgpu
+  - webassembly
+  - qwen3.5
 models:
 $MODELS
   - $HF_DATA
@@ -110,13 +118,35 @@ custom_headers:
   cross-origin-resource-policy: cross-origin
 ---
 
-A small chat model running in your browser, on its GPU (WebGPU) or CPU (WebAssembly): what you type never leaves
-your device. Ask about law, money, cooking, travel, gardening, DIY, fitness, pets, cars, parenting, tech or writing,
-or for a web page, and it pulls in a package trained on that subject. Its files are in
-[$HF_DATA](https://huggingface.co/$HF_DATA); also at [tiny-ai.duckii.dev](https://tiny-ai.duckii.dev).
+A chat model that runs entirely in your browser, on your GPU (WebGPU) or CPU (WebAssembly). Nothing you type
+leaves your device: there is no server behind this page, only files to download.
 
-On a computer without WebGPU, open the Space at its own address (⋮, then "Embed this Space") for the fastest CPU
-path: in Hugging Face's frame the page can't be cross-origin isolated, so the model runs on one CPU thread there.
+## LoRA packages, routed on the device
+
+The base model is Qwen3.5-0.8B at 4 bits (364 MB). For each question, a small embedding model in the page (4 MB)
+reads the conversation, and a router (a classifier, with each subject's centroids saying whether it is close enough)
+picks a LoRA package to answer with, or none. There are 16, each rank 2 on every matrix and 0.8 MB at 4 bits,
+trained on a larger model's answers: law, money, cooking, travel, gardening, DIY, fitness, pets, cars, parenting,
+tech, writing, small talk, HTML, CSS and JavaScript. Pasted code goes to its own language's package. A package is
+downloaded the first time a question needs it and kept, and the router's line under each reply shows what it chose
+and why.
+
+## Also
+
+- **Think**: it can reason before answering (Auto, On or Off in the settings).
+- **Bigger models**: Qwen3.5-2B and 4B in the settings (they answer without packages).
+- **Long conversations**: up to 64K tokens.
+- **Voice mode**: talk to it and it answers out loud, all on the device (Silero VAD, Moonshine tiny for speech, its
+  own voice distilled from Kokoro). It answers ahead while you speak, and you can talk over it.
+- **Documents**: ask for a letter, CV, report, invoice, spreadsheet, slides or PDF and get a Word, Excel, PowerPoint
+  or PDF file made in the page, with themes, pictures and follow-up changes ("make it blue", "now as slides").
+- **Pictures**: "draw a cat" gets a drawing in SVG.
+- **Code**: Run under a reply's HTML, CSS and JavaScript opens the page it makes beside the chat, with its console,
+  and Fix sends the errors back.
+- **Tools**: the time anywhere, your device, a calculator with unit conversion, timers, dice, coins and random picks.
+- **Kept in your browser** after the first download, so later visits start in seconds.
+
+Its files are in [$HF_DATA](https://huggingface.co/$HF_DATA); also at [tiny-ai.duckii.dev](https://tiny-ai.duckii.dev).
 EOF
 "$HF" repos create "$HF_SPACE" --type space --sdk static --public --exist-ok > /dev/null
 "$HF" upload "$HF_SPACE" "$OUT" . --repo-type space --delete "*" --commit-message "${MESSAGE:-The site's pages}"

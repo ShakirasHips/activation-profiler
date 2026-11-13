@@ -97,7 +97,8 @@ or all of it on new accounts limited to 10 or 50 (this one is 50), which then ca
 reserved. The deploy
 publishes from `runs/packs/`.
 
-**On Hugging Face** (2026-11-09, `deploy/deploy-hf.sh`; the data going up to `LilVague/tiny-ai-files`, the pages to `LilVague/tiny-ai` once the work in progress is merged). A copy of the chat
+**On Hugging Face** (2026-11-09, `deploy/deploy-hf.sh`; live: the data in `LilVague/tiny-ai-files`, the pages, from ae66938, at
+https://huggingface.co/spaces/LilVague/tiny-ai, or https://lilvague-tiny-ai.static.hf.space alone). A copy of the chat
 with no AWS in it: the chat page (and the code page its Run opens) as a static Space and the published data in a model
 repo; the packages, About, memtest and 404 pages are left out (`SITE_PAGES=chat,code`, which `vite.config.mjs` builds
 alone, dropping the bar's links to the rest, and the chat's link to itself with them).
@@ -116,8 +117,11 @@ opens `index.html`, a copy of the chat's page (its `<base href="/chat/">` makes 
 `custom_headers` sends COOP, COEP and CORP, so at the Space's own address the page is cross-origin isolated;
 huggingface.co's files answer any origin's CORS (the CDN too, with ranges), which COEP needs of them. The last
 upload's assets stay in the Space for pages opened before it. Both uploads replace what was there (`--delete "*"`).
-In Hugging Face's frame around the Space the page can't be isolated, so the CPU path runs on one thread there; the
-GPU's doesn't care. Checked before any upload with the real model in headless Chromium, the pages and the data on two
+Hugging Face's frame around the Space allows `cross-origin-isolated` (and the microphone), and its page is isolated
+too when the Space asks for it, so the threads work there as well (its own Stripe and WAF scripts are then blocked:
+theirs to mind). Static Spaces serve no folder's `index.html`: `/` goes to `/index.html`, but `/code/` to
+huggingface.co/code, so the chat opens the code page as `/code/index.html` (here and on CloudFront, which serves
+either), and the packages and About addresses lead to Hugging Face's own pages. Checked before any upload with the real model in headless Chromium, the pages and the data on two
 origins served as the Space and huggingface.co answer (isolated, the 0.8B loaded across origins, law picked on the
 device for a deposit question and answered, the packages page routing here, nothing failing), and the unit and e2e
 tests. Not there: the models' gzip copies (the 0.8B downloads 364 MB, not 341). Embedding the AWS site in a Space
@@ -146,3 +150,33 @@ server's embedder is downloaded into `runs/packs-cache/router/`) and its vectors
 that aren't in `runs/packs-cache/` are downloaded, and the base model answers with them (equal
 weights). The section keeps a conversation, so follow-ups are routed with the earlier questions, keeps the model
 loaded between questions, and takes the server from `runs/server.txt` once deployed (else localhost:8787).
+
+## A model as an OpenAI-style endpoint (`chat-serve`, 2026-11-13)
+
+`activation-profiler chat-serve --model <model> [--pack <folders>] [--gpu] [--port 8792]` loads a model and its
+packages once and answers `POST /v1/chat/completions` (streamed as server-sent events with `"stream": true`) and `GET
+/v1/models` on this machine (`back-end/profiler/src/chat_serve.rs`). The request's messages are written out with the
+chat template: system messages first, then user, assistant and tool messages in order (a tool's result as a user turn
+inside `<tool_response>`); a last message from the assistant is the start of the reply, which goes on from it.
+`max_tokens`, `temperature` (default 0.1), `seed`, `stop` and `"think": true` are read; `tools` are not, the model
+sees only text. One reply is written at a time, in the thread that holds the model; a reply stops when its client
+goes away. It samples as `ask` does (`pack::reply_to`), without the repetition guard. On the CPU the 0.8B writes about
+14 tokens a second. `agent/` (its README) is the coding agent that talks to it, or to any hosted endpoint.
+
+`--route [server]` (the live site, https://tiny-ai.duckii.dev, when no server is given; `--cache`, default
+`runs/packs-cache`): a request with `"route"` (a text, or `true` for its last user message) is answered with the
+packages that server's router picks for the text, as `ask` does it (`router::ask_remote`: the text is embedded here
+and only its vectors are sent; `router::fetch` downloads a package once), kept loaded by name; `"route_only"` lists
+the domains whose packages may answer, and the response's `packages` names those that did. The last text routed is
+remembered, so an agent's many requests about one message route once. `agent --packages` uses it.
+
+## The experiments page (2026-11-13, not released yet)
+
+`front-end/experiments/index.html`, at `/experiments/` and in every page's bar between Packages and About: what has
+been tried, a short paragraph and its numbers each, grouped by area (programs, subject packages, the router, the
+model in the browser, what the chat makes), each marked On the site, Didn't help, Unsettled, Measured or Running,
+with buttons that show one kind. Static and written by hand, in the public pages' words (no model or person named as
+judge; the hosted teacher is "a larger hosted model"). It is in the Vite build's pages, the sitemap, the service
+worker's pages and `tests/e2e/pages.spec.mjs`; CloudFront's folder index serves any folder's index.html, so the stack
+needs nothing. The bar's new link changes every page's screenshot, so the CI screenshots want taking again with the
+release (as fbac1e4 did for the settings row).

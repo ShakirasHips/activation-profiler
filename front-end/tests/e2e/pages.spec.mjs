@@ -5,6 +5,7 @@ const PAGES = [
   { path: '/', name: 'Chat', heading: 'tiny-ai chat' },
   { path: '/packages/', name: 'Packages', heading: 'Packages' },
   { path: '/about/', name: 'About', heading: 'About tiny-ai' },
+  { path: '/experiments/', name: 'Experiments', heading: 'Experiments' },
 ];
 
 for (const p of PAGES) {

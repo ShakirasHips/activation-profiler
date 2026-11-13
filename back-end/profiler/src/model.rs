@@ -1499,6 +1499,36 @@ impl Model {
         self.forward_inner(ids, masks, None, None, false)
     }
 
+    /// The residual stream `[b, t, hidden]` after the first `layers` layers (no final norm), for a plain or a Qwen3.5
+    /// model without a cache, stream or added layers: what a head trained beside the model reads from its middle.
+    pub fn forward_upto(&self, ids: &Tensor, masks: &Masks, layers: usize) -> Result<Tensor> {
+        let (_, t) = ids.dims2()?;
+        let mapped;
+        let ids = match &self.vocab_map {
+            Some(m) => {
+                mapped = m.to_model.index_select(&ids.flatten_all()?, 0)?.reshape(ids.shape())?;
+                &mapped
+            }
+            None => ids,
+        };
+        let mut h = self.embed.forward(ids)?;
+        let (cos, sin) = (self.cos.narrow(0, 0, t)?, self.sin.narrow(0, 0, t)?);
+        let mask = causal_mask(t, 0, h.dtype(), &self.device)?;
+        if self.is_hybrid() {
+            for i in 0..layers.min(self.hybrid.len()) {
+                h = self.hybrid_layer(i, &h, masks, None, &cos, &sin, mask.as_ref(), None)?;
+            }
+            return Ok(h);
+        }
+        if self.stream.is_some() || !self.added.is_empty() || self.ngram.is_some() {
+            candle_core::bail!("forward_upto: a plain model only");
+        }
+        for (i, layer) in self.layers.iter().enumerate().take(layers) {
+            h = layer.forward(&h, &cos, &sin, mask.as_ref(), Some((masks, i)), 0, None, self.grad)?.h;
+        }
+        Ok(h)
+    }
+
     fn forward_inner(&self, ids: &Tensor, masks: &Masks, mut rec: Option<&mut [LayerStats]>, mut cache: Option<&mut KvCache>, head: bool) -> Result<Tensor> {
         let (_, t) = ids.dims2()?;
         let offset = cache.as_ref().map_or(0, |c| c.len);

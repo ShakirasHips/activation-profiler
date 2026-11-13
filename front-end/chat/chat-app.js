@@ -604,7 +604,9 @@ function openCode(parts = null) {
   } catch {}
   const hash = id ? `#${id}` : '';
   side ??= sidePanel();
-  side.show(`/code/?embed${hash}`);
+  // The file's own address, not its folder's: Hugging Face's static Spaces serve no folder's index.html (/code/
+  // goes to huggingface.co/code), and CloudFront serves either.
+  side.show(`/code/index.html?embed${hash}`);
   // Where this page is among the conversation's, for the panel's ‹ 2 / 3 ›.
   if (id) {
     const ids = chatPages().map(idOf), index = ids.lastIndexOf(id);
@@ -655,7 +657,7 @@ function liveWrite(id, text) {
   side ??= sidePanel();
   if (!live.on) {
     live.on = true;
-    side.show('/code/?embed#live');
+    side.show('/code/index.html?embed#live');
   }
   const b = blocks[page.last];
   side.post({ codeSide: 'stream', parts: page.parts, tab: /^css$/i.test(b.lang) ? 'css' : /^(js|javascript|mjs)$/i.test(b.lang) ? 'js' : 'html' });

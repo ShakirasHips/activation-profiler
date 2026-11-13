@@ -1,0 +1,17 @@
+# A coding agent for the terminal: it talks to any OpenAI-style chat endpoint, which our own models are too through
+# `activation-profiler chat-serve`. A workspace of its own, so building it touches nothing of the back end's:
+#   cargo build --release --manifest-path agent/Cargo.toml     -> agent/target/release/agent
+[package]
+name = "agent"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+crossterm = "0.29"
+ratatui = "0.30"
+serde_json = "1"
+ureq = { version = "2.12", features = ["json"] }

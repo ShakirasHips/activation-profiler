@@ -312,6 +312,15 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   (`DRAFT_PAUSE_MOST`, at once where no guess could: the Radeon's drafting step costs two plain ones), then starts
   the head afresh from where it is and tries again. Plain steps are timed only while it goes without, so where one's
   time isn't known, or not since 256 drafting steps, the pause measures it (`tests/unit/draft-rule.test.mjs`).
+- **A parallel drafter, measured and not built** (2026-11-10, `scripts/verify_cost.mjs`; DSpine, arXiv 2609.36173: a
+  five-layer drafter guesses 16 tokens in one pass and the model checks them in one, 4.8 accepted a round on
+  Qwen3-8B on server GPUs). It pays only where checking many positions costs little more than writing one. One step
+  over R new positions after 1,000, on the RTX 4090 through Dawn (the last row's logits only; a check needs every
+  row's, which costs more): the 4B 6.5 ms for one, 1.58x that for 4, 2.24x for 8, 3.69x for 16; the 2B 3.3 ms, 1.55x,
+  2.08x, 3.43x; the 0.8B 2.2 ms, 1.68x, 2.33x, 3.29x. At 16 a round with 4.5 accepted, the check alone costs what
+  writing the tokens one by one does, before the drafter's own pass; a short block (4 positions, about 3 accepted at
+  best) would give perhaps 1.3-1.6x on this GPU, part of which the MTP head's drafting already has, and less on a
+  slower GPU, where a step is all arithmetic. Not built.
 - **Keys and values at half precision** (2026-11-04, the CPU): a hybrid model's sequence keeps them as IEEE halves
   (`Seq::kh`, `vh`; `to_half` rounds to nearest, ties to even, and saturates at ±65,504; `unhalf8` widens eight
   exactly, subnormals too, in four SIMD operations per four: the same as `Math.f16round` on 4,000,032 values with
@@ -1913,6 +1922,16 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       with its training KL down to 0.019 on the 400 conversations it trains on, so it is short of text, not of steps;
       lr 5e-5 diverged. A tenth of the rounding's cost, not half of it: GPTQ already leaves little a short fine-tune
       recovers, and a healed file means every package retrained and everyone downloading 379 MB again.
+    - *A recovery package* (`recover`, 2026-11-13; the "recovery LoRA" of Edge0, https://github.com/Edge0-AI/Edge0,
+      which serves it unmerged beside a frozen 4-bit base as our packages are served): a low-rank update beside
+      every layer matrix of the page's frozen 4-bit model, always on, trained to the original's next-token
+      distributions (4,000 steps at lr 2e-4, 400 teacher conversations a domain, 10 minutes on the 4090;
+      `runs/logs/recover.sh`, `runs/build/recover`). On 100 held-out conversations (19,111 answer tokens), KL from
+      the original 0.0549 and the same likeliest token 88.3% without it: rank 2 (0.68 MB at 4 bits) 0.0496 and
+      89.3%; rank 8 (2.7 MB) 0.0559 and 88.5%; rank 16 (5.4 MB) 0.0772 and 86.9%. A tenth of the rounding's cost at
+      rank 2, as healing gave, and the wider ones worse: but every run is worse than the 4-bit model at step 1,000
+      (rank 16: 0.1357) and still falling at the end, so this says the learning rate was too high for them, not
+      that rank doesn't help. Trained and measured unrounded; a published package's own 4 bits are not in it.
 - **The first visit** (2026-11-02, `chat/intro.js`): with nothing of the chat's in localStorage and motion not
   reduced (or `?intro` in the address; `?intro=1.5` plays it at 1.5 times the length), the head sets `data-intro`, and
   the heading decodes out of noise: a band of flickering characters sweeps along the duck, the heading line, the

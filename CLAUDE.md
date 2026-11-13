@@ -19,9 +19,11 @@ Everything runs from this folder; every path in commands and defaults is relativ
 | `back-end/profiler/` | The Rust tool, `activation-profiler`: every command, the GUI, and the local server (`serve`). |
 | `back-end/router-core/`, `router-server/` | The package router: its scoring (serde only), and its HTTP service as an axum app. |
 | `back-end/router-lambda/` | That app as the AWS Lambda function (its own workspace; builds for arm64). |
+| `agent/` | A coding agent for the terminal (`agent/README.md`; a workspace of its own): six tools in one folder, for any OpenAI-style endpoint, ours through `chat-serve`. |
 | `front-end/guesser/` | The next-word guesser's model (its page was taken down on 2026-10-28): the WebAssembly model (`guesser-wasm/`, Rust) the chat runs on, the students and checks. |
 | `front-end/chat/` | The browser chat page; it imports the guesser's model code and the embedder. |
 | `front-end/packages/` | The packages page: every published package and its scores, and a box that routes a question. |
+| `front-end/experiments/` | The experiments page: everything tried, what each measured, and whether it shipped. Written by hand: a result worth telling goes in here in the same change as its docs. |
 | `front-end/code/` | The code page: HTML, CSS and JS in an editor beside the page they make, opened beside the chat (over it on a phone). |
 | `front-end/embedder/` | The router's embedding model (`model.bin`) and its reader, run on the device. |
 | `front-end/viewer/` | The profile report's HTML template (`report` builds it in). |
@@ -136,7 +138,10 @@ file's "Current state" if that changes.
 ## Current state (2026-11-08)
 
 - **Live** at tiny-ai.duckii.dev: the chat at `/`, the packages page at `/packages/` and an About page at `/about/`.
-  The guesser's page was taken down on 2026-10-28 (its address goes to the chat).
+  The guesser's page was taken down on 2026-10-28 (its address goes to the chat). Since 2026-11-09 the chat (and its
+  code page, nothing else) is also a Hugging Face Space, https://huggingface.co/spaces/LilVague/tiny-ai, built from
+  ae66938 with the data in the model repo `LilVague/tiny-ai-files`, packages picked on the device, cross-origin isolated
+  even in Hugging Face's frame (`deploy/deploy-hf.sh`, run by hand; `docs/serving.md`, *On Hugging Face*).
 - **The chat** runs Qwen3.5-0.8B at 4 bits in the browser since 2026-11-01 (release `site-20261101-0716`; until then
   SmolLM2-360M-Instruct): its DeltaNet and gated attention layers in our WebAssembly (`Hybrid` in guesser-wasm; on
   several threads where the page is cross-origin isolated) or with WebGPU, checked against PyTorch
@@ -387,6 +392,7 @@ node scripts/route_test.mjs runs/site/router --show     # a router on the 376 ty
 $B route "Should I put my bonus into my 401k?" "what about the tax if I take it out early"
 $B pack-publish                                        # -> runs/site: the router and each domain's package at 4 bits
 $B serve                                               # the package server, on http://localhost:8787
+$B chat-serve --gpu --model runs/models/qwen35-page-wsp --pack runs/packs-web6/js-r2   # a model as an OpenAI-style endpoint, :8792/v1 (agent/ talks to it; --route: the live site's router picks the packages)
 $B ask --gpu --model HuggingFaceTB/SmolLM2-360M-Instruct "My landlord kept my deposit. Can he do that?"
 $B pack-publish --packs runs/build/packs-q35-docs --out runs/site --allow-worse --answers-base /none --answers-packs /none --mmlu runs/profiles/mmlu-q35.json \
     --ifeval /none --truthfulqa /none --evals runs/profiles/evals-q35-web6.json   # the live packages (web6's and docschema) into runs/site

@@ -9,7 +9,7 @@
 // - The model, packages, embedder and voice models: not touched. The pages' workers keep the ones they use in their
 //   own cache (chat-worker.js), and keeping them twice would double what the site takes on the device.
 const SHELL = 'tiny-ai-shell-v1';
-const PAGES = ['/', '/packages/', '/about/'];
+const PAGES = ['/', '/packages/', '/about/', '/experiments/'];
 // Left to the network and the pages' own caches.
 const PASS = /^\/(models\/(?!base\.json$|voice\.json$)|packs\/|router\/embedder-|route$)/;
 const FIXED = /^\/assets\//;

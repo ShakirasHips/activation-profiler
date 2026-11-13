@@ -18,8 +18,9 @@ tokenizers = "0.21"
 ureq = "2.12"
 router-core = { path = "../router-core" }
 router-server = { path = "../router-server" }
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
-tokio = { version = "1", features = ["rt-multi-thread", "net"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
+futures-util = { version = "0.3", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync"] }
 tower-http = { version = "0.6", features = ["fs", "set-header"] }
 
 [features]

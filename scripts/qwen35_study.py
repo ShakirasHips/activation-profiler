@@ -17,6 +17,11 @@ venv's PyTorch; Q35_DEVICE=cuda runs the models on the GPU):
         scale as the page's) to match the original's next-token distribution on teacher conversations, and the
         healed codes are written in `gptq`'s format for `chat-export --rounded`
 
+    ... qwen35_study.py recover <original> <page file> <out.safetensors> [rank] [steps] [lr] [conversations a domain]
+        a package that is always on and only undoes the rounding: rank `rank` beside every layer matrix of the page's
+        frozen 4-bit model, trained to the original's next-token distributions; says the KL from the original on
+        held-out conversations without it and with it
+
 <original> is the Hugging Face id or the checkpoint folder the page was made from (the edited model's folder for
 the live 0.8B)."""
 import json
@@ -276,6 +281,102 @@ def heal(model_id, page_path, out_path, steps=300, lr=2e-5, per=40, limit=512):
     return eval_rounded(model_id, page_path, out_path, f"healed {steps} steps at lr {lr}")
 
 
+class Lora(torch.nn.Module):
+    """A frozen linear layer with a low-rank update beside it, as the page adds a package: W x + scale * B (A x)."""
+
+    def __init__(self, lin, rank, scale=2.0):
+        super().__init__()
+        self.lin, self.scale = lin, scale
+        self.a = torch.nn.Parameter(torch.randn(rank, lin.in_features, device=lin.weight.device) / lin.in_features**0.5)
+        self.b = torch.nn.Parameter(torch.zeros(lin.out_features, rank, device=lin.weight.device))
+        self.on = True
+
+    def forward(self, x):
+        y = self.lin(x)
+        return y + self.scale * ((x.to(self.a.dtype) @ self.a.T) @ self.b.T).to(y.dtype) if self.on else y
+
+
+def recover(model_id, page_path, out_path, rank=2, steps=3000, lr=1e-4, per=400, limit=512):
+    """A package that is always on and only undoes the 4-bit rounding (Edge0's "recovery LoRA", 2026-11-13): rank
+    `rank` on every layer matrix of the page's frozen 4-bit model, trained to give the original model's next-token
+    distributions on the teacher's conversations. Reports the KL from the original on held-out conversations with
+    and without it. (`heal`, which moved the 4-bit weights themselves, got 0.0597 -> 0.0540.)"""
+    from safetensors.torch import save_file
+    from transformers import AutoTokenizer
+
+    rank, steps, lr, per, limit = int(rank), int(steps), float(lr), int(per), int(limit)
+    tok = AutoTokenizer.from_pretrained(model_id)
+    meta, page, _ = read_page_raw(page_path)
+    vocab, keep = meta["config"]["vocab_size"], meta["original_ids"]
+    to_page = {int(o): i for i, o in enumerate(keep)}
+    keep_t = torch.from_numpy(keep).to(DEV)
+    pm = ref.build(model_id, vocab, ref.page_state(meta, page))
+    del page
+    for q in pm.parameters():
+        q.requires_grad_(False)
+    loras = {}
+    for name, mod in list(pm.named_modules()):
+        if isinstance(mod, torch.nn.Linear) and name.startswith("model.layers."):
+            prefix, last = name.rsplit(".", 1)
+            loras[name] = Lora(mod, rank)
+            setattr(pm.get_submodule(prefix), last, loras[name])
+    params = [q for l in loras.values() for q in (l.a, l.b)]
+    count = sum(q.numel() for q in params)
+    print(f"rank {rank} beside {len(loras)} matrices: {count / 1e6:.2f}M weights, about {count / 2 / 1e6:.2f} MB at 4 bits", flush=True)
+    om = ref.original_model(model_id, len(tok))
+    for q in om.parameters():
+        q.requires_grad_(False)
+
+    def teacher(ids, s):
+        return torch.log_softmax(om(input_ids=ref.ids_t(ids)).logits[0, s - 1 : -1].float()[:, keep_t], -1)
+
+    def student(ids, s):
+        return torch.log_softmax(pm(input_ids=ref.ids_t([to_page[i] for i in ids])).logits[0, s - 1 : -1].float(), -1)
+
+    held = [c for c in ref.conversations(tok, "eval", 10, 400) if all(i in to_page for i in c[0])]
+
+    def measure(on, label):
+        for l in loras.values():
+            l.on = on
+        kl, same, n = 0.0, 0, 0
+        with torch.no_grad():
+            for ids, s in held:
+                lo, lp = teacher(ids, s), student(ids, s)
+                kl += (lo.exp() * (lo - lp)).sum().item()
+                same += (lo.argmax(-1) == lp.argmax(-1)).sum().item()
+                n += lo.shape[0]
+        for l in loras.values():
+            l.on = True
+        print(f"{label}: on {n} assistant tokens of {len(held)} held-out conversations, KL from the original {kl / n:.4f}, the same likeliest token {same / n:.1%}", flush=True)
+        return kl / n, same / n
+
+    before = measure(False, "the 4-bit model")
+    convs = [(ids, s) for ids, s in ref.conversations(tok, "train", per, limit) if all(i in to_page for i in ids) and len(ids) > s + 1]
+    print(f"{len(convs)} training conversations", flush=True)
+    opt = torch.optim.AdamW(params, lr=lr, weight_decay=0.0, betas=(0.9, 0.99))
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda i: min(1.0, (i + 1) / 50) * max(0.0, 1 - i / steps))
+    rng = np.random.default_rng(0)
+    t0, smooth, curve = time.time(), None, []
+    for step in range(steps):
+        ids, s = convs[rng.integers(len(convs))]
+        with torch.no_grad():
+            lo = teacher(ids, s)
+        loss = (lo.exp() * (lo - student(ids, s))).sum(-1).mean()
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(params, 1.0)
+        opt.step()
+        sched.step()
+        opt.zero_grad(set_to_none=True)
+        smooth = loss.item() if smooth is None else 0.98 * smooth + 0.02 * loss.item()
+        if (step + 1) % 200 == 0:
+            print(f"step {step + 1}: KL {smooth:.4f} ({time.time() - t0:.0f} s)", flush=True)
+        if (step + 1) % max(1, steps // 4) == 0 and step + 1 < steps:
+            curve.append((step + 1, measure(True, f"with the recovery package at step {step + 1}")[0]))
+    after = measure(True, "with the recovery package")
+    save_file({f"{name}.{k}": getattr(l, k).detach().cpu().contiguous() for name, l in loras.items() for k in ("a", "b")}, out_path)
+    return {"rank": rank, "steps": steps, "weights": count, "kl_before": before[0], "kl": after[0], "top1_before": before[1], "top1": after[1], "curve": curve, "seconds": time.time() - t0}
+
+
 def main():
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "scales8":
@@ -286,6 +387,8 @@ def main():
         r = eval_rounded(*args[:3])
     elif cmd == "heal":
         r = heal(*args[:5])
+    elif cmd == "recover":
+        r = recover(*args[:8])
     else:
         raise SystemExit(__doc__)
     if os.environ.get("Q35_RESULTS"):
