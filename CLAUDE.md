@@ -155,8 +155,8 @@ file's "Current state" if that changes.
   where WGSL has it, several rows a workgroup, drafting steps encoded ahead, *The GPU's 4-bit products with 8-bit
   inputs*: prompts read 2.2x faster on the RTX 4090, 5x on the Radeon; 193 and 10.5 tokens/s that morning, 138–141
   before 2026-11-04's fused kernels and sparse readback), drafting only where the device's own step times say it pays. Firefox's
-  WebGPU answered each token's readback only on its 100 ms poll (at most 10 tokens/s); since 2026-11-08 (not released
-  yet) the page submits nothing every millisecond while it waits there, a readback 100 -> 3 ms (`docs/chat.md`,
+  WebGPU answered each token's readback only on its 100 ms poll (at most 10 tokens/s); since 2026-11-09 (released,
+  front end fbac1e4) the page submits nothing every millisecond while it waits there, a readback 100 -> 3 ms (`docs/chat.md`,
   *Firefox's 100 ms wait for the GPU*). Since 2026-11-02 (release
   `site-20261101-2157`) it answers with its own packages (below), and Think (settings, on by default since 2026-11-02;
   Auto, On or Off since 2026-11-06, Auto the default on phones: the model says first whether a question wants
@@ -281,7 +281,7 @@ file's "Current state" if that changes.
   list of follow-ups finds most misreadings with no model time. Documents have fonts of their own (DM Serif Display
   and Great Vibes, OFL, embedded in the PDF and Word where used: `chat/doc-fonts.js`) and a printed piece one of
   three arrangements (centred, side panel, bold; `arrangementOf`), all since the evening of 2026-11-07.
-- **Tools** (2026-11-09, `front-end/chat/tools.js`, not released yet; `docs/chat.md` *Tools*): the model can look up
+- **Tools** (2026-11-09, `front-end/chat/tools.js`, released that day, front end fbac1e4; `docs/chat.md` *Tools*): the model can look up
   the time (`check_time`: any time zone, days until a named day) and the device (`system_info`: browser, system,
   screen, battery, network, the model and where it runs), work out sums and unit conversions (`calculate`,
   `chat/calc.js`), set timers that ring on the device (`timer`; `chat/timers.js` keeps them) and roll dice, flip
