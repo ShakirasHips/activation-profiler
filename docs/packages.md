@@ -786,7 +786,7 @@ three more at 0.7 (`scripts/retry_table.py`), by the probe:
 
 One answer at 0.7 works 32% of the time, the first at 0.1 42%. The first answers fail by: nothing that changes 59, an
 error 34, nothing drawn 13, cut off 9, no page 1. The page's check agrees with the probe on 743 of the 776 programs it
-tries (96%; it is the more lenient: the page's class, title and fields count as change). Programs that never come back (an endless loop, or a recursion that doubles 200 deep: 6 of the two models' 1,600)
+tries (96%; it is the more lenient: the page's class, title and fields count as change). Programs that never come back (an endless loop, or a recursion that doubles 200 deep: 4 of the two models' 1,600)
 took the checking page with them in Playwright's headless Chromium ("Target crashed": the sandboxed frame shares the
 page's process there, so in the chat such a program would hang the tab, and the chat now runs pages without being
 asked). So the copy of the page that is tried has a guard written into it (`guardLoops`, 2026-11-16): every `while`
@@ -794,7 +794,8 @@ and `for (;;)` condition and every function body calls `__lg()`, which throws "a
 program has run half a second with no timer getting a turn. Only those places change and no line moves; strings,
 templates, comments and regular expressions are stepped over, and code the scanner can't follow is left as written
 from there on. All 1,489 of the 1,600 programs' scripts that parse still parse with the guard, the check's verdicts
-on them are as before but for run-to-run noise, and the six are thrown out as errors and written again
+on them are as before but for run-to-run noise, no program takes the checking page down, and nine are thrown out
+as loops that never end (the four, three that had left the page still busy, two that had run out of stack)
 (`runs/build/night-1115/w-*-page3.jsonl`). The page the reader runs is as the model wrote it.
 
 A page with no script was right as soon as it showed; since the same day it fails as nothing that changes when the
