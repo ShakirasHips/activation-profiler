@@ -706,6 +706,9 @@ async function prepare({ chat, memo = null, packages = true, onDevice = false, p
 const CODE = new Set(['html', 'css', 'js']);
 const CODE_TEMPERATURE = 0.1;
 const CODE_AGAIN = 0.4;
+// Written again because the page it made didn't work when the chat tried it (code/page-check.js): as freely as the
+// answers the retry was measured on (one more at 0.7 works for a third of requests; docs/packages.md).
+const CODE_TRIED = 0.7;
 // A complete program runs past a reply's usual 2,000 tokens (1,000 until 2026-11-05; the teacher's Snake with a score,
 // game over and keyboard controls is about 1,200, a to-do list that saves and escapes its text about 1,000, and the
 // 4B's bouncing balls with collisions between balls ran past 1,000), so code may run to CODE_TOKENS: a reply with a
@@ -734,7 +737,7 @@ function keepCode(r, users) {
   return p ? { ...r, picked: [{ ...p, score: r.picked[0]?.score ?? null }], kept: lang } : r;
 }
 
-async function ask({ id, chat, memo = null, temperature, again = false, maxTokens, packages = true, followUps = false, spoken = false, onDevice = false, pin = null, dry = true, thinking = false, thinkTokens = undefined, document = null, decide = null, tools = false, facts = {} }) {
+async function ask({ id, chat, memo = null, temperature, again = false, tried = false, maxTokens, packages = true, own = true, followUps = false, spoken = false, onDevice = false, pin = null, dry = true, thinking = false, thinkTokens = undefined, document = null, decide = null, tools = false, facts = {} }) {
   chat = clean(chat);
   const m0 = memo;
   // Still summarising ahead of this question: say so while it finishes.
@@ -743,7 +746,21 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
   // Asked to stop before it got here (voice mode gave up on it): stopped from the start.
   stop = stopIds.has(id);
   await load();
-  if (base.packages === false) packages = false;
+  // The published packages are for another base model (base.json's `packages: false`): it answers alone, but for
+  // what it has a package of its own for (router.json's `models`: the 4B's JavaScript package, 2026-11-16), so
+  // the question is still routed and only a pick it has its own package for is used (`ownOnly`).
+  let ownOnly = false;
+  if (base.packages === false) {
+    if (own && base.chosen) {
+      try {
+        await loadRouter();
+        ownOnly = Object.keys(ownPackages() ?? {}).some((d) => !ASKED_BY_NAME.has(d));
+      } catch (e) {
+        if (!offline(e)) throw e;
+      }
+    }
+    packages = ownOnly;
+  }
   maxReply = maxTokens;
   systemFor(spoken);
   const room = replyRoom();
@@ -842,12 +859,12 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
   // first.
   // Another of the site's models answering alone (the 2B) may have a documents package of its own (router.json's
   // `models`): it writes with it, and the rest alone.
-  const docPin = !pin && (packages || !!base.chosen) && !!document?.schema && (!document.revise || (!document.part && !!document.asks?.length)) && document.kind !== 'svg' && document.kind !== 'xlsx';
+  const docPin = !pin && ((packages && !ownOnly) || !!base.chosen) && !!document?.schema && (!document.revise || (!document.part && !!document.asks?.length)) && document.kind !== 'svg' && document.kind !== 'xlsx';
   const picks = [];
   // A change asked of the documents package as a new request: the user's messages from the document's first.
   let fresh = null;
   let docs = null;
-  if (docPin && !packages) {
+  if (docPin && (!packages || ownOnly)) {
     try {
       await loadRouter();
       docs = packageList().find((x) => x.domain === DOCS) ?? null;
@@ -875,6 +892,7 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
       } else {
         r = forModel(await routeTurns(users, onDevice));
         r = keepCode(keepScript(r, kept), users);
+        if (ownOnly) r = { ...r, picked: r.picked.filter((p) => p.path) };
       }
     } catch (e) {
       // No network and no router kept: the base model answers.
@@ -901,7 +919,9 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
     while (found.length && !fits([...kept.slice(0, -1), withMemo(withNotes(q, found.map((n) => n.text)), memo)])) found = found.slice(0, -1);
     if (found.length) turns = [...kept.slice(0, -1), withMemo(withNotes(q, found.map((n) => n.text)), memo)];
     const notes = found.map(({ text, from }) => ({ text, from }));
-    post({ type: 'route', id, ms: routeMs, threshold: r.threshold, scored: r.scored, scores: r.scores, picks: picks.map(({ lora, notes, ...p }) => p), notes,
+    // Nothing of its own picked: alone, as the page shows a model without packages.
+    if (ownOnly && !picks.length) post({ type: 'route', id, off: true });
+    else post({ type: 'route', id, ms: routeMs, threshold: r.threshold, scored: r.scored, scores: r.scores, picks: picks.map(({ lora, notes, ...p }) => p), notes,
       choices: packageList().filter(({ domain }) => !ASKED_BY_NAME.has(domain)).map(({ domain, name }) => ({ domain, name })), pinned: pin, docs: !!r.docs, fresh: !!fresh, here: !!r.here, offline: !!r.offline });
   } else if (!used) {
     // Off: no router call and no downloads; the base model answers alone.
@@ -909,9 +929,9 @@ async function ask({ id, chat, memo = null, temperature, again = false, maxToken
   }
   const unique = mixOf(picks);
   const code = picks.some((p) => p.lora && CODE.has(p.domain));
-  if (code) temperature = Math.min(temperature, again ? CODE_AGAIN : CODE_TEMPERATURE);
+  if (code) temperature = tried ? CODE_TRIED : Math.min(temperature, again ? CODE_AGAIN : CODE_TEMPERATURE);
   // Code by a model without a web package of its own (the 2B with packages for other topics) runs as long.
-  if ((code || !packages || picks.some((p) => CODE.has(p.domain))) && !spoken) maxTokens = Math.max(maxTokens, CODE_TOKENS);
+  if ((code || !packages || ownOnly || picks.some((p) => CODE.has(p.domain))) && !spoken) maxTokens = Math.max(maxTokens, CODE_TOKENS);
   // A picture is code too: written steadily.
   // A form's fields want care more than flair (forms.js).
   if (document?.form) temperature = Math.min(temperature, again ? 0.6 : 0.4);

@@ -123,3 +123,33 @@ test('a question that failed can be tried again', async ({ page }) => {
   await page.reload();
   await expect(page.locator('.msg.user')).toHaveText(['Please fail first']);
 });
+
+test('A page that fails when the chat tries it is written again, and the reply says how it went', async ({ page }) => {
+  await openChat(page, '/', { check: true });
+  await page.locator('#input').fill('Make a counter with a button');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .page-check')).toHaveText('Page tried: it works, try 2 of 4', { timeout: 15000 });
+  await expect(page.locator('.msg.bot')).toHaveCount(1);
+  await expect(page.locator('.msg.user')).toHaveCount(1);
+  await expect(page.locator('.msg.bot pre')).not.toContainText('nothing.here');
+  // The conversation keeps the one that works.
+  await page.reload();
+  await expect(page.locator('.msg.bot')).toHaveCount(1);
+  await expect(page.locator('.msg.bot pre')).not.toContainText('nothing.here');
+});
+
+test('A page that fails every time is written four times, and the last says why', async ({ page }) => {
+  await openChat(page, '/', { check: true });
+  await page.locator('#input').fill('Make a stubborn counter');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .page-check')).toContainText('Page tried: it stopped with an error (', { timeout: 20000 });
+  await expect(page.locator('.msg.bot .page-check')).toContainText('try 4 of 4');
+  await expect(page.locator('.msg.bot')).toHaveCount(1);
+});
+
+test('A page that works the first time is left as it is', async ({ page }) => {
+  await openChat(page, '/', { check: true });
+  await page.locator('#input').fill('Show me options');
+  await page.locator('#input').press('Enter');
+  await expect(page.locator('.msg.bot .page-check')).toHaveText('Page tried: it works');
+});

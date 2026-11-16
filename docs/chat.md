@@ -2078,6 +2078,18 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   the router picks a topic's package or none and the question holds JavaScript, CSS or HTML, that web package
   answers ("let total = price + price * tax / 100 * qty" had gone to finance). `docs/router.md`, *Games, canvas,
   pasted code*.
+- **Trying the page first** (2026-11-16; `code/page-check.js`, `docs/packages.md` *Retry and check*): a reply's page
+  is run in a hidden sandboxed frame and used (clicks, keys, a drag, text typed), and a page that throws, shows
+  nothing, is wired to do something and never changes, or has no script where the request wanted something that
+  moves or answers, has its reply written again at temperature 0.7, up to four replies in all; the footer says how it
+  went ("Page tried: it works, try 3 of 4"). `?check=0` turns it off for a browser (localStorage `page-check`). In
+  the real chat on 80 requests for programs it took working programs from 15 to 21 (13 to 19 of the 29 the
+  JavaScript package answered). The copy that is tried has a guard in its loops and functions (`guardLoops`), so a
+  program that never returns is thrown out as an error after half a second and doesn't hang the tab.
+- **The 4B's own JavaScript package** (2026-11-16, `docs/packages.md` *The JavaScript package on the 4B*): the 4B
+  still answers alone, but a question the router gives to JavaScript is answered with its own package
+  (router.json's `models`): programs a third as long, in about 20 seconds, and tried and written again like the
+  0.8B's.
 - **Asking again** (2026-10-31): the last reply's line has **Retry** (the same question answered again, with the same
   packages unless another is chosen; the keys and values up to the question are kept, so only the reply is written)
   and **Edit** (the question goes back into the box and its exchange goes; a chat left empty is taken off Chats). A

@@ -3,6 +3,7 @@
 // `?server=` in the address, or where a build for a copy elsewhere put them (`<meta name="data-server">`, with
 // `<meta name="router" content="device">` where there is no POST /route: vite.config.mjs, deploy/deploy-hf.sh).
 import { blocksOf, groupsOf, handOver, idOf } from '../code/web-code.js';
+import { checkPage, pageToCheck } from '../code/page-check.js';
 import { headDuck } from '../guesser/head-duck.js';
 import { pickScene } from './duck.js';
 import { intro } from './intro.js';
@@ -1130,11 +1131,44 @@ function dropLast(question) {
   routes.length = formats.length = chat.length >> 1;
 }
 
-function retry() {
+function retry(tried = null) {
   if (busy || chat.length < 2 || chat.length % 2) return;
   const q = chat.at(-2);
   dropLast(false);
-  ask(q, { again: true });
+  ask(q, { again: true, tried });
+}
+
+// A page a reply wrote is tried before the reader has to (code/page-check.js: run in a hidden frame, clicked, typed
+// into): one that throws, shows nothing, or is wired to do something and never changes is written again, up to
+// CHECK_TRIES replies in all (the JavaScript package's first answer works for about 83 requests in 200, one of four
+// for about 136; docs/packages.md, *Retry and check*). `?check=0` on the page's address turns it off for this
+// browser, `?check=1` back on.
+const CHECK_TRIES = 4;
+const CHECK_ON = (() => {
+  try {
+    const q = new URLSearchParams(location.search).get('check');
+    if (q !== null) localStorage.setItem('page-check', q === '0' ? '0' : '1');
+    return localStorage.getItem('page-check') !== '0';
+  } catch {
+    return true;
+  }
+})();
+const CHECK_WHY = { 'nothing drawn': 'it showed nothing', 'nothing that changes': 'nothing happened when it was used', 'still busy': 'it never finished loading' };
+const whyText = (r) => (r.why.startsWith('error') ? `it stopped with an error (${String(r.errors[0] ?? '').slice(0, 80)})` : CHECK_WHY[r.why] ?? r.why);
+async function checkReply(reply, text, meta, n) {
+  const parts = pageToCheck(text);
+  if (!parts) return;
+  const note = Object.assign(document.createElement('span'), { className: 'page-check', textContent: 'Trying the page…' });
+  meta.append(note);
+  const r = await checkPage(parts, { asked: String(chat.at(-2) ?? '') });
+  const tries = n > 1 ? `, try ${n} of ${CHECK_TRIES}` : '';
+  if (r.works) {
+    note.textContent = `Page tried: it works${tries}`;
+    return;
+  }
+  // Still the last reply, and nothing asked since: it is written again.
+  if (n < CHECK_TRIES && !busy && reply.isConnected && chat.length % 2 === 0 && chat.at(-1) === text) retry({ n: n + 1, why: whyText(r) });
+  else note.textContent = `Page tried: ${whyText(r)}${tries}`;
 }
 
 function edit() {
@@ -1295,7 +1329,7 @@ function showFollowUps() {
 
 // Asks `text`; with `again`, the conversation already ends with it (Retry), and its reply is written again. With
 // `id`, it was asked ahead in voice mode (guess): it is shown, and its messages so far are replayed by adopt().
-function ask(text, { again = false, id: given = null, enough = false } = {}) {
+function ask(text, { again = false, id: given = null, enough = false, tried = null } = {}) {
   text = text.trim();
   if (!text || busy) return;
   if (given === null) dropAhead();
@@ -1313,12 +1347,14 @@ function ask(text, { again = false, id: given = null, enough = false } = {}) {
   // A model that answers alone has no router line (empty, it isn't shown).
   route.textContent = alone ? '' : !$('packages').checked ? 'Packages off: the base model alone.' : chosen ? 'Your choice of package…' : 'Asking the router…';
   put(route);
+  // Written again because its page failed when tried (checkReply): a line says so while it is written.
+  if (tried) put(Object.assign(document.createElement('div'), { className: 'tried', textContent: `The page didn't work when tried: ${tried.why}. Writing it again (${tried.n} of ${CHECK_TRIES}).` }));
   const reply = bubble('bot waiting', '');
   waiting(reply, '');
   const id = given ?? nextId++;
   // In voice mode the reply is said as it is written: short, spoken, and without follow-up questions.
   const spoken = voice.on || given !== null;
-  current = { id, reply, route, stopDuck: startDuck(reply), spoken, cut: null, enough };
+  current = { id, reply, route, stopDuck: startDuck(reply), spoken, cut: null, enough, tried: tried?.n ?? 1 };
   // A question for a document (documents.js), or about the one just made: the reply is a file, and "Generating…"
   // until it is written. The model may still choose one where the lists named none (`decide`, the `format` message).
   formats.length = Math.min(formats.length, (chat.length - 1) >> 1);
@@ -1349,7 +1385,7 @@ function ask(text, { again = false, id: given = null, enough = false } = {}) {
     queueMicrotask(() => onWorker({ data: { type: 'done', id, text: before, tokens: 0, ms: 0, restyled: true } }));
     return;
   }
-  if (given === null) send(askMessage(id, [...chat], spoken, again));
+  if (given === null) send(askMessage(id, [...chat], spoken, again, !!tried));
 }
 
 // The layout schema for documents (schema.js): on for everyone since 2026-11-08, after a day behind `?schema=1`.
@@ -1377,8 +1413,9 @@ function docAsks() {
 }
 
 // `again`: Retry (the worker writes code a little less steadily then, so it can come out different).
-const askMessage = (id, chat, spoken, again = false) => ({ type: 'ask', id, chat, memo, temperature: Number($('temp').value), again, maxTokens: spoken ? 300 : 2000,
-  packages: $('packages').checked && !alone, followUps: $('followups').checked && !spoken, spoken, onDevice: $('private').checked,
+// `tried`: written again because its page didn't work when tried (code is then written as freely as prose).
+const askMessage = (id, chat, spoken, again = false, tried = false) => ({ type: 'ask', id, chat, memo, temperature: Number($('temp').value), again, tried, maxTokens: spoken ? 300 : 2000,
+  packages: $('packages').checked && !alone, own: $('packages').checked, followUps: $('followups').checked && !spoken, spoken, onDevice: $('private').checked,
   // Tools (tools.js): the model may look up the time and this device's details, with what the page sees of it now.
   tools: $('tools').checked, facts: pageFacts(),
   // A picture asks for the drawing package by name (the base model draws where it isn't published).
@@ -1726,7 +1763,8 @@ function onWorker({ data: m }) {
     for (const sel of current.route.querySelectorAll('.pick select')) sel.disabled = false;
     if (m.text && !current.spoken && !m.restyled) startFollowUps(m.id, reply);
     const heard = current.spoken;
-    const id = m.id, written = m.text, question = chat.at(-1);
+    const id = m.id, written = m.text, question = chat.at(-1), tried = current.tried;
+    for (const el of $('log').querySelectorAll(':scope > .tried')) el.remove();
     let doc = current.doc;
     // A reply in the layout schema to a follow-up about the document before that the lists didn't take for one: that
     // document again, as a file (it showed as the schema's text, 2026-11-07), kept so a kept chat shows it the same.
@@ -1751,6 +1789,7 @@ function onWorker({ data: m }) {
       else liveDone(id, written);
       if (!heard) say(`tiny-ai: ${reply.querySelector('.md')?.textContent ?? ''}`);
       againButtons();
+      if (CHECK_ON && written && !doc && !heard && cut === null && !m.restyled) checkReply(reply, written, meta, tried);
       if (suggestions?.reply === reply) {
         suggestions.typed = true;
         showFollowUps();

@@ -327,9 +327,26 @@ file's "Current state" if that changes.
   (`scripts/web_behave.mjs`), 17-18 show something and change when used (the package before 3, 13 with the new guard;
   the teacher 28 of 32), Snake and the clock none; but that check isn't the request: of its 8 bouncing-ball programs
   that pass it, 1 does what was asked (gravity multiplied instead of added, no bounce, a ball added every frame). The 16 packages and the router are published from
-  `runs/build/packs-q35-docs` (web6's, and the documents package since 2026-11-08). The ten topics retrained on the
+  `runs/build/packs-q35-dpo9` since 2026-11-16 (`packs-q35-docs` before: web6's, and the documents package since 2026-11-08; now nine topics after DPO too). The ten topics retrained on the
   edited base (`runs/packs-q35-wsp`) weren't released: within noise on the judge, Claude's blind reading and the fact
   check, worse with Think on the first and last (`docs/packages.md`, *Retrained on the edited base*).
+- **Released 2026-11-16** (`docs/packages.md`): **retry and check** (#52, `front-end/code/page-check.js`): the chat
+  tries each page a reply writes in a hidden sandboxed frame and has the reply written again at temperature 0.7
+  when it fails, up to four replies (`CHECK_TRIES`; `?check=0` turns it off). On the wide test's 200 requests the
+  live JavaScript package's working programs go 84 -> 137 (a perfect check 143); in the real chat on 80 of them 15
+  -> 21, since the router gives the JavaScript package only 29 and a third are follow-ups with no page. The copy
+  tried has a guard in its loops and functions (`guardLoops`: a program that never returns took the checking page
+  down), and a page with no script fails where the request wanted something that moves. **A JavaScript package for
+  the 4B** (`runs/packs-q35-4b/js-r2`, web6's data, 8,000 steps with `--recompute`; published with `--model-packs
+  Qwen/Qwen3.5-4B=runs/build/packs-q35-4b-release`): 108 of 200 on the first answer (the 4B alone 81), 154 within
+  four replies with the page's check, answers a third as long; the 4B keeps `packages: false` and the chat routes
+  its questions only to use its own package (`ownOnly`). **DPO for Qwen3.5's packages** (#53, `runs/packs-q35-dpo`):
+  the judge 6.21 -> 6.59, false claims 18.7% -> 15.7% of claims, IFEval kept (38.6% -> 40.1% on nine); Claude's
+  reading took DPO for cars, cooking, diy, finance, fitness, law, parenting, pets and tech, published from
+  `runs/build/packs-q35-dpo9` with the live gardening, travel, smalltalk and writing (and web6's and docschema), which
+  is now the folder the live packages are published from. `pack-dpo` and `pack-train --save-every` measured with
+  the package's masks attached to the graph and ran the GPU out of memory on long replies and on the 4B
+  (`masks_detached` now); a DPO folder without `pack.json` is answered by the base alone, silently.
 - **Packages:** Qwen3.5's own since 2026-11-02: 13 (law, held back at first after reading its answers and a
   10-question fact check, went out in `site-20261101-2241`; the fact check on all 50 found that was noise), rank 2 on every matrix (0.80 MB at 4 bits), 2,000 steps on the
   teacher's answers with format instructions, no DPO yet (`runs/packs-q35`). On 550 typed questions they cut Qwen's
@@ -394,8 +411,9 @@ $B pack-publish                                        # -> runs/site: the route
 $B serve                                               # the package server, on http://localhost:8787
 $B chat-serve --gpu --model runs/models/qwen35-page-wsp --pack runs/packs-web6/js-r2   # a model as an OpenAI-style endpoint, :8792/v1 (agent/ talks to it; --route: the live site's router picks the packages)
 $B ask --gpu --model HuggingFaceTB/SmolLM2-360M-Instruct "My landlord kept my deposit. Can he do that?"
-$B pack-publish --packs runs/build/packs-q35-docs --out runs/site --allow-worse --answers-base /none --answers-packs /none --mmlu runs/profiles/mmlu-q35.json \
-    --ifeval /none --truthfulqa /none --evals runs/profiles/evals-q35-web6.json   # the live packages (web6's and docschema) into runs/site
+$B pack-publish --packs runs/build/packs-q35-dpo9 --out runs/site --allow-worse --answers-base /none --answers-packs /none --mmlu runs/profiles/mmlu-q35.json \
+    --ifeval /none --truthfulqa /none --evals runs/profiles/evals-q35-web6.json \
+    --model-packs Qwen/Qwen3.5-4B=runs/build/packs-q35-4b-release   # the live packages (nine after DPO, web6's, docschema, the 4B's js) into runs/site
 #   another model's own packages: add --model-packs Qwen/Qwen3.5-2B=<folder> (router.json's `models`; docs/serving.md)
 sh deploy/bundle-site.sh "new law package"             # attach what runs/site has that the live site lacks; then Actions > Release
 HF_SPACE=<user>/<space> HF_DATA=<user>/<repo> sh deploy/deploy-hf.sh   # a copy on Hugging Face: pages as a Space, data in a model repo

@@ -52,14 +52,14 @@
  ( ._&gt; /
   `---'</pre>
     <div>
-      <p class="kicker">34 experiments &middot; what worked and what didn't</p>
+      <p class="kicker">37 experiments &middot; what worked and what didn't</p>
       <h1>Experiments</h1>
       <p class="lede">What we have tried while building tiny-ai, with what each one measured. Most things don't help;
         those are listed too.</p>
     </div>
   </header>
 
-  <div class="filters" id="filters" aria-label="Show"><button data-f="" aria-pressed="true">All <span class="muted">34</span></button><button data-f="live" aria-pressed="false">On the site <span class="muted">13</span></button><button data-f="no" aria-pressed="false">Didn't help <span class="muted">15</span></button><button data-f="open" aria-pressed="false">Unsettled <span class="muted">2</span></button><button data-f="built" aria-pressed="false">Measured <span class="muted">4</span></button></div>
+  <div class="filters" id="filters" aria-label="Show"><button data-f="" aria-pressed="true">All <span class="muted">37</span></button><button data-f="live" aria-pressed="false">On the site <span class="muted">16</span></button><button data-f="no" aria-pressed="false">Didn't help <span class="muted">15</span></button><button data-f="open" aria-pressed="false">Unsettled <span class="muted">2</span></button><button data-f="built" aria-pressed="false">Measured <span class="muted">4</span></button></div>
 
   <section class="group">
     <h2>Teaching the model to write programs</h2>
@@ -109,6 +109,14 @@
       <p>On the same 200 requests the 0.8B alone scores 0, the 2B 52 and the 4B 81: the 0.8B with its package is level with a model five times its size without one.</p>
     </article>
     <article class="exp" data-s="live">
+      <h3>Trying the page before you do <span class="chip s-live">On the site</span></h3>
+      <p>The chat runs each page a reply writes in a hidden frame, clicks, types and presses keys, and has the reply written again when the page throws an error, shows nothing or never changes. Allowed four replies, 137 of the 200 requests end with a working program where the first reply alone gives 84. In the chat as people use it the gain is smaller, about 6 more working programs in 80 requests.</p>
+    </article>
+    <article class="exp" data-s="live">
+      <h3>A JavaScript package for the 4B <span class="chip s-live">On the site</span></h3>
+      <p>The same training data on the biggest model the settings offer. Its first answer works for 108 of the 200 requests, where the 4B alone manages 81 and the 0.8B with its package 84; within four tries, 167. Its programs are a third as long as the 4B's own, so they come in about 20 seconds instead of a minute.</p>
+    </article>
+    <article class="exp" data-s="live">
       <h3>Programs in one shape <span class="chip s-live">On the site</span></h3>
       <p>The teacher writes every program in one of two fixed layouts, so the package learns a shape to fill in. Of 64 answers to eight test requests, 17 to 18 show something and change when used; the package before managed 3.</p>
     </article>
@@ -124,6 +132,10 @@
   <section class="group">
     <h2>Packages for subjects</h2>
     <p class="muted small">Small add-ons the chat model pulls in by subject, each trained on a bigger model&#x27;s answers.</p>
+    <article class="exp" data-s="live">
+      <h3>Qwen3.5's packages learning from their own answers (DPO) <span class="chip s-live">On the site</span></h3>
+      <p>Each package answers 1,500 questions twice, a bigger model rates both, and the package is trained to prefer its better answer. The judge's score rose from 6.21 to 6.59 and the share of false claims fell from 18.7% to 15.7%, with answers a quarter longer. Read blind, nine of the thirteen came out better and went out; four (gardening, travel, small talk, writing) did not and stay as they were.</p>
+    </article>
     <article class="exp" data-s="live">
       <h3>Subject packages <span class="chip s-live">On the site</span></h3>
       <p>On 550 questions as people type them, packages cut the model&#x27;s false claims from 3.56 an answer to 1.50 (43% of claims to 22%).</p>

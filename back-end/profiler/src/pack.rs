@@ -1385,7 +1385,7 @@ pub fn train(s: &TrainSettings, stop: &AtomicBool, ev: &mut dyn FnMut(Event)) ->
         }
         if s.save_every > 0 && step % s.save_every == 0 {
             // Recorded with the validation half's perplexity, since the test half is only measured at the end.
-            let ppl = perplexity(&model, &on_base(pack.masks(nl, COMPUTE)?), val)?;
+            let ppl = perplexity(&model, &on_base(pack.masks_detached(nl, COMPUTE)?), val)?;
             let dir = PathBuf::from(format!("{}-step{step}", s.out.display()));
             pack.save(&dir, &info(base_val, ppl, step))?;
             if s.jepa > 0.0 {

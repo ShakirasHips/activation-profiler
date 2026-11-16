@@ -197,6 +197,8 @@
   .route { align-self: flex-end; text-align: right; font-size: 0.72rem; color: var(--muted); margin: -10px 2px 0; max-width: 88%; }
   .route::before { content: "router: "; color: var(--accent); text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.68rem; }
   .route b { color: var(--text); }
+  /* A reply being written again because the page it made failed when the chat tried it (chat-app.js's checkReply). */
+  .tried { font-size: 0.72rem; color: var(--muted); max-width: 88%; margin: -6px 2px 0; }
   /* What the router picked, its scores and timing (and any notes) opened on a tap. */
   .route.picked::before { content: none; }
   .route.picked > details:first-child > summary::before { content: "router: "; color: var(--accent); text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.68rem; }

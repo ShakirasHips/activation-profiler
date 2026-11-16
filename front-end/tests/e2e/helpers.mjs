@@ -7,13 +7,17 @@ const fake = readFileSync(new URL('fake-worker.js', import.meta.url), 'utf8');
 export const ISOLATED = { 'cross-origin-embedder-policy': 'require-corp', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-resource-policy': 'same-origin' };
 
 /** The chat page with fake-worker.js for its model; with `thinks`, a model that can think first (as Qwen3.5); `base`
- *  changes what models/base.json says (`packages: false`, or `cached: true` for a model kept by the browser). */
-export async function openChat(page, path = '/', { thinks = false, base = null } = {}) {
+ *  changes what models/base.json says (`packages: false`, or `cached: true` for a model kept by the browser);
+ *  `check` leaves the chat's trying of pages on. */
+export async function openChat(page, path = '/', { thinks = false, base = null, check = false } = {}) {
   let body = thinks ? fake.replace('const THINKS = false;', 'const THINKS = true;') : fake;
   if (base) body = body.replace("cached: false }, m.model));", `cached: false, ...${JSON.stringify(base)} }, m.model));`);
   // chat/chat-worker.js, or assets/chat-worker-<hash>.js in the built site.
   await page.route(/\/chat-worker[-.\w]*\.js$/, (r) => r.fulfill({ contentType: 'text/javascript', headers: ISOLATED, body }));
   // The same "random" order every run (the starter questions are shuffled), so screenshots compare.
+  // The chat tries each page a reply writes and asks again for one that fails (code/page-check.js): off here unless
+  // a test is about it (`check`), so a reply with a page stays as it first came.
+  await page.addInitScript((on) => localStorage.setItem('page-check', on ? '1' : '0'), check);
   await page.addInitScript(() => {
     let seed = 1;
     Math.random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;

@@ -114,7 +114,7 @@ pub fn train(s: &DpoSettings) -> Result<()> {
     eprintln!("{} pairs ({} kept whole): {} to train on, {} held out", all.len(), keep.len(), train.len(), held.len());
 
     // The reference's log-probabilities, once.
-    let reference = on_base(pack.masks(nl, DType::BF16)?);
+    let reference = on_base(pack.masks_detached(nl, DType::BF16)?);
     let mut refs = vec![(0f32, 0f32); all.len()];
     for &i in &keep {
         let lp = reply_logps(&model, &reference, &[&c[i], &r[i]], pad)?.to_vec1::<f32>()?;
@@ -187,7 +187,7 @@ pub fn train(s: &DpoSettings) -> Result<()> {
             eprintln!("step {step}/{}: loss {:.4}, chosen favoured {:.0}% (smoothed)", s.steps, avg_loss.unwrap(), 100.0 * avg_acc.unwrap());
         }
     }
-    let (won, margin) = check(&model, &on_base(pack.masks(nl, DType::BF16)?))?;
+    let (won, margin) = check(&model, &on_base(pack.masks_detached(nl, DType::BF16)?))?;
     eprintln!("held out: the chosen reply favoured more than by the reference in {:.1}% of {} pairs (mean margin {margin:+.2} nats)", 100.0 * won, held.len());
     let mut info = info;
     info.steps += s.steps;

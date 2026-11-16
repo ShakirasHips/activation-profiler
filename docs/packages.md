@@ -765,6 +765,98 @@ the rate warmed up again over 200 steps for the fresh AdamW, the contrast's head
 layers, or a step at or past `--steps`. The loss went on where it was (0.27-0.38 before the stop, 0.23 at the first
 report after).
 
+**Retry and check** (2026-11-15/16, issue #52; `front-end/code/page-check.js`, `runs/logs/night-1115.sh`). One of
+four answers works for about 136 requests where the first works for 83, so the chat tries each page a reply writes
+before the reader has to, and has the reply written again when it fails. `checkPage` runs the page in a hidden
+sandboxed frame and uses it as `web_behave.mjs probe` does (waits, clicks, arrow keys, a drag, "Buy milk" typed and a
+button pressed), with events made in the page where the probe drives a real mouse and keyboard. A page fails when it
+throws (uncaught errors and unhandled rejections, not what it logs), draws nothing, or is wired to do something (a
+listener, a handler, a timer) and nothing changes; a reply with no page or cut off isn't tried. A failed reply is
+written again at temperature 0.7 (`CODE_TRIED`; the first at 0.1 would come out the same), up to `CHECK_TRIES` = 4
+replies in all, the reply's footer saying how it went ("Page tried: it works, try 2 of 4"); `?check=0` on the address
+turns it off for a browser. The live JavaScript package on the wide test's 200 requests, a first answer at 0.1 and
+three more at 0.7 (`scripts/retry_table.py`), by the probe:
+
+| replies allowed | a working program, a perfect check | the page's own check (`scripts/page_check.mjs`) | replies written a request |
+|---|---|---|---|
+| 1 | 84 | 84 | 1.00 |
+| 2 | 112 | 110 | 1.51 |
+| 3 | 126 | 122 | 1.85 |
+| 4 | 143 | 137 | 2.12 |
+
+One answer at 0.7 works 32% of the time, the first at 0.1 42%. The first answers fail by: nothing that changes 59, an
+error 34, nothing drawn 13, cut off 9, no page 1. The page's check agrees with the probe on 743 of the 776 programs it
+tries (96%; it is the more lenient: the page's class, title and fields count as change). Programs that never come back (an endless loop, or a recursion that doubles 200 deep: 6 of the two models' 1,600)
+took the checking page with them in Playwright's headless Chromium ("Target crashed": the sandboxed frame shares the
+page's process there, so in the chat such a program would hang the tab, and the chat now runs pages without being
+asked). So the copy of the page that is tried has a guard written into it (`guardLoops`, 2026-11-16): every `while`
+and `for (;;)` condition and every function body calls `__lg()`, which throws "a loop that never ends" once the
+program has run half a second with no timer getting a turn. Only those places change and no line moves; strings,
+templates, comments and regular expressions are stepped over, and code the scanner can't follow is left as written
+from there on. All 1,489 of the 1,600 programs' scripts that parse still parse with the guard, the check's verdicts
+on them are as before but for run-to-run noise, and the six are thrown out as errors and written again
+(`runs/build/night-1115/w-*-page3.jsonl`). The page the reader runs is as the model wrote it.
+
+A page with no script was right as soon as it showed; since the same day it fails as nothing that changes when the
+request asked for something that moves or answers (`wantsChange`: click, drag, animate, spin, timer, game…) and
+nothing in the page can (`movesAlone`: no CSS animation, transition or `:hover`, no `<details>` or the like). The
+chat passes the question to `checkPage` for it.
+
+In the chat itself (`scripts/page_check_chat.mjs`, `runs/logs/check-chat.sh`: the built site served locally, the real
+0.8B on the CPU, Think off, each of the wide test's first 80 requests asked in a new chat with the check off, then
+on), by the probe:
+
+| | check off | check on |
+|---|---|---|
+| a working program, of 80 | 15 | 21 |
+| of the 29 the router gave the JavaScript package | 13 | 19 |
+| seconds for the 80 | 3,017 | 2,800 |
+
+Far fewer than `pack-answer`'s 36 of these 80 on the first answer, and not because of the check: the wide test's
+requests are a third follow-ups with nothing before them ("Add a button to start and stop the flicker"), and the
+router sends only 29 of the 80 to the JavaScript package (17 to the base alone, 12 to HTML, 7 to CSS, the rest to a
+topic's package, the documents package or a tool), where `pack-answer` gave every one to it. 19 to 22 replies have
+no page at all. With the check on, 46 replies were tried: 26 passed at once, 7 after a third or fourth reply (6 of
+them work by the probe), 4 failed all four, 9 ended on an error. The check is lenient where it matters here: of the
+33 replies it passed, 13 fail the probe as nothing that changes, pages with no script, which the check takes as
+right when they show ("a form with no extra CSS or JS" is; "falling leaves that move and spin" in 900 characters
+isn't). On the JavaScript package's programs that hardly arises (96% agreement above); on the HTML and CSS packages'
+it is most of what they write. So in the chat as people use it the check is worth about 6 programs in 80, all on
+requests the JavaScript package answers, and routing and follow-ups without their page cost more than the check
+gains.
+
+**The JavaScript package on the 4B** (2026-11-16, `runs/logs/night-1115b.sh`, `runs/packs-q35-4b/js-r2`; published
+the same day, below). web6's data, rank 2 (2.17 MB at 4 bits), `--long 2048 --seq-len 512 --recompute`, 8,000 steps in 1 h 50
+(0.8 s a step, 16.5 GB): validation perplexity 1.513 for the 4B alone, 1.261, 1.243, 1.231, 1.222 at each 2,000
+steps, test 1.527 -> 1.223. On the wide test:
+
+| | first answer | within 2 | within 3 | within 4 | one answer at 0.7 |
+|---|---|---|---|---|---|
+| the 0.8B with the live package | 84 | 112 | 126 | 143 | 32% |
+| the 4B alone | 81 | | | | |
+| the 4B with its package | 108 | 141 | 158 | 167 | 56% |
+
+With the page's own check the 4B's package ends with a working program for 108, 136, 147 and 154 requests at one to
+four replies allowed (1.79 replies a request at four; the check agrees with the probe on 739 of 795, 93%, calling 20
+failing programs working). Its first answers fail by: nothing that changes 69, an error 13, nothing drawn 9, cut off 1. So the package adds 27
+programs to the 4B (the 0.8B's adds 84 to none), errors fall from 34 to 13, and what is left is mostly programs that
+run and don't do the thing.
+
+Read against their requests (Claude, 2026-11-16): of ten of its programs that pass the probe, three do what was
+asked, three part of it and four don't (a slider that slides itself out of view, a metronome whose arm goes round
+and never clicks, a stopwatch that never ticks). Beside the 4B alone on eight requests that stand by themselves it
+is about even on doing what was asked (the package better on 3, the 4B alone on 2, 3 the same): the 4B alone writes
+richer pages that more often don't run or don't finish, the package plain ones in the teacher's shape. What decides
+is length: the package's answers are a third as long (median 1,710 characters against 5,447; 1 of 200 cut off
+against 35), so at the 4B's 20 to 28 tokens a second a program comes in about 20 seconds where it took a minute or
+more, and a reply that fails the page's check can be written again. Published on that (`pack-publish --model-packs
+Qwen/Qwen3.5-4B=runs/build/packs-q35-4b-release`, router.json's `models`, `packs/js-r2-0105c58a`, 2.27 MB). The 4B
+keeps `packages: false` in base.json, so everything else about it is as before, and the chat routes its questions
+only to use a pick it has a package of its own for (`chat-worker.js`'s `ownOnly`; `docs/serving.md`). In the real
+chat (`runs/logs/check-chat-4b.sh`, the 4B on the CPU at 27 tokens a second): five requests for programs all went
+to its package and four ended with a page that passed the check (one at once, two on the second reply, one on the
+fourth), and a cooking question and a greeting were answered by the 4B alone as before.
+
 **A package as whole blocks** (`pack-train --blocks 10,11,12,13`, `Package::with_blocks`; 2026-11-11, a pilot, scored in
 Rust only: the page can't load one and `pack-publish` isn't taught it). The feed-forward matrices (gate, up, down) of
 the layers named are changed whole, the other matrices at `--rank` (0: not at all). A whole matrix's change is stored
@@ -897,6 +989,63 @@ better 5 to 3 without Think (2 the same) and 6 to 4 with it (snakes fed onions b
 other; Canadian accounts with invented minimums); the fact check (`runs/logs/next-1108.sh`, `runs/facts/wsp-retrain`,
 100 questions) false claims a reply 1.38 → 1.24 without Think and 1.14 → 1.33 with it, all within noise. Think is on
 by default on a desktop, and nothing is clearly better: not released, the live packages stay (Claude's call).
+
+**DPO for Qwen3.5's own packages** (2026-11-09 the pilot, `runs/logs/dpo-q35-pilot.sh`: law and cooking; 2026-11-16
+the other eleven, `runs/logs/night-1115.sh` and `night-1115b.sh`; issue #53; `runs/packs-q35-dpo`; nine of them published on
+2026-11-16 from `runs/build/packs-q35-dpo9`). Step 5
+of "How a package is trained" on the live packages and the edited base (`runs/models/qwen35-page-wsp`): each answers
+1,500 training questions twice, Qwen3-8B rates both, pairs at least a point apart (450 to 530 a topic) train `pack-dpo
+--steps 2000 --window 1280 --recompute` from the live package, about 25 minutes a topic. Live against DPO on each
+topic's 50 long typed questions (smalltalk and writing: 50 held-out requests), `scripts/retry_table.py judged`:
+
+| | live | DPO | change (95% interval) |
+|---|---|---|---|
+| the judge (Qwen3-8B), Think off, 13 topics | 6.21 | 6.59 | +0.38 (+0.28, +0.48) |
+| the judge, Think on, 11 topics | 6.25 | 6.79 | +0.54 (+0.43, +0.65) |
+| false claims a reply (the fact check, 11 topics) | 1.23 | 1.09 | -0.14 (-0.31, +0.02) |
+| share of claims false | 18.7% | 15.7% | -3.0 (-5.3, -0.8) |
+| median words | 148 | 184 | |
+
+The judge is the one DPO learnt from, so the fact check (never seen in training) and Claude's blind reading decide.
+By topic, the judge without Think, the share of claims false, and the blind reading (pairs preferring DPO, live,
+ties; 4 pairs a topic, then 7 more for diy, tech, gardening and travel, 10 more for smalltalk and 6 for writing;
+`dpo-eval/blind-verdicts.json`, `blind2-` and `blind3-verdicts.json`):
+
+| topic | judge | false share | blind reading | verdict |
+|---|---|---|---|---|
+| cars | 6.16 -> 6.63 | 17.9 -> 15.8% | 2, 0, 2 | DPO |
+| cooking | 6.48 -> 6.51 | 21.8 -> 13.6% | 3, 1, 0 | DPO |
+| diy | 6.08 -> 6.96 | 19.4 -> 6.2% | 7, 4, 0 | DPO |
+| finance | 6.11 -> 6.30 | 15.8 -> 13.1% | 3, 1, 0 | DPO |
+| fitness | 6.43 -> 7.12 | 10.7 -> 11.3% | 2, 1, 1 | DPO |
+| gardening | 6.25 -> 6.21 | 19.3 -> 19.4% | 4, 7, 0 | live |
+| law | 5.98 -> 6.56 | 12.6 -> 9.9% | 1, 1, 2 | DPO |
+| parenting | 6.61 -> 7.26 | 11.2 -> 12.6% | 4, 0, 0 | DPO |
+| pets | 6.02 -> 6.48 | 26.0 -> 15.0% | 1, 1, 2 | DPO |
+| tech | 5.70 -> 6.45 | 19.3 -> 22.6% | 7, 2, 2 | DPO (the fact check against it, on 50 answers) |
+| travel | 5.58 -> 5.78 | 23.6 -> 26.4% | 2, 3, 6 | live |
+| smalltalk | 6.25 -> 6.77 | | 6, 5, 3 | live (no gain read, replies 27 -> 48 words, and voice mode wants them short) |
+| writing | 7.03 -> 7.42 | | 2, 4, 0 | live (DPO's drafts invent details: a wedding, a date) |
+
+Overall the reading prefers DPO in 25 of the first 48 pairs, live in 13, 10 ties. The pilot's reading of law (live 4,
+DPO 0, 2 ties on 6 pairs) didn't repeat (1, 1, 2 here; the fact check for it). IFEval
+(`runs/logs/night-1115-if.sh`, `runs/ifeval/q35-dpo`; SmolLM2's packages lost it to DPO without format-instruction
+pairs) holds on the nine the verdicts pick, with no such pairs: prompts with every instruction followed, strict, the
+base alone 48.1%,
+
+| | cars | cooking | diy | finance | fitness | law | parenting | pets | tech | mean |
+|---|---|---|---|---|---|---|---|---|---|---|
+| live | 39.7 | 40.3 | 38.8 | 38.8 | 38.4 | 35.3 | 39.4 | 39.0 | 37.9 | 38.6 |
+| DPO | 41.2 | 43.1 | 40.9 | 39.7 | 38.8 | 38.8 | 38.8 | 41.4 | 38.1 | 40.1 |
+
+so the nine verdicts stand, and those nine were published that day with the live gardening, travel, smalltalk and
+writing (`runs/build/packs-q35-dpo9`: `packs-q35-docs` with the nine from `packs-q35-dpo`). The packages page's
+fact-check and blind-reading figures (`runs/profiles/evals-q35-web6.json`) are still those of the packages before,
+on the short typed questions, where the table above is on the long ones. Two traps of that night: `pack-dpo` ran the GPU out of memory on writing at once, and `pack-train
+--save-every` did on the 4B at its first save: the reference's log-probabilities, the held-out check and the saved
+copy's perplexity were measured with the package's masks attached to the graph (`masks`, now `masks_detached`); and
+a topic whose DPO failed leaves a folder without `pack.json`, which `pack-answer` answers with the base alone and
+no warning (writing's first "DPO" row, 7.03 -> 6.58 at 357 words, was the base).
 
 **Packages for the 2B and 4B: each layer run again in the backward pass** (2026-11-08, issue #50, `pack-train
 --recompute`, `pack-dpo --recompute`, `Model::backward_checkpointed`). A training step on Qwen3.5-2B ran the 24 GB GPU

@@ -21,7 +21,10 @@ give it) and domain. No gate is applied to them: publish only what Claude has le
 alone, so the server and the Lambda function don't change (an older one ignores `models`); the chat, when one of the
 other models is chosen, answers each pick of the router's with that model's own package for the domain, or that model
 alone where it has none (`chat-worker.js`'s `forModel`), and finds its documents package there too, also while it
-otherwise answers alone (`packages: false`).
+otherwise answers alone (`packages: false`). Since 2026-11-16 a model that answers alone but has a package of its own
+that can be routed to (the 4B's JavaScript package) has its questions routed too, and uses only a pick it has its
+own package for (`ownOnly`): any other pick, or none, and it answers alone as before, with nothing shown for the
+router. The page sends its Packages switch as `own`, so switching packages off stops that too.
 
 The conversation never leaves the device: the client embeds it and sends only vectors. `front-end/chat/chat-route.js` (with
 `front-end/embedder/embedder.js`'s tokenizer, which matches Hugging Face's) and `Embedder::route_vectors` in Rust work out the
