@@ -73,7 +73,7 @@ enum Cmd {
 }
 
 /// The commands, with what each does: what typing "/" offers.
-const COMMANDS: [(&str, &str); 16] = [
+const COMMANDS: [(&str, &str); 17] = [
     ("/run", "run a command here yourself (or ! and the command); alone: the file just made"),
     ("/check", "run your check (--check) now"),
     ("/help", "the keys and the commands"),
@@ -86,6 +86,7 @@ const COMMANDS: [(&str, &str); 16] = [
     ("/copy all", "copy the whole conversation"),
     ("/status", "the model, the folder and the settings in use"),
     ("/yes", "stop asking before changes"),
+    ("/world", "the request check on or off: a page is checked against a list of what was asked for"),
     ("/mouse", "give the mouse to the agent (click the duck, wheel scrolls), or back"),
     ("/quack", "quack"),
     ("/quit", "leave"),
@@ -508,7 +509,26 @@ impl App {
             if self.up > 0 { " · scrolled (PageDown)" } else { "" },
             self.title
         );
-        f.render_widget(Paragraph::new(Line::styled(state, Style::default().fg(look.faint))), bottom);
+        // The request check's switch, at the line's right end: /world or a click (with /mouse) changes it.
+        let on = crate::world::on();
+        let label = if on { WORLD_ON } else { WORLD_OFF };
+        let [left, right] = Layout::horizontal([Constraint::Min(0), Constraint::Length(label.chars().count() as u16)]).areas(bottom);
+        f.render_widget(Paragraph::new(Line::styled(state, Style::default().fg(look.faint))), left);
+        f.render_widget(Paragraph::new(Line::styled(label, if on { Style::default().fg(look.accent) } else { Style::default().fg(look.faint) })), right);
+    }
+}
+
+const WORLD_ON: &str = "[request check: on] ";
+const WORLD_OFF: &str = "[request check: off] ";
+
+fn world_note(on: bool) -> String {
+    if on {
+        if crate::tools::PAGE_CHECK.get().is_none() {
+            return "the request check is on, but there is no page check here to run pages with (--page-check): nothing will be checked".into();
+        }
+        "the request check is on: a request for a page is held as a list of what it asks for, a page that runs is checked against it, and one that misses something is written again (/world turns it off)".into()
+    } else {
+        "the request check is off".into()
     }
 }
 
@@ -649,6 +669,11 @@ pub fn run(mut agent: Agent, resumed: Option<usize>, settings: String) -> Result
                             app.quack = Some(Instant::now() + Duration::from_millis(1000));
                             app.flash = Some(('^', Instant::now() + Duration::from_millis(900)));
                         }
+                        // On the request check's label, at the right of the last line.
+                        event::MouseEventKind::Down(event::MouseButton::Left) if { let size = terminal.size()?; m.row + 1 == size.height && m.column + WORLD_OFF.chars().count() as u16 >= size.width } => {
+                            let on = crate::world::toggle();
+                            app.items.push(Item::Note(world_note(on)));
+                        }
                         event::MouseEventKind::ScrollUp => app.up += 3,
                         event::MouseEventKind::ScrollDown => app.up = app.up.saturating_sub(3),
                         _ => {}
@@ -717,6 +742,10 @@ pub fn run(mut agent: Agent, resumed: Option<usize>, settings: String) -> Result
                         "/quit" | "/exit" => return Ok(()),
                         "/help" => app.items.push(Item::Note(HELP.into())),
                         "/status" => app.items.push(Item::Note(app.settings.clone())),
+                        "/world" => {
+                            let on = crate::world::toggle();
+                            app.items.push(Item::Note(world_note(on)));
+                        }
                         _ if text == "/run" || text.starts_with("/run ") || text.starts_with('!') || text == "/check" => {
                             let command = if text == "/check" { app.check.clone().unwrap_or_default() } else { text.strip_prefix("/run").or(text.strip_prefix('!')).unwrap_or("").trim().to_string() };
                             if text == "/check" && command.is_empty() {

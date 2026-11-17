@@ -107,6 +107,8 @@
     :root:not([data-alone]) .lede .short { display: inline; }
   }
   :root[data-alone] .status .packs, :root[data-alone] #packages-l, :root[data-alone] #private-l { display: none; }
+  /* ...but one with a package of its own (data-own: the 4B's JavaScript package) keeps the switch that turns it off. */
+  :root[data-alone][data-own] #packages-l { display: flex; }
   .route:empty { display: none; }
   /* The first visit (data-intro, set in the head; intro.js): the heading decodes out of noise, the dotted rule is
      drawn and the rest of the page comes up. Until the script takes over, what it will decode and bring up is
@@ -133,6 +135,9 @@
   .net.on::before { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
   /* Copy on a reply's code block: at its top right, shown on hover or focus (always, on a touch screen). */
   .md pre { position: relative; }
+  /* While a reply with code is written and its page tried, the code is hidden, a line in its place (chat-app.js, hold-code). */
+  .msg.hold-code .md pre { display: none; }
+  .msg.hold-code .md:has(pre)::after { content: 'Writing the page\2026'; display: block; color: var(--muted); font-size: 0.75rem; }
   .md pre .copy-code { position: absolute; top: 4px; right: 4px; font-size: 0.62rem; padding: 1px 6px; background: var(--raise);
     opacity: 0; transition: opacity 0.15s; }
   .md pre:hover .copy-code, .md pre .copy-code:focus-visible { opacity: 1; }
@@ -198,7 +203,37 @@
   .route::before { content: "router: "; color: var(--accent); text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.68rem; }
   .route b { color: var(--text); }
   /* A reply being written again because the page it made failed when the chat tried it (chat-app.js's checkReply). */
-  .tried { font-size: 0.72rem; color: var(--muted); max-width: 88%; margin: -6px 2px 0; }
+  /* The tries at a page, a dot point each: what was wrong and what was done (while it is written again, and then
+     under the reply that stays). */
+  .tried, .tries { font-size: 0.72rem; color: var(--muted); max-width: 88%; margin: -6px 2px 0; padding-left: 1.3em; }
+  .msg .tries { margin: 6px 2px 0; max-width: none; }
+  .tried li, .tries li { margin: 2px 0; }
+  /* The claims database, popped out by the Claims button: a box at the right that stays open beside the chat. */
+  #claims { font: inherit; padding: 1px 8px; }
+  #claims[aria-pressed="true"] { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
+  .claims-box { position: fixed; inset: 64px 16px 96px auto; margin: 0; width: min(460px, calc(100vw - 32px)); height: auto; max-height: none; padding: 0; z-index: 30;
+    background: var(--raise); color: var(--text); border: 1px solid var(--line); border-radius: 4px; font-size: 0.74rem; overflow: auto; }
+  .claims-box header { position: sticky; top: 0; display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: var(--raise); border-bottom: 1px solid var(--line); }
+  .claims-box header button { font-size: 0.66rem; padding: 1px 8px; }
+  .claims-box #claims-body { padding: 4px 12px 12px; }
+  .claims-box h4 { font-size: 0.74rem; margin: 12px 0 4px; }
+  .claims-box h5 { font-size: 0.68rem; margin: 8px 0 2px; color: var(--muted); font-weight: 600; }
+  .claims-box ul { margin: 0; padding-left: 1.3em; }
+  .claims-box li { margin: 2px 0; }
+  .claims-box .none { color: var(--muted); margin: 0; }
+  .claims-box .retired { text-decoration: line-through; color: var(--muted); }
+  .claims-box .v-met { color: var(--accent); }
+  .claims-box .near, .msg .store .near { display: block; color: var(--muted); font-size: 0.92em; }
+  .claims-box details.run { margin: 6px 0; }
+  .claims-box details.run summary { cursor: pointer; }
+  /* The claim store under a reply (the request check): what is held as asked for, and what was seen. */
+  .msg .store { font-size: 0.72rem; color: var(--muted); margin: 6px 2px 0; }
+  .msg .store summary { cursor: pointer; }
+  .msg .store h4 { font-size: 0.72rem; margin: 8px 0 2px; font-weight: 600; }
+  .msg .store ul { margin: 0; padding-left: 1.3em; }
+  .msg .store .v-met { color: var(--accent); }
+  .msg .store .retired { text-decoration: line-through; }
+  .tries .view-try { font-size: 0.62rem; padding: 0 6px; color: var(--accent); }
   /* What the router picked, its scores and timing (and any notes) opened on a tap. */
   .route.picked::before { content: none; }
   .route.picked > details:first-child > summary::before { content: "router: "; color: var(--accent); text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.68rem; }
@@ -248,7 +283,9 @@
   .md table { border-collapse: collapse; margin: 6px 0; font-size: 0.92em; max-width: 100%; display: block; overflow-x: auto; }
   .md th, .md td { border: 1px solid var(--line-soft); padding: 3px 8px; text-align: left; vertical-align: top; }
   .md th { background: var(--raise); }
-  .md pre code { background: none; padding: 0; font-size: 0.82rem; }
+  /* A code block is at most 22 lines or so tall and scrolls inside itself (the user: "keep the code blocks a fixed
+     size"); the scrolling is the code's, so Copy and Run stay where they are. */
+  .md pre code { background: none; padding: 0; font-size: 0.82rem; display: block; max-height: 22em; overflow: auto; }
   /* Follow-up questions under a reply, the same as the starting ones. */
   .followups { margin-top: 10px; font-size: 0.72rem; color: var(--faint); white-space: normal; }
   .followups.ready { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
@@ -274,6 +311,10 @@
   .msg.error .meta { margin-top: 8px; }
   .meta .slow { color: var(--accent); display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   #talk[aria-pressed="true"] { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
+  /* The request check's switch (code/world.js): only where the model answers alone, the 2B and 4B. */
+  #world { display: none; font: inherit; padding: 1px 8px; }
+  :root[data-alone] #world { display: inline-block; }
+  #world[aria-pressed="true"] { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
   .voice-state { position: absolute; left: 12px; top: -10px; transform: translateY(-100%); font-size: 0.7rem;
     text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent); background: var(--bg); padding: 0 6px;
     max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -398,6 +439,10 @@
     <button id="jump" type="button" hidden title="Go to the end of the conversation">&darr; Latest</button>
     <span id="net" class="net" aria-hidden="true" title="Lights up when this page talks to the server (the router, or a package or the model downloading). What you type is never sent: the router gets numbers worked out from it here.">net</span>
   </form>
+  <dialog id="claims-box" class="claims-box" aria-label="Claims database">
+    <header><strong>Claims database</strong><button id="claims-close" type="button">Close</button></header>
+    <div id="claims-body"></div>
+  </dialog>
   <div class="foot">
     <span id="privacy">Your questions go to the router to pick packages; the model itself runs on your device.</span>
     <span class="controls" id="controls">
@@ -405,6 +450,10 @@
       <label id="private-l" title="Keep the router and every package in this browser (about 14 MB, once) and pick packages on your device, so nothing about your questions leaves it"><input id="private" type="checkbox"> On device</label>
       <label title="After each reply, suggest a few questions to ask next (the model writes them on your device)"><input id="followups" type="checkbox" checked> Follow-ups</label>
       <label title="Let the model use tools on this device when a question needs them: the date and time, this device's details (browser, screen, battery), a calculator with unit conversions, timers, and dice, coins and picks at random. Nothing is sent anywhere"><input id="tools" type="checkbox" checked> Tools</label>
+      <label title="Make a reply a file when the question asks for one (a letter, a report, a CV, a spreadsheet, slides, a PDF, a picture); off, every reply is written in the chat as text"><input id="documents" type="checkbox" checked> Docs</label>
+      <label title="How many times a page a reply writes may be written in all: each is tried on your device, and one that fails is written again until one works or the tries run out. 1: tried once and never written again"><select id="tries"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4" selected>4</option><option value="6">6</option><option value="8">8</option></select> Tries</label>
+      <button id="claims" type="button" aria-pressed="false" title="The claims database of this conversation: what is held as asked for, and for every page or script a reply wrote, what was seen when it was run">Claims</button>
+      <button id="world" type="button" aria-pressed="false" title="Check each page against the request: the model lists what the request asks for and keeps the list through the conversation, a page that runs is checked against it, and one that misses something is written again (slower). Everything stays on your device">Req check</button>
       <label id="think-l" hidden title="Think the question through before answering: Auto lets the model decide for each question whether it needs that, On always does (slower; the thinking shows above the reply)"><select id="think"><option value="auto">Auto</option><option value="on">On</option><option value="off">Off</option></select> Think</label>
       <label id="think-tokens-l" hidden title="The most the model thinks before it answers, in tokens: more is slower, and a phone starts low"><select id="think-tokens"><option value="512">512</option><option value="1024">1K</option><option value="2048">2K</option><option value="3072">3K</option></select> thinking tokens</label>
       <label id="gpu-l" hidden title="Run the model on your graphics card with WebGPU"><input id="gpu" type="checkbox"> GPU</label>

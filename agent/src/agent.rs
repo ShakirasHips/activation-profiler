@@ -804,7 +804,11 @@ impl Agent {
                 // program in one html block (and it may be long). Any other file, with a line of instruction.
                 let web = path.ends_with(".html");
                 let asked = self.in_context(input);
-                let messages = if web {
+                // A page that ran and missed something asked for (world.rs): the model sees it and what was seen.
+                let missed = if web { crate::world::WORLD.lock().ok().and_then(|mut w| w.feedback.take()) } else { None };
+                let messages = if let Some((page, told)) = missed {
+                    vec![json!({"role": "user", "content": asked}), json!({"role": "assistant", "content": format!("```html\n{}\n```", page.trim_end())}), json!({"role": "user", "content": told})]
+                } else if web {
                     vec![json!({"role": "user", "content": asked})]
                 } else {
                     vec![
@@ -1180,7 +1184,15 @@ impl Agent {
                                     Some((worked, _, was_hard)) => (hard && !was_hard) || (*worked && !works),
                                     None => hard || (!works && lively),
                                 };
-                                failed.then(|| format!("the page {path} does not work in the browser: {why}"))
+                                if failed {
+                                    return Some(format!("the page {path} does not work in the browser: {why}"));
+                                }
+                                // The request check (world.rs): a page that runs, against what was asked for.
+                                if !works || !crate::world::on() {
+                                    return None;
+                                }
+                                emit(Event::Status(format!("checking {path} against what was asked for")));
+                                crate::world::check(&self.client, &self.root, &path, input, &mut |said| emit(Event::Note(said)))
                             });
                             if broken.is_none() && self.check.is_some() {
                                 emit(Event::Status("running the check".into()));

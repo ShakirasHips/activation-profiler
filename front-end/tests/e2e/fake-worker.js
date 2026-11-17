@@ -13,7 +13,7 @@ const CODE = 'Like this:\n\n```\nprint("hello")\n```\n\nThat prints hello.';
 // JavaScript that logs, changes the page and then fails on its line 3.
 const WEB = 'Here is a page:\n\n```html\n<!DOCTYPE html>\n<html>\n<head>\n  <link rel="stylesheet" href="style.css">\n</head>\n<body>\n  <h1 id="hi">Hello</h1>\n  <script src="script.js"></script>\n</body>\n</html>\n```\n\n```css\nh1 {\n  color: rgb(200, 0, 0);\n}\n```\n\n```js\nconsole.log("ready", { n: 1 });\ndocument.getElementById("hi").textContent += "!";\nmissing();\n```\n\nSave the three files side by side.';
 // A question asking for a counter gets a page whose button does nothing (its script fails as it loads), and a
-// working one when the page asks again because it tried that one (`tried`); "stubborn": the failing one every time.
+// working one when the page asks again because it tried that one (`tried`, or the failing one sent back to be mended); "stubborn": the failing one every time.
 const COUNTER = (works) => 'A counter:\n\n```html\n<button id="add">Add</button>\n<p id="n">0</p>\n<script>\n' + (works ? '' : 'nothing.here();\n')
   + 'let count = 0;\ndocument.getElementById("add").addEventListener("click", () => { document.getElementById("n").textContent = ++count; });\n</script>\n```';
 // A question asking for options gets three versions of a page, each its own HTML block.
@@ -65,6 +65,9 @@ self.onmessage = async ({ data: m }) => {
     post({ type: 'context', context, maxContext: 65536 });
   }
   else if (m.type === 'stop') stopped = true;
+  // The request check's questions beside the conversation (code/world.js): the list, a test for each line, the judge.
+  else if (m.type === 'side') post({ type: 'side', id: m.id, text: /^You write acceptance checks/.test(m.system) ? 'The program adds two numbers.\nThe program takes one number from another.'
+    : /^You write tests/.test(m.system) ? '```js\ncheck(1, async () => sum(1, 2) === 3);\ncheck(2, async () => typeof minus === "function" && minus(3, 1) === 2);\n```' : "1. CAN'T TELL\n2. CAN'T TELL" });
   else if (m.type === 'private') {
     post({ type: 'private', state: 'downloading', got: 0, total: 9353000, count: 13 });
     await sleep(100);
@@ -82,7 +85,7 @@ self.onmessage = async ({ data: m }) => {
       post({ type: 'format', id: m.id, kind, form, ms: 1 });
       if (kind !== 'chat') m.document = { kind, revise: false, card: !!m.decide.card, form };
     }
-    if (/fail/i.test(m.chat.at(-1)) && !failed) {
+    if (/fail/i.test(m.chat.at(-1)) && !/tests of it failed/.test(m.chat.at(-1)) && !failed) {
       failed = true;
       post({ type: 'error', id: m.id, message: 'the router answered 503' });
       return;
@@ -140,7 +143,9 @@ self.onmessage = async ({ data: m }) => {
     const ESSAY = `---\ntype: essay\nlook: plain\n---\n# The Causes of the War\n\n${P.repeat(6)}\n\n## Alliances\n${P.repeat(14)}\n\n## Militarism\n${P.repeat(14)}\n\n## Conclusion\n${P.repeat(4)}\n\n## References\n- Clark, C. (2012). *The Sleepwalkers*. Allen Lane.`;
     // A seating plan written without its header, as the 2B wrote one.
     const SEATING = '# Seating Plan for Dinner Party\n\n## Table 1\n- Guest 1\n- Guest 2\n\n## Table 2\n- Guest 3\n- Guest 4\n\n## Table 3\n- Guest 5\n- Guest 6';
-    let reply = tooled ? (/\btimer\b/i.test(q) ? 'A timer is set.' : /\broll\b/i.test(q) ? 'You rolled a **17**.' : 'It is **14:05** on Monday, 9 November 2026.') : m.document?.schema && /seating plan/i.test(m.chat.at(-1)) && !m.document.revise ? SEATING : m.document?.schema && m.document.part ? 'This essay argues that the alliances turned a local crisis into a general war.' : m.document?.schema && /\bessay\b/i.test(m.chat.at(-1)) && m.document.kind !== 'svg' ? ESSAY : m.document?.schema && m.document.kind !== 'svg' && !m.document.form ? (m.document.revise && m.document.asks?.length && m.packages ? SCHEMA.replace('look: modern', 'look: party') : SCHEMA) : formed ?? (m.document?.kind === 'svg' && (/\bnothing\b/i.test(m.chat.at(-1)) || !drawable) ? "I can't draw that." : m.document?.kind === 'svg' ? `Here it is:\n\n\`\`\`svg\n<svg viewBox="0 0 200 120"><rect width="200" height="120" fill="#9cd"/><circle cx="100" cy="60" r="40" fill="${m.document.revise ? '#33f' : '#fa0'}"/></svg>\n\`\`\`` : m.document?.revise ? `# Camp checklist ${m.document.kind}\n\nOne week outdoors\n\n- [ ] Tent\n- [x] Stove` : /remember/i.test(m.chat.at(-1)) ? `Remembered (${m.memo?.upTo}): ${m.memo?.summary}` : long ? LONG : /\bcounter\b/i.test(m.chat.at(-1)) ? COUNTER(m.tried && !/stubborn/i.test(m.chat.at(-1))) : /\bweb page\b/i.test(m.chat.at(-1)) ? WEB : /\boptions\b/i.test(m.chat.at(-1)) ? OPTIONS : /\bcode\b/i.test(m.chat.at(-1)) ? CODE : /\bletter\b/i.test(m.chat.at(-1)) ? LETTER : /operations review/i.test(m.chat.at(-1)) ? SCHEMA : times > 1 ? AGAIN : REPLY);
+    // A page sent back to be mended (chat-app.js's checkReply: "Please fix it" after the failing reply): the request it was for.
+    const mended = /Please fix it and give me the whole corrected code/.test(m.chat.at(-1)) && m.chat.length >= 3 ? m.chat.at(-3) : null;
+    let reply = tooled ? (/\btimer\b/i.test(q) ? 'A timer is set.' : /\broll\b/i.test(q) ? 'You rolled a **17**.' : 'It is **14:05** on Monday, 9 November 2026.') : m.document?.schema && /seating plan/i.test(m.chat.at(-1)) && !m.document.revise ? SEATING : m.document?.schema && m.document.part ? 'This essay argues that the alliances turned a local crisis into a general war.' : m.document?.schema && /\bessay\b/i.test(m.chat.at(-1)) && m.document.kind !== 'svg' ? ESSAY : m.document?.schema && m.document.kind !== 'svg' && !m.document.form ? (m.document.revise && m.document.asks?.length && m.packages ? SCHEMA.replace('look: modern', 'look: party') : SCHEMA) : formed ?? (m.document?.kind === 'svg' && (/\bnothing\b/i.test(m.chat.at(-1)) || !drawable) ? "I can't draw that." : m.document?.kind === 'svg' ? `Here it is:\n\n\`\`\`svg\n<svg viewBox="0 0 200 120"><rect width="200" height="120" fill="#9cd"/><circle cx="100" cy="60" r="40" fill="${m.document.revise ? '#33f' : '#fa0'}"/></svg>\n\`\`\`` : m.document?.revise ? `# Camp checklist ${m.document.kind}\n\nOne week outdoors\n\n- [ ] Tent\n- [x] Stove` : /remember/i.test(m.chat.at(-1)) ? `Remembered (${m.memo?.upTo}): ${m.memo?.summary}` : long ? LONG : /\bnode program\b/i.test(mended ?? m.chat.at(-1)) ? 'For Node:\n\n```javascript\nconst fs = require("fs");\nconst order = { high: 0 };\nconst a = "high";\nfs.writeFileSync("o.json", JSON.stringify(order));\nconsole.log(order[a' + (mended !== null ? '' : '!') + ']);\n```' : /\bsorting script\b/i.test(mended ?? m.chat.at(-1)) ? 'Here:\n\n```javascript\nconst order = { high: 0 };\nconst b = "high";\nconsole.log(order[b' + (mended !== null ? '' : '!') + ']);\nif (typeof module !== "undefined" && module.exports) module.exports = { order };\n```' : /\bsum function\b/i.test(mended ?? m.chat.at(-1)) ? 'A function:\n\n```js\nfunction sum(a, b) { return a + b; }\n' + (mended !== null ? '' : 'missing.thing();\n') + 'console.log(sum(1, 2));\n```' : /\bcounter\b/i.test(mended ?? m.chat.at(-1)) ? COUNTER((m.tried || mended !== null) && !/stubborn/i.test(mended ?? m.chat.at(-1))) : /\bweb page\b/i.test(m.chat.at(-1)) ? WEB : /\boptions\b/i.test(m.chat.at(-1)) ? OPTIONS : /\bcode\b/i.test(m.chat.at(-1)) ? CODE : /\bletter\b/i.test(m.chat.at(-1)) ? LETTER : /operations review/i.test(m.chat.at(-1)) ? SCHEMA : times > 1 ? AGAIN : REPLY);
     // Asked to think first: its thoughts, a few words at a time, before the reply.
     // (Auto: it "decides" by the question: a greeting or thanks needs none.)
     const auto = m.thinking === 'auto' && !/^(hi|hello|hey|thanks)\b/i.test(m.chat.at(-1));

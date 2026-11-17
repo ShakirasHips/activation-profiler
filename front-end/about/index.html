@@ -115,6 +115,58 @@
   </section>
 
   <section>
+    <h2>Code that is tried before you see it</h2>
+    <p>A small model often writes code that almost works. So when a reply holds a web page or a JavaScript program,
+    the chat runs it first, in a sandbox on your device, and only shows you the one it keeps.</p>
+<pre class="diagram" aria-label="A reply's code is run in a sandbox on your device. What happened is written down as plain observations. If it failed, the code and what went wrong go back to the model, up to a set number of tries. With the request check on, the request is also kept as a list of expectations, each judged against the observations, and a miss sends the code back too. Only the reply that is kept is shown.">
+ <i>YOUR DEVICE</i>
+
+   your request --------------------------------+
+        |                                       |  <b>Req check</b> (2B, 4B: a switch)
+        v                                       v
+   model writes code              +--------------------------+
+        |   (hidden for now)      | WHAT WAS ASKED FOR       |
+        v                         | a list, one line each,   |
+ +----------------------+         | kept all conversation;   |
+ | SANDBOX              |         | a follow-up retires      |
+ | a page: opened,      |         | the lines it changes     |
+ |   clicked, typed in  |         +--------------------------+
+ | a program: run,      |                       |
+ |   Node's files and   |                       v
+ |   tests stood in for |         +--------------------------+
+ +----------------------+         | JUDGE  (the model)       |
+        |                         | each line: seen,         |
+        v                         | not seen, can't tell     |
+   WHAT WAS SEEN  --------------&gt; +--------------------------+
+   plain facts, no model:                       |
+   words shown, what changed,                   |
+   what was printed, errors                     |
+        |                                       |
+        v                                       v
+   an error, or nothing works?        a line not seen?
+        |  <b>yes</b>                                  |  <b>yes</b>
+        +----------------+----------------------+
+                         v
+        the code goes back to the model with
+        what went wrong  (up to <b>Tries</b> times)
+                         |
+                         v
+        the reply that is kept is shown, with each
+        try as a line under it and <b>Claims</b> to look inside
+</pre>
+    <ul class="plain">
+      <li>What was seen is written by plain code, not by the model: the words on the page, what changed when a button
+        was pressed, what a program printed, any error.</li>
+      <li>A page or program that fails is sent back with the error, or written afresh, until one works or the tries
+        run out. A try that failed is never shown; each leaves a line saying what was wrong.</li>
+      <li>With the request check on (the bigger models only, and still being tried out), the request is also kept as a
+        short list of what was asked for, and the code is checked against it: a page can run and still not be what
+        you asked for.</li>
+      <li>All of it happens on your device. Nothing about your code is sent anywhere.</li>
+    </ul>
+  </section>
+
+  <section>
     <h2>The models</h2>
     <p>Each is Qwen3.5, stored at 4 bits with its vocabulary cut to the tokens English and web code use. The first is
     what the chat starts with; the others can be chosen in its settings. A phone gets the 2B as a smaller file, its

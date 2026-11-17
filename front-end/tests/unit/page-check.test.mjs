@@ -85,3 +85,21 @@ test('loops are guarded in their conditions alone: the same lines, the same resu
   const page = decodeURIComponent(probedPage({ html: '<p>x</p><script>while (go()) step();</script><script type="application/json">{"while (x)": 1}</script>', css: '', js: 'for (;;) {}' }, 't'));
   assert.ok(page.includes('while (__lg()||(go())) step();') && page.includes('{"while (x)": 1}') && page.includes('for (;__lg()||(true);) {}'));
 });
+
+test('a script alone is run where it is a browser\'s: not with a page, not cut off, not Node\'s', async () => {
+  const { scriptToCheck } = await import('../../code/page-check.js');
+  assert.equal(scriptToCheck(`Here:\n\n${fence('js', 'class A {}\nconsole.log(new A())')}`), 'class A {}\nconsole.log(new A())');
+  assert.equal(scriptToCheck(`${fence('html', '<p>a</p>')}\n${fence('js', 'let n = 0;')}`), null);
+  assert.equal(scriptToCheck('```js\nlet n ='), null);
+  // Node's: run with stand-ins (node-shim.js).
+  assert.match(scriptToCheck(fence('js', "const fs = require('fs');")), /^\(async \(\) => \{[\s\S]*const fs = require\('fs'\);[\s\S]*__runTests\(\);\n\}\)\(\);$/);
+  assert.equal(scriptToCheck(fence('js', "if (typeof module !== 'undefined' && module.exports) module.exports = {};")), "if (typeof module !== 'undefined' && module.exports) module.exports = {};");
+  assert.equal(scriptToCheck('No code.'), null);
+});
+
+test('a printed line that is JavaScript\'s own complaint is a slip, in each browser\'s words', async () => {
+  const { slipOf } = await import('../../code/page-check.js');
+  for (const l of ['error: Error: can\'t access property "includes", this.PRIORITY_LEVELS is undefined', 'error: TypeError: x.map is not a function', 'Error: Cannot read properties of undefined (reading \'title\')',
+    'error: Error: this.tasks is undefined', 'error: undefined is not an object (evaluating \'a.b\')', "error: Can't find variable: foo", "error: invalid assignment to const 'x'"]) assert.equal(slipOf(['It started', l]), l, l);
+  for (const l of ['Error: Title cannot be empty.', 'error: Task with ID 12 not found.', 'The due date is undefined', 'Error: A task with this title already exists.']) assert.equal(slipOf([l]), null, l);
+});

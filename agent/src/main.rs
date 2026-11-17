@@ -11,6 +11,7 @@ mod duck;
 mod llm;
 mod tools;
 mod tui;
+mod world;
 
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -99,6 +100,11 @@ struct Args {
     /// script where the agent is started in this project or built in it. `--page-check none` turns it off.
     #[arg(long)]
     page_check: Option<PathBuf>,
+    /// The request check: each request for a page is held as a list of what it asks for, a page that runs is
+    /// checked against the list, and one that misses something is written again (needs the page check; slower).
+    /// `/world`, or a click on its label on the last line, turns it on and off while the agent runs.
+    #[arg(long)]
+    world: bool,
     /// Don't ask before writing, editing or running.
     #[arg(long)]
     yes: bool,
@@ -229,6 +235,7 @@ fn main() -> Result<()> {
         let _ = tools::PAGE_CHECK.set(script);
     }
     let sandbox = !a.no_sandbox && tools::sandbox_works();
+    world::ON.store(a.world, std::sync::atomic::Ordering::Relaxed);
     tools::SANDBOX.store(if !sandbox { 0 } else if a.sandbox_net { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
     // The folder first: a model takes a while to load, and a mistyped folder shouldn't cost that.
     let dir = a.dir.clone().unwrap_or(std::env::current_dir()?);

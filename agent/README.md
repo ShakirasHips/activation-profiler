@@ -71,6 +71,14 @@ tools. `run` is a shell, so it can reach anything you can: it always asks unless
   later tries at temperature 0.7); if none passes, the best try is left with what is wrong with it said, and `/undo`
   removes it. "Make a bouncing ball animation" with no file named writes `index.html`, asked of the model as the
   site's packages were taught it (the request alone, the reply one html block, up to 2,000 tokens).
+- **`--world`: a page is checked against what was asked for** (off by default; `/world`, or a click on
+  `[request check: off]` at the right of the last line with `/mouse`). The request is written out by the model as a
+  list of things a tester should see, kept for the session (a follow-up has the list written again from the one
+  held, so "make it stop at 10 instead" retires "stops at 100" and keeps the rest). A page that passes the page
+  check is used once more (`scripts/web_trace.mjs file`, beside the page check's script), the model says of each
+  line whether it was seen, and a page that misses one is not kept: it is written again with its code, what was
+  seen and the list. A rewrite that meets no more than the try before is kept as it is. Not yet measured to help
+  (`docs/packages.md`, *A list of expectations*).
 - **A command named in the request is that turn's check** (guided): "fix the bug, then run test.py to make sure it
   passes" runs `python3 test.py` before the change, shows the model what it prints where it fails (a small model
   can't mend "the bug" without being told what is wrong: three tries came back unchanged, the fourth, with the

@@ -26,6 +26,8 @@
 // what it was asked with.
 import { ChatModel, ChatSession } from './chat-model.js';
 import { parseModel, routeRequest, routeVectors, pastedCode } from './chat-route.js';
+import { embed } from '../embedder/embedder.js';
+import { parsePredictor, nearest } from '../code/world-predict.js';
 import { LocalRouter } from './route-local.js';
 import { DRY } from './dry.js';
 import { FOLLOW_UP_PROMPT, parseFollowUps } from './followups.js';
@@ -361,6 +363,11 @@ function load(gpu = false, context = null) {
     }
     session = new ChatSession(model);
     post({ type: 'ready', ms: performance.now() - t, context: model.context, maxContext: model.limit, gpu: !!model.gpu, gpuError, warning, thinks: model.thinks, fresh });
+    // A model the site's packages aren't for, with packages of its own (router.json's `models`): the page then
+    // shows its Packages switch, so they can be turned off.
+    if (base.packages === false && base.chosen) {
+      loadRouter().then(() => post({ type: 'own', domains: Object.keys(ownPackages() ?? {}).filter((d) => !ASKED_BY_NAME.has(d)) })).catch(() => {});
+    }
     // Downloaded now: whether the browser kept it, so the page can say when it will download again next time.
     if (fresh) kept(base.path).then((ok) => ok !== null && post({ type: 'kept', ok }));
   })().catch((e) => {
@@ -452,6 +459,18 @@ async function setContext(n) {
 
 // A fetch that failed for want of a network (each browser says it its own way).
 const offline = (e) => e instanceof TypeError && /fetch|network|load failed/i.test(e.message);
+
+// For each thing asked for, the nearest thing seen when the page was used (code/world-predict.js): both embedded with
+// the router's embedder, which is here already. Null where the predictor's file was trained on another embedder
+// (the router was rebuilt since) or can't be had.
+let predictor = null;
+async function near({ expectations, claims }) {
+  await loadRouter();
+  predictor ??= fetch(new URL('../code/world-predictor.bin', import.meta.url)).then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => b && parsePredictor(b)).catch(() => null);
+  const p = await predictor;
+  if (!p || p.embedder !== routerInfo.embedder) return null;
+  return nearest(p, expectations.map((t) => embed(embedder, t)), claims.map((t) => embed(embedder, t)));
+}
 
 // The router's settings, embedder and centroids, fetched again when `fresh` (the server has a new embedder).
 async function loadRouter(fresh = false) {
@@ -610,13 +629,44 @@ async function summariseWith(chat, from, to, summary, shouldStop) {
   // Too long to summarise at once: its oldest part goes.
   while (model.prompt([summaryRequest(text)]).length + SUMMARY_TOKENS + 8 > model.context) text = text.slice(Math.ceil(text.length / 8));
   // In a session of its own, so the conversation's keys and values stay: a summary written ahead may not be used.
-  const own = new ChatSession(model);
+  let own = new ChatSession(model);
+  const write = () => own.reply([summaryRequest(text)], [{ key: 'base', lora: null, weight: 1 }], { temperature: 0, maxTokens: SUMMARY_TOKENS, shouldStop });
   try {
-    const out = await own.reply([summaryRequest(text)], [{ key: 'base', lora: null, weight: 1 }], { temperature: 0, maxTokens: SUMMARY_TOKENS, shouldStop });
+    let out;
+    try {
+      out = await write();
+    } catch (e) {
+      // The GPU's one buffer can't hold the conversation and its summary's reading of it side by side (the 4B near
+      // its longest context): the conversation's own keys and values go, since it is read again after a summary
+      // anyway, and the summary is written with the buffer to itself.
+      if (!/GPU memory in one buffer/.test(e?.message ?? '')) throw e;
+      own.close();
+      session.close();
+      own = new ChatSession(model);
+      out = await write();
+    }
     return out.trim() || summary;
   } finally {
     own.close();
   }
+}
+
+// A question beside the conversation (`side`: the page's list of what a request expects and its judging of a page
+// against it, code/world.js): the base model alone under `system`, greedy, in a session of its own so the
+// conversation's keys and values stay.
+async function side({ id, system, user, maxTokens = 200 }) {
+  const was = model.system;
+  model.setSystem(system);
+  const own = new ChatSession(model);
+  let text = '';
+  try {
+    stop = false;
+    if (model.prompt([user]).length + maxTokens + 8 <= model.context) text = await own.reply([user], [{ key: 'base', lora: null, weight: 1 }], { temperature: 0, maxTokens, shouldStop: () => stop });
+  } finally {
+    own.close();
+    model.setSystem(was);
+  }
+  post({ type: 'side', id, text });
 }
 
 // Whether `turns`, with `extra` more tokens, leave `room` for the reply.
@@ -715,6 +765,10 @@ const CODE_TRIED = 0.7;
 // web package, or any reply of a model answering alone (the 2B and 4B have no packages, so no router pick says it is
 // code; a reply stops at its end anyway, the limit only cuts a long one short).
 const CODE_TOKENS = 4000;
+// A model answering alone (the 2B, the 4B) writes longer still (2026-11-17, the user: "raise the cap, allow 6k or
+// 8k"; the 4B's tests for its task manager ran past 4,000): 8,000 where the context is 24K or more, 6,000 under
+// that, and never more than half the context, which is the room kept for a reply (`replyRoom`).
+const aloneTokens = () => Math.min(model.context >= 24000 ? 8000 : 6000, model.context >> 1);
 
 // A change asked for to a page with a script goes to the JavaScript package, whichever web package the router picks:
 // the HTML one (CSS's update in it too) kept the page's button and dropped its script ("Can you add a blue background
@@ -761,7 +815,10 @@ async function ask({ id, chat, memo = null, temperature, again = false, tried = 
     }
     packages = ownOnly;
   }
-  maxReply = maxTokens;
+  // A model answering alone writes up to `aloneTokens()`: the room kept for its reply is that much, or a long
+  // program ran into the end of the context (the eight-level conversation, 2026-11-17: "context 100% full", cut off).
+  const alone = (!packages || ownOnly) && !spoken;
+  maxReply = alone ? Math.max(maxTokens, aloneTokens()) : maxTokens;
   systemFor(spoken);
   const room = replyRoom();
   const fits = fitsWith(room);
@@ -931,7 +988,8 @@ async function ask({ id, chat, memo = null, temperature, again = false, tried = 
   const code = picks.some((p) => p.lora && CODE.has(p.domain));
   if (code) temperature = tried ? CODE_TRIED : Math.min(temperature, again ? CODE_AGAIN : CODE_TEMPERATURE);
   // Code by a model without a web package of its own (the 2B with packages for other topics) runs as long.
-  if ((code || !packages || ownOnly || picks.some((p) => CODE.has(p.domain))) && !spoken) maxTokens = Math.max(maxTokens, CODE_TOKENS);
+  if ((code || picks.some((p) => CODE.has(p.domain))) && !spoken) maxTokens = Math.max(maxTokens, CODE_TOKENS);
+  if (alone) maxTokens = Math.max(maxTokens, aloneTokens());
   // A picture is code too: written steadily.
   // A form's fields want care more than flair (forms.js).
   if (document?.form) temperature = Math.min(temperature, again ? 0.6 : 0.4);
@@ -957,7 +1015,7 @@ async function ask({ id, chat, memo = null, temperature, again = false, tried = 
   // Answer tokens, thinking tokens, and when the first of either came (writing speed leaves out reading the prompt).
   let n = 0, thought = 0, firstAt = 0;
   const [drafted, accepted] = [session.drafted, session.accepted];
-  const text = await session.reply(turns, unique, {
+  const replyOptions = {
     temperature,
     maxTokens,
     // Thinking first (a model that can, asked to; never a reply that will be heard): its thoughts as `thinking`, at
@@ -985,7 +1043,21 @@ async function ask({ id, chat, memo = null, temperature, again = false, tried = 
       written = s;
       post({ type: 'text', id, text: s });
     },
-  });
+  };
+  let text;
+  try {
+    text = await session.reply(turns, unique, replyOptions);
+  } catch (e) {
+    // The GPU's one buffer for every conversation ran out (chat-gpu.js's growPool): what else is kept in it (the
+    // sequences of other packages, of the judges, room freed between them that the grown conversation doesn't fit)
+    // is let go and the reply written again from a pool with this conversation alone. Still too much: the error.
+    if (!/GPU memory in one buffer/.test(e?.message ?? '') || stop) throw e;
+    await early?.done;
+    session.close();
+    n = thought = firstAt = 0;
+    written = '';
+    text = await session.reply(turns, unique, replyOptions);
+  }
   // How much of the context the conversation now takes.
   // `thought`: thinking tokens; `writeMs`: from the first token written (thought or answer) to the end; `drafts`: the
   // MTP head's guesses this reply ran and how many were kept (none where it doesn't draft).
@@ -1041,7 +1113,19 @@ self.onmessage = async ({ data: m }) => {
           // Given up on before it started: done at once, empty.
           if (stopIds.has(m.id)) return post({ type: 'done', id: m.id, text: '', tokens: 0, ms: 0, used: 0, context: model?.context ?? 0 });
           running = m.id;
-          await ask(m);
+          // The GPU's one buffer for every conversation can't hold this one at the context set (the 4B: 64 KB a
+          // position, so its longest context, 25K, is 1.6 GB of a 2 GB buffer, and the judges' own sequences
+          // beside it tipped a 17K-token conversation over): the context is shortened by a quarter and the question
+          // asked again, its oldest turns summarised to fit, as the error itself advised.
+          for (let shorter = 0; ; shorter++) {
+            try {
+              await ask(m);
+              break;
+            } catch (e) {
+              if (!/GPU memory in one buffer/.test(e?.message ?? '') || shorter >= 3 || !model || model.context <= 4096) throw e;
+              await setContext(Math.max(4096, Math.floor((model.context * 0.75) / 1024) * 1024));
+            }
+          }
         } finally {
           running = null;
           stopIds.delete(m.id);
@@ -1050,6 +1134,19 @@ self.onmessage = async ({ data: m }) => {
       });
       queue = run.catch(() => {});
       await run;
+    } else if (m.type === 'near') {
+      post({ type: 'side', id: m.id, near: await near(m).catch(() => null) });
+    } else if (m.type === 'side') {
+      queued++;
+      const run = queue.then(async () => {
+        // After the follow-up questions and anything read ahead, which it doesn't give up on.
+        await suggesting;
+        await early?.done;
+        if (!model) return post({ type: 'side', id: m.id, text: '' });
+        await side(m);
+      }).finally(() => queued--);
+      queue = run.catch(() => {});
+      await run.catch(() => post({ type: 'side', id: m.id, text: '' }));
     } else if (m.type === 'prepare') {
       // Only with nothing asked: it is worth having only if it's done before the question comes.
       if (queued || !model) return;

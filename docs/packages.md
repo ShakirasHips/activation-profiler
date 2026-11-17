@@ -858,6 +858,333 @@ chat (`runs/logs/check-chat-4b.sh`, the 4B on the CPU at 27 tokens a second): fi
 to its package and four ended with a page that passed the check (one at once, two on the second reply, one on the
 fourth), and a cooking question and a greeting were answered by the 4B alone as before.
 
+An eight-level conversation that isn't a page (2026-11-16, the user's test; `scripts/levels_test.py`,
+`scripts/levels_score.mjs`, `runs/logs/levels-4b.sh`, `runs/build/levels`): a task list in plain JavaScript, each
+level asked on top of the replies before it (validation, priorities and sorting, a `TaskManager` class, saving with
+`fs/promises`, dependencies without cycles, undo and redo, `node:test` tests). The live router gives all eight
+levels to JavaScript, so in the chat the 4B answers every one with its package. Three conversations each through
+`chat-serve`, 4,000 tokens a reply, no thinking; each level's program is taken out of the reply and used in Node by
+55 checks that try many names for its options (a hand-written reference passes all 55); a level passes when all its
+checks do:
+
+| | levels passed, of 24 | by conversation | checks passed, of 165 | tokens a conversation |
+|---|---|---|---|---|
+| the 4B with its package, temperature 0.1 (as the chat writes code with a package) | 5 | 2, 1, 2 | 103 | 10,100 |
+| the 4B alone, 0.7 (the chat's default) | 10 | 3, 2, 5 | 108 | 18,300 |
+| the 4B alone, 0.1 | 9 | 2, 3, 4 | 92 | 16,200 |
+
+The package doesn't help here and costs a little. It passes levels 1 and 2 and nothing after: in two conversations
+of three it writes the task list as an HTML page (what it was trained on), which has no options to list by, no
+`fs` to save with and nothing `node:test` can load. Alone the 4B writes Node programs and gets some of levels 3 to 6
+(sorting and filtering 2 of 6, saving 4 of 6, dependencies 1 of 6). Nobody passes level 7 or 8: undo is wrong in all
+nine and no reply's tests run. The package's replies are little more than half as long and none is cut off (three of
+the 4B's own are, at 4,000 tokens). Alone, the conversation outgrows `chat-serve` on the 24 GB GPU at level 7 or 8
+(about 15,000 tokens read in one pass; it also keeps GPU memory from request to request, so the test starts a server
+a conversation): five of the six alone conversations had those levels asked with only the exchange before, which
+holds the whole program so far. Three conversations a row is a small sample, and one syntax error at level 3 took
+the rest of a conversation with it (the 8 of 55 in the last row).
+
+**An intention and what was made, one vector each** (2026-11-16, the user's idea: the program holds what it was
+trying to do, looks at what it made, and adjusts; a first look at the two as single vectors; `scripts/web_trace.mjs`,
+`scripts/intent_match.py`, `runs/logs/intent-trace.sh`, `runs/build/intent`). The intention is the request's mean
+state in the 0.8B (layer 16). What was made is either the program's code or, new here, what the page did when used:
+`web_trace.mjs` runs it as the probe does and writes it down in words ("Shows: 00:00 Start Reset… The Start button
+pressed: nothing changes. No errors."), and that text's mean state is its vector. Two linear heads into 128
+dimensions are trained on the teacher's 1,808 working one-shape programs so a request is nearest its own program in
+a batch, and tested on the wide test's 200 requests, four answers each from the 4B with its package. A reader
+(a separate Claude, code only, blind to the vectors) marked the 145 running programs of 45 requests with two or more
+that run: 56 do what was asked, 46 partly, 43 not.
+
+| the 4B's answers, layer 16, trained heads | its own first answer nearest of 200 | works or not among its own four (AUC) | the nearest of four works | mean mark (0-2) of the nearest running one |
+|---|---|---|---|---|
+| request against what the page did | 59% | 0.58 | 124 | 1.07 |
+| request against the code | 68% | 0.50 | 113 | 1.07 |
+| both | 68% | 0.55 | 122 | 1.07 |
+| (the first answer; one at random; the best there is) | | | 108; 111; 167 | 1.07; 1.04; 1.33 |
+
+One vector a side says what a page is about (its own program found among 200 two times in three, chance 0.5%) and
+almost nothing about whether it is right: among a request's own answers the nearest runs a little more often than
+the first (124 against 108, where the page's check gets 154), and among the ones that run it does what was asked no
+more often than the first (the better-marked of a pair is nearer in 58% of 62 pairs with the trace, 66% with the
+code; chance 50%). Untrained, the request's state is nearer the traces of programs that fail (AUC 0.32). The heads
+were only ever asked to tell one request's program from another's, never a right program from a wrong one for the
+same request, and the trace's words are coarse ("the picture changes, 1% of it" is the same for a ball that bounces
+and one that falls through the floor). So the next things for the single vector are negatives of the same request
+(the 1,412 requests with a working and a failing program, and working programs broken on purpose), and a fuller
+account of what the page did.
+
+Then the heads were taught with wrong answers to the same request (`scripts/intent_hard.py`, `intent_break.py`,
+`runs/logs/intent-trace2.sh`, `runs/build/intent/hard.txt`): beside the batch's other requests, each request's own
+failing programs (the teacher's and an earlier package's answers to the 3,270 training requests: 3,522) and working
+programs broken on purpose, one change each (a handler that never fires, no timer, a sign flipped, a comparison
+turned round, a number ten times bigger: 2,636 whose trace changed). One seed, layer 16:
+
+| the 4B's answers | works or not among its own four (AUC) | the nearest of four works | a working answer nearer than its broken copy (154) | mean mark of the nearest running one |
+|---|---|---|---|---|
+| what the page did, other requests only | 0.55 | 121 | 55% | 1.04 |
+| what the page did, with the same request's wrong ones | 0.85 | 147 | 69% | 0.91 |
+| the code, other requests only | 0.49 | 113 | 53% | 1.18 |
+| the code, with the same request's wrong ones | 0.55 | 118 | 86% | 1.07 |
+| (the first answer; the page's check; any of the four) | | 108; 154; 167 | | 1.07; ; 1.33 |
+
+Shown wrong worlds, the vector of what the page did learns whether a program works (AUC 0.85; 0.82 on the 0.8B's
+answers, a model whose programs it never saw: 119 of 200 where the first answer gives 84 and the page's check 137),
+about what the hand-written check knows, from the words of the trace. The code's vector doesn't (0.55): whether a
+program works isn't in its text for these heads, though it spots the broken copies (86%, some of that surely the
+edits' own marks, `(()=>0)(`). Neither says which running program does what was asked: the nearest is marked no
+better than the first, and a program marked 2 is nearer than one marked 0 in 4 to 9 of 13 pairs. The wrong programs
+it learnt from fail or are broken; none is a program that runs and does something else, and the trace is too coarse
+to tell those apart. Such negatives were tried next (the working programs of each request's five nearest other
+requests: a countdown for a stopwatch; `runs/build/intent/hard2.txt`) and change nothing: the heads already put a
+request's own working answer nearer than a nearest request's 95-96% of the time without them, and the marks of the
+nearest running program stay where they were (1.02 with the trace, 1.11 with the code, the first answer's 1.07). So
+"runs, but not what was meant" is not a neighbouring request's program: it is the right kind of page with a part
+wrong (a score that never changes, a metronome that goes round), and what is left to try with one vector is a trace
+that says how things move and what each action did.
+
+That trace was made next (`scripts/web_trace.mjs`'s default now, `TRACE_PLAIN=1` for the first: which way things
+move over four looks, numbers going up or down, the words drawn on a canvas, sounds started, what is stored, each
+button pressed by itself, keys held, clicks in two places, each action looked at twice) for all 11,912 programs, and
+the heads trained again on its states (`runs/logs/intent-trace3.sh`, `runs/build/intent/hard3.txt`; the 4B's answers,
+one seed):
+
+| trace, with the same request's wrong programs | works or not, AUC | nearest of four works | nearer than its broken copy | marks of the nearest | a 2 nearer than a 0 |
+|---|---|---|---|---|---|
+| the first trace | 0.85 | 147 | 69% | 0.91 | 4 of 13 |
+| the richer trace | 0.81 | 144 | 75% | 0.98 | 4 of 13 |
+
+Nothing moved outside noise: the broken copies are told apart a little more often, working from not a little less,
+and the question it was made for is where it was: the nearest running program is marked below the first answer
+(0.98 against 1.07, the best 1.33) and a program that does what was asked is nearer than one that doesn't in 4 of 13
+pairs. Its own first answer is nearest of 200 less often too (50% against 56%): the longer trace says more that is
+the same for every page. So one mean vector of a trace, however detailed, doesn't carry whether each part of the
+request was met; the detail is in the words and is averaged away. What follows from that is the list put aside
+earlier (one expectation for each thing asked, each checked against the trace) or a reader of the trace's words
+beside the request, not a finer single vector.
+
+**A list of expectations** (2026-11-16; the user's belief store in `~/contra`: sentences kept apart as intent, built
+and observation, an encoder to find the beliefs an observation bears on and an NLI model, DeBERTa-v3-large, to say
+confirms or contradicts). The 4B wrote each of the 45 read requests as three to five sentences a tester could see
+("Pressing the button changes the words shown"; `scripts/intent_list.py`, `runs/build/intent/lists.json`), each
+program's richer trace was restated by templates as one claim a line (19 a program), and
+`scripts/intent_beliefs.py` scored the 145 read programs three ways (`runs/build/intent/beliefs.json`):
+
+| the 145 read programs | mark of the top-scored | within a request, the better-marked higher | a 2 above a 0 | across requests, a 2 above a 0 (AUC) |
+|---|---|---|---|---|
+| one vector, the richer trace | 0.98 | 47% of 62 | 4 of 13 | |
+| the store as built (five nearest at 0.5, both directions): confirmed less contradicted | 1.00 | 51% | 8 of 13 | 0.66 |
+| every claim against every expectation: entailed less contradicted | 1.18 | 67% | 9 of 13 | 0.77 |
+| the whole trace as one premise: entailed less contradicted | 1.11 | 60% | 8 of 13 | 0.74 |
+| (the first answer; the best of those read) | 1.07; 1.33 | | | |
+
+The list sees some of what the vector couldn't: the best scoring picks programs marked above the first answer, the
+first thing here that does, and an expectation is entailed for 37% of those of programs marked 2 against 9% for
+marks 0 and 1. It is thin evidence: nine scorings were tried on these 145 and the table shows the best of each way,
+13 clear pairs, one list a request. Two things hold it down. The trace doesn't say what a thing is: expectations
+speak of a fish, a flag, a basket, the trace of "the picture" and "the drawing", so most expectations of a canvas
+page can be neither confirmed nor refuted. And the NLI model calls a contradiction for most expectations whatever
+the mark (65%, 62%, 52% for marks 0, 1, 2), the weakness `~/contra`'s notes name (sentences about different things
+read as contradicting); the store's floor and both-directions rule cut that and the confirmations with it.
+
+The 4B as the judge in the NLI model's place (`scripts/intent_judge.py`, `runs/build/intent/judge.txt`: the numbered
+expectations with the restated trace, and a second time with the program's code too; MET, NOT MET or CAN'T TELL
+for each, a program's score their mean as 1, 0 and 0.5, the one scoring fixed before the run) is no better:
+
+| the 4B judging | mark of the top-scored | within a request, the better-marked higher | a 2 above a 0 | across requests (AUC) | met, by mark 0 / 1 / 2 |
+|---|---|---|---|---|---|
+| from the trace | 1.09 | 48% of 62 | 7.5 of 13 | 0.72 | 25% / 30% / 57% |
+| from the trace and the code | 1.11 | 52% | 7 of 13 | 0.67 | 48% / 67% / 69% |
+
+Across requests it tells a program marked 2 from one marked 0 about as the NLI model did; among one request's own
+running programs, the choice that matters, it is at chance. With the code it believes the code: 48% of the
+expectations of programs that don't do what was asked are called met. Three readers of the same trace now (a
+vector, an NLI model, the 4B) fail the same within-request choice, which points at the trace, not the reader.
+
+**The loop, built** (2026-11-16, the user: "implement the arch approach", "into the page", "also into the cli"; not
+measured beyond the conversations below). Three places, the same steps: the request becomes a list of expectations
+that is held; a page that runs is used and what it did restated a claim a line; each expectation is judged against
+the claims; a page with one not met is written again with its own code, the claims and the list marked; a rewrite
+that meets no more than the page before ends the tries and the earlier page stays.
+
+- `~/contra/page_loop.py`, on the belief store: expectations are `intent`, each try's "it does this" a `built`
+  belief resting on its intent, each claim an `observation`; the store's NLI check confirms or disputes, and a try
+  written again is retracted, not deleted.
+- The chat (`front-end/code/world.js`, `chat-app.js`'s `worldCheck`; the **Request check** button under the question
+  box, shown for the 2B and 4B, off by default; `?world=1` and `?world=0` set it too): the page check's probe now
+  also says what it saw (`claims`: the words, buttons, fields and canvas, what changed left alone, clicked, with keys,
+  dragged, typed, and each of four buttons pressed by itself), the list and the verdicts are asked of the base model
+  beside the conversation (the worker's `side` message, a session of its own), and the reply's line reads "Page
+  tried: it works; 3 of 4 things asked for seen", the list with a mark each in its tooltip.
+- The terminal agent (`agent/src/world.rs`; `--world`, `/world`, and a label at the right of the last line that a
+  click changes when the mouse is the agent's): after the page check passes, `scripts/web_trace.mjs file <page>`
+  gives the claims, and a page that misses something is "not kept" as a failing one is, its rewrite given the page
+  and the marked list.
+
+A follow-up alone ("make it stop at 10 instead") doesn't say what the page is, and listed alone it retired the
+wrong line; the model is shown the list held and writes it again whole (lines left out are retired). In the real
+chat with the 4B (`scripts/world_chat.mjs`, `runs/build/world/`), a counter to 100 then "add a reset button, and make
+it stop at 10 instead": the list went from three lines to four, "stops at 100" retired for "stops at 10", the reset
+seen (1 to 0); each turn one rewrite, no closer, the first page kept (81 and 67 s on the CPU, about twice a turn
+without it). What it found on the way: the 0.8B can't write the list (one line, or things never asked for: a tip
+calculator's "button to subtract money"), so the switch is for models that answer alone; "the number stops at 100"
+is never seen, since the probe presses a button once, and was written again three times before the no-closer rule;
+and the 4B took "write the whole page again" for a document until that turn was kept from the choice of a file.
+With the judge at chance between one request's programs (above), this is the frame, not yet a gain: what it needs
+next is the probe driven by the list (press Add eleven times for "stops at 10").
+
+**A reader's key, an expectation at a time** (2026-11-16; `runs/build/jepa2/label`, `answer-key.json`): three blind
+readers (no marks, no code) went through the 145 read programs' 460 expectations and said of each, from the restated
+trace alone, met (and by which claim), not met, or can't tell: 209 met, 41 not met, 210 can't tell. Two things
+follow. The readers' own verdicts, used as the score (met 1, can't tell 0.5, not met 0), pick programs marked 1.02
+(the first answer 1.07), put the better-marked of a request's pair higher 47% of 62 times and a 2 above a 0 across
+requests with AUC 0.70: a careful reading of this trace against these lists is no better than the vector, the NLI
+model or the 4B. So the limit is what the trace records and what the lists ask, as the three failed readers
+suggested, and no reader or predictor of them can pass it: 46% of expectations can't be told at all (34% of those of
+programs marked 2, 55% of those marked 0). And the judges are wrong about half the time on single expectations:
+the 4B agrees with the key on 49% (it calls 160 of the 210 "can't tell" not met, which is what sent pages back to be
+written again for nothing), with the code too on 47% (96 of the 210 called met), the NLI model on 48%.
+
+**A predictor from each expectation** (2026-11-16, the user: embed both views and predict one from the other, an
+expectation at a time; `scripts/jepa_data.py`, `jepa_sent.py`, `intent_jepa.py`, `runs/logs/jepa2.sh`,
+`runs/build/jepa2/jepa.txt`). Every sentence, an expectation or a claim, is the frozen 0.8B's mean state at layer 16
+(13,772 distinct: 9,621 claims of 9,174 training programs, 4,151 expectations the 4B wrote for 1,500 training
+requests). A predictor (one hidden layer) maps an expectation's state to where a claim that satisfies it should be;
+a program's score for an expectation is its nearest claim to that prediction, and no one says which claim that is:
+the request's working program must score above the same request's wrong programs and other requests' programs
+(a loss that only pulled the prediction to a claim would settle on "left alone, nothing changes", which every
+page has). "Frozen": the claims' states reduced by PCA and never trained, the predictor alone learning, as JEPA
+with a fixed target encoder; "trained": a linear head on the claims too. Three seeds, mean and range:
+
+| | held-out requests: working above its own wrong | mark of the top-scored | a 2 above a 0, of 13 | across requests (AUC) | key: met above not met (AUC) | nearest claim is the reader's |
+|---|---|---|---|---|---|---|
+| nothing trained (cosine) | 51% | 1.02 | 54% | 0.63 | 0.60 | 20% |
+| predictor, frozen target | 81% | 1.06 (1.00-1.09) | 78% (73-85) | 0.71 | 0.74 (0.71-0.77) | 39% (38-41) |
+| predictor, trained target | 81% | 1.10 (1.04-1.16) | 72% (62-77) | 0.70 | 0.74 (0.70-0.77) | 34% (31-37) |
+| (the readers' key as the score; the first answer) | | 1.02; 1.07 | 58% | 0.70 | | |
+
+The predictor learns what it is asked: on requests it never saw, the working program is above its own wrong ones 81%
+of the time (51% untrained), an expectation the readers call met scores above one they call not met with AUC 0.74,
+and its nearest claim is the one the reader named for two in five, with no claim ever named to it. As a chooser of
+programs it is where the readers' own key is, level with the first answer: what it reads doesn't hold the
+difference. One vector a side lost the detail (0.98); a predictor an expectation keeps it and still stops at the
+trace's limit. What would lift all of them is observations made for each expectation.
+
+**The predictor in the chat** (2026-11-17, the user: "do it for the chat locally for now"; not released). The chat's
+models don't give their states, and the request check runs with the 2B or 4B loaded, not the 0.8B, so the sentences
+were embedded again with what the chat does have on the device: the router's embedder (potion-base-8M at 4 bits, its
+words weighted by domain; `scripts/jepa_potion.mjs <folder> runs/site/router/embedder-<hash>.bin`, then
+`STATES=<folder>/sent-potion.f32 SAVE=front-end/code/world-predictor.bin EMBEDDER=embedder-<hash>.bin` before
+`intent_jepa.py`; `runs/build/jepa2/jepa-potion.txt`). A static embedder loses little: untrained 59% on the held-out
+requests, frozen target 77%, trained target 80% (the 0.8B's states: 51 / 81 / 81); met above not met 0.76 and 0.74;
+the reader's claim named 37% and 31%; the top-scored program's mark 0.99 and 1.09. The trained-target one of seed 0
+is `front-end/code/world-predictor.bin` (0.66 MB at float16: mean and deviation, 256 -> 512 -> 256, and the claims'
+linear head; its header names the embedder file it was trained on). `front-end/code/world-predict.js` reads and runs
+it (checked against PyTorch on a fixture, `tests/unit/world-predict.test.mjs`); the chat's worker embeds a page's
+expectations and claims (`near`) and returns each expectation's nearest claim and the cosine, shown under the
+expectation in the Claims box and the reply's claim store ("nearest thing seen (0.54): When the Reset button is
+pressed…"). It only points: the judge's verdicts still decide what is written again, since as a chooser it measured
+no better than the first answer. A router built again has another embedder file and the predictor is then left out
+until it is retrained on that one (a minute on the CPU). Not for scripts: it never saw what a script prints. In the
+real chat with the 4B on the counter conversation it named the Reset button's line for "Pressing the reset button
+clears the number" (0.54) and a wrong line for "The page shows a number" (0.20): about what its 31% promises.
+
+**The judge's wording against the readers' key** (2026-11-17, `scripts/judge_key.py`, `runs/build/jepa2/judge-key.txt`;
+the 4B through `chat-serve`, the restated trace of the 145 read programs, 460 expectations of which the readers call
+209 met, 41 not met and 210 not told by the observations):
+
+| wording | agrees with the key | its NOT METs | of them the key's | the key's 41 not mets found | met where the key says met |
+|---|---|---|---|---|---|
+| the one in the chat until now | 62% | 142 | 30 | 30 | 152 of 209 |
+| strict: not met only on a line about the same thing that shows it failing, with an example | 75% | 34 | 15 | 15 | 165 of 209 |
+| quote the line first, or NONE | 73% | 15 | 4 | 4 | 142 of 209 |
+
+The strict wording is in the chat (`JUDGE_SYSTEM` in `front-end/code/world.js`) and the terminal tool
+(`agent/src/world.rs`) since then: a NOT MET is what has a page written again, and four in five of the old wording's
+were ones the readers didn't share (112 of 142; the strict one's 19 of 34). It costs half the real misses (15 of 41
+found, from 30), which then stay as the page stands. (The queue that was to run this overnight waited on itself
+until morning: its wait was `pgrep -f` on a script's name, which the shell that launched it also carried.)
+
+**The eight levels in the real chat** (2026-11-16 and 17; the user's task-manager conversation, eight requests each
+building on the last, asked in the chat page in headless Chromium with the 4B on the GPU: `scripts/world_chat.mjs`,
+`runs/logs/world-levels.sh <name> [world]`, scored by `scripts/levels_score.mjs`; `runs/build/world/r*.log`). One
+conversation a run, so a level either way is noise; what each run exposed is the result.
+
+| run | levels passed | checks | what it showed |
+|---|---|---|---|
+| r1: the 4B with its JavaScript package, request check on | 1 of 8 | 22 of 40 | every reply an HTML page (the package's habit), so the rest are with Packages off |
+| r3: alone, one try, no request check (on the CPU) | 1 of 8 | 7 of 15 | "Assignment to constant variable" carried through levels 3 to 7 |
+| alone, one try (the profile had kept Tries 1) | 2 of 8 | 25 of 33 | three levels lost to errors a retry is for |
+| r2a: alone, four tries, request check on | 2 of 8 | 28 of 35 | the stand-ins failed a program declaring its own `__dirname`; tests asking for `./taskManager.js` had no such file; a fresh rewrite came back as an essay |
+| r2b: after those fixes | 1 of 8 | 24 of 35 | replies cut at "context 100% full"; a rewrite cut at 4,000 tokens kept over the whole try before it |
+| r2: after those | 4 of 8 | 43 of 52 | level 8's tests ran to the 4,000-token cap; levels 3 and 4 a check or two short |
+
+What was fixed on the way: the program runs in a block of its own inside the stand-ins (`node-shim.js`), so its own
+`__dirname` and `__filename` shadow ours; a relative `require` or `import` gives what the reply before it in the
+conversation exports (`asNode(js, earlier)`, `scriptToCheck(text, before)`: it is run first, silently; ESM exports
+are put on `module.exports`); a reply written again after its code failed is asked with `decide: null` (the 4B chose
+a document for "Write tests… covering…" on a fresh rewrite); the worker keeps as much room for the reply as a model
+answering alone may write (`maxReply` was the page's 2,000 while the reply ran to `CODE_TOKENS`, 4,000, so the
+conversation was summarised too late: the user's "compacting is not working when things max out"); and a rewrite
+with no whole program to run leaves the earlier try in place. The harness's own faults, for whoever runs it again:
+on the CPU it sent the next question before the reply ended (it now waits for Stop to go), and the browser profile
+keeps the last run's Tries and Packages (now set every run). Still open: with the strict judge wording nearly every
+expectation of a console program is CAN'T TELL (1 of 8, 3 of 8 seen on programs that pass their level), so the request
+check seldom sends a script back; the 4B's mistakes that survive four tries (importing `dirname` from `url`; "no due
+date sorts last").
+
+**A test for each thing asked for** (2026-11-17; `front-end/code/world.js`'s `TEST_SYSTEM`, `TEST_SYSTEM_SCRIPT`,
+`parseTests`, `withChecks`, `failedTests`; `page-check.js`'s `runChecks`; in the chat, `worldCheck`). What the probe
+sees is the same for every page, and a script is only read for what it prints, so "no due date sorts last" or "stops
+at 100" is never tried and the judge can only say it can't tell. Here the model, shown the code and the numbered
+expectations, writes one `check(n, async () => { ... return true or false; })` for each; each is run in a frame of
+its own among the program's own names (a page's after it has loaded, with `el`, `all`, `text`, `click`, `type`,
+`press`, `wait`; a script's after its own lines, inside the Node stand-ins where it is for Node). A test that returns
+true passes, one that returns anything else (or whose `assert` fails) fails, and one that throws anything else or
+gives no answer in four seconds is broken and says nothing. A passed test makes the expectation met, a failed one not
+met, and the judge is asked only where an expectation has no test that ran; a failed test goes back to the model with
+its code (`failedTests`).
+
+Against the readers' key (`scripts/checks_key.mjs`, `runs/logs/checks-key.sh`; the 145 read programs, all pages, 460
+expectations, the 4B through `chat-serve`; `runs/build/jepa2/checks-key*.txt`):
+
+| readers said | test passed | failed | broken | no test |
+|---|---|---|---|---|
+| met (209) | 101 | 44 | 23 | 41 |
+| not met (41) | 9 | 25 | 2 | 5 |
+| can't tell (210) | 54 | 77 | 26 | 53 |
+
+| way of deciding | agrees with the key | NOT METs | the key's | finds of the key's 41 |
+|---|---|---|---|---|
+| the judge alone (strict wording) | 75% | 34 | 15 | 15 |
+| the tests alone | 45% | 146 | 25 | 25 |
+| the tests, the judge where none ran | 52% | 156 | 29 | 29 |
+| a failed test counts unless the judge says MET | 58% | 107 | 24 | 24 |
+| a failed test counts only where the judge says NOT MET too | 68% | 14 | 6 | 6 |
+
+The tests find more of the real misses and fail 44 things the readers called met (the judge 7), so for pages nothing
+with the tests in it beats the judge alone, and **for pages the tests are off** (`?tests=pages` has them written; the
+chat's `TESTS`). The first wording gave the element helper as `$(selector)` and the 4B wrote jQuery against it
+(`btn.length > 0`, `.text()`): 41 of its 78 failures on things the key calls met; renamed `el` and `all`, with "there
+is no jQuery" in the instructions, those 78 became 44 and passes on met things went 56 to 101
+(`checks-key-1.txt` to `checks-key-2.txt`). What is left is the test guessing at the page: `Number(text("#timer"))`
+of "25:00", a canvas read for colours the code never draws, an iframe made to test a reload.
+
+For programs with no page there is no key, and the judge says CAN'T TELL of nearly everything, so the tests are on
+there (`?tests=0` off). The eight levels, the 4B alone, four tries (one run each, so a level either way is noise):
+
+| run | levels passed | checks |
+|---|---|---|
+| r2 (r2c): before the 6,000 and 8,000-token cap, no tests | 4 of 8 | 43 of 52 |
+| r2d: the new cap, no tests | 2 of 8 | 34 of 47 |
+| r2e: the new cap, a test for each expectation | 3 of 8 | 41 of 52 |
+
+With the cap no reply was cut (level 8's was 1,866 tokens; r2d lost it to `import process from 'node:process'`, which
+the stand-ins now have). In r2e the tests marked real misses the judge never could (level 6's "prints an error when a
+dependency creates a cycle": the scorer's own check finds the cycle was made) and sent the program back; the 4B's
+rewrite didn't mend it, and the no-closer rule kept the first try. A test's own mistakes cost little here because a
+rewrite that meets no more is dropped. The loop's limit on this task is now the model mending what it is shown, not
+seeing what is wrong. The terminal tool's loop (`agent/src/world.rs`) has no tests yet.
+
 **A package as whole blocks** (`pack-train --blocks 10,11,12,13`, `Package::with_blocks`; 2026-11-11, a pilot, scored in
 Rust only: the page can't load one and `pack-publish` isn't taught it). The feed-forward matrices (gate, up, down) of
 the layers named are changed whole, the other matrices at `--rank` (0: not at all). A whole matrix's change is stored

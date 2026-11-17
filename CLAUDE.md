@@ -135,7 +135,7 @@ How each method works, and every result so far, is in `docs/`, one file per area
 A change that alters how something works, or adds a result, updates its area's file in the same change, and this
 file's "Current state" if that changes.
 
-## Current state (2026-11-08)
+## Current state (2026-11-17)
 
 - **Live** at tiny-ai.duckii.dev: the chat at `/`, the packages page at `/packages/` and an About page at `/about/`.
   The guesser's page was taken down on 2026-10-28 (its address goes to the chat). Since 2026-11-09 the chat (and its
@@ -347,6 +347,21 @@ file's "Current state" if that changes.
   is now the folder the live packages are published from. `pack-dpo` and `pack-train --save-every` measured with
   the package's masks attached to the graph and ran the GPU out of memory on long replies and on the 4B
   (`masks_detached` now); a DPO folder without `pack.json` is answered by the base alone, silently.
+- **The request check** (2026-11-16 and 17, `front-end/code/world.js`, `docs/packages.md` from *A list of
+  expectations* on; behind the Req check button, for models answering alone, the 2B and 4B): the chat holds what was
+  asked for as a list of expectations for the conversation (kept with the chat, a follow-up rewrites it, dropped
+  lines are retired) beside what was seen each time a reply's code was run (the Claims box, the last 20 runs kept
+  with the chat), the model judges each expectation against what was seen (the strict wording: 75% agreement with
+  readers on 460 expectations, the plainer one 62%), and a reply with something not met is written again. A trained
+  predictor (`world-predict.js`, 0.66 MB, on the router's embedder) shows the nearest thing seen under each
+  expectation and decides nothing. Programs with no page are run too, Node ones with stand-ins (`node-shim.js`:
+  files in memory, `node:test`, the reply before as a module); a JavaScript error only printed counts as one in
+  every browser's wording (`slipOf`). A model answering alone may write 6,000 tokens a reply, 8,000 with a 24K
+  context or more (`aloneTokens`; 4,000 before). A test for each expectation, written by the model and run in the
+  sandbox, is on for programs with no page and off for pages, where it agreed with readers less than the judge
+  (45% against 75%). On the user's eight-level task the 4B alone passes 2 to 4 of 8 a run, 1 to 2 with one try. The
+  long-horizon aim (the user, 2026-11-17) is the two views, asked for against observed, for everything the
+  assistant does, not only code.
 - **Packages:** Qwen3.5's own since 2026-11-02: 13 (law, held back at first after reading its answers and a
   10-question fact check, went out in `site-20261101-2241`; the fact check on all 50 found that was noise), rank 2 on every matrix (0.80 MB at 4 bits), 2,000 steps on the
   teacher's answers with format instructions, no DPO yet (`runs/packs-q35`). On 550 typed questions they cut Qwen's

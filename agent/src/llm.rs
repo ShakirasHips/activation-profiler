@@ -120,6 +120,14 @@ impl Client {
         Ok(text)
     }
 
+    /// A question beside the work (the request check's list and its verdicts, world.rs): the model alone, with no
+    /// package picked for it, written steadily.
+    pub fn side(&self, messages: &[Value], max_tokens: u64) -> Result<String> {
+        let body = json!({"model": self.model, "messages": messages, "max_tokens": max_tokens, "temperature": 0.0});
+        let v: Value = self.request("chat/completions").send_json(body).map_err(failure)?.into_json()?;
+        Ok(v["choices"][0]["message"]["content"].as_str().unwrap_or("").to_string())
+    }
+
     /// Guided: the answer by itself, written freely (a small model's best writing), with the actions' instructions
     /// out of the way.
     pub fn plain(&self, messages: &[Value], cancel: &AtomicBool, on: &mut dyn FnMut(&str)) -> Result<Reply> {

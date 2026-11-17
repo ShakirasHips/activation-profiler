@@ -3,7 +3,8 @@
 // `?server=` in the address, or where a build for a copy elsewhere put them (`<meta name="data-server">`, with
 // `<meta name="router" content="device">` where there is no POST /route: vite.config.mjs, deploy/deploy-hf.sh).
 import { blocksOf, groupsOf, handOver, idOf } from '../code/web-code.js';
-import { checkPage, pageToCheck } from '../code/page-check.js';
+import { checkPage, pageToCheck, runChecks, scriptOf, scriptToCheck, slipOf } from '../code/page-check.js';
+import { JUDGE_SYSTEM, JUDGE_SYSTEM_SCRIPT, LIST_SYSTEM, LIST_SYSTEM_SCRIPT, TEST_SYSTEM, TEST_SYSTEM_SCRIPT, World, failedTests, feedbackOf, judgeAsk, listAsk, parseList, parseTests, parseVerdicts, testAsk, withChecks } from '../code/world.js';
 import { headDuck } from '../guesser/head-duck.js';
 import { pickScene } from './duck.js';
 import { intro } from './intro.js';
@@ -140,6 +141,9 @@ function describeModel(b) {
   if (kicker && (k.dataset.text ?? k.textContent) !== kicker) k.textContent = kicker;
   alone = b.packages === false;
   document.documentElement.toggleAttribute('data-alone', alone);
+  // Until the worker says this model has packages of its own (`own`).
+  ownDomains = [];
+  document.documentElement.removeAttribute('data-own');
   remember({ kicker, alone });
   showPackages();
   keepAll();
@@ -848,6 +852,8 @@ function compactedNote(memo) {
 // in the background, doesn't lose one. The one open is saved after every reply; Chats lists the rest, newest
 // first, to open again or delete. Past KEEP the oldest go. `chat-list` holds their titles, `chat-<id>` each one.
 const KEEP = 50;
+// A conversation's last runs kept with it (each a few dozen short lines).
+const KEEP_RUNS = 20;
 let chatId = null;
 const store = {
   get(k) {
@@ -876,7 +882,9 @@ const chatList = () => {
 function save() {
   if (!chat.length) return;
   chatId ??= `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  store.set(`chat-${chatId}`, { chat, memo, routes, chosen, formats });
+  // With what the request check holds for it and its last runs (the claims), so they come back with the chat.
+  const world = worlds.get(HELD);
+  store.set(`chat-${chatId}`, { chat, memo, routes, chosen, formats, world: world ? { intents: world.intents, asked: world.asked } : null, runs: (runs.get(HELD) ?? []).slice(-KEEP_RUNS) });
   const list = chatList().filter((c) => c.id !== chatId);
   list.unshift({ id: chatId, title: chat[0].replace(/\s+/g, ' ').slice(0, 100), at: Date.now() });
   for (const c of list.splice(KEEP)) store.drop(`chat-${c.id}`);
@@ -896,6 +904,9 @@ function clearChat() {
   pin = null;
   routes.length = formats.length = 0;
   chatId = null;
+  worlds.clear();
+  runs.clear();
+  showClaims();
   store.drop('chat-open');
   document.body.classList.remove('chatting');
   $('log').replaceChildren(empty);
@@ -916,6 +927,9 @@ function openChat(id) {
   chosen = saved.chosen ?? null;
   routes.push(...(saved.routes ?? []));
   formats.push(...(saved.formats ?? []));
+  if (saved.world?.intents) worlds.set(HELD, Object.assign(new World(), { intents: saved.world.intents, asked: saved.world.asked ?? null }));
+  if (Array.isArray(saved.runs) && saved.runs.length) runs.set(HELD, saved.runs);
+  showClaims();
   document.body.classList.add('chatting');
   $('empty').remove();
   const docs = docTurns();
@@ -987,7 +1001,20 @@ async function copyText(text) {
 
 // What each question of the conversation asks for (documents.js's documentTurns): a document, the one before written
 // again (a follow-up about it), or nothing.
-const docTurns = () => documentTurns(chat.filter((_, i) => i % 2 === 0), formats);
+// The Documents switch under the question box (on unless turned off, remembered): off, no reply is made a file or a
+// picture, by the word lists or by the model's choice, and a kept chat's documents show as their text.
+let DOCS_ON = true;
+try {
+  DOCS_ON = localStorage.getItem('chat-documents') !== 'off';
+} catch {}
+$('documents').checked = DOCS_ON;
+$('documents').onchange = () => {
+  DOCS_ON = $('documents').checked;
+  try {
+    localStorage.setItem('chat-documents', DOCS_ON ? 'on' : 'off');
+  } catch {}
+};
+const docTurns = () => (DOCS_ON ? documentTurns(chat.filter((_, i) => i % 2 === 0), formats) : chat.filter((_, i) => i % 2 === 0).map(() => null));
 
 // A reply that is a document (documents.js): the file at the top of the reply, with its kind, name and size, to view
 // in the panel (the document as a page; a PDF itself), save, or read as the text it was written as (folded under
@@ -1143,7 +1170,19 @@ function retry(tried = null) {
 // CHECK_TRIES replies in all (the JavaScript package's first answer works for about 83 requests in 200, one of four
 // for about 136; docs/packages.md, *Retry and check*). `?check=0` on the page's address turns it off for this
 // browser, `?check=1` back on.
-const CHECK_TRIES = 4;
+let CHECK_TRIES = 4;
+// The menu under the question box sets it (1: the page is tried and never written again; up to 8), remembered.
+try {
+  const kept = Number(localStorage.getItem('page-tries'));
+  if (kept >= 1 && kept <= 8) CHECK_TRIES = kept;
+} catch {}
+$('tries').value = String(CHECK_TRIES);
+$('tries').onchange = () => {
+  CHECK_TRIES = Number($('tries').value) || 4;
+  try {
+    localStorage.setItem('page-tries', String(CHECK_TRIES));
+  } catch {}
+};
 const CHECK_ON = (() => {
   try {
     const q = new URLSearchParams(location.search).get('check');
@@ -1155,20 +1194,333 @@ const CHECK_ON = (() => {
 })();
 const CHECK_WHY = { 'nothing drawn': 'it showed nothing', 'nothing that changes': 'nothing happened when it was used', 'still busy': 'it never finished loading' };
 const whyText = (r) => (r.why.startsWith('error') ? `it stopped with an error (${String(r.errors[0] ?? '').slice(0, 80)})` : CHECK_WHY[r.why] ?? r.why);
-async function checkReply(reply, text, meta, n) {
-  const parts = pageToCheck(text);
+// The tries at a page as dot points, each with what was wrong and what was done about it; `last` says how it ended.
+function triesList(log, last = null, cls = 'tries') {
+  const ul = Object.assign(document.createElement('ul'), { className: cls });
+  for (const entry of last ? [...log, last] : log) {
+    const li = Object.assign(document.createElement('li'), { textContent: entry.line ?? entry });
+    // A try that didn't stay can still be looked at: its code and its page, in the code panel.
+    const parts = entry.text ? pageToCheck(entry.text) : null;
+    if (parts) {
+      const view = Object.assign(document.createElement('button'), { type: 'button', className: 'view-try', textContent: 'View', title: 'Open this try\'s code and the page it makes' });
+      view.onclick = () => openCode(parts);
+      li.append(' ', view);
+    }
+    ul.append(li);
+  }
+  return ul;
+}
+// Under the reply that stays, once the tries are over (none shown for a page that worked first time).
+function showTries(reply, log, last) {
+  reply.querySelector('.tries')?.remove();
+  if (log.length) reply.append(triesList(log, last));
+}
+
+async function checkReply(reply, text, meta, n, kept = null, log = []) {
+  try {
+    await checkReplyHeld(reply, text, meta, n, kept, log);
+  } finally {
+    // The code shows now, and the panel opens on its page: it has been tried, and this is the reply that stays (one
+    // written again is gone, and was never shown).
+    reply.classList.remove('hold-code');
+    if (reply.isConnected && !busy && chat.length % 2 === 0 && reply === [...$('log').querySelectorAll(':scope > .msg.bot')].at(-1)) liveDone(null, chat.at(-1));
+  }
+}
+async function checkReplyHeld(reply, text, meta, n, kept, log) {
+  // A reply with JavaScript and no page (a class, a function with its examples) is run too: it fails on an error
+  // nobody caught or on never finishing, and is then sent back with the console's words as a page is.
+  const script = scriptToCheck(text, chat.length >= 4 ? String(chat.at(-3)) : null);
+  const parts = pageToCheck(text) ?? (script ? { html: '', css: '', js: script } : null);
+  // A rewrite with nothing to try (cut off before its code ended, or no code at all): the earlier try stays.
+  if (!parts && kept) return keepEarlier(reply, kept, Object.assign(document.createElement('span'), { className: 'page-check' }), log, { line: `Try ${n}: it had no whole program to run. Kept try ${kept.n}.`, text });
   if (!parts) return;
-  const note = Object.assign(document.createElement('span'), { className: 'page-check', textContent: 'Trying the page…' });
+  const note = Object.assign(document.createElement('span'), { className: 'page-check', textContent: script ? 'Running the code…' : 'Trying the page…' });
   meta.append(note);
-  const r = await checkPage(parts, { asked: String(chat.at(-2) ?? '') });
+  let r = await checkPage(parts, { asked: String(chat.at(-2) ?? '') });
+  // A script's claims are what it printed (run, not only parsed); a page's, what the probe saw of it.
+  const ran = !!script;
+  if (script) r.claims = r.printed.length ? r.printed.map((l) => `It printed: ${l}`) : ['It printed nothing.'];
+  const run = recordRun({ request: String(chat.at(-2) ?? ''), n, kind: script ? 'script' : 'page', claims: r.claims ?? [], errors: r.errors ?? [] });
+  // A script alone shows nothing and changes nothing, rightly: only its errors count.
+  if (script) r = r.errors.length || r.why === 'still busy' ? r : { ...r, works: true, why: 'works' };
+  // A mistake in the code that the program caught and printed is still a mistake (the 4B's save called
+  // fs.existsSync on fs/promises inside a try, and "Save failed: fs.existsSync is not a function" was only printed):
+  // JavaScript's own words for one, not a message the program wrote for a wrong input.
+  const slip = script && r.works ? slipOf(r.printed) : null;
+  if (slip) r = { ...r, works: false, why: `error: ${slip}`, errors: [slip.replace(/^error:\s*/, '')] };
+  Object.assign(run, { works: r.works, why: r.works ? 'it works' : whyText(r) });
+  saveHeld();
+  showClaims();
   const tries = n > 1 ? `, try ${n} of ${CHECK_TRIES}` : '';
+  // Still the last reply, and nothing asked since: it may be written again.
+  const last = () => !busy && reply.isConnected && chat.length % 2 === 0 && chat.at(-1) === text;
   if (r.works) {
     note.textContent = `Page tried: it works${tries}`;
+    if (!(WORLD_ON && alone && (!script || ran) && last())) showTries(reply, log, `Try ${n}: it works. Kept.`);
+    // Only of a model that answers alone (the 2B and 4B): the 0.8B's lists invent things never asked for (a tip
+    // calculator's "button to subtract money"), and a page would be written again for them.
+    // A program with no page is judged as a program, by what it printed (as a page it was "0 of 8 seen", and
+    // "write the whole page again" made the model write an HTML page); one only parsed, not at all.
+    if (WORLD_ON && alone && (!script || ran) && last()) await worldCheck(reply, text, note, r, n, kept, tries, log, run, !!script);
     return;
   }
-  // Still the last reply, and nothing asked since: it is written again.
-  if (n < CHECK_TRIES && !busy && reply.isConnected && chat.length % 2 === 0 && chat.at(-1) === text) retry({ n: n + 1, why: whyText(r) });
-  else note.textContent = `Page tried: ${whyText(r)}${tries}`;
+  const failed = `Try ${n}: ${whyText(r)}.`;
+  // What went wrong goes back to the model with the code, worded as Fix with tiny-ai words it (the web packages
+  // learnt to mend from that); a mend that fails too is followed by a fresh writing from the request, then a mend
+  // of that.
+  const mend = n % 2 === 1;
+  // (A script as the reply wrote it, not the copy that was run: a Node program's has the stand-ins around it.)
+  const wrote = script ? { js: scriptOf(text) } : parts;
+  const blocks = ['html', 'css', 'js'].filter((k) => String(wrote[k] ?? '').trim()).map((k) => `\`\`\`${k}\n${String(wrote[k]).trim()}\n\`\`\``).join('\n\n');
+  const feedback = r.errors.length
+    ? `This code gives an error. Please fix it and give me the whole corrected code.\n\n${blocks}\n\nThe console says:\n${r.errors.map((t) => `- ${String(t).slice(0, 300)}`).join('\n')}`
+    : `I opened this page and used it: ${whyText(r)}. Please fix it and give me the whole corrected code.\n\n${blocks}`;
+  if (n < CHECK_TRIES && last()) retry({ n: n + 1, why: whyText(r), kept, before: mend ? text : null, feedback: mend ? feedback : null, mend, log: [...log, { line: `${failed} Fix: ${mend ? 'sent back with what went wrong, to be mended' : 'written again from the request'}.`, text }] });
+  else if (kept && last()) keepEarlier(reply, kept, note, log, { line: `${failed} Kept try ${kept.n}, which ran.`, text });
+  else {
+    note.textContent = `Page tried: ${whyText(r)}${tries}`;
+    showTries(reply, log, `${failed} No tries left: this is the last one.`);
+  }
+}
+
+// What was meant against what was made (code/world.js; docs/packages.md, *A list of expectations*): off until
+// the Req check button under the question box is pressed (or `?world=1`; `?world=0` off again). The request's expectations are held for the conversation, a page that runs is
+// judged against them by the model from what the probe saw, and one with an expectation not met is written again
+// with the list and what was seen. `kept` is the best page so far that ran ({ text, met, line }): a rewrite that
+// doesn't run, or meets fewer, gives way to it at the end.
+let WORLD_ON = (() => {
+  try {
+    const q = new URLSearchParams(location.search).get('world');
+    if (q !== null) localStorage.setItem('page-world', q === '1' ? '1' : '0');
+    return localStorage.getItem('page-world') === '1';
+  } catch {
+    return false;
+  }
+})();
+// A test for each thing asked for (world.js's TEST_SYSTEM), written by the model from the code and run in the
+// sandbox: on with the request check for programs with no page, where the judge has only what was printed to go on
+// (`?tests=0` turns it off for a browser, `?tests=1` on again). For pages it is off: against readers' verdicts on 460
+// expectations the 4B's tests were wrong more often than its judging from what the probe saw (docs/packages.md,
+// *A test for each thing asked for*); `?tests=pages` has them written for pages too.
+const TESTS = (() => {
+  try {
+    const q = new URLSearchParams(location.search).get('tests');
+    if (q !== null) localStorage.setItem('page-tests', q === '0' ? '0' : q === 'pages' ? 'pages' : '1');
+    return localStorage.getItem('page-tests') ?? '1';
+  } catch {
+    return '1';
+  }
+})();
+// Its switch under the question box (shown where the model answers alone), remembered.
+$('world').setAttribute('aria-pressed', String(WORLD_ON));
+$('world').onclick = () => {
+  WORLD_ON = !WORLD_ON;
+  $('world').setAttribute('aria-pressed', String(WORLD_ON));
+  try {
+    localStorage.setItem('page-world', WORLD_ON ? '1' : '0');
+  } catch {}
+};
+// The expectations held, a conversation each (by its first message; a page loaded again starts its list from the
+// request then asked).
+// What is held belongs to the conversation that is open (`HELD`): kept with it in the browser (`save`), put back
+// when it is opened again (`openChat`), and gone with a new one (`clearChat`).
+const HELD = 'open';
+// Saved when what is held changes, between a reply and the next question (a conversation is kept whole or not at all).
+const saveHeld = () => { if (chat.length && chat.length % 2 === 0 && !busy) save(); };
+const worlds = new Map();
+const sides = new Map();
+let nextSide = 1;
+const sideAsk = (system, user, maxTokens) => new Promise((done) => {
+  const id = `side-${nextSide++}`;
+  sides.set(id, done);
+  send({ type: 'side', id, system, user, maxTokens });
+});
+// For each thing asked for, the thing seen that a trained predictor puts nearest to it (the worker's `near`,
+// code/world-predict.js): `[{ claim, score }]`, or null where it can't be had. It points at the evidence; the judge decides.
+const nearAsk = (expectations, claims) => new Promise((done) => {
+  const id = `side-${nextSide++}`;
+  sides.set(id, done);
+  send({ type: 'near', id, expectations, claims });
+});
+/** The line under an expectation for its test: how it ended, with the test's code behind it (its tooltip). */
+function testLine(tests, i) {
+  const t = tests?.[i];
+  if (!t) return null;
+  const words = { pass: 'its test passed', fail: `its test failed${t.said ? ` (${t.said})` : ''}`, broken: `its test couldn't be run (${t.said})` }[t.result];
+  return Object.assign(document.createElement('span'), { className: 'near', textContent: words, title: t.code });
+}
+/** The line under an expectation: the thing seen nearest to it, and how near (a cosine). */
+function nearLine(near, claims, i) {
+  const n = near?.[i];
+  if (!n) return null;
+  return Object.assign(document.createElement('span'), { className: 'near', textContent: `nearest thing seen (${n.score.toFixed(2)}): ${claims[n.claim]}` });
+}
+// The claims database, a conversation's (by its first message): every time a reply's page or script was run, what
+// was seen of it (`runs`), beside what is held as asked for (`worlds`, where the request check is on). The Claims
+// button under the question box pops it out in a box that stays open beside the chat and fills as runs come.
+const runs = new Map();
+function recordRun(run) {
+  if (!runs.has(HELD)) runs.set(HELD, []);
+  runs.get(HELD).push(run);
+  saveHeld();
+  return run;
+}
+function showClaims() {
+  const box = $('claims-box');
+  if (!box.open) return;
+  const el = (tag, text = '', cls = '') => Object.assign(document.createElement(tag), { textContent: text, className: cls });
+  const body = $('claims-body'), world = worlds.get(HELD), list = runs.get(HELD) ?? [];
+  body.replaceChildren();
+  body.append(el('h4', 'Asked for (held through the conversation)'));
+  if (!world?.intents.length) body.append(el('p', WORLD_ON && alone ? 'Nothing held yet: the list is written when a page a reply wrote has run.' : 'Nothing held: the list is kept only with Request check on (the 2B and 4B).', 'none'));
+  else {
+    const held = el('ul');
+    for (const i of world.intents) held.append(el('li', i.retired ? `${i.text} (from: ${i.from}; retired by: ${i.retired})` : `${i.text} (from: ${i.from})`, i.retired ? 'retired' : ''));
+    body.append(held);
+  }
+  body.append(el('h4', `Runs (${list.length})`));
+  if (!list.length) body.append(el('p', 'Nothing run yet in this conversation: a reply with a page or a script is run when it is written.', 'none'));
+  list.forEach((r, k) => {
+    const d = el('details', '', 'run');
+    d.open = k === list.length - 1;
+    d.append(el('summary', `${k + 1}. ${r.request.replace(/\s+/g, ' ').slice(0, 70)} \u00b7 try ${r.n} \u00b7 ${r.why ?? 'running\u2026'}${r.verdicts ? ` \u00b7 ${r.verdicts.filter((v) => v === 'met').length} of ${r.verdicts.length} seen` : ''}`));
+    if (r.verdicts) {
+      d.append(el('h5', 'Judged against what was asked for'));
+      const v = el('ul');
+      r.expectations.forEach((e, i) => {
+        const li = el('li', `${{ met: '\u2713 seen', 'not met': '\u2717 not seen', unseen: "? couldn't tell" }[r.verdicts[i]]}: ${e}`, `v-${r.verdicts[i].replace(' ', '-')}`);
+        const line = nearLine(r.near, r.claims, i), test = testLine(r.tests, i);
+        if (test) li.append(test);
+        if (line) li.append(line);
+        v.append(li);
+      });
+      d.append(v);
+    }
+    if (r.errors.length) {
+      d.append(el('h5', 'Errors'));
+      const e = el('ul');
+      for (const t of r.errors) e.append(el('li', t));
+      d.append(e);
+    }
+    d.append(el('h5', r.kind === 'script' ? 'Seen when the script was run' : 'Seen when the page was used'));
+    const c = el('ul');
+    for (const t of r.claims) c.append(el('li', t));
+    if (!r.claims.length) c.append(el('li', 'Nothing: it never finished loading.'));
+    d.append(c);
+    body.append(d);
+  });
+}
+$('claims').onclick = () => {
+  const box = $('claims-box');
+  if (box.open) box.close();
+  else box.show();
+  $('claims').setAttribute('aria-pressed', String(box.open));
+  showClaims();
+};
+$('claims-close').onclick = () => {
+  $('claims-box').close();
+  $('claims').setAttribute('aria-pressed', 'false');
+};
+
+// The claim store, under the reply, folded: what is held as asked for (each line with whether this page showed it;
+// lines a later request retired, struck through, with that request) and what was seen when the page was used.
+function showStore(reply, world, store) {
+  const open = reply.querySelector('.store')?.open;
+  reply.querySelector('.store')?.remove();
+  if (!store) return;
+  const el = (tag, text, cls = '') => Object.assign(document.createElement(tag), { textContent: text, className: cls });
+  const box = el('details', '', 'store');
+  Object.assign(box, { open: !!open, store });
+  box.append(el('summary', `Claim store: ${store.expectations.length} held, ${store.claims.length} seen`));
+  box.append(el('h4', 'Asked for (held through the conversation)'));
+  const held = el('ul', '');
+  store.expectations.forEach((e, i) => {
+    const li = el('li', `${{ met: '\u2713 seen', 'not met': '\u2717 not seen', unseen: "? couldn't tell" }[store.verdicts[i]]}: ${e}`, `v-${store.verdicts[i].replace(' ', '-')}`);
+    const line = nearLine(store.near, store.claims, i), test = testLine(store.tests, i);
+    if (test) li.append(test);
+    if (line) li.append(line);
+    held.append(li);
+  });
+  for (const i of world.intents.filter((x) => x.retired)) held.append(el('li', `${i.text} (retired by: ${i.retired})`, 'retired'));
+  box.append(held, el('h4', 'Seen when the page was used'));
+  const seen = el('ul', '');
+  for (const c of store.claims) seen.append(el('li', c));
+  box.append(seen);
+  reply.append(box);
+}
+function keepEarlier(reply, kept, note, log = [], last = null) {
+  chat[chat.length - 1] = kept.text;
+  showReply(reply, kept.text);
+  reply.querySelector('.meta')?.append(Object.assign(note, { textContent: `${kept.line}; an earlier try kept` }));
+  showTries(reply, log, last);
+  if (kept.store) showStore(reply, worlds.get(HELD), kept.store);
+  againButtons();
+  save();
+}
+async function worldCheck(reply, text, note, r, n, kept, tries, log = [], run = null, script = false) {
+  const request = String(chat.at(-2) ?? ''), key = chat[0];
+  const still = () => !busy && reply.isConnected && chat.length % 2 === 0 && chat.at(-1) === text && chat[0] === key;
+  let world = worlds.get(HELD);
+  if (!world) worlds.set(HELD, (world = new World()));
+  if (world.asked !== request) {
+    note.textContent = 'Page tried: it works; listing what was asked for…';
+    const held = world.live();
+    world.hold(parseList(await sideAsk(script ? LIST_SYSTEM_SCRIPT : LIST_SYSTEM, listAsk(held, request, script), 300), held.length ? 8 : 6), request);
+  }
+  const expectations = world.live();
+  if (!expectations.length || !r.claims?.length || !still()) return showTries(reply, log, `Try ${n}: it works. Kept.`);
+  // A test for each expectation, written by the model from the code and run among the program's own names: one that
+  // passes or fails is that expectation's verdict. The judge, from what the probe saw, is asked only where an
+  // expectation has no test that ran.
+  let tests = [], results = [];
+  if (TESTS === 'pages' || (TESTS === '1' && script)) {
+    note.textContent = 'Page tried: it works; writing a test for each thing asked for…';
+    const parts = script ? { js: scriptOf(text) ?? '' } : pageToCheck(text) ?? {};
+    const code = ['html', 'css', 'js'].filter((k) => String(parts[k] ?? '').trim()).map((k) => `\`\`\`${k}\n${String(parts[k]).trim()}\n\`\`\``).join('\n\n');
+    tests = parseTests(await sideAsk(script ? TEST_SYSTEM_SCRIPT : TEST_SYSTEM, testAsk(expectations, code, script), 150 * expectations.length + 100), expectations.length);
+    if (!still()) return;
+    if (tests.length) {
+      note.textContent = 'Page tried: it works; running the tests…';
+      results = await runChecks(text, tests, { before: chat.length >= 4 ? String(chat.at(-3)) : null });
+      if (!still()) return;
+    }
+  }
+  const tested = withChecks(Array(expectations.length).fill(null), results);
+  let judged = Array(expectations.length).fill('unseen');
+  if (tested.includes(null)) {
+    note.textContent = 'Page tried: it works; checking it against what was asked for…';
+    judged = parseVerdicts(await sideAsk(script ? JUDGE_SYSTEM_SCRIPT : JUDGE_SYSTEM, judgeAsk(expectations, r.claims, script), 20 * expectations.length), expectations.length);
+  }
+  const verdicts = withChecks(judged, results);
+  // Each expectation's test, where it had one: its code, how it ended and what it gave.
+  const tried = expectations.map((_, i) => { const t = tests.find((x) => x.n === i + 1), g = results.find((x) => x.n === i + 1); return t && g ? { code: t.code, result: g.result, said: g.said } : null; });
+  const met = verdicts.filter((v) => v === 'met').length, missed = verdicts.filter((v) => v === 'not met').length;
+  const line = `Page tried: it works; ${met} of ${expectations.length} things asked for seen${tries}`;
+  note.textContent = line;
+  note.title = expectations.map((e, i) => `${{ met: '✓', 'not met': '✗', unseen: '?' }[verdicts[i]]} ${e}`).join('\n');
+  if (!still()) return;
+  // Written again only while that gets closer: a rewrite that met no more than the page before it ends the tries
+  // (what the probe can't see, a counter stopping at 100, would otherwise be written four times), and that page stays.
+  const store = { expectations, verdicts, claims: r.claims, tests: tried };
+  if (run) Object.assign(run, { expectations, verdicts, tests: tried });
+  saveHeld();
+  showClaims();
+  showStore(reply, world, store);
+  // Each expectation's nearest thing seen, when it comes (pages only: the predictor never saw what scripts print).
+  if (!script) nearAsk(expectations, r.claims).then((near) => {
+    if (!near) return;
+    store.near = near;
+    if (run) run.near = near;
+    saveHeld();
+    showClaims();
+    if (reply.querySelector('.store')?.store === store) showStore(reply, world, store);
+  });
+  const best = !kept || met > kept.met ? { text, met, line, n, store } : kept;
+  const notSeen = expectations.filter((_, i) => verdicts[i] === 'not met').map((e) => `"${e}"`).join(', ');
+  const ran = `Try ${n}: it ran, ${met} of ${expectations.length} things asked for seen${notSeen ? `; not seen: ${notSeen}` : ''}.`;
+  if (missed && n < CHECK_TRIES && best !== kept) retry({ n: n + 1, why: `${missed} of ${expectations.length} things asked for weren't seen`, kept: best, before: text, feedback: feedbackOf(expectations, verdicts, r.claims, script, failedTests(expectations, tests, results)), log: [...log, { line: `${ran} Fix: written again with what was seen and the list.`, text }] });
+  else if (kept && best === kept) keepEarlier(reply, kept, note, log, { line: `${ran} No closer: kept try ${kept.n}.`, text });
+  else showTries(reply, log, `${ran} Kept.`);
 }
 
 function edit() {
@@ -1348,13 +1700,18 @@ function ask(text, { again = false, id: given = null, enough = false, tried = nu
   route.textContent = alone ? '' : !$('packages').checked ? 'Packages off: the base model alone.' : chosen ? 'Your choice of package…' : 'Asking the router…';
   put(route);
   // Written again because its page failed when tried (checkReply): a line says so while it is written.
-  if (tried) put(Object.assign(document.createElement('div'), { className: 'tried', textContent: `The page didn't work when tried: ${tried.why}. Writing it again (${tried.n} of ${CHECK_TRIES}).` }));
+  if (tried) put(triesList(tried.log ?? [], `Try ${tried.n} of ${CHECK_TRIES}: being written…`, 'tried'));
   const reply = bubble('bot waiting', '');
   waiting(reply, '');
   const id = given ?? nextId++;
   // In voice mode the reply is said as it is written: short, spoken, and without follow-up questions.
   const spoken = voice.on || given !== null;
-  current = { id, reply, route, stopDuck: startDuck(reply), spoken, cut: null, enough, tried: tried?.n ?? 1 };
+  current = { id, reply, route, stopDuck: startDuck(reply), spoken, cut: null, enough, tried: tried?.n ?? 1, kept: tried?.kept ?? null, log: tried?.log ?? [] };
+  // With pages tried before they are shown (checkReply), a reply's code stays folded while it is written and
+  // tried (the user: "can you not dump the code, not until its done"): a try that fails is never shown.
+  // (An earlier reply never stays folded: one cut short by this question would.)
+  for (const el of document.querySelectorAll('.msg.hold-code')) el.classList.remove('hold-code');
+  if (CHECK_ON && !spoken) reply.classList.add('hold-code');
   // A question for a document (documents.js), or about the one just made: the reply is a file, and "Generating…"
   // until it is written. The model may still choose one where the lists named none (`decide`, the `format` message).
   formats.length = Math.min(formats.length, (chat.length - 1) >> 1);
@@ -1385,7 +1742,9 @@ function ask(text, { again = false, id: given = null, enough = false, tried = nu
     queueMicrotask(() => onWorker({ data: { type: 'done', id, text: before, tokens: 0, ms: 0, restyled: true } }));
     return;
   }
-  if (given === null) send(askMessage(id, [...chat], spoken, again, !!tried));
+  // A page that ran and missed something asked for (worldCheck): the model sees that page and what was seen of it.
+  // (No choice of a file for it: the 4B took "write the whole page again" for a document.)
+  if (given === null) send(tried?.feedback ? { ...askMessage(id, [...chat, tried.before, tried.feedback], spoken, again, !tried.mend), decide: null } : tried ? { ...askMessage(id, [...chat], spoken, again, true), decide: null } : askMessage(id, [...chat], spoken, again, false));
 }
 
 // The layout schema for documents (schema.js): on for everyone since 2026-11-08, after a day behind `?schema=1`.
@@ -1446,7 +1805,7 @@ const askMessage = (id, chat, spoken, again = false, tried = false) => ({ type: 
   // *Changes to a document, checklists, and the model choosing the document*): the worker knows which model it runs
   // (a question asked before the page does is decided the same way); `might` says whether the 0.8B is asked.
   // `schema`: a document chosen so is asked for in the schema too, `kindWord` what its words name (whatOf's first).
-  decide: !spoken && !current?.doc ? { card: isPrintPiece(chat.at(-1)), piece: pieceOf(chat.at(-1)), might: mightWantFile(chat.at(-1)), list: isChecklist(chat.at(-1)), schema: schemaNow(), kindWord: kindWordOf(chat.at(-1)) } : null });
+  decide: DOCS_ON && !spoken && !current?.doc ? { card: isPrintPiece(chat.at(-1)), piece: pieceOf(chat.at(-1)), might: mightWantFile(chat.at(-1)), list: isChecklist(chat.at(-1)), schema: schemaNow(), kindWord: kindWordOf(chat.at(-1)) } : null });
 
 // Voice mode: `text` asked ahead, as the user pauses, without showing it (see `ahead`). Not while a reply is being
 // written (or stopped), whose end the conversation doesn't hold yet; the question is then asked when it comes.
@@ -1564,6 +1923,11 @@ function onWorker({ data: m }) {
     if (m.type === 'done' || m.type === 'error') dropped.delete(m.id);
     return;
   }
+  if (m.type === 'side') {
+    sides.get(m.id)?.('near' in m ? m.near : m.text ?? '');
+    sides.delete(m.id);
+    return;
+  }
   if (ahead && m.id === ahead.id) return holdAhead(m);
   if (m.type === 'base') {
     base = m;
@@ -1578,6 +1942,11 @@ function onWorker({ data: m }) {
   } else if (m.type === 'progress') {
     // The status rows are scrolled away once a question is asked, so its reply shows the download too.
     loadProgress(m.got, m.total);
+  } else if (m.type === 'own') {
+    // The model in use has packages of its own: its Packages switch shows (chat.html's data-own).
+    ownDomains = m.domains ?? [];
+    document.documentElement.toggleAttribute('data-own', alone && ownDomains.length > 0);
+    showPackages();
   } else if (m.type === 'ready') {
     ready = true;
     endLoad();
@@ -1715,7 +2084,8 @@ function onWorker({ data: m }) {
       waiting(current.reply, writingText(current.doc.kind));
     } else {
       typeTo(current.reply, m.text);
-      if (!current.spoken) liveWrite(m.id, m.text);
+      // (With pages tried first, the panel waits too: it opens on the reply that stays, checkReply.)
+      if (!current.spoken && !CHECK_ON) liveWrite(m.id, m.text);
     }
     // Spoken replies end after three sentences: more is a lecture, not an answer, and the voice takes time.
     if (current.spoken && voice.text(m.text) >= 3 && !current.enough) {
@@ -1763,7 +2133,7 @@ function onWorker({ data: m }) {
     for (const sel of current.route.querySelectorAll('.pick select')) sel.disabled = false;
     if (m.text && !current.spoken && !m.restyled) startFollowUps(m.id, reply);
     const heard = current.spoken;
-    const id = m.id, written = m.text, question = chat.at(-1), tried = current.tried;
+    const id = m.id, written = m.text, question = chat.at(-1), tried = current.tried, keptPage = current.kept, triesLog = current.log;
     for (const el of $('log').querySelectorAll(':scope > .tried')) el.remove();
     let doc = current.doc;
     // A reply in the layout schema to a follow-up about the document before that the lists didn't take for one: that
@@ -1786,10 +2156,11 @@ function onWorker({ data: m }) {
       reply.append(meta);
       codeButtons(reply.querySelector('.md'));
       if (doc && written) documentCard(reply, doc, written, question, chat.at(-3), chat.filter((_, j) => j % 2 === 0).join('\n'));
-      else liveDone(id, written);
+      else if (!(CHECK_ON && written && !heard && cut === null && !m.restyled)) liveDone(id, written);
       if (!heard) say(`tiny-ai: ${reply.querySelector('.md')?.textContent ?? ''}`);
       againButtons();
-      if (CHECK_ON && written && !doc && !heard && cut === null && !m.restyled) checkReply(reply, written, meta, tried);
+      if (CHECK_ON && written && !doc && !heard && cut === null && !m.restyled) checkReply(reply, written, meta, tried, keptPage, triesLog);
+      else reply.classList.remove('hold-code');
       if (suggestions?.reply === reply) {
         suggestions.typed = true;
         showFollowUps();
@@ -2007,10 +2378,15 @@ $('context').onchange = () => {
 // router, so nothing leaves the device; it applies from the next question.
 // With On device (remembered too), the worker keeps the router and every package in the browser (about 14 MB, once)
 // and picks packages here, so nothing about a question leaves the device.
+// The domains the model in use has a package of its own for, where the site's packages aren't for it (the 4B's
+// JavaScript package): told by the worker once the model is loaded.
+let ownDomains = [];
 const showPackages = () => {
   const on = $('packages').checked, k = keepState;
   $('private').disabled = !on;
-  $('privacy').textContent = alone ? 'Nothing you type leaves your device: the model answers here, on its own.'
+  $('privacy').textContent = alone && ownDomains.length && on ? `This model has a package of its own (${ownDomains.join(', ')}): your questions go to the router to see if it fits; the model itself runs on your device.`
+    : alone && ownDomains.length ? 'Packages are off: nothing leaves your device, and the model answers alone.'
+    : alone ? 'Nothing you type leaves your device: the model answers here, on its own.'
     : !on ? 'Packages are off: nothing leaves your device, and the base model answers alone.'
     : !$('private').checked ? 'Your questions go to the router to pick packages; the model itself runs on your device.'
     : k?.state === 'downloading' ? `Keeping every package on this device: ${mb(k.got)} of ${mb(k.total)}…`

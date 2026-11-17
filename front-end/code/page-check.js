@@ -6,6 +6,7 @@
 // and nothing changes. The probe there drives a real mouse and keyboard through Playwright; here the events are
 // made in the page (scripts/page_check.mjs compares the two on the same programs).
 import { blocksOf, groupsOf, pageOf } from './web-code.js';
+import { asNode, forNode } from './node-shim.js';
 
 /** The page a reply's code makes that is worth trying: its largest one with HTML, null where the reply has none
  *  or its last block was cut off (written again, a cut-off reply runs out of room again). */
@@ -16,6 +17,38 @@ export function pageToCheck(text) {
   if (!pages.length) return null;
   const size = (g) => g.parts.html.length + g.parts.css.length + g.parts.js.length;
   return pages.reduce((a, b) => (size(b) > size(a) ? b : a)).parts;
+}
+
+/** A reply's JavaScript to run where it has no page: its largest JavaScript block, null where the reply has a page
+ *  (pageToCheck's), none, or a block cut off. A program for Node (it asks for a module, the file system or the
+ *  process, or is written with import and export lines) is run with stand-ins for those (node-shim.js): its files
+ *  in memory, its tests run, and `before` (the reply before this one in the conversation) the file it may ask for. */
+export function scriptToCheck(text, before = null, after = '') {
+  const js = scriptOf(text);
+  if (js === null) return null;
+  if (forNode(js)) return asNode(js, before === null ? null : scriptOf(before), after);
+  return after ? `${js}\n;{\n${after}\n}` : js;
+}
+
+/** The first printed line that is JavaScript's own complaint, not the program's (one it caught and printed, then
+ *  carried on): a mistake in the code, so the run counts as failed. Each browser words these its own way: Chromium
+ *  "Cannot read properties of undefined", Firefox "can't access property "includes", this.LEVELS is undefined" (the
+ *  user's, 2026-11-17: not seen as an error, so never sent back), Safari "undefined is not an object". */
+const SLIP = new RegExp([
+  /\b(TypeError|ReferenceError|SyntaxError)\b/, /is not a function|is not defined|is not iterable|is not a constructor/,
+  /Cannot read propert|Cannot set propert|Cannot access '|Cannot find module|Assignment to constant/,
+  /can't access property|can't access lexical declaration|invalid assignment to const|can't convert (undefined|null) to object|has no properties/,
+  /Error:.*[\w$.\][()]+ is (undefined|null)\b/,
+  /is not an object \(evaluating|Can't find variable|Attempted to assign to readonly property/,
+].map((r) => r.source).join('|'));
+export const slipOf = (lines) => lines.find((l) => SLIP.test(l)) ?? null;
+
+/** That JavaScript as the reply wrote it (what is sent back to be mended, not the copy that is run). */
+export function scriptOf(text) {
+  const { blocks, open } = blocksOf(text);
+  if (open || groupsOf(blocks).some((g) => g.parts.html.trim())) return null;
+  const scripts = blocks.filter((b) => /^(js|javascript|mjs|cjs|node)$/i.test(b.lang) && b.code.trim()).map((b) => b.code);
+  return scripts.length ? scripts.reduce((a, b) => (b.length > a.length ? b : a)) : null;
 }
 
 /** Whether the page's code is wired to do something: a handler, a listener or a timer. A page with none (a card,
@@ -180,7 +213,20 @@ function probe(token) {
     return { x: r.left, y: r.top, w: r.width || innerWidth, h: r.height || innerHeight };
   };
   const far = (p, q) => Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) + Math.abs(p[2] - q[2]) + Math.abs(p[3] - q[3]) > 40;
+  const seenNow = () => {
+    const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const boxes = [...document.querySelectorAll('input:not([type=button]):not([type=submit]):not([type=hidden]), textarea, select')].filter(vis);
+    return {
+      w: ((document.body && document.body.innerText) || '').replace(/\s+/g, ' ').trim(),
+      buttons: [...document.querySelectorAll('button, input[type=button], input[type=submit]')].filter(vis).map((b) => (b.textContent || b.value || '').replace(/\s+/g, ' ').trim().slice(0, 20)).filter(Boolean).slice(0, 8),
+      fields: boxes.length ? boxes.length + (boxes.length > 1 ? ' fields' : ' field') : '',
+    };
+  };
   const snap = (name) => {
+    takeSnap(name);
+    Object.assign(snaps[name], seenNow());
+  };
+  const takeSnap = (name) => {
     const c = canvas();
     let d = null;
     try { d = c && c.getContext('2d') && c.getContext('2d').getImageData(0, 0, c.width, c.height).data; } catch (e) { d = null; }
@@ -201,6 +247,18 @@ function probe(token) {
       const fields = [...document.querySelectorAll('input, textarea, select')].map((e) => (e.type === 'checkbox' || e.type === 'radio' ? e.checked : e.value)).join('\u0001');
       snaps[name] = { dom: [document.documentElement.className, document.body.className, document.body.getAttribute('style'), document.title, fields, document.body.innerHTML].join('\u0002'), drawn: seen.length };
     }
+  };
+  const told = (when, a, b) => {
+    const p = snaps[a], q = snaps[b], bits = [];
+    const was = p.w.split(' '), now = q.w.split(' ');
+    const fresh = now.filter((x) => x && !was.includes(x)).slice(0, 6), gone = was.filter((x) => x && !now.includes(x)).slice(0, 6);
+    const n0 = /-?\d+(\.\d+)?/.exec(p.w), n1 = /-?\d+(\.\d+)?/.exec(q.w);
+    if (n0 && n1 && Number(n0[0]) !== Number(n1[0])) bits.push('a number goes ' + (Number(n1[0]) > Number(n0[0]) ? 'up' : 'down') + ' (' + n0[0] + ' to ' + n1[0] + ')');
+    if (fresh.length || gone.length) bits.push('the words change:' + (fresh.length ? ' new "' + fresh.join(' ') + '"' : '') + (fresh.length && gone.length ? ',' : '') + (gone.length ? ' gone "' + gone.join(' ') + '"' : ''));
+    const moved = changed(a, b) >= 5;
+    if (moved && p.px && q.px) bits.push('the picture changes');
+    else if (moved && !bits.length) bits.push('the page changes');
+    return when + ', ' + (bits.length ? bits.join('; ') : 'nothing changes') + '.';
   };
   const changed = (a, b) => {
     const p = snaps[a], q = snaps[b];
@@ -270,7 +328,25 @@ function probe(token) {
     const names = Object.keys(snaps), counts = { drawn: {}, changed: {} };
     for (const n of names) counts.drawn[n] = snaps[n].drawn;
     for (let i = 0; i + 1 < names.length; i++) counts.changed[names[i] + names[i + 1]] = changed(names[i], names[i + 1]);
-    parent.postMessage({ pageCheck: token, counts }, '*');
+    const claims = [];
+    try {
+      const first = snaps.a;
+      claims.push(first.w ? 'The page shows the words "' + first.w.slice(0, 120) + '".' : 'The page shows no words.');
+      claims.push(first.buttons.length ? 'The page has these buttons: ' + first.buttons.join(', ') + '.' : 'The page has no buttons.');
+      claims.push(first.fields ? 'The page has ' + first.fields + ' to type in.' : 'The page has no fields to type in.');
+      claims.push(!first.px ? 'The page has no canvas.' : first.drawn > 0 ? 'The page has a canvas with something drawn on it.' : 'The page has a canvas with nothing drawn on it.');
+      const STEPS = [['a', 'b', 'When the page is left alone'], ['b', 'c', 'When the page is clicked'], ['c', 'd', 'When the right and down arrow keys are pressed'], ['d', 'e', 'When the mouse is dragged across the page'], ['e', 'f', 'When "Buy milk" is typed and a button pressed']];
+      for (const [p, q, when] of STEPS) claims.push(told(when, p, q));
+      const buttons = [...document.querySelectorAll('button, input[type=button], input[type=submit]')].filter(shown).slice(0, 4);
+      for (const b of buttons) {
+        const label = (b.textContent || b.value || '').replace(/\s+/g, ' ').trim().slice(0, 20);
+        if (!label || !b.isConnected) continue;
+        snap('g'); b.click();
+        await wait(150); snap('h');
+        claims.push(told('When the ' + label + ' button is pressed', 'g', 'h'));
+      }
+    } catch (e) { void e; }
+    parent.postMessage({ pageCheck: token, counts, claims }, '*');
   };
   const go = () => run().catch((e) => parent.postMessage({ pageCheck: token, failed: String(e) }, '*'));
   if (document.readyState === 'complete') go();
@@ -298,25 +374,109 @@ export function checkPage(parts, { timeout = 8000, doc = document, asked = '' } 
     frame.setAttribute('aria-hidden', 'true');
     frame.tabIndex = -1;
     frame.style.cssText = 'position:fixed;left:0;top:0;width:800px;height:600px;border:0;opacity:0;pointer-events:none;z-index:-1';
-    const errors = [];
-    let timer = null;
+    const errors = [], printed = [];
+    let timer = null, claims = [];
     const end = (counts) => {
       clearTimeout(timer);
       removeEventListener('message', hear);
       frame.remove();
-      done(verdictOf(parts, errors, counts, asked));
+      // `claims`: what the probe saw, a sentence each (world.js judges the request's expectations against them).
+      // `printed`: what the code wrote to the console (a script alone is judged by that).
+      done({ ...verdictOf(parts, errors, counts, asked), claims, printed });
     };
     function hear(e) {
       if (e.source !== frame.contentWindow || !e.data) return;
       // Uncaught errors (they come with a line) and rejections nobody handled, not what the page itself logs.
       if (e.data.codeView === 1 && e.data.kind === 'error') {
         if (e.data.line !== undefined || String(e.data.text).startsWith('Uncaught (in promise)')) errors.push(String(e.data.text).trim());
+        else if (printed.length < 60) printed.push(`error: ${String(e.data.text).trim().slice(0, 300)}`);
       }
-      else if (e.data.pageCheck === token) end(e.data.counts ?? null);
+      else if (e.data.codeView === 1 && typeof e.data.text === 'string') { if (printed.length < 60) printed.push(String(e.data.text).trim().slice(0, 300)); }
+      else if (e.data.pageCheck === token) { claims = Array.isArray(e.data.claims) ? e.data.claims.map(String).slice(0, 16) : []; end(e.data.counts ?? null); }
     }
     addEventListener('message', hear);
     timer = setTimeout(() => end(null), timeout);
     frame.srcdoc = probedPage(parts, token);
     doc.body.append(frame);
   });
+}
+
+
+// A test of one thing asked for (world.js's TEST_SYSTEM; 2026-11-17): the model's `check(n, async () => { ... })`
+// run among the program's own names, in a frame of its own, and its answer printed on a line that starts with this.
+const CHECK_MARK = '__CHECK__';
+// What a test may call, as text put before it. `check` prints "pass", "fail" with what the test gave back (or what
+// its assert said), or "broken" with the error: a test that threw anything else says nothing about the program
+// (it may have guessed a name wrong), so it counts as not tested.
+const CHECK_TOOLS = String.raw`
+const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const __show = (v) => { try { return (typeof v === 'string' ? v : JSON.stringify(v) ?? String(v)).slice(0, 160); } catch (e) { return String(v).slice(0, 160); } };
+const check = (n, fn) => { (async () => {
+  let out;
+  try { const v = await fn(); out = v === true ? 'pass' : 'fail ' + (v === false || v === undefined || v === null ? '' : 'it gave ' + __show(v)); }
+  catch (e) { out = (e && (e.name === 'AssertionError' || e.code === 'ERR_ASSERTION') ? 'fail ' : 'broken ') + __show(e && e.message !== undefined ? e.message : e); }
+  console.log('__CHECK__ ' + n + ' ' + out);
+})(); };`;
+const PAGE_TOOLS = String.raw`
+const el = (s) => (typeof s === 'string' ? document.querySelector(s) : s);
+const all = (s) => [...document.querySelectorAll(s)];
+const text = (s) => { const e = s === undefined ? document.body : el(s); if (!e) throw new Error('nothing matches ' + s); return (e.value !== undefined && e.tagName !== 'BUTTON' && !e.children.length && e.value !== '' ? String(e.value) : e.innerText || e.textContent || '').replace(/\s+/g, ' ').trim(); };
+const button = (label) => [...document.querySelectorAll('button, input[type=button], input[type=submit], [role=button]')].find((b) => (b.textContent || b.value || '').replace(/\s+/g, ' ').trim().toLowerCase().includes(String(label).toLowerCase()));
+const __el = (s) => { let e = null; if (typeof s !== 'string') e = s; else { try { e = document.querySelector(s); } catch (x) { e = null; } e = e || button(s); } if (!e) throw new Error('nothing matches ' + s); return e; };
+const click = async (s) => { const e = __el(s); for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) e.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window })); e.click(); await wait(80); };
+const type = async (s, words) => { const e = __el(s); e.focus(); const proto = e instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : e instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, 'value').set.call(e, String(words)); e.dispatchEvent(new InputEvent('input', { bubbles: true, data: String(words), inputType: 'insertText' })); e.dispatchEvent(new Event('change', { bubbles: true })); await wait(30); };
+const press = async (key, s) => { const e = s === undefined ? (document.activeElement || document.body) : __el(s); const init = { key, code: key.length === 1 ? 'Key' + key.toUpperCase() : key, bubbles: true, cancelable: true, view: window }; e.dispatchEvent(new KeyboardEvent('keydown', init)); e.dispatchEvent(new KeyboardEvent('keypress', init)); e.dispatchEvent(new KeyboardEvent('keyup', init)); if (key === 'Enter' && e.form) { try { e.form.requestSubmit(); } catch (x) { void x; } } await wait(80); };`;
+
+// The loop guard's own function (the probe has it for a page that is tried; a frame with a test in it has no probe).
+const LOOP_GUARD = '<script>(()=>{let turns=0,beat=0,seen=-1,since=0;setInterval(()=>{beat++},50);window.__lg=()=>{if((++turns&255)===0){const t=performance.now();if(seen!==beat){seen=beat;since=t}else if(t-since>500)throw new Error("a loop that never ends")}return false}})()</script>';
+const withGuard = (doc) => { const mark = '<script>(()=>{const show='; return doc.replace(mark, () => LOOP_GUARD + mark); };
+
+/** The reply's code with one test in it, as what the frame is given: a script (Node's stand-ins around it where it
+ *  is for Node) with the test after its own lines, or the page with the test in a script after its own, run once
+ *  the page has loaded. Null where the reply has neither. */
+export function partsWithCheck(text, test, before = null) {
+  const page = pageToCheck(text);
+  if (page) {
+    const doc = withGuard(pageOf(guarded(page)).doc);
+    const lower = doc.toLowerCase();
+    let i = lower.lastIndexOf('</body');
+    if (i < 0) i = lower.lastIndexOf('</html');
+    if (i < 0) i = doc.length;
+    const code = `{${CHECK_TOOLS}${PAGE_TOOLS}\nconst __go = () => setTimeout(() => {\n${test}\n}, 300);\nif (document.readyState === 'complete') __go(); else addEventListener('load', __go);\n}`.replace(/<\/(script)/gi, '<\\/$1');
+    return { doc: `${doc.slice(0, i)}<script>${code}</script>${doc.slice(i)}` };
+  }
+  // (In a Node program's wrapper a test's own `await import('fs')` is the stand-ins' too.)
+  const js = scriptToCheck(text, before, `{${CHECK_TOOLS}\n${forNode(scriptOf(text) ?? '') ? test.replace(/\bimport\s*\(/g, '__import(') : test}\n}`);
+  return js === null ? null : { doc: withGuard(pageOf(guarded({ html: '', css: '', js })).doc) };
+}
+
+/** Runs each of `tests` ([{ n, code }], world.js's parseTests) against the reply's code, each in a hidden frame of
+ *  its own, all at once: [{ n, result: 'pass' | 'fail' | 'broken', said }] in the tests' order. One that printed
+ *  no answer in `timeout` ms (it never ended, or wasn't JavaScript) is broken. */
+export function runChecks(text, tests, { before = null, timeout = 4000, doc = document } = {}) {
+  return Promise.all(tests.map((t) => new Promise((done) => {
+    const made = partsWithCheck(text, t.code, before);
+    if (!made) return done({ n: t.n, result: 'broken', said: 'nothing to run' });
+    const frame = doc.createElement('iframe');
+    frame.setAttribute('sandbox', 'allow-scripts allow-forms');
+    frame.setAttribute('aria-hidden', 'true');
+    frame.tabIndex = -1;
+    frame.style.cssText = 'position:fixed;left:0;top:0;width:800px;height:600px;border:0;opacity:0;pointer-events:none;z-index:-1';
+    let timer = null;
+    const end = (result, said) => {
+      clearTimeout(timer);
+      removeEventListener('message', hear);
+      frame.remove();
+      done({ n: t.n, result, said });
+    };
+    function hear(e) {
+      if (e.source !== frame.contentWindow || !e.data || e.data.codeView !== 1 || typeof e.data.text !== 'string') return;
+      const m = new RegExp(`^${CHECK_MARK} ${t.n} (pass|fail|broken) ?([\\s\\S]*)`).exec(e.data.text.trim());
+      if (m) end(m[1], m[2].trim().slice(0, 200));
+    }
+    addEventListener('message', hear);
+    timer = setTimeout(() => end('broken', 'it gave no answer'), timeout);
+    frame.srcdoc = made.doc;
+    doc.body.append(frame);
+  })));
 }
