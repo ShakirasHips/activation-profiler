@@ -56,13 +56,13 @@
   .model-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-width: 0; }
   .model-cell #model-text { flex: 1 1 12rem; }
   /* The menus drawn as the page's own controls, not the browser's: the chip look, a small chevron of our own. */
-  #model, .foot select { font: inherit; font-size: 0.72rem; letter-spacing: 0.04em; color: var(--text); max-width: 100%; cursor: pointer;
+  #model, .foot select, .settings select { font: inherit; font-size: 0.72rem; letter-spacing: 0.04em; color: var(--text); max-width: 100%; cursor: pointer;
     appearance: none; -webkit-appearance: none; padding: 3px 24px 3px 9px; border: 1px solid var(--line-soft); border-radius: 6px;
     background: var(--raise) no-repeat right 8px center / 10px 10px;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M2 3.5l3 3 3-3' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
-  #model:hover, .foot select:hover { border-color: var(--line); }
-  #model:focus-visible, .foot select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #model:hover, .foot select:hover, .settings select:hover { border-color: var(--line); }
+  #model:focus-visible, .foot select:focus-visible, .settings select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .foot select { font-size: 0.7rem; padding: 2px 22px 2px 8px; }
   /* A phone's narrow cell: the menu on a line of its own, the text under it. */
   @media (max-width: 599px) { #model { flex-basis: 100%; } }
@@ -312,8 +312,7 @@
   .meta .slow { color: var(--accent); display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   #talk[aria-pressed="true"] { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
   /* The request check's switch (code/world.js): only where the model answers alone, the 2B and 4B. */
-  #world { display: none; font: inherit; padding: 1px 8px; }
-  :root[data-alone] #world { display: inline-block; }
+  #world { font: inherit; padding: 3px 10px; }
   #world[aria-pressed="true"] { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
   .voice-state { position: absolute; left: 12px; top: -10px; transform: translateY(-100%); font-size: 0.7rem;
     text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent); background: var(--bg); padding: 0 6px;
@@ -371,21 +370,23 @@
   textarea:focus, textarea:focus-visible { outline: none; }
   textarea::placeholder { color: var(--faint); }
   .foot { display: flex; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap; color: var(--faint); font-size: 0.72rem; margin-top: 12px; }
-  .foot .controls, .foot .actions { display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; }
-  /* On a wide screen the buttons have a row of their own, so a switch shown late (GPU, Think) never moves them. */
-  @media (min-width: 601px) { .foot .actions { flex-basis: 100%; } }
-  /* On a phone the switches fold away behind Settings, and New chat stays out. */
-  #settings { display: none; }
-  @media (max-width: 600px) {
-    #settings { display: inline-block; }
-    .foot .controls { display: none; order: 1; width: 100%; }
-    .foot.open .controls { display: flex; }
-    .foot .actions { margin-left: auto; }
-  }
-  .foot label { display: flex; align-items: center; gap: 6px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; cursor: pointer; }
-  /* A switch the page leaves out (GPU without WebGPU, Think for a model that can't). */
-  .foot label[hidden] { display: none; }
-  .foot input[type=range] { width: 80px; }
+  .foot .actions { display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; flex-basis: 100%; }
+  /* The settings, in a dialog over the page (2026-11-17; a row of switches under the question box before): grouped,
+     each with a line saying what it does. */
+  .settings { width: min(520px, calc(100vw - 24px)); max-height: min(84dvh, 760px); }
+  .settings section { border-top: 1px solid var(--line); padding: 10px 0 2px; }
+  .settings h3 { margin: 0 0 4px; font-size: 0.68rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--faint); }
+  .settings .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 0; cursor: pointer; }
+  .settings .row[hidden] { display: none; }
+  .settings .what { display: grid; gap: 2px; min-width: 0; }
+  .settings .what b { font-size: 0.86rem; font-weight: 600; color: var(--text); }
+  .settings .what small { font-size: 0.74rem; line-height: 1.35; color: var(--muted); }
+  .settings .ctl { flex: none; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 0.78rem; }
+  .settings input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; }
+  .settings input[type=range] { width: 110px; accent-color: var(--accent); }
+  .settings select { font-size: 0.78rem; padding: 4px 24px 4px 8px; }
+  #world-l { display: none; }
+  :root[data-alone] #world-l { display: flex; }
   .foot button { font-size: 0.7rem; padding: 3px 8px; }
 </style>
 </head>
@@ -445,26 +446,12 @@
   </dialog>
   <div class="foot">
     <span id="privacy">Your questions go to the router to pick packages; the model itself runs on your device.</span>
-    <span class="controls" id="controls">
-      <label id="packages-l" title="Fetch domain packages the router picks for each question; off, the base model answers alone and nothing leaves your device"><input id="packages" type="checkbox" checked> Packages</label>
-      <label id="private-l" title="Keep the router and every package in this browser (about 14 MB, once) and pick packages on your device, so nothing about your questions leaves it"><input id="private" type="checkbox"> On device</label>
-      <label title="After each reply, suggest a few questions to ask next (the model writes them on your device)"><input id="followups" type="checkbox" checked> Follow-ups</label>
-      <label title="Let the model use tools on this device when a question needs them: the date and time, this device's details (browser, screen, battery), a calculator with unit conversions, timers, and dice, coins and picks at random. Nothing is sent anywhere"><input id="tools" type="checkbox" checked> Tools</label>
-      <label title="Make a reply a file when the question asks for one (a letter, a report, a CV, a spreadsheet, slides, a PDF, a picture); off, every reply is written in the chat as text"><input id="documents" type="checkbox" checked> Docs</label>
-      <label title="How many times a page a reply writes may be written in all: each is tried on your device, and one that fails is written again until one works or the tries run out. 1: tried once and never written again"><select id="tries"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4" selected>4</option><option value="6">6</option><option value="8">8</option></select> Tries</label>
-      <button id="claims" type="button" aria-pressed="false" title="The claims database of this conversation: what is held as asked for, and for every page or script a reply wrote, what was seen when it was run">Claims</button>
-      <button id="world" type="button" aria-pressed="false" title="Check each page against the request: the model lists what the request asks for and keeps the list through the conversation, a page that runs is checked against it, and one that misses something is written again (slower). Everything stays on your device">Req check</button>
-      <label id="think-l" hidden title="Think the question through before answering: Auto lets the model decide for each question whether it needs that, On always does (slower; the thinking shows above the reply)"><select id="think"><option value="auto">Auto</option><option value="on">On</option><option value="off">Off</option></select> Think</label>
-      <label id="think-tokens-l" hidden title="The most the model thinks before it answers, in tokens: more is slower, and a phone starts low"><select id="think-tokens"><option value="512">512</option><option value="1024">1K</option><option value="2048">2K</option><option value="3072">3K</option></select> thinking tokens</label>
-      <label id="gpu-l" hidden title="Run the model on your graphics card with WebGPU"><input id="gpu" type="checkbox"> GPU</label>
-      <label title="How many tokens of the conversation the model reads; older exchanges are dropped past it. Longer takes more memory and is slower"><select id="context"><option value="1024">1K</option><option value="2048">2K</option><option value="4096">4K</option><option value="8192">8K</option><option value="16384" selected>16K</option><option value="32768">32K</option><option value="65536">64K</option></select> context</label>
-      <label title="How much the reply varies (a reply with the HTML, CSS or JavaScript package is written at 0.1 at most, 0.4 on Retry: its code works more often)">Temp <input id="temp" type="range" min="0" max="1.2" step="0.1" value="0.7"> <span id="temp-v">0.7</span></label>
-    </span>
     <span class="actions">
+      <button id="claims" type="button" aria-pressed="false" title="The claims database of this conversation: what is held as asked for, and for every page or script a reply wrote, what was seen when it was run">Claims</button>
       <button id="install" type="button" hidden title="Install the chat as an app: it opens in its own window and works offline once the model is downloaded">Install</button>
       <button id="code-b" type="button" title="Open the code page beside the chat (or over it on a small screen): an editor for HTML, CSS and JavaScript, with the page they make. It runs on your device, walled off from the chat">Code</button>
       <button id="chats-b" type="button" aria-haspopup="dialog">Chats</button>
-      <button id="settings" type="button" aria-expanded="false" aria-controls="controls">Settings</button>
+      <button id="settings" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="settings-box">Settings</button>
       <button id="new" type="button" title="Start a new chat (this one stays under Chats)">New chat</button>
     </span>
 
@@ -474,6 +461,34 @@
   <div class="head"><h2 id="chats-h">Chats</h2><button id="chats-x" type="button">Close</button></div>
   <p class="note">Kept in this browser only; they never leave your device.</p>
   <div id="chats-list"></div>
+</div></dialog>
+<dialog id="settings-box" class="chats settings" aria-labelledby="settings-h"><div class="in">
+  <div class="head"><h2 id="settings-h">Settings</h2><button id="settings-x" type="button">Close</button></div>
+  <p class="note">Kept in this browser only.</p>
+  <section>
+    <h3>Answers</h3>
+    <label id="packages-l" class="row"><span class="what"><b>Packages</b><small>Fetch the expert package the router picks for each question. Off, the model answers alone and nothing leaves your device.</small></span><span class="ctl"><input id="packages" type="checkbox" checked></span></label>
+    <label id="private-l" class="row"><span class="what"><b>On device</b><small>Keep the router and every package in this browser (about 14 MB, once), so nothing about your questions leaves it.</small></span><span class="ctl"><input id="private" type="checkbox"></span></label>
+    <label id="think-l" class="row" hidden><span class="what"><b>Think</b><small>Think a question through before answering. Auto lets the model decide for each question.</small></span><span class="ctl"><select id="think"><option value="auto">Auto</option><option value="on">On</option><option value="off">Off</option></select></span></label>
+    <label id="think-tokens-l" class="row" hidden><span class="what"><b>Thinking tokens</b><small>The most it thinks before it answers. More is slower.</small></span><span class="ctl"><select id="think-tokens"><option value="512">512</option><option value="1024">1K</option><option value="2048">2K</option><option value="3072">3K</option></select></span></label>
+    <label class="row"><span class="what"><b>Follow-ups</b><small>Suggest a few questions to ask next after each reply.</small></span><span class="ctl"><input id="followups" type="checkbox" checked></span></label>
+    <label class="row"><span class="what"><b>Temperature</b><small>How much replies vary. Code is always written at a low setting.</small></span><span class="ctl"><input id="temp" type="range" min="0" max="1.2" step="0.1" value="0.7"> <span id="temp-v">0.7</span></span></label>
+  </section>
+  <section>
+    <h3>Abilities</h3>
+    <label class="row"><span class="what"><b>Tools</b><small>Let the model use the time, a calculator, timers, dice and this device's details. Nothing is sent anywhere.</small></span><span class="ctl"><input id="tools" type="checkbox" checked></span></label>
+    <label class="row"><span class="what"><b>Docs</b><small>Make a reply a file when the question asks for one: a letter, a CV, slides, a PDF, a picture.</small></span><span class="ctl"><input id="documents" type="checkbox" checked></span></label>
+  </section>
+  <section>
+    <h3>Checking code</h3>
+    <label class="row"><span class="what"><b>Tries</b><small>How many times a page a reply writes may be written. Each is tried on your device until one works.</small></span><span class="ctl"><select id="tries"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4" selected>4</option><option value="6">6</option><option value="8">8</option></select></span></label>
+    <div id="world-l" class="row"><span class="what"><b>Request check</b><small>Check each page against what you asked for, and write it again if something is missing. Slower.</small></span><span class="ctl"><button id="world" type="button" aria-pressed="false" title="Check each page against the request: the model lists what the request asks for and keeps the list through the conversation, a page that runs is checked against it, and one that misses something is written again (slower). Everything stays on your device">Req check</button></span></div>
+  </section>
+  <section>
+    <h3>Speed and memory</h3>
+    <label id="gpu-l" class="row" hidden><span class="what"><b>GPU</b><small>Run the model on your graphics card.</small></span><span class="ctl"><input id="gpu" type="checkbox"></span></label>
+    <label class="row"><span class="what"><b>Context</b><small>How much of the conversation the model reads. Longer takes more memory and is slower.</small></span><span class="ctl"><select id="context"><option value="1024">1K</option><option value="2048">2K</option><option value="4096">4K</option><option value="8192">8K</option><option value="16384" selected>16K</option><option value="32768">32K</option><option value="65536">64K</option></select></span></label>
+  </section>
 </div></dialog>
 <script type="module" src="chat-app.js"></script>
 <script type="module" src="/site.js"></script>

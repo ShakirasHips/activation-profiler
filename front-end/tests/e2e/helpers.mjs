@@ -30,8 +30,11 @@ export async function useTheme(page, theme) {
   await page.addInitScript((t) => localStorage.setItem('theme', t), theme);
 }
 
-/** The chat's switches, which a phone keeps folded behind Settings. */
+/** The chat's settings, in a dialog over the page: opened here, and closed with `closeSettings` before the page
+ *  behind it is used again. */
 export async function openSettings(page) {
-  const b = page.locator('#settings');
-  if (await b.isVisible()) await b.click();
+  if (!(await page.locator('#settings-box').isVisible())) await page.locator('#settings').click();
+}
+export async function closeSettings(page) {
+  if (await page.locator('#settings-box').isVisible()) await page.locator('#settings-x').click();
 }

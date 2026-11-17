@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { openChat, openSettings } from './helpers.mjs';
+import { closeSettings, openChat, openSettings } from './helpers.mjs';
 
 // A document's header (between its --- lines), as kept with the chat.
 const front = (text) => /^---\n([\s\S]*?)\n---/.exec(String(text))?.[1] ?? '';
@@ -82,6 +82,7 @@ test('follow-ups and packages can be switched off, and stay off', async ({ page 
   await openSettings(page);
   await page.getByLabel('Follow-ups').uncheck();
   await page.getByLabel('Packages').uncheck();
+  await closeSettings(page);
   await expect(page.locator('#privacy')).toContainText('nothing leaves your device');
   await page.locator('#input').fill('Hello');
   await page.locator('#input').press('Enter');
@@ -113,6 +114,7 @@ test('a model that can think thinks first by default, its thoughts folded above 
   await expect(page.locator('#think')).toHaveValue(/phone/.test(info.project.name) ? 'auto' : 'on');
   await expect(page.locator('#think-tokens')).toHaveValue(/phone/.test(info.project.name) ? '512' : '3072');
   await page.locator('#think').selectOption('off');
+  await closeSettings(page);
   await page.locator('#input').fill('Why does it need to rise?');
   await page.locator('#input').press('Enter');
   await expect(page.locator('.msg.bot .meta')).toHaveCount(2);
@@ -122,6 +124,7 @@ test('a model that can think thinks first by default, its thoughts folded above 
   await expect(page.locator('#think')).toHaveValue('off');
   // Auto: a greeting gets no thinking, a question does (the earlier turns, shown again, keep only their answers).
   await page.locator('#think').selectOption('auto');
+  await closeSettings(page);
   await page.locator('#input').fill('Hi there');
   await page.locator('#input').press('Enter');
   await expect(page.locator('.msg.bot .meta')).toHaveCount(3);
@@ -758,14 +761,23 @@ test('another of the site\'s models can be chosen in the Model row, and the page
   await expect(page.locator('#model-text')).toHaveText(/^226 MB to download/);
 });
 
-test('on a phone the switches fold away behind Settings', async ({ page, isMobile }) => {
-  test.skip(!isMobile, 'a phone layout');
+test('the settings are in a dialog over the page: Settings opens it, and Close, Escape or a click outside closes it', async ({ page }) => {
   await openChat(page);
   await expect(page.getByLabel('Follow-ups')).toBeHidden();
   await expect(page.locator('#new')).toBeVisible();
   await page.locator('#settings').click();
   await expect(page.locator('#settings')).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByLabel('Follow-ups')).toBeVisible();
+  await expect(page.locator('#settings-box h3')).toHaveText(['Answers', 'Abilities', 'Checking code', 'Speed and memory']);
+  await page.locator('#settings-x').click();
+  await expect(page.locator('#settings-box')).toBeHidden();
+  await expect(page.locator('#settings')).toHaveAttribute('aria-expanded', 'false');
+  await page.locator('#settings').click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#settings-box')).toBeHidden();
+  await page.locator('#settings').click();
+  await page.mouse.click(4, 4);
+  await expect(page.locator('#settings-box')).toBeHidden();
 });
 
 test('a question goes to the top of the window and nothing on screen moves while the reply is written', async ({ page }) => {
@@ -806,6 +818,7 @@ test('a compacted conversation shows its summary above the question, and sends i
   await openChat(page);
   await openSettings(page);
   await page.getByLabel('Follow-ups').uncheck();
+  await closeSettings(page);
   await page.locator('#input').fill('How do I stop my sourdough being so dense?');
   await page.locator('#input').press('Enter');
   await expect(page.locator('.msg.bot .meta')).toHaveCount(1);
@@ -1524,4 +1537,10 @@ test('a document that cites sources says to check them, once, not on each change
   await page.locator('#input').press('Enter');
   await expect(page.locator('.msg.bot .file')).toHaveCount(2, { timeout: 30000 });
   await expect(page.locator('.msg.bot .nochange').filter({ hasText: 'Check its reference' })).toHaveCount(1);
+});
+
+test('a model that answers alone (the 2B, the 4B) starts with Packages off, remembered apart from the 0.8B\'s switch', async ({ page }) => {
+  await openChat(page, '/', { base: { packages: false } });
+  await expect(page.locator('#packages')).not.toBeChecked();
+  expect(await page.evaluate(() => localStorage.getItem('chat-packages'))).toBeNull();
 });

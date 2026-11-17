@@ -1,7 +1,7 @@
 // Tools (chat/tools.js): a question about the time shows what the model looked up on the device, in place of the
 // router's line, and the switch in the settings turns them off and stays off.
 import { test, expect } from '@playwright/test';
-import { openChat, openSettings } from './helpers.mjs';
+import { closeSettings, openChat, openSettings } from './helpers.mjs';
 
 test('a question about the time shows the time looked up on this device, with the facts the page sent', async ({ page }) => {
   await openChat(page);
@@ -21,6 +21,7 @@ test('Tools can be switched off, and stay off: the router answers as before', as
   await openChat(page);
   await openSettings(page);
   await page.getByLabel('Tools').uncheck();
+  await closeSettings(page);
   await page.locator('#input').fill('what time is it?');
   await page.locator('#input').press('Enter');
   await expect(page.locator('.route')).toContainText('cooking');

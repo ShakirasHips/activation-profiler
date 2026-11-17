@@ -2399,3 +2399,13 @@ node front-end/chat/chat-selftest.mjs                                     # the 
 **Request check** (2026-11-16, behind a button, the 2B and 4B only): a page a reply writes is also checked against a
 list of what the request asked for, held through the conversation, and written again where something is missed
 (`code/world.js`; `docs/packages.md`, *A list of expectations* and *The loop, built*). Since 2026-11-17 (local, not released) a model answering alone may write 6,000 tokens a reply, 8,000 with a context of 24K or more, never more than half the context (`aloneTokens` in the worker; 4,000 before), and the room kept for its reply is that much, so a long conversation is summarised before the reply would run into the context's end. Since 2026-11-17 (local, not released) each thing asked for also shows the thing seen that a small trained predictor puts nearest to it (`code/world-predict.js`, `code/world-predictor.bin`, the worker's `near`; `docs/packages.md`, *The predictor in the chat*), in the Claims box and the reply's claim store; and the judge has a stricter wording (*The judge's wording against the readers' key*). Since 2026-11-17 a program with no page also gets a test for each thing asked for, written by the model from the code and run in the sandbox (a passed or failed test is that expectation's verdict, the judge asked only where none ran; for pages the tests proved less right than the judge and are off, `?tests=pages`; `docs/packages.md`, *A test for each thing asked for*).
+
+**Settings in a dialog** (2026-11-17, the user: "improve the settings look to be a pop out modal"): the switches that
+sat in a row under the question box (folded behind Settings only on a phone) are a dialog over the page on every
+screen (`#settings-box`, opened by Settings; Close, Escape or a click outside closes it), grouped as Answers,
+Abilities, Checking code, and Speed and memory, each with a line saying what it does. Claims stays a button beside
+Chats; Req check is a row in the dialog (shown for a model answering alone). The Packages switch is remembered apart
+for a model that answers alone (`chat-packages-own`) and starts off there (the user: "turn off packages for 4b and 2b
+by default"; with its JavaScript package the 4B answered a console program's every level as an HTML page): the 4B
+uses its own package only once the switch is turned on. The 0.8B's stays on by default.
+

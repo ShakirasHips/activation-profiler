@@ -132,6 +132,18 @@ let alone = document.documentElement.hasAttribute('data-alone');
 // `"schema": false` (the 2B, 2026-11-08: given the schema's note it copied the note's slots into 83 of 235 documents,
 // "<a line under it>"; it keeps the documents of before until it has a documents package of its own).
 let schemaAlone = true;
+// The Packages switch, remembered apart for a model that answers alone (the 2B and 4B: `chat-packages-own`), where
+// it is off until switched on (the user, 2026-11-17: "turn off packages for 4b and 2b by default"; with its
+// JavaScript package the 4B answered every level of a console program as an HTML page). The 0.8B's stays on.
+const packsKey = () => (alone ? 'chat-packages-own' : 'chat-packages');
+const packsOn = () => {
+  try {
+    const v = localStorage.getItem(packsKey());
+    return alone ? v === 'on' : v !== 'off';
+  } catch {
+    return !alone;
+  }
+};
 function describeModel(b) {
   schemaAlone = b.schema !== false;
   const size = b.model.split('/').pop().match(/(\d+(?:\.\d+)?)([MB])\b/i);
@@ -141,6 +153,7 @@ function describeModel(b) {
   if (kicker && (k.dataset.text ?? k.textContent) !== kicker) k.textContent = kicker;
   alone = b.packages === false;
   document.documentElement.toggleAttribute('data-alone', alone);
+  $('packages').checked = packsOn();
   // Until the worker says this model has packages of its own (`own`).
   ownDomains = [];
   document.documentElement.removeAttribute('data-own');
@@ -2255,10 +2268,14 @@ $('talk').onclick = () => {
   talk.show();
   voice.start().catch((e) => voice.hooks.error(e.message));
 };
+// The settings, in a dialog over the page: closed by its button, Escape, or a click outside it.
 $('settings').onclick = () => {
-  const open = $('settings').closest('.foot').classList.toggle('open');
-  $('settings').setAttribute('aria-expanded', String(open));
+  $('settings-box').showModal();
+  $('settings').setAttribute('aria-expanded', 'true');
 };
+$('settings-x').onclick = () => $('settings-box').close();
+$('settings-box').onclick = (e) => { if (e.target === $('settings-box')) $('settings-box').close(); };
+$('settings-box').addEventListener('close', () => $('settings').setAttribute('aria-expanded', 'false'));
 $('chats-b').onclick = () => $('chats').showModal();
 $('code-b').onclick = () => openCode();
 $('chats-x').onclick = () => $('chats').close();
@@ -2398,13 +2415,13 @@ const keepAll = () => {
   if (base && !alone && $('packages').checked && $('private').checked) send({ type: 'private', on: true });
 };
 try {
-  $('packages').checked = localStorage.getItem('chat-packages') !== 'off';
+  $('packages').checked = packsOn();
   $('private').checked = localStorage.getItem('chat-private') === 'on';
 } catch {}
 showPackages();
 $('packages').onchange = () => {
   try {
-    localStorage.setItem('chat-packages', $('packages').checked ? 'on' : 'off');
+    localStorage.setItem(packsKey(), $('packages').checked ? 'on' : 'off');
   } catch {}
   showPackages();
   keepAll();

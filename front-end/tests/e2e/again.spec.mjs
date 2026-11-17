@@ -1,7 +1,7 @@
 // Asking again: Retry and Edit on the last exchange, a package chosen on the router's line, keeping every package
 // on the device, and trying a failed question again.
 import { test, expect } from '@playwright/test';
-import { openChat, openSettings } from './helpers.mjs';
+import { closeSettings, openChat, openSettings } from './helpers.mjs';
 
 const SOURDOUGH = 'How do I stop my sourdough being so dense?';
 
@@ -97,6 +97,7 @@ test('On device keeps every package here and says nothing leaves the device; it 
   await openChat(page);
   await openSettings(page);
   await page.getByLabel('On device').check();
+  await closeSettings(page);
   await expect(page.locator('#privacy')).toHaveText('Packages are picked on your device (all 13 kept here): nothing about your questions leaves it.');
   await askSourdough(page);
   await page.locator('.route summary').click();
