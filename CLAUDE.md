@@ -347,7 +347,7 @@ file's "Current state" if that changes.
   is now the folder the live packages are published from. `pack-dpo` and `pack-train --save-every` measured with
   the package's masks attached to the graph and ran the GPU out of memory on long replies and on the 4B
   (`masks_detached` now); a DPO folder without `pack.json` is answered by the base alone, silently.
-- **The request check** (2026-11-16 and 17, `front-end/code/world.js`, `docs/packages.md` from *A list of
+- **The request check** (2026-11-16 and 17, released 2026-11-17, front end 27bb043, Release front-end 44009894941; `front-end/code/world.js`, `docs/packages.md` from *A list of
   expectations* on; behind the Req check button, for models answering alone, the 2B and 4B): the chat holds what was
   asked for as a list of expectations for the conversation (kept with the chat, a follow-up rewrites it, dropped
   lines are retired) beside what was seen each time a reply's code was run (the Claims box, the last 20 runs kept
