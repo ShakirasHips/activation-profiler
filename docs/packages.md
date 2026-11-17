@@ -1185,6 +1185,31 @@ rewrite didn't mend it, and the no-closer rule kept the first try. A test's own 
 rewrite that meets no more is dropped. The loop's limit on this task is now the model mending what it is shown, not
 seeing what is wrong. The terminal tool's loop (`agent/src/world.rs`) has no tests yet.
 
+**Does the evidence help?** (2026-11-17 and 18; `scripts/mend_arms.mjs`, `runs/logs/mend-arms.sh`, `runs/build/mend`)
+No: for the 4B alone, a second try that sees the failed page and what went wrong works less often than one told
+nothing. The 4B alone (`chat-serve`, 0.1, 4,000 tokens) answered the wide test's 200 requests: 95 work by the probe
+(`web_behave.mjs probe`), 13 have no page, 3 are cut off, and 89 have a whole page that fails (65 nothing that
+changes, 20 an error, 4 nothing drawn). Each of those got a second try four ways, scored by the same probe:
+
+| second try | works, of 89 | tokens | lines shared with the first answer (median) |
+|---|---|---|---|
+| blind: the request asked again, 0.7 | 35 | 1,640 | 27% |
+| evidence: the page and what went wrong in the chat's words, whole page again, 0.1 | 20 | 1,596 | 82% |
+| the same at 0.7 | 19 | 1,608 | 74% |
+| patch: the same evidence, only SEARCH/REPLACE blocks of the lines that change, 0.1 | 6 | 635 | 99% |
+
+Blind works where the evidence doesn't on 24 requests, the evidence where blind doesn't on 9; any of the four works
+for 48. It isn't the temperature (the evidence at 0.7 is the same 19): with its failed page in front of it the model
+writes that page again, and 60 of the 69 evidence rewrites that fail do so the same way as before. The patch form
+is followed (79 of 89 replies' blocks go into the page) and 19 of the patches change nothing: the model doesn't know
+which lines are wrong. By what failed: after an error the two are level (blind 9, evidence 8 of 20), since the
+console's words say where; after "nothing happened when it was used" blind 23, evidence 12 of 65. (The probe moves by
+one between runs: the first run had 88 to mend and evidence 19, patch 7.) So the chat's second try for a model
+answering alone is now the request asked again unless an error was thrown (`checkReplyHeld`'s `mend`; it was the
+evidence rewrite, then a fresh one, then the evidence again). Not measured: the request check's own rewrite ("write
+the whole page again" with the list marked), which shows the model its page too and has no probe to score it, and
+the 0.8B's web packages, which were trained on mending.
+
 **A package as whole blocks** (`pack-train --blocks 10,11,12,13`, `Package::with_blocks`; 2026-11-11, a pilot, scored in
 Rust only: the page can't load one and `pack-publish` isn't taught it). The feed-forward matrices (gate, up, down) of
 the layers named are changed whole, the other matrices at `--rank` (0: not at all). A whole matrix's change is stored

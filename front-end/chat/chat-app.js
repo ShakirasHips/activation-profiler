@@ -1281,7 +1281,10 @@ async function checkReplyHeld(reply, text, meta, n, kept, log) {
   // What went wrong goes back to the model with the code, worded as Fix with tiny-ai words it (the web packages
   // learnt to mend from that); a mend that fails too is followed by a fresh writing from the request, then a mend
   // of that.
-  const mend = n % 2 === 1;
+  // Not of a model answering alone where nothing was thrown ("nothing happened when it was used"): the 4B, shown its
+  // page and those words, wrote one 82% the same that failed the same way (a second try worked for 20 of 89, asked
+  // again from the request for 35; after an error the two are level, 8 and 9 of 20; scripts/mend_arms.mjs).
+  const mend = n % 2 === 1 && !(alone && !r.errors.length);
   // (A script as the reply wrote it, not the copy that was run: a Node program's has the stand-ins around it.)
   const wrote = script ? { js: scriptOf(text) } : parts;
   const blocks = ['html', 'css', 'js'].filter((k) => String(wrote[k] ?? '').trim()).map((k) => `\`\`\`${k}\n${String(wrote[k]).trim()}\n\`\`\``).join('\n\n');

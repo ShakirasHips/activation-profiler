@@ -59,7 +59,7 @@
     </div>
   </header>
 
-  <div class="filters" id="filters" aria-label="Show"><button data-f="" aria-pressed="true">All <span class="muted">40</span></button><button data-f="live" aria-pressed="false">On the site <span class="muted">16</span></button><button data-f="no" aria-pressed="false">Didn't help <span class="muted">17</span></button><button data-f="open" aria-pressed="false">Unsettled <span class="muted">3</span></button><button data-f="built" aria-pressed="false">Measured <span class="muted">4</span></button></div>
+  <div class="filters" id="filters" aria-label="Show"><button data-f="" aria-pressed="true">All <span class="muted">41</span></button><button data-f="live" aria-pressed="false">On the site <span class="muted">16</span></button><button data-f="no" aria-pressed="false">Didn't help <span class="muted">18</span></button><button data-f="open" aria-pressed="false">Unsettled <span class="muted">3</span></button><button data-f="built" aria-pressed="false">Measured <span class="muted">4</span></button></div>
 
   <section class="group">
     <h2>Teaching the model to write programs</h2>
@@ -75,6 +75,10 @@
     <article class="exp" data-s="no">
       <h3>The model writing a test for each thing asked for <span class="chip s-no">Didn't help</span></h3>
       <p>Every page is tried the same way (opened, left alone, clicked, typed into), so a request like &quot;stops at 100&quot; is never actually tried. Here the 4B is shown the code it wrote and the list of things asked for, and writes a small test for each, which the chat runs inside the page. Against readers&#x27; own verdicts on 460 expectations, the tests found more of the real misses than judging from what was seen (25 of 41, against 15), but they also failed 44 things the readers said were fine, where the judge was wrong on 7. Agreement with the readers fell from 75% to 45%. The usual wrong test guesses at how the page keeps something: it reads a timer showing 25:00 as a number. No way of combining the tests with the judge did better than the judge alone, so pages are judged as before. For programs with no page, where the judge can rarely tell anything from what is printed, the tests are kept: on the eight-level task they caught a dependency cycle the program let through, though the model did not fix it (3 of 8 levels with them, 2 and 4 of 8 without, which is within the noise of one run).</p>
+    </article>
+    <article class="exp" data-s="no">
+      <h3>Showing the model what went wrong <span class="chip s-no">Didn't help</span></h3>
+      <p>When a page fails, the natural fix is to hand the model its page and what went wrong. Measured on the 4B: of 89 pages that failed, asking again from the request alone, telling it nothing, gave a working page for 35. Handing back the failed page with what went wrong gave 20, and asking only for the lines to change gave 6. With its own page in front of it the model writes nearly the same page again (82% of the lines) and it fails the same way; a fresh start doesn&#x27;t. Only after a real error message, which says where to look, were the two level. The chat now asks again from scratch unless there was an error.</p>
     </article>
     <article class="exp" data-s="built">
       <h3>Asking four times and keeping one that works <span class="chip s-built">Measured</span></h3>

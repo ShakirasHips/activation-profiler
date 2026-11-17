@@ -361,7 +361,12 @@ file's "Current state" if that changes.
   sandbox, is on for programs with no page and off for pages, where it agreed with readers less than the judge
   (45% against 75%). On the user's eight-level task the 4B alone passes 2 to 4 of 8 a run, 1 to 2 with one try. The
   long-horizon aim (the user, 2026-11-17) is the two views, asked for against observed, for everything the
-  assistant does, not only code.
+  assistant does, not only code. Since the same day (front end c36b8ee, Release front-end 44015112633) the chat's
+  settings are a dialog over the page (`#settings-box`, grouped, a line under each saying what it does), and Packages
+  is off by default for a model answering alone (`chat-packages-own`; the 0.8B's switch, `chat-packages`, stays on).
+  Measured 2026-11-18 (`scripts/mend_arms.mjs`; `docs/packages.md`, *Does the evidence help?*): of the 4B's 89 failed
+  pages a second try told nothing works for 35, one shown the page and what went wrong for 20 (it writes the same page
+  again), a patch for 6; so a model alone is asked again from the request unless an error was thrown (not released yet).
 - **Packages:** Qwen3.5's own since 2026-11-02: 13 (law, held back at first after reading its answers and a
   10-question fact check, went out in `site-20261101-2241`; the fact check on all 50 found that was noise), rank 2 on every matrix (0.80 MB at 4 bits), 2,000 steps on the
   teacher's answers with format instructions, no DPO yet (`runs/packs-q35`). On 550 typed questions they cut Qwen's
