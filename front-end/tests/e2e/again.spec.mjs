@@ -177,7 +177,7 @@ test('JavaScript with no page is run too, and an error in it is sent back to be 
   await page.locator('#input').fill('Write a sum function');
   await page.locator('#input').press('Enter');
   await expect(page.locator('.msg.bot .page-check')).toHaveText('Page tried: it works, try 2 of 4', { timeout: 15000 });
-  await expect(page.locator('.msg.bot .tries li').first()).toContainText('missing is not defined');
+  await expect(page.locator('.msg.bot .tries li').first()).toContainText(/missing is not defined|Can't find variable: missing/);
   await expect(page.locator('.msg.bot pre')).not.toContainText('missing.thing');
 });
 
