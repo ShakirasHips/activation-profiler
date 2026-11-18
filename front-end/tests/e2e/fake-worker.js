@@ -66,6 +66,12 @@ self.onmessage = async ({ data: m }) => {
   }
   else if (m.type === 'stop') stopped = true;
   // The request check's questions beside the conversation (code/world.js): the list, a test for each line, the judge.
+  // The request check of an answer found on the web (code/world.js): its list, then its judging (a link not met
+  // until the answer cites one).
+  else if (m.type === 'side' && /^You write acceptance checks for things found on the web/.test(m.system)) post({ type: 'side', id: m.id, text: 'The answer names linen shorts.\nThe answer gives a link to the shorts.' });
+  else if (m.type === 'side' && /^You check an answer found on the web/.test(m.system)) post({ type: 'side', id: m.id, text: /gives no link to any page/.test(m.user) ? '1. MET\n2. NOT MET' : '1. MET\n2. MET' });
+  // The model browsing (chat/web-browse.js): a search first, then an answer citing the page's first thing for sale.
+  else if (m.type === 'side' && /^You find things on the web/.test(m.system)) post({ type: 'side', id: m.id, text: /No page is open yet/.test(m.user) ? 'FIND linen shorts' : /Linen Shorts/.test(m.user) ? (/req check/.test(m.user) && !/checked against what was asked/.test(m.user) ? 'ANSWER There are Linen Shorts for $35.' : 'ANSWER The Linen Shorts are $35 [1], or $20 on sale.') : 'GO 1' });
   else if (m.type === 'side') post({ type: 'side', id: m.id, text: /^You write acceptance checks/.test(m.system) ? 'The program adds two numbers.\nThe program takes one number from another.'
     : /^You write tests/.test(m.system) ? '```js\ncheck(1, async () => sum(1, 2) === 3);\ncheck(2, async () => typeof minus === "function" && minus(3, 1) === 2);\n```' : "1. CAN'T TELL\n2. CAN'T TELL" });
   else if (m.type === 'private') {

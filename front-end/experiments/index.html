@@ -59,7 +59,7 @@
     </div>
   </header>
 
-  <div class="filters" id="filters" aria-label="Show"><button data-f="" aria-pressed="true">All <span class="muted">42</span></button><button data-f="live" aria-pressed="false">On the site <span class="muted">16</span></button><button data-f="no" aria-pressed="false">Didn't help <span class="muted">19</span></button><button data-f="open" aria-pressed="false">Unsettled <span class="muted">3</span></button><button data-f="built" aria-pressed="false">Measured <span class="muted">4</span></button></div>
+  <div class="filters" id="filters" aria-label="Show"><button data-f="" aria-pressed="true">All <span class="muted">43</span></button><button data-f="live" aria-pressed="false">On the site <span class="muted">16</span></button><button data-f="no" aria-pressed="false">Didn't help <span class="muted">19</span></button><button data-f="open" aria-pressed="false">Unsettled <span class="muted">3</span></button><button data-f="built" aria-pressed="false">Measured <span class="muted">5</span></button></div>
 
   <section class="group">
     <h2>Teaching the model to write programs</h2>
@@ -83,6 +83,10 @@
     <article class="exp" data-s="no">
       <h3>A package trained to mend <span class="chip s-no">Didn't help</span></h3>
       <p>If the model can&#x27;t use what went wrong untrained, teach it: a package for the 4B trained on 696 failed pages, each with what went wrong and a repair that was checked to work. It learnt its lessons well by the usual score and mended fewer pages than before: 5 of 89, against 12 without it and 35 for simply asking again. A repair is nine-tenths the same as the page it repairs, so what the package mostly learnt was to copy the page out, a little more faithfully. The lines that change are too small a part of the lesson.</p>
+    </article>
+    <article class="exp" data-s="built">
+      <h3>Letting the model browse the web <span class="chip s-built">Measured</span></h3>
+      <p>A web page isn&#x27;t allowed to read other sites, so the model in your browser can&#x27;t look anything up. A small relay that fetches pages gets round that: each page comes back as a short numbered list (things for sale with prices, the search box, the main links) and the model says one thing to do at a time: search, open, follow a number, or answer. Of 13 shops searched for shorts, 7 could be read this way; four refuse anything that isn&#x27;t a real browser and two build their pages with scripts. The 4B answered five of six tasks in under ten seconds each, with the product&#x27;s own link, and every price it gave had been on a page it read. Asked the same without the web, it made prices up. Not on the site yet: a public relay needs limits first.</p>
     </article>
     <article class="exp" data-s="built">
       <h3>Asking four times and keeping one that works <span class="chip s-built">Measured</span></h3>

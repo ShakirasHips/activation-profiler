@@ -35,13 +35,17 @@ function inline(s) {
   const codes = [];
   // Code spans first (an unclosed one runs to the end), kept out of the other rules.
   s = s.replace(/`([^`\n]*)(`|$)/g, (_, c) => `${codes.push(c) - 1}`);
+  // Links to the web ([words](https://...)), kept out of the rules for emphasis (an address has underscores).
+  const links = [];
+  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]*)\)/g, (_, words, to) => `\uE010${links.push([words, to]) - 1}\uE011`);
   s = esc(s)
     .replace(/\*\*(?=\S)([^*]*?\S)\*\*/g, '<strong>$1</strong>')
     .replace(/__(?=\S)([^_]*?\S)__/g, '<strong>$1</strong>')
     .replace(/(^|[^*\w])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?!\*)/g, '$1<em>$2</em>')
     .replace(/(^|[^\w])_(?=[^\s_])([^_\n]*?[^\s_])_(?![\w])/g, '$1<em>$2</em>')
     .replace(/\*\*(?=\S)([^*]*)$/, '<strong>$1</strong>');
-  return s.replace(/(\d+)/g, (_, k) => `<code>${esc(codes[k])}</code>`);
+  s = s.replace(/(\d+)/g, (_, k) => `<code>${esc(codes[k])}</code>`);
+  return s.replace(/\uE010(\d+)\uE011/g, (_, k) => `<a href="${esc(links[k][1])}" target="_blank" rel="noopener noreferrer">${esc(links[k][0])}</a>`);
 }
 
 // A list starting at line i, with its items at `indent`: items of one kind (numbered or not), lines indented

@@ -369,6 +369,15 @@ file's "Current state" if that changes.
   again), a patch for 6; so a model alone is asked again from the request unless an error was thrown (released
   2026-11-18, front end 3d19780, Release front-end 44178326059). A mend package for the 4B (774 checked repairs, rank 2)
   mends 5 of the 89, the 4B alone in the same form 12: it learnt to copy the page (*A mend package*; not published).
+- **The web through a relay** (2026-11-18, in the page behind a relay that the site doesn't have yet; `docs/chat.md`,
+  *Reading other sites through a relay* and *The Web switch*): a page can't read another site, so a relay fetches it
+  (`scripts/relay.mjs`, this machine only), `chat/web-read.js` makes a shop page a numbered list (things for sale,
+  search box, links) and `chat/web-browse.js` has the model browse a line a step (FIND, OPEN, GO n, TYPE n, ANSWER),
+  its answer's prices held against the pages read. 7 of 13 shops readable (from here and from a Lambda in Sydney
+  alike; the test stack is deleted); the 4B answers five of six tasks in 2 to 9 s in the real chat. **Web** in the
+  settings shows only with a relay (`?relay=<address>`), off by default. With Req check on, the answer is judged against
+  a list of what was asked and a record the page writes of what it gave and read, and sent back to look when
+  something isn't met (*The request check on the web*): the first use of the two views outside code.
 - **Packages:** Qwen3.5's own since 2026-11-02: 13 (law, held back at first after reading its answers and a
   10-question fact check, went out in `site-20261101-2241`; the fact check on all 50 found that was noise), rank 2 on every matrix (0.80 MB at 4 bits), 2,000 steps on the
   teacher's answers with format instructions, no DPO yet (`runs/packs-q35`). On 550 typed questions they cut Qwen's

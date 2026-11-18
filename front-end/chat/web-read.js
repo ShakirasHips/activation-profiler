@@ -116,7 +116,7 @@ export function readPage(html, url, { status = 200, most = 6000, products: mostP
   const targets = [null];
   const lines = [`Page: ${title || url}`, `Address: ${url}`];
   if (blocked) lines.push(`The site would not show this page to us: ${blocked}.`);
-  const bare = !blocked && !found.length && tidy(doc.body?.textContent).length < 400;
+  const bare = !blocked && !found.length && tidy(doc.body?.textContent).length < 400 && (doc.body?.querySelectorAll('a[href]').length ?? 0) < 3;
   if (bare) lines.push('This page is built by its scripts, which we don\'t run: nothing on it can be read.');
   const number = (t) => targets.push(t) - 1;
   const money = (p) => p.shown ?? `${p.currency && !/^(AUD|USD)$/i.test(p.currency) ? `${p.currency} ` : '$'}${Number.isInteger(p.price) ? p.price : p.price.toFixed(2)}`;

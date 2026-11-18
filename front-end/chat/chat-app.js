@@ -4,7 +4,7 @@
 // `<meta name="router" content="device">` where there is no POST /route: vite.config.mjs, deploy/deploy-hf.sh).
 import { blocksOf, groupsOf, handOver, idOf } from '../code/web-code.js';
 import { checkPage, pageToCheck, runChecks, scriptOf, scriptToCheck, slipOf } from '../code/page-check.js';
-import { JUDGE_SYSTEM, JUDGE_SYSTEM_SCRIPT, LIST_SYSTEM, LIST_SYSTEM_SCRIPT, TEST_SYSTEM, TEST_SYSTEM_SCRIPT, World, failedTests, feedbackOf, judgeAsk, listAsk, parseList, parseTests, parseVerdicts, testAsk, withChecks } from '../code/world.js';
+import { JUDGE_SYSTEM, JUDGE_SYSTEM_SCRIPT, JUDGE_SYSTEM_WEB, LIST_SYSTEM, LIST_SYSTEM_SCRIPT, LIST_SYSTEM_WEB, judgeAskWeb, TEST_SYSTEM, TEST_SYSTEM_SCRIPT, World, failedTests, feedbackOf, judgeAsk, listAsk, parseList, parseTests, parseVerdicts, testAsk, withChecks } from '../code/world.js';
 import { headDuck } from '../guesser/head-duck.js';
 import { pickScene } from './duck.js';
 import { intro } from './intro.js';
@@ -18,6 +18,7 @@ import { TalkScreen } from './talk-screen.js';
 import { Voice } from './voice.js';
 import { pageFacts, watchBattery } from './tools.js';
 import { Timers } from './timers.js';
+import { browse, wantsWeb, webTask } from './web-browse.js';
 
 // The documents' own fonts (a display serif and a script), loaded in the background: a document made before they are
 // in uses Times in their place.
@@ -128,6 +129,9 @@ let memo = null;
 // the next visit (remember()), whose first frame is drawn that way, so the heading doesn't jump a line when this
 // comes (it did, 40-250 ms after the page opened: a layout shift of 0.12).
 let alone = document.documentElement.hasAttribute('data-alone');
+// The relay other sites are read through (null: none), and whether a browsing turn was stopped.
+let relay = null, webStop = false;
+const whenReady = [];
 // Whether a model answering alone writes its documents in the layout schema: not where its base.json entry says
 // `"schema": false` (the 2B, 2026-11-08: given the schema's note it copied the note's slots into 83 of 235 documents,
 // "<a line under it>"; it keeps the documents of before until it has a documents package of its own).
@@ -152,6 +156,7 @@ function describeModel(b) {
   const k = document.querySelector('.kicker');
   if (kicker && (k.dataset.text ?? k.textContent) !== kicker) k.textContent = kicker;
   alone = b.packages === false;
+  if (!relay && b.relay) setRelay(String(b.relay));
   document.documentElement.toggleAttribute('data-alone', alone);
   $('packages').checked = packsOn();
   // Until the worker says this model has packages of its own (`own`).
@@ -1749,6 +1754,9 @@ function ask(text, { again = false, id: given = null, enough = false, tried = nu
     startLoad();
     showLoad(true);
   }
+  // A question to go to the web for (web-browse.js), with the Web switch on: the model browses through the relay,
+  // a line at a time beside the conversation, and what it answers is the reply.
+  if (given === null && !spoken && !current.doc && !tried && webOn() && wantsWeb(text)) return void browseTurn(id, text, route, reply);
   // Only the look of the document before changed: it is laid out again from that reply, with no model (and so also
   // while the model loads).
   // (Undone: the reply before the last change.)
@@ -1965,6 +1973,7 @@ function onWorker({ data: m }) {
     showPackages();
   } else if (m.type === 'ready') {
     ready = true;
+    for (const go of whenReady.splice(0)) go();
     endLoad();
     say('The model is ready.');
     speed.device(m);
@@ -2140,7 +2149,7 @@ function onWorker({ data: m }) {
     const rate = m.writeMs > 0 && wrote > 1 ? `writing ${((1000 * (wrote - 1)) / m.writeMs).toFixed(1)}/s` : `(${((1000 * m.tokens) / m.ms).toFixed(1)}/s)`;
     // With Think on Auto, whether the model chose to think, and how long the choice took.
     const judged = m.judgeMs ? ` · thinking ${m.thought ? 'chosen' : 'skipped'} in ${(m.judgeMs / 1000).toFixed(1)} s` : '';
-    stats.textContent = m.restyled ? 'Laid out again from the reply before' : `${m.tokens} tokens${m.thought ? ` (+${m.thought} thinking)` : ''} in ${(m.ms / 1000).toFixed(1)} s${m.writeMs > 0 ? ' · ' : ' '}${rate}${judged}${m.used ? ` · context ${Math.min(100, Math.round((100 * m.used) / m.context))}% full` : ''}`;
+    stats.textContent = m.browsed ? m.note : m.restyled ? 'Laid out again from the reply before' : `${m.tokens} tokens${m.thought ? ` (+${m.thought} thinking)` : ''} in ${(m.ms / 1000).toFixed(1)} s${m.writeMs > 0 ? ' · ' : ' '}${rate}${judged}${m.used ? ` · context ${Math.min(100, Math.round((100 * m.used) / m.context))}% full` : ''}`;
     meta.append(stats);
     if (m.text) meta.append(copyButton(m.text));
     const slow = !m.restyled && speed.add(m.tokens, current.firstAt);
@@ -2251,7 +2260,10 @@ $('input').addEventListener('input', () => {
   $('input').style.height = '';
   $('input').style.height = `${$('input').scrollHeight}px`;
 });
-$('stop').onclick = () => send({ type: 'stop' });
+$('stop').onclick = () => {
+  webStop = true;
+  send({ type: 'stop' });
+};
 // Esc stops a reply being written (not over the talk screen or the chats, which Esc closes); / goes to the question
 // box from anywhere that isn't a text box.
 addEventListener('keydown', (e) => {
@@ -2450,6 +2462,68 @@ $('followups').onchange = () => {
     suggestions = null;
   }
 };
+// The Web switch (web-browse.js): there only where the site has a relay (base.json's `relay`, or `?relay=<address>`
+// for this browser, a relay on this machine only, `?relay=0` to forget it), and off until turned on: with it on, the pages the model asks for are
+// fetched through the relay, the one thing here that leaves the device.
+function setRelay(address) {
+  relay = address;
+  $('web-l').hidden = !relay;
+}
+const webOn = () => !!relay && $('web').checked;
+try {
+  const q = new URLSearchParams(location.search).get('relay');
+  // From the address, only a relay on this machine: a link mustn't be able to point someone's browser at a relay of
+  // a stranger's (the site's own comes from base.json).
+  const local = (a) => { try { return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(a).hostname); } catch { return false; } };
+  if (q !== null) q !== '0' && local(q) ? localStorage.setItem('chat-relay', q) : localStorage.removeItem('chat-relay');
+  setRelay(localStorage.getItem('chat-relay') ?? relay);
+  $('web').checked = localStorage.getItem('chat-web') === 'on';
+} catch {}
+$('web').onchange = () => {
+  try {
+    localStorage.setItem('chat-web', $('web').checked ? 'on' : 'off');
+  } catch {}
+};
+async function browseTurn(id, text, route, reply) {
+  const started = performance.now();
+  webStop = false;
+  route.textContent = 'On the web…';
+  // The first question may come while the model loads: the steps wait for it.
+  if (!ready) await new Promise((go) => whenReady.push(go));
+  if (current?.id !== id) return;
+  // With the request check on (a model answering alone): what was asked is held as a list, the answer is judged
+  // against what was recorded while browsing, and with something not met the model goes on looking.
+  let world = null;
+  const check = WORLD_ON && alone ? {
+    list: async (task) => {
+      world = worlds.get(HELD) ?? worlds.set(HELD, new World()).get(HELD);
+      world.hold(parseList(await sideAsk(LIST_SYSTEM_WEB, `Request: ${task}`, 200), 5), text);
+      return world.live();
+    },
+    judge: async (expectations, claims) => parseVerdicts(await sideAsk(JUDGE_SYSTEM_WEB, judgeAskWeb(expectations, claims), 20 * expectations.length), expectations.length),
+  } : null;
+  const r = await browse(webTask(text), { relay, ask: sideAsk, check, stopped: () => webStop || current?.id !== id, onStep: (words) => { if (current?.id === id) route.textContent = `On the web: ${words}`; } });
+  if (current?.id !== id) return;
+  const pages = r.seen.length;
+  // What it did, a line a step, on the line above the reply (its tooltip).
+  route.title = r.did.map((d, i) => `${i + 1}. ${d}`).join('\n');
+  route.textContent = r.unreachable ? 'On the web: the relay gave no answer.' : r.answer === null ? 'On the web: nothing found.' : `On the web: ${pages} page${pages === 1 ? '' : 's'} read through the relay.`;
+  onWorker({ data: { type: 'done', id, text: r.text, tokens: 0, ms: performance.now() - started, restyled: true, browsed: true, note: `${r.did.length} step${r.did.length === 1 ? '' : 's'} on the web in ${((performance.now() - started) / 1000).toFixed(1)} s` } });
+  if (!r.check) return;
+  // The request check's line under the reply, its list with a mark each, and the run in the claims database.
+  const { expectations, verdicts, claims, answers } = r.check;
+  const met = verdicts.filter((v) => v === 'met').length;
+  const note = Object.assign(document.createElement('span'), { className: 'page-check', textContent: `Answer checked: ${met} of ${expectations.length} things asked for seen${answers > 1 ? `, after ${answers} answers` : ''}` });
+  note.title = expectations.map((e, i) => `${{ met: '✓', 'not met': '✗', unseen: '?' }[verdicts[i]]} ${e}`).join('\n');
+  // (The reply's footer is put under it once its words have been typed out; the list's box goes in after that.)
+  const footer = lastMeta;
+  footer?.append(note);
+  const store = { expectations, verdicts, claims, tests: [] };
+  recordRun({ request: text, n: answers, kind: 'web', claims, errors: [], works: true, why: 'answered from the web', expectations, verdicts, tests: [] });
+  showClaims();
+  for (let i = 0; i < 600 && footer && !footer.isConnected; i++) await new Promise((go) => setTimeout(go, 50));
+  if (footer?.isConnected && reply.contains(footer)) showStore(reply, world, store);
+}
 // The timers the model sets (tools.js's timer), kept and rung here.
 const timers = new Timers($('timers'));
 // The tools switch (tools.js: the time, this device's details), on unless turned off before.

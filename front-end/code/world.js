@@ -35,6 +35,26 @@ export const LIST_SYSTEM_SCRIPT = [
 ].join('\n');
 export const JUDGE_SYSTEM_SCRIPT = 'You check a small JavaScript program against a list of things it must do. You are given what it printed when it was run. For each numbered expectation answer on its own line with its number and one of: MET (what was printed shows it happens), NOT MET (what was printed shows it doesn\'t happen, or an error was printed where it should have happened), CAN\'T TELL (nothing printed is about it). Nothing else.';
 
+// For something found on the web (chat/web-browse.js): the list is of what the answer must show, and it is judged
+// against the answer and what the page recorded while the model browsed (what it cites and on which site, the sites
+// read, a price that was on none of them), not against the model's word for it.
+export const LIST_SYSTEM_WEB = [
+  'You write acceptance checks for things found on the web. Given what a person asked for, list what the answer must show for the request to be met.',
+  'One short plain sentence a line, 2 to 5 lines, no numbering, nothing else. Each sentence states one thing that can be checked in the answer: what kind of thing it is, which shop or site it is from, a limit on its price, that a price is given, that a link is given. Only what the person asked for: add nothing.',
+  '',
+  'Example request: Find me running shorts from Nike under $60.',
+  'The answer names a pair of running shorts.',
+  'The shorts are from Nike.',
+  'The price given is under $60.',
+  'The answer gives a link to the shorts.',
+  '',
+  'Example request: What are the opening hours of the city library?',
+  'The answer gives opening hours.',
+  'The hours are the city library\'s.',
+].join('\n');
+export const JUDGE_SYSTEM_WEB = 'You check an answer found on the web against a list of things it must show. You are given the answer and what was recorded while browsing: what the answer cites and the site each is on, the sites read, and any price that was on no page read. For each numbered expectation answer on its own line with its number and one of:\nMET: the answer or the record shows it.\nNOT MET: the answer or the record shows otherwise (it must be from one shop and what is cited is on another site; the price must be under a limit and the price given is over it; a link is needed and nothing is cited; the answer says it could not find the thing).\nCAN\'T TELL: neither shows it.\nNothing else.';
+export const judgeAskWeb = (expectations, claims) => `What was recorded:\n${claims.join('\n')}\n\nExpectations:\n${expectations.map((e, i) => `${i + 1}. ${e}`).join('\n')}`;
+
 /** What is asked for the list: the request alone, or with the expectations held (a follow-up alone, "make it stop at
  *  10 instead", doesn't say what the page is). */
 export function listAsk(held, request, script = false) {

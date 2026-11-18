@@ -2434,3 +2434,39 @@ sees the host and not the page), limits a user. From a data centre (the same rel
 behind a function URL and a key, `runs/build/relay/aws/relay-test.yaml`, made for the test and deleted after it): the
 same 7 shops readable, the same 3 refusing with 403, ASOS and Big W timing out; so those that refuse do so for the
 fetch not being a browser, not for where it comes from (one run, one address, a dozen requests).
+
+**The Web switch** (2026-11-18; `chat/web-browse.js`, in the page, not released: the site has no relay). With a
+relay set (base.json's `relay`, or `?relay=<address>` for a browser, taken only if it is on this machine so that a
+link can't point someone at a stranger's relay, `?relay=0` to forget it) the settings show
+**Web**, off until turned on. With it on, a message to go to the web for (`wantsWeb`: it starts with `/web`, names a
+site, or asks to find, buy, look up or price something; never one for a document) isn't sent to the model as a
+question: the model browses (`browse`), a line a step beside the conversation (`sideAsk`, the base alone, greedy; up
+to 8 steps; the same address isn't fetched twice, the model is told it has seen it), the line above the reply says
+what it is doing ("On the web: Reading target.com.au…", its tooltip the steps), and its answer is the reply: each
+[n] it cites becomes a link named by its site, a price that was on no page read gets "Not confirmed: … was on no page
+I read", and the sites read are listed. Stop ends it; a first question waits for the model to load. Replies now
+render `[words](https://…)` as links (`md.js`; they open in a new tab). In the real chat with the 4B on the GPU
+(`scripts/web_chat.mjs`, the local relay) the six tasks take 2 to 9 seconds and 1 to 3 steps: five answer what was
+asked from a page read (men's shorts under $40: Champion at Myer, $23.99; linen shorts at Target $35; Baggies $99;
+Nike Miler $44; the library's hours) and one answers from the wrong shop (asked for The Iconic's cheapest, it opened
+"iconic.com.au", which isn't the shop, searched, and gave Factorie's). Without the switch the same 4B answered
+"between AUD $45.00 and $85.00" for Target's linen shorts and "$119" for the Baggies, from nothing. On the CPU a step
+is about 30 seconds (it reads 1,500 tokens of page each time). What a release needs: a relay of the site's own, which
+is a new public endpoint anyone could fetch through (limits on who and how much, and the tunnel design if the relay
+isn't to see the pages).
+
+**The request check on the web** (2026-11-18; `browse`'s `check`, `claimsOf`; `code/world.js`'s `LIST_SYSTEM_WEB`,
+`JUDGE_SYSTEM_WEB`). With Req check on (a model answering alone), a web question's two views: the model lists what
+the answer must show ("The shorts are from Target Australia.", "The answer gives a link to the shorts."), held with
+the chat as a page's list is; when it answers, the page records what happened in lines of its own (what the answer
+says, each link it gives with the thing's name, price and site, the sites read, a price that was on no page read);
+the model judges each line of the list against the record; and with something not met it is sent back to look, up to
+two more answers while each meets more than the one before, the one that met most being the reply. Under the reply:
+"Answer checked: 3 of 4 things asked for seen", the list with a mark each, and the run in the Claims box. Going
+round in circles (the same address asked for twice running) the model is made to answer from what it has. The six
+tasks in the real chat with the 4B on the GPU: five are judged all met (3 of 3, 4 of 4, 4 of 4, 4 of 4, 2 of 2) and
+are right as read here, in 3 to 8 seconds; the sixth (The Iconic's cheapest, answered from Factorie) is judged 2 of
+4, sent back, and comes back no closer, so the check says so under the reply but the model doesn't mend it. In a run
+on the CPU (other numbers, other first steps) the check also judged a "sorry, I cannot find" answer 0 of 4. Its misses
+seen: "cheapest" can't be known from a page not sorted, and an expectation the request never made ("does not include
+prices from other countries") is listed and called met.
