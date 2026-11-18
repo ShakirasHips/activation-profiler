@@ -59,7 +59,7 @@
     </div>
   </header>
 
-  <div class="filters" id="filters" aria-label="Show"><button data-f="" aria-pressed="true">All <span class="muted">41</span></button><button data-f="live" aria-pressed="false">On the site <span class="muted">16</span></button><button data-f="no" aria-pressed="false">Didn't help <span class="muted">18</span></button><button data-f="open" aria-pressed="false">Unsettled <span class="muted">3</span></button><button data-f="built" aria-pressed="false">Measured <span class="muted">4</span></button></div>
+  <div class="filters" id="filters" aria-label="Show"><button data-f="" aria-pressed="true">All <span class="muted">42</span></button><button data-f="live" aria-pressed="false">On the site <span class="muted">16</span></button><button data-f="no" aria-pressed="false">Didn't help <span class="muted">19</span></button><button data-f="open" aria-pressed="false">Unsettled <span class="muted">3</span></button><button data-f="built" aria-pressed="false">Measured <span class="muted">4</span></button></div>
 
   <section class="group">
     <h2>Teaching the model to write programs</h2>
@@ -79,6 +79,10 @@
     <article class="exp" data-s="no">
       <h3>Showing the model what went wrong <span class="chip s-no">Didn't help</span></h3>
       <p>When a page fails, the natural fix is to hand the model its page and what went wrong. Measured on the 4B: of 89 pages that failed, asking again from the request alone, telling it nothing, gave a working page for 35. Handing back the failed page with what went wrong gave 20, and asking only for the lines to change gave 6. With its own page in front of it the model writes nearly the same page again (82% of the lines) and it fails the same way; a fresh start doesn&#x27;t. Only after a real error message, which says where to look, were the two level. The chat now asks again from scratch unless there was an error.</p>
+    </article>
+    <article class="exp" data-s="no">
+      <h3>A package trained to mend <span class="chip s-no">Didn't help</span></h3>
+      <p>If the model can&#x27;t use what went wrong untrained, teach it: a package for the 4B trained on 696 failed pages, each with what went wrong and a repair that was checked to work. It learnt its lessons well by the usual score and mended fewer pages than before: 5 of 89, against 12 without it and 35 for simply asking again. A repair is nine-tenths the same as the page it repairs, so what the package mostly learnt was to copy the page out, a little more faithfully. The lines that change are too small a part of the lesson.</p>
     </article>
     <article class="exp" data-s="built">
       <h3>Asking four times and keeping one that works <span class="chip s-built">Measured</span></h3>

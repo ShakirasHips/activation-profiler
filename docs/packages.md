@@ -1210,6 +1210,23 @@ evidence rewrite, then a fresh one, then the evidence again). Not measured: the 
 the whole page again" with the list marked), which shows the model its page too and has no probe to score it, and
 the 0.8B's web packages, which were trained on mending.
 
+**A mend package** (2026-11-18; `runs/logs/mend-pack.sh`, `runs/build/mend/packs/mend-r2`, not published) made it
+worse. Its data: the 774 repairs of the 0.8B's failing programs that the probe kept (*More steps, and the package's
+own failures repaired*, Qwen3-8B's; a repair shares 87% of its lines with the program it repairs, median), each as
+one message (the request, what went wrong in the chat's words, the page) and the repair; 696 to train on, 78 held
+out (`mend_arms.mjs data`). Rank 2 on the 4B, 3,000 steps, 45 minutes: held-out perplexity 1.166 -> 1.038, test
+1.160 -> 1.005. On the same 89 failed pages, asked in that one message:
+
+| second try | works, of 89 | lines shared with the first answer | failing the same way |
+|---|---|---|---|
+| the 4B alone, the one-message form | 12 | 86% | 66 of 77 |
+| the mend package | 5 | 92% | 79 of 84 |
+
+(Blind 35, the evidence in three turns 20, above.) The package learnt what the loss was made of: nine lines in ten
+of a repair are the failed program's own, so copying is nearly all of a perplexity of 1.005, and it copies better
+and changes less. The few lines that matter carry almost none of the loss. Whatever teaches mending has to put the
+loss on what changes (the repairs as patches, say), not on the page written out again; not tried.
+
 **A package as whole blocks** (`pack-train --blocks 10,11,12,13`, `Package::with_blocks`; 2026-11-11, a pilot, scored in
 Rust only: the page can't load one and `pack-publish` isn't taught it). The feed-forward matrices (gate, up, down) of
 the layers named are changed whole, the other matrices at `--rank` (0: not at all). A whole matrix's change is stored

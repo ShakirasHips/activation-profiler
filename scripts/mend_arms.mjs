@@ -11,6 +11,8 @@
 //   node scripts/mend_arms.mjs first <requests.jsonl> <out folder> [port]     the first answers (0.1), then the probe
 //   node scripts/mend_arms.mjs arms <out folder> [port]                        the three second tries, then the probe
 //   node scripts/mend_arms.mjs table <out folder>                              the counts
+//   node scripts/mend_arms.mjs data <map.jsonl> <kept.jsonl> <data folder>     the mend package's conversations
+//   ARMS=one (the model alone) or ARMS=mend (a server with the mend package): the mend asked in one message
 //
 // Every step keeps what it has written: run again, it goes on from there. The endpoint is chat-serve's.
 import { execFileSync } from 'node:child_process';
@@ -60,6 +62,9 @@ function feedback(parts, w, patch) {
   const { head, tail } = wrong(w);
   return patch ? `${head} Please fix it.\n\n${blocksOf(parts)}${tail}\n\n${PATCH_FORM}` : `${head} Please fix it and give me the whole corrected code.\n\n${blocksOf(parts)}${tail}`;
 }
+
+/** The mend asked in one message, as the mend package is trained on it: the request, then the feedback with the page. */
+const oneAsk = (question, parts, w) => `I asked for this: ${question}\n\n${feedback(parts, w, false)}`;
 
 /** A patch reply's blocks, [{search, replace}]. */
 export function patchesOf(text) {
@@ -112,6 +117,10 @@ if (cmd === 'first') {
     // The evidence as freely as the blind try is written: is it the evidence that holds a rewrite to the first answer, or 0.1?
     warm: (r) => [[{ role: 'user', content: r.question }, { role: 'assistant', content: r.answer }, { role: 'user', content: feedback(r.parts, r.w, false) }], 0.7, 2],
   };
+  // The one-message form, by the model alone (`one`) and with the mend package (`mend`: another server, with --pack).
+  arms.one = arms.mend = (r) => [[{ role: 'user', content: oneAsk(r.question, r.parts, r.w) }], 0.1, 1];
+  const only = process.env.ARMS ? process.env.ARMS.split(',') : ['blind', 'evidence', 'patch', 'warm'];
+  for (const k of Object.keys(arms)) if (!only.includes(k)) delete arms[k];
   for (const r of set) {
     for (const [name, make] of Object.entries(arms)) {
       const out = `${dir}/${name}.jsonl`;
@@ -130,9 +139,24 @@ if (cmd === 'first') {
     }
   }
   for (const name of Object.keys(arms)) probe(`${dir}/${name}.jsonl`);
+} else if (cmd === 'data') {
+  // The mend package's conversations: web_repair.py's map ({question, failed, why}) and the teacher's repairs the
+  // probe kept ({messages}), as the one-message mend and its repair; every `held`th goes to eval.jsonl.
+  const [map, kept, dir, held = '10'] = args;
+  const failed = new Map(rows(map).map((r) => [r.question, r]));
+  const out = { train: [], eval: [] };
+  let n = 0;
+  for (const c of rows(kept)) {
+    const q = c.messages[0].content, f = failed.get(q), parts = f && pageToCheck(f.failed);
+    if (!parts) continue;
+    const w = { why: f.why, console: f.console ?? [] };
+    out[n++ % Number(held) === 0 ? 'eval' : 'train'].push(JSON.stringify({ messages: [{ role: 'user', content: oneAsk(q, parts, w) }, { role: 'assistant', content: c.messages.at(-1).content }] }));
+  }
+  for (const k of ['train', 'eval']) writeFileSync(`${dir}/${k}.jsonl`, out[k].join('\n') + '\n');
+  console.log(`${out.train.length} to train on, ${out.eval.length} held out, in ${dir}`);
 } else if (cmd === 'table') {
   const [dir] = args;
-  const names = ['blind', 'evidence', 'patch', 'warm'].filter((n) => existsSync(`${dir}/${n}.jsonl`));
+  const names = ['blind', 'evidence', 'patch', 'warm', 'one', 'mend'].filter((n) => existsSync(`${dir}/${n}.jsonl`));
   const got = Object.fromEntries(names.map((n) => [n, rows(`${dir}/${n}.jsonl`).map((r, k) => ({ ...r, w: rows(`${dir}/${n}-why.jsonl`)[k] }))]));
   const firstWhy = rows(`${dir}/first-why.jsonl`);
   const ids = got.blind.map((r) => r.i).filter((i) => names.every((n) => got[n].some((r) => r.i === i)));
@@ -145,7 +169,7 @@ if (cmd === 'first') {
     const of = ids.filter((i) => kind(i) === k);
     console.log(`  first answer failed by "${k}" (${of.length}): ${names.map((n) => `${n} ${of.filter((i) => works(n, i)).length}`).join(', ')}`);
   }
-  for (const [a, b] of [['evidence', 'blind'], ['patch', 'blind'], ['patch', 'evidence'], ['warm', 'blind'], ['warm', 'evidence']].filter((p) => p.every((n) => names.includes(n)))) {
+  for (const [a, b] of [['evidence', 'blind'], ['patch', 'blind'], ['patch', 'evidence'], ['warm', 'blind'], ['warm', 'evidence'], ['one', 'evidence'], ['mend', 'one'], ['mend', 'blind']].filter((p) => p.every((n) => names.includes(n)))) {
     const only = (x, y) => ids.filter((i) => works(x, i) && !works(y, i)).length;
     console.log(`  ${a} works where ${b} doesn't: ${only(a, b)}; ${b} where ${a} doesn't: ${only(b, a)}`);
   }

@@ -366,7 +366,9 @@ file's "Current state" if that changes.
   is off by default for a model answering alone (`chat-packages-own`; the 0.8B's switch, `chat-packages`, stays on).
   Measured 2026-11-18 (`scripts/mend_arms.mjs`; `docs/packages.md`, *Does the evidence help?*): of the 4B's 89 failed
   pages a second try told nothing works for 35, one shown the page and what went wrong for 20 (it writes the same page
-  again), a patch for 6; so a model alone is asked again from the request unless an error was thrown (not released yet).
+  again), a patch for 6; so a model alone is asked again from the request unless an error was thrown (released
+  2026-11-18, front end 3d19780, Release front-end 44178326059). A mend package for the 4B (774 checked repairs, rank 2)
+  mends 5 of the 89, the 4B alone in the same form 12: it learnt to copy the page (*A mend package*; not published).
 - **Packages:** Qwen3.5's own since 2026-11-02: 13 (law, held back at first after reading its answers and a
   10-question fact check, went out in `site-20261101-2241`; the fact check on all 50 found that was noise), rank 2 on every matrix (0.80 MB at 4 bits), 2,000 steps on the
   teacher's answers with format instructions, no DPO yet (`runs/packs-q35`). On 550 typed questions they cut Qwen's

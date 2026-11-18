@@ -2409,3 +2409,28 @@ for a model that answers alone (`chat-packages-own`) and starts off there (the u
 by default"; with its JavaScript package the 4B answered a console program's every level as an HTML page): the 4B
 uses its own package only once the switch is turned on. The 0.8B's stays on by default.
 
+
+**Reading other sites through a relay** (2026-11-18, a prototype on this machine; nothing of it is in the page or
+deployed). A page can't read another site (the browser's same-origin rule), so the model can't browse from the chat.
+The prototype: a relay (`scripts/relay.mjs`: `GET /fetch?url=`, this machine only, http and https, no private
+addresses, 3 MB, 15 s, no cookies) fetches the address and gives the bytes back with the header that lets a page read
+them, and the chat's reader (`chat/web-read.js`, `readPage`) makes of the HTML, which is never run, a numbered list for
+the model: the things for sale (from the page's data, JSON-LD or a framework's state, and from its layout: a price,
+the box round it with a link, that box's name), a search box (a GET form), the links that lead on (the page's own
+before its menus) and some text, in 4,500 to 6,000 characters where the page is 0.8 to 2.4 MB. It says when a site
+refused us (`blockedBy`) and when a page is built by its scripts. On a search for "shorts" at 13 shops
+(`scripts/relay_shops.mjs`, from this desk, a home connection): 7 give five or more things for sale (The Iconic 42,
+Target 45, Amazon 42, Nike 20, Patagonia 16, Cotton On 13, Chubbies 7), 4 refuse (Kmart, Uniqlo and eBay with 403,
+ASOS drops the connection: they tell Node's fetch from a browser) and 2 are built by scripts (Big W, Gymshark).
+DuckDuckGo's plain page reads as links. The 4B browsing with it (`scripts/relay_agent.mjs`, `runs/logs/relay-agent.sh`:
+each step it sees the task, what it has done and the page, and says one line, FIND, OPEN, GO n, TYPE n words or
+ANSWER; the answer's prices are then held against the pages it read and its [n] become addresses) answered all six
+tasks tried in 1 to 6 steps and 2 to 6 seconds, and no price in an answer was one it hadn't read. Two are what was
+asked with the product's own link (linen shorts at Target $35, Nike running shorts $44), two are right from the search
+page's own lines (Patagonia Baggies $99, a library's hours), one names a real pair and price but "cheapest" of 20
+shown, unsorted, and one, after a shop answered "too many requests", gave search results' titles ("under $40") as
+prices. Not built: the relay for the site (a tunnel that carries the page's own encrypted connection, so the relay
+sees the host and not the page), limits a user. From a data centre (the same relay as a Lambda function in Sydney
+behind a function URL and a key, `runs/build/relay/aws/relay-test.yaml`, made for the test and deleted after it): the
+same 7 shops readable, the same 3 refusing with 403, ASOS and Big W timing out; so those that refuse do so for the
+fetch not being a browser, not for where it comes from (one run, one address, a dozen requests).
