@@ -25,7 +25,7 @@ Everything runs from this folder; every path in commands and defaults is relativ
 | `front-end/packages/` | The packages page: every published package and its scores, and a box that routes a question. |
 | `front-end/experiments/` | The experiments page: everything tried, what each measured, and whether it shipped. Written by hand: a result worth telling goes in here in the same change as its docs. |
 | `front-end/code/` | The code page: HTML, CSS and JS in an editor beside the page they make, opened beside the chat (over it on a phone). |
-| `front-end/extension/` | The tiny-ai web extension: fetches other sites' pages for the chat's Web switch in the visitor's own browser (`docs/chat.md`, *The web extension*). Not in any store yet. |
+| `front-end/extension/` | The tiny-ai web extension: fetches other sites' pages for the chat's Web switch in the visitor's own browser (`docs/chat.md`, *The web extension*). Signed by Mozilla (its `.xpi`, which the site serves to Firefox); not in the Chrome Web Store yet. |
 | `front-end/embedder/` | The router's embedding model (`model.bin`) and its reader, run on the device. |
 | `front-end/viewer/` | The profile report's HTML template (`report` builds it in). |
 | `data/` | Training and evaluation text, domain conversations, the teacher's answers and its scripts. |

@@ -22,7 +22,9 @@ const BUILT = ONLY ? PAGES.filter((p) => ONLY.includes(pageOf(p))) : PAGES;
 const AS_THEY_ARE = ['favicon.svg', 'favicon.ico', 'apple-touch-icon.png', 'og.png', 'robots.txt', 'sitemap.xml', 'fonts/OFL.txt',
   // (The documents' fonts' licences, beside the fonts they ship: chat/doc-fonts.js.)
   'chat/fonts/OFL-DMSerifDisplay.txt', 'chat/fonts/OFL-GreatVibes.txt',
-  'sw.js', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
+  'sw.js', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png',
+  // (The tiny-ai web extension as Mozilla signed it, which Firefox installs from here: base.json's webExtension.)
+  'extension/tiny-ai-web-0.1.0.xpi'];
 
 // Vite moves stylesheets to the end of <head>, after each page's own <style>, which then loses to site.css where
 // both set something. So they go back before the head's first script, where the sources have them.

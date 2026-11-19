@@ -2493,7 +2493,12 @@ headless Chromium. Firefox runs no content script whose match names a port (`htt
 answer and the dialog stayed), so the manifest's matches are `http://localhost/*` and `http://127.0.0.1/*` and
 `bridge.js` holds the local site to ports 8787 and 8788 itself. To
 publish: Mozilla's signing of the file (unlisted, automatic) and a Chrome Web Store listing, both under the user's
-accounts, then `webExtension` in base.json.
+accounts, then `webExtension` in base.json. Signed by Mozilla on 2026-11-19 (0.1.0, unlisted; `set -a; . ~/.amo; set
++a; npx web-ext sign --source-dir front-end/extension --channel unlisted --artifacts-dir runs/build/extension`, the
+key in `~/.amo`): the signed file is `front-end/extension/tiny-ai-web-0.1.0.xpi`, which the build copies as it is and
+the deploy serves as `application/x-xpinstall`, and `runs/site/models/base.json` names it (`webExtension.firefox`,
+written by hand: `chat-export` writing the first model anew would drop it). So Firefox shows the Web switch and its
+dialog's button installs the extension; Chrome and Edge show nothing until the store has it.
 
 #### A card of the page under the answer
 

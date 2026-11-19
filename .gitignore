@@ -50,3 +50,4 @@
 /data/ww2-test/
 /data/domain-facts/
 __pycache__/
+.amo-upload-uuid

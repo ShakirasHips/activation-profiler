@@ -43,6 +43,7 @@ type_of() {
     *.ttf) echo font/ttf ;;
     *.txt) echo "text/plain; charset=utf-8" ;;
     *.webmanifest) echo application/manifest+json ;;
+    *.xpi) echo application/x-xpinstall ;;
     *) echo application/octet-stream ;;
   esac
 }
