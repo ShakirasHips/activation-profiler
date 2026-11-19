@@ -28,7 +28,9 @@ export const SHOPS = [
   ['ebay.com.au', `https://www.ebay.com.au/sch/i.html?_nkw=${q}`],
 ];
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const browser = await chromium.launch();
+  // relay "extension": the tiny-ai web extension (front-end/extension), loaded into the browser from its folder.
+  const EXT = relay === 'extension', folder = new URL('../front-end/extension', import.meta.url).pathname;
+  const browser = EXT ? await chromium.launchPersistentContext('', { channel: 'chromium', args: [`--disable-extensions-except=${folder}`, `--load-extension=${folder}`] }) : await chromium.launch();
   const page = await browser.newPage();
   await page.goto(site);
   const res = [];
@@ -37,10 +39,14 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       const { readPage } = await import('/chat/web-read.js');
       const started = performance.now();
       try {
-        const got = await fetch(`${relay}${relay.includes('?') ? '&' : '/fetch?'}url=${encodeURIComponent(url)}`);
-        if (!got.ok) return { error: decodeURIComponent(got.headers.get('x-relay-error') ?? String(got.status)) };
-        const html = await got.text(), status = Number(got.headers.get('x-relay-status'));
-        const read = readPage(html, decodeURI(got.headers.get('x-relay-url')), { status });
+        let html, status, at;
+        if (relay === 'extension') ({ html, status, url: at } = await (await import('/chat/web-browse.js')).extensionSource()(url));
+        else {
+          const got = await fetch(`${relay}${relay.includes('?') ? '&' : '/fetch?'}url=${encodeURIComponent(url)}`);
+          if (!got.ok) return { error: decodeURIComponent(got.headers.get('x-relay-error') ?? String(got.status)) };
+          html = await got.text(); status = Number(got.headers.get('x-relay-status')); at = decodeURI(got.headers.get('x-relay-url'));
+        }
+        const read = readPage(html, at, { status });
         return { status, bytes: html.length, ms: Math.round(performance.now() - started), blocked: read.blocked ?? (read.bare ? 'built by scripts' : null), products: read.products.length, data: read.data, links: read.links, forms: read.forms, text: read.text, view: read.view, some: read.products.slice(0, 3) };
       } catch (e) { return { error: String(e.message ?? e) }; }
     }, [relay, url]);

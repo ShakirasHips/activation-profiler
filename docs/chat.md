@@ -2470,3 +2470,130 @@ are right as read here, in 3 to 8 seconds; the sixth (The Iconic's cheapest, ans
 on the CPU (other numbers, other first steps) the check also judged a "sorry, I cannot find" answer 0 of 4. Its misses
 seen: "cheapest" can't be known from a page not sorted, and an expectation the request never made ("does not include
 prices from other countries") is listed and called met.
+
+**The web extension** (2026-11-18; `front-end/extension`, not in any store yet; the Web switch itself went out
+switched off with the front-end release of 6b03b23, Release front-end 44232228144). An extension does the relay's job
+in the visitor's own browser, so nothing passes through us: `background.js` fetches an address for the chat (http and
+https on the internet only, never this machine or a private network, GET, without the browser's cookies or logins, 3
+MB, 15 s), and `bridge.js`, a content script on tiny-ai's own pages only, carries the page's requests to it
+(`window.postMessage`: `fetch` and `result`, `ping` and `hello`). The chat takes pages from it where it answers
+(`web-browse.js`: `extensionSource`, `watchExtension`; a relay otherwise, `relaySource`), and Web's line in the
+settings says which. The switch now shows where there is an extension, a relay, a way to get the extension
+(base.json's `webExtension`: `{ chrome, firefox }`, the store's page and the signed file) or on this machine; turned
+on with nothing to fetch pages with, it opens a dialog that says why an extension is needed and has the button for
+this browser (Firefox takes a signed file from our own site with its own prompt; Chrome and Edge only from the Chrome
+Web Store, so the button opens the store's page), or, with no address yet, how to load it from its folder; the page
+asks for the extension every two seconds while the dialog is open and turns Web on when it answers (after a reload
+too: `chat-web-wanted`). Loaded from its folder into headless Chromium (`node scripts/relay_shops.mjs shorts <out>
+extension`): the same 7 of 13 shops readable as through the relay, and DuckDuckGo's page answers it with "bots use
+DuckDuckGo too", a challenge (`blockedBy` knows it now), where the relay got results the same hour; whether that is
+the headless browser or the extension's kind of request was not known. In Firefox 160 (a fresh profile, headless, the
+extension added as a temporary add-on) DuckDuckGo gives it ten results and The Iconic its page, so it was the
+headless Chromium. Firefox runs no content script whose match names a port (`http://localhost:8787/*`: the page got no
+answer and the dialog stayed), so the manifest's matches are `http://localhost/*` and `http://127.0.0.1/*` and
+`bridge.js` holds the local site to ports 8787 and 8788 itself. To
+publish: Mozilla's signing of the file (unlisted, automatic) and a Chrome Web Store listing, both under the user's
+accounts, then `webExtension` in base.json.
+
+#### A card of the page under the answer
+
+2026-11-18, the user: "is it possible to have a little render of the page". Under an answer from the web is a card of
+the page it was given from (`web-browse.js`'s `cardOf`, drawn by `webCard` in `chat-app.js`): the site's icon, the
+page's title and site, then up to six of the things for sale it showed, a picture, a name and a price each, each a
+link, the ones the answer cites first and outlined. A page with nothing for sale (an article) is its own picture, the
+one it gives to be shared with (`og:image`); one price on such a page is not a shelf, and a page with neither gets no
+card. The reader takes a thing's picture from the page's data (`image`, `thumbnail`, `imageUrl`…) or from the `<img>`
+in its box, or the nearest box round it of up to 14 links (Amazon's is seven boxes up). The chat's page may show no
+other site's picture itself (it is cross-origin isolated), so a picture comes through what fetched the page: the
+relay's own address for it, or from the extension as a `data:` address (pictures only, 1.5 MB at most, no cookies).
+In Firefox 160 with the real extension: all six pictures and the icon on The Iconic, Target, Amazon, Nike, Patagonia,
+Cotton On and Chubbies, and Wikipedia's article as its picture. The user's first try showed a card of DuckDuckGo's results (two sites' logos): the model had
+answered from the search results. An answer given there with no site read is now sent on to a result once ("these are
+search results, not the site itself"), a search repeated on its own results is told to GO to one by its number, and
+the card is never of the search page (answered from it all the same, the card is the last site read). A picture is
+taken from a page's data only where it is a whole address (Target's data names a path its scripts build on, and the
+`<img>` has the picture). The real 4B in the chat through the relay after that: Target's linen shorts, shorts under
+$40 and Patagonia Baggies each answered from a shop's page in 11 to 16 s with a card of six, 5 or 6 pictures drawn.
+
+The user's next try: "find me linen shorts at Target for a man" answered, then "can you find them in the color blue"
+searched the web for blue and read a shop called Blue Bungalow, since a follow-up was browsed for alone. Now a message
+after a web answer that goes on from it (`followsWeb`: short, pointing back or changing what was asked; not "thanks")
+goes to the web too, and the model first writes it out whole from the request before (`FOLLOW_SYSTEM`; the 4B wrote
+"Find me blue linen shorts at Target for a man." and "What do Patagonia Baggies shorts in the 7-inch length cost in
+Australia?"; the line above the reply says what was looked for). Three things found on the way with the real 4B: a
+FIND made on a shop it had just opened, or on any page of the site the task names, went to the whole web and ended on
+another shop (Myer), so there it is typed into that site's search box; Target's search box names no address (its
+scripts send it), so such a box goes to `/search`; and its newsletter's email box was taken for a search box (boxes
+for an email, a postcode or a password are passed over). After them the Target request is answered from Target's
+men's linen shorts with a card of six pictures. The blue follow-up stays on Target but answers the same shorts: a
+shop's list doesn't say the colours, and the request check marks that as not seen.
+
+The card is drawn when the answer is given and is
+not kept with the chat: a conversation opened again shows the answer without it. Not built: a miniature of the page
+itself in a frame without scripts (the page's own pictures and styles would have to come past the same isolation).
+
+#### Tested with the real 4B, and what that changed
+
+2026-11-19, the user: "can you test it and iterate with it". Two lists asked in the real chat (`scripts/web_chat.mjs`,
+the 4B on the GPU, the local relay, Req check on; `runs/build/relay/iter1-tasks.json`, 21 messages in 15 conversations
+of which 18 go to the web, and `iter4-tasks.json`, 17 more written after the first fixes), every answer read by Claude:
+right is the thing asked for, from a site's own page, with a link that leads to it.
+
+| | first list (18) | second list (17) |
+|---|---|---|
+| as released on 2026-11-18 | 6 | |
+| after the first fixes | 15, then 14 | 8 |
+| after the second | | 12 |
+
+What was wrong, in the order found:
+
+- **The model said its own line again.** What it had done was shown to it as its own lines ("4. FIND men's linen
+  shorts (you did this already…)"), and it read the last one back: ten FINDs of the same words. Now what was done is
+  told in plain words ("Searched target.com.au for “linen shorts men”: 39 things for sale on the page"), and a step
+  that led nowhere is a note above its next line, said once, never written into the list. No loop in any run since.
+- **Target's second search showed nothing.** Its results page has a search box named `search` in a form with no
+  address, where its front page's is `text`: `/search?search=` is an empty page. A guessed box on a page that is
+  itself a search takes that page's own address and word (`searchOf`), and a box that showed things for sale is
+  remembered for the site's later pages (`boxes`).
+- **The search engine's page was read as any page**: its menu and feedback links numbered, the advertisements first,
+  no site by a result and a list of countries for its text. It has a reader of its own (`searchResults`): each result's
+  title, its site and the words under it. With the site shown the model picks the shop's own (Cotton On's, Kathmandu's)
+  where it took a reseller's before.
+- **TYPE was written as the help put it** ("TYPE 2 words search box 3"). The help gives an example now, "search box"
+  is dropped from the words, and a number that is no box means the page's box.
+- **A price that was no thing for sale** ("Find out more | $7.95", "Free delivery over | $60") was cited as the
+  thing's link: such names are left out (`NOT_SOLD`), a search box's number is never a link, and number 0 is the page
+  itself, which an answer that cites nothing gets (an article, one thing's own page; not a price from a shop's list).
+- **Colours.** One thing's page lists the colours its data gives, each with its own page ("Colours this comes in:
+  [2] Denim Blue"): "can you find them in the color blue" is answered with Denim Blue and its link.
+- **Shopify shops whose lists are built by scripts** (Kathmandu: three stray prices for 52 jackets): the products
+  are read from the page's own scripts (`shopifyInline`: title, handle, price in cents), and failing that from the
+  shop's search suggestions (`/search/suggest.json`; `/collections/<name>/products.json` is refused with 429 or
+  missing).
+- **A guessed search address that is wrong** (The Iconic's `/search` is "page not found"), or a search asked from
+  the page of the site the task names with no box at all (Decathlon), goes to the web's search kept to that site
+  (`site:`).
+- **A page that would not show ended the looking**: the model was left on the error page with no numbers to follow.
+  It stays on the page before it now, and is told to pick another.
+- **A price limit**: of a long list the things under it are shown first ("the 9 under $150 first"; The Iconic's
+  first 20 rain jackets were all dearer), and "cheapest" sorts by price. A shop's box is not sent the limit, nor
+  quotation marks, nor the shop's own name.
+- Smaller: "they" makes a follow-up ("do they come in a 7 inch length?"), the weather, a latest version and "who is
+  the current…" go to the web, a page with no `main` is read without its menus (Target's began with 3,000 characters
+  of Christmas categories).
+
+Still wrong after them: shops that refuse to be read this way (Kmart, Big W, JB Hi-Fi, Asics, Dick Smith: the answer
+then comes from a reseller's or a deals page, or says the page would not open); pages built by scripts with nothing
+in them (the Bureau of Meteorology's forecast); a second follow-up ("which is the cheapest?" after "in blue") about
+one time in two; and the judge passes a wrong kind (a down jacket for a rain jacket). One wording was tried and taken
+back: "Speak to the person" made the answers "You found a…".
+
+**Does this question need the web?** The user: "what about stuff like this how old is tom cruise". The word lists
+(`wantsWeb`) don't send that anywhere. With Web on, a short question they miss (`mayWantWeb`: not a sum, not code, not
+something to write) is put to the model first, one word back (`WEB_NEED_SYSTEM`, `needsWeb` in `chat-app.js`).
+In the real chat with the 4B, of 12 questions that need looking up ("how old is tom cruise", "who is the ceo of
+qantas", "did the Reserve Bank change interest rates this month?") 11 go to the web (not "who plays the lead in the new
+Superman movie?"), and of 18 that don't ("why is the sky blue?", "how do I boil an egg", "who are you?") 17 stay ("is
+it better to rent or buy a house?" goes). The first wording sent 7 of the first 10: it had no word for who holds a job
+now, a film's cast or a building's figures. Answered alone, those three were made up or stale. The question costs
+about a third of a second on the GPU.

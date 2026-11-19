@@ -25,6 +25,7 @@ Everything runs from this folder; every path in commands and defaults is relativ
 | `front-end/packages/` | The packages page: every published package and its scores, and a box that routes a question. |
 | `front-end/experiments/` | The experiments page: everything tried, what each measured, and whether it shipped. Written by hand: a result worth telling goes in here in the same change as its docs. |
 | `front-end/code/` | The code page: HTML, CSS and JS in an editor beside the page they make, opened beside the chat (over it on a phone). |
+| `front-end/extension/` | The tiny-ai web extension: fetches other sites' pages for the chat's Web switch in the visitor's own browser (`docs/chat.md`, *The web extension*). Not in any store yet. |
 | `front-end/embedder/` | The router's embedding model (`model.bin`) and its reader, run on the device. |
 | `front-end/viewer/` | The profile report's HTML template (`report` builds it in). |
 | `data/` | Training and evaluation text, domain conversations, the teacher's answers and its scripts. |
@@ -369,7 +370,8 @@ file's "Current state" if that changes.
   again), a patch for 6; so a model alone is asked again from the request unless an error was thrown (released
   2026-11-18, front end 3d19780, Release front-end 44178326059). A mend package for the 4B (774 checked repairs, rank 2)
   mends 5 of the 89, the 4B alone in the same form 12: it learnt to copy the page (*A mend package*; not published).
-- **The web through a relay** (2026-11-18, in the page behind a relay that the site doesn't have yet; `docs/chat.md`,
+- **The web through a relay or an extension** (2026-11-18; released switched off and hidden, front end 6b03b23, Release
+  front-end 44232228144: the site has no relay, and the extension, `front-end/extension`, is in no store yet; `docs/chat.md`,
   *Reading other sites through a relay* and *The Web switch*): a page can't read another site, so a relay fetches it
   (`scripts/relay.mjs`, this machine only), `chat/web-read.js` makes a shop page a numbered list (things for sale,
   search box, links) and `chat/web-browse.js` has the model browse a line a step (FIND, OPEN, GO n, TYPE n, ANSWER),
@@ -378,6 +380,13 @@ file's "Current state" if that changes.
   settings shows only with a relay (`?relay=<address>`), off by default. With Req check on, the answer is judged against
   a list of what was asked and a record the page writes of what it gave and read, and sent back to look when
   something isn't met (*The request check on the web*): the first use of the two views outside code.
+  Tested and reworked on 2026-11-19 (not released; *Tested with the real 4B, and what that changed*): of 18 web
+  messages asked in the real chat with the 4B, 6 were answered rightly from a site's own page before and 14 to 15
+  after, and 12 of 17 on a second list written after the first fixes (what was done is told in plain words, not as
+  the model's own lines, which it repeated; search results with their sites; a thing's colours; Shopify shops read
+  from their scripts; a page that won't show leaves the model on the page before it; a price limit orders a shop's
+  list). A short question the word lists miss ("how old is tom cruise") is put to the model, which says whether it
+  needs the web (`needsWeb`: 11 of 12 that do go, 17 of 18 that don't stay).
 - **Packages:** Qwen3.5's own since 2026-11-02: 13 (law, held back at first after reading its answers and a
   10-question fact check, went out in `site-20261101-2241`; the fact check on all 50 found that was noise), rank 2 on every matrix (0.80 MB at 4 bits), 2,000 steps on the
   teacher's answers with format instructions, no DPO yet (`runs/packs-q35`). On 550 typed questions they cut Qwen's

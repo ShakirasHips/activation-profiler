@@ -18,7 +18,7 @@ import { TalkScreen } from './talk-screen.js';
 import { Voice } from './voice.js';
 import { pageFacts, watchBattery } from './tools.js';
 import { Timers } from './timers.js';
-import { browse, wantsWeb, webTask } from './web-browse.js';
+import { browse, extensionSource, FOLLOW_SYSTEM, followAsk, followsWeb, followTask, mayWantWeb, relaySource, wantsWeb, wasWeb, WEB_NEED_SYSTEM, watchExtension, webTask } from './web-browse.js';
 
 // The documents' own fonts (a display serif and a script), loaded in the background: a document made before they are
 // in uses Times in their place.
@@ -157,6 +157,10 @@ function describeModel(b) {
   if (kicker && (k.dataset.text ?? k.textContent) !== kicker) k.textContent = kicker;
   alone = b.packages === false;
   if (!relay && b.relay) setRelay(String(b.relay));
+  if (b.webExtension) {
+    webLinks = b.webExtension;
+    showWeb();
+  }
   document.documentElement.toggleAttribute('data-alone', alone);
   $('packages').checked = packsOn();
   // Until the worker says this model has packages of its own (`own`).
@@ -1756,7 +1760,13 @@ function ask(text, { again = false, id: given = null, enough = false, tried = nu
   }
   // A question to go to the web for (web-browse.js), with the Web switch on: the model browses through the relay,
   // a line at a time beside the conversation, and what it answers is the reply.
-  if (given === null && !spoken && !current.doc && !tried && webOn() && wantsWeb(text)) return void browseTurn(id, text, route, reply);
+  const forWeb = given === null && !spoken && !current.doc && !tried && webOn();
+  if (forWeb && (wantsWeb(text) || (chat.length >= 3 && wasWeb(chat.at(-2)) && followsWeb(text)))) return void browseTurn(id, text, route, reply);
+  // A question the word lists don't send there ("how old is Tom Cruise") is the model's to say: whether answering
+  // it needs something looked up (WEB_NEED_SYSTEM, one word; the user, 2026-11-19).
+  if (forWeb && mayWantWeb(text)) return void needsWeb(text).then((yes) => { if (current?.id !== id) return; if (yes) browseTurn(id, text, route, reply); else rest(); });
+  rest();
+  function rest() {
   // Only the look of the document before changed: it is laid out again from that reply, with no model (and so also
   // while the model loads).
   // (Undone: the reply before the last change.)
@@ -1769,6 +1779,7 @@ function ask(text, { again = false, id: given = null, enough = false, tried = nu
   // A page that ran and missed something asked for (worldCheck): the model sees that page and what was seen of it.
   // (No choice of a file for it: the 4B took "write the whole page again" for a document.)
   if (given === null) send(tried?.feedback ? { ...askMessage(id, [...chat, tried.before, tried.feedback], spoken, again, !tried.mend), decide: null } : tried ? { ...askMessage(id, [...chat], spoken, again, true), decide: null } : askMessage(id, [...chat], spoken, again, false));
+  }
 }
 
 // The layout schema for documents (schema.js): on for everyone since 2026-11-08, after a day behind `?schema=1`.
@@ -2462,14 +2473,30 @@ $('followups').onchange = () => {
     suggestions = null;
   }
 };
-// The Web switch (web-browse.js): there only where the site has a relay (base.json's `relay`, or `?relay=<address>`
-// for this browser, a relay on this machine only, `?relay=0` to forget it), and off until turned on: with it on, the pages the model asks for are
-// fetched through the relay, the one thing here that leaves the device.
+// The Web switch (web-browse.js): the model reads other sites to answer, off until turned on. The pages come through
+// the tiny-ai web extension where this browser has it (front-end/extension: the browser fetches them itself, nothing
+// passes through us), else through a relay (base.json's `relay`, or `?relay=<address>` for this browser, a relay on
+// this machine only, `?relay=0` to forget it). The switch shows where there is one of those, or a way to get the
+// extension (base.json's `webExtension`: { chrome, firefox }, where each browser adds it; on this machine, how to
+// load it from its folder): turned on without either, it opens a dialog that says how, and turns on by itself once
+// the extension answers.
+const FIREFOX = /Firefox\//.test(navigator.userAgent), LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
+const fromExtension = extensionSource();
+let extension = null, webLinks = null, lastWeb = null;
+const installLink = () => webLinks?.[FIREFOX ? 'firefox' : 'chrome'] ?? null;
+function showWeb() {
+  $('web-l').hidden = !(relay || extension !== null || installLink() || LOCAL);
+  $('web-how').textContent = extension !== null ? 'The pages it asks for are fetched by the tiny-ai web extension in this browser, without your logins: nothing passes through us.'
+    : relay ? 'The pages it asks for are fetched through tiny-ai\'s relay: the one thing here that leaves your device.'
+      : 'Needs the tiny-ai web extension: this browser then fetches the pages itself, and nothing passes through us.';
+}
 function setRelay(address) {
   relay = address;
-  $('web-l').hidden = !relay;
+  showWeb();
 }
-const webOn = () => !!relay && $('web').checked;
+const webOn = () => (extension !== null || !!relay) && $('web').checked;
+const keepWeb = (on) => { try { localStorage.setItem('chat-web', on ? 'on' : 'off'); } catch {} };
+const wantWeb = (on) => { try { on ? localStorage.setItem('chat-web-wanted', '1') : localStorage.removeItem('chat-web-wanted'); } catch {} };
 try {
   const q = new URLSearchParams(location.search).get('relay');
   // From the address, only a relay on this machine: a link mustn't be able to point someone's browser at a relay of
@@ -2479,11 +2506,49 @@ try {
   setRelay(localStorage.getItem('chat-relay') ?? relay);
   $('web').checked = localStorage.getItem('chat-web') === 'on';
 } catch {}
+showWeb();
+// The extension says it is here (when the page loads, and when asked): Web turns on if that was what was waited for.
+watchExtension((version) => {
+  const first = extension === null;
+  extension = version;
+  showWeb();
+  let wanted = $('web-box').open;
+  try { wanted ||= localStorage.getItem('chat-web-wanted') === '1'; } catch {}
+  if (first && wanted) {
+    wantWeb(false);
+    $('web').checked = true;
+    keepWeb(true);
+    if ($('web-box').open) $('web-box').close();
+    say('The web extension is here: Web is on.');
+  }
+});
 $('web').onchange = () => {
-  try {
-    localStorage.setItem('chat-web', $('web').checked ? 'on' : 'off');
-  } catch {}
+  if ($('web').checked && extension === null && !relay) {
+    // Nothing to fetch pages with yet: the dialog says how to get the extension, and the switch waits for it.
+    $('web').checked = false;
+    wantWeb(true);
+    const link = installLink();
+    $('web-get').hidden = !link;
+    $('web-dev').hidden = !!link;
+    if (link) Object.assign($('web-get'), { href: link, textContent: FIREFOX ? 'Add to Firefox' : 'Add to Chrome', target: FIREFOX ? '' : '_blank' });
+    $('settings-box').close();
+    $('web-box').showModal();
+    return;
+  }
+  keepWeb($('web').checked);
 };
+$('web-x').onclick = () => $('web-box').close();
+$('web-box').onclick = (e) => { if (e.target === $('web-box')) $('web-box').close(); };
+// While the dialog is open the extension is asked for every two seconds (a browser that adds it to open pages
+// answers without a reload); closed without it, Web is no longer waited for.
+setInterval(() => { if ($('web-box').open) postMessage({ tinyAiWeb: 'ping' }, location.origin); }, 2000);
+$('web-box').addEventListener('close', () => { if (extension === null && !$('web-box').dataset.keep) wantWeb(false); });
+$('web-get').onclick = () => { $('web-box').dataset.keep = '1'; };
+// Whether the model says a question needs the web (asked once it is loaded; no answer in words is a no).
+async function needsWeb(text) {
+  if (!ready) await new Promise((go) => whenReady.push(go));
+  return /^\W*yes\b/i.test(await sideAsk(WEB_NEED_SYSTEM, `Message: ${text.trim()}\nYES or NO:`, 3));
+}
 async function browseTurn(id, text, route, reply) {
   const started = performance.now();
   webStop = false;
@@ -2491,6 +2556,16 @@ async function browseTurn(id, text, route, reply) {
   // The first question may come while the model loads: the steps wait for it.
   if (!ready) await new Promise((go) => whenReady.push(go));
   if (current?.id !== id) return;
+  // A message that goes on from the web answer before it ("can you find them in blue") is written out whole first,
+  // from the request that answer was for.
+  let task = webTask(text);
+  const earlier = chat.length >= 3 && wasWeb(chat.at(-2)) ? (lastWeb?.asked === chat.at(-3) ? lastWeb.task : webTask(chat.at(-3))) : null;
+  if (earlier) {
+    task = followTask(await sideAsk(FOLLOW_SYSTEM, followAsk(earlier, task), 80), earlier, task);
+    if (current?.id !== id) return;
+    route.textContent = `On the web: ${task.slice(0, 80)}…`;
+  }
+  lastWeb = { asked: text, task };
   // With the request check on (a model answering alone): what was asked is held as a list, the answer is judged
   // against what was recorded while browsing, and with something not met the model goes on looking.
   let world = null;
@@ -2502,14 +2577,22 @@ async function browseTurn(id, text, route, reply) {
     },
     judge: async (expectations, claims) => parseVerdicts(await sideAsk(JUDGE_SYSTEM_WEB, judgeAskWeb(expectations, claims), 20 * expectations.length), expectations.length),
   } : null;
-  const r = await browse(webTask(text), { relay, ask: sideAsk, check, stopped: () => webStop || current?.id !== id, onStep: (words) => { if (current?.id === id) route.textContent = `On the web: ${words}`; } });
+  const get = extension !== null ? fromExtension : relaySource(relay);
+  const r = await browse(task, { get, ask: sideAsk, check, stopped: () => webStop || current?.id !== id, onStep: (words) => { if (current?.id === id) route.textContent = `On the web: ${words}`; } });
   if (current?.id !== id) return;
   const pages = r.seen.length;
   // What it did, a line a step, on the line above the reply (its tooltip).
-  route.title = r.did.map((d, i) => `${i + 1}. ${d}`).join('\n');
-  route.textContent = r.unreachable ? 'On the web: the relay gave no answer.' : r.answer === null ? 'On the web: nothing found.' : `On the web: ${pages} page${pages === 1 ? '' : 's'} read through the relay.`;
+  route.title = `${earlier ? `Looked for: ${task}\n` : ''}${r.did.map((d, i) => `${i + 1}. ${d}`).join('\n')}`;
+  route.textContent = r.unreachable ? `On the web: ${extension !== null ? 'the extension' : 'the relay'} gave no answer.` : r.answer === null ? 'On the web: nothing found.' : `On the web: ${pages} page${pages === 1 ? '' : 's'} read${extension !== null ? '' : ' through the relay'}.`;
   onWorker({ data: { type: 'done', id, text: r.text, tokens: 0, ms: performance.now() - started, restyled: true, browsed: true, note: `${r.did.length} step${r.did.length === 1 ? '' : 's'} on the web in ${((performance.now() - started) / 1000).toFixed(1)} s` } });
+  // The page the answer came from, as a card under the reply's words (put in once they have been typed out).
+  const under = lastMeta;
+  const carded = r.card ? (async () => {
+    for (let i = 0; i < 600 && under && !under.isConnected; i++) await new Promise((go) => setTimeout(go, 50));
+    if (under?.isConnected && reply.contains(under)) under.before(webCard(r.card, get));
+  })() : null;
   if (!r.check) return;
+  await carded;
   // The request check's line under the reply, its list with a mark each, and the run in the claims database.
   const { expectations, verdicts, claims, answers } = r.check;
   const met = verdicts.filter((v) => v === 'met').length;
@@ -2523,6 +2606,42 @@ async function browseTurn(id, text, route, reply) {
   showClaims();
   for (let i = 0; i < 600 && footer && !footer.isConnected; i++) await new Promise((go) => setTimeout(go, 50));
   if (footer?.isConnected && reply.contains(footer)) showStore(reply, world, store);
+}
+// A card for the page an answer came from (web-browse.js's cardOf): the site's icon and the page's title, then the
+// things for sale it showed, a picture, a name and a price each, the ones the answer cites marked. Pictures come
+// through what fetched the page (`get.image`); one that doesn't come leaves its place empty.
+function webCard(card, get) {
+  const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+  const link = (cls, to) => Object.assign(make('a', cls), { href: to, target: '_blank', rel: 'noopener noreferrer' });
+  const show = (img, url) => {
+    img.alt = '';
+    img.crossOrigin = 'anonymous';
+    img.onerror = () => img.remove();
+    if (!url || !get.image) return void img.remove();
+    get.image(url).then((src) => { if (src) img.src = src; else img.remove(); }, () => img.remove());
+  };
+  const box = make('div', 'web-card');
+  const head = link('web-card-head', card.url);
+  const icon = make('img', 'web-card-icon');
+  head.append(icon, make('span', 'web-card-title', card.title), make('span', 'web-card-host', card.host));
+  box.append(head);
+  show(icon, card.icon);
+  if (card.picture) { const pic = make('img', 'web-card-picture'); box.append(pic); show(pic, card.picture); }
+  if (card.items.length) {
+    // (No pictures at all, a page that names none: names and prices alone, no empty frames.)
+    const strip = make('div', `web-card-items${card.items.some((p) => p.image) ? '' : ' plain'}`);
+    for (const p of card.items) {
+      const item = link(`web-card-item${p.cited ? ' cited' : ''}`, p.url);
+      const pic = make('span', 'web-card-pic'), img = make('img');
+      pic.append(img);
+      item.append(pic, make('span', 'web-card-name', p.name), make('span', 'web-card-price', p.price));
+      item.title = p.name;
+      strip.append(item);
+      show(img, p.image);
+    }
+    box.append(strip);
+  }
+  return box;
 }
 // The timers the model sets (tools.js's timer), kept and rung here.
 const timers = new Timers($('timers'));

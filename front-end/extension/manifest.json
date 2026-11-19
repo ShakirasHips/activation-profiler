@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "tiny-ai web",
+  "version": "0.1.0",
+  "description": "Lets the tiny-ai chat read other sites to answer a question: this browser fetches the pages, and nothing passes through a server of ours.",
+  "icons": { "48": "icon-48.png", "128": "icon-128.png", "192": "icon-192.png" },
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": { "service_worker": "background.js", "scripts": ["background.js"] },
+  "content_scripts": [
+    { "matches": ["https://tiny-ai.duckii.dev/*", "http://localhost/*", "http://127.0.0.1/*"], "js": ["bridge.js"], "run_at": "document_start" }
+  ],
+  "browser_specific_settings": { "gecko": { "id": "web@tiny-ai.duckii.dev", "strict_min_version": "127.0", "data_collection_permissions": { "required": ["none"] } } }
+}

@@ -378,6 +378,27 @@
   .settings h3 { margin: 0 0 4px; font-size: 0.68rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--faint); }
   .settings .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 0; cursor: pointer; }
   .settings .row[hidden] { display: none; }
+  .web-box p { margin: 0 0 12px; line-height: 1.5; }
+  /* The page an answer on the web came from: its icon and title, then what it showed for sale, a picture each. */
+  .web-card { margin: 12px 0 4px; border: 1px solid var(--line-soft); border-radius: 8px; overflow: hidden; max-width: 640px; }
+  .web-card a { color: inherit; text-decoration: none; }
+  .web-card-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; font-size: 0.82rem; border-bottom: 1px solid var(--line-soft); }
+  .web-card-head:last-child { border-bottom: 0; }
+  .web-card-icon { flex: none; width: 16px; height: 16px; border-radius: 3px; }
+  .web-card-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .web-card-host { flex: none; color: var(--muted); }
+  .web-card-picture { display: block; width: 100%; max-height: 220px; object-fit: cover; }
+  .web-card-items { display: flex; gap: 10px; padding: 10px 12px; overflow-x: auto; scrollbar-width: thin; }
+  .web-card-item { flex: none; width: 104px; display: flex; flex-direction: column; gap: 3px; font-size: 0.76rem; line-height: 1.3; }
+  .web-card-pic { display: block; width: 104px; height: 124px; border-radius: 6px; overflow: hidden; background: var(--line-soft); }
+  .web-card-items.plain .web-card-pic { display: none; }
+  .web-card-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .web-card-item.cited .web-card-pic { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .web-card-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .web-card-price { font-weight: 600; }
+  .web-card-head:hover .web-card-title, .web-card-item:hover .web-card-name { text-decoration: underline; }
+  .web-box .get { display: inline-block; padding: 8px 16px; border-radius: 8px; background: var(--accent); color: var(--accent-text); text-decoration: none; font-weight: 600; }
+  .web-box .get[hidden] { display: none; }
   .settings .what { display: grid; gap: 2px; min-width: 0; }
   .settings .what b { font-size: 0.86rem; font-weight: 600; color: var(--text); }
   .settings .what small { font-size: 0.74rem; line-height: 1.35; color: var(--muted); }
@@ -462,6 +483,13 @@
   <p class="note">Kept in this browser only; they never leave your device.</p>
   <div id="chats-list"></div>
 </div></dialog>
+<dialog id="web-box" class="chats web-box" aria-labelledby="web-h"><div class="in">
+  <div class="head"><h2 id="web-h">Web needs an extension</h2><button id="web-x" type="button">Close</button></div>
+  <p>A web page isn't allowed to read other sites, so to look things up the model needs the <b>tiny-ai web</b> extension. With it, this browser fetches the pages itself: nothing passes through a server of ours, and the pages are fetched without your logins or cookies.</p>
+  <p><a id="web-get" class="get" rel="noopener" hidden>Add the extension</a></p>
+  <p id="web-dev" hidden>It isn't in the browser stores yet. To try it from this folder: in Chrome or Edge open <code>chrome://extensions</code>, turn on Developer mode, choose <b>Load unpacked</b> and pick <code>front-end/extension</code>; in Firefox open <code>about:debugging</code>, This Firefox, <b>Load Temporary Add-on</b> and pick its <code>manifest.json</code>.</p>
+  <p class="note">Once it is added, reload this page if Web doesn't turn on by itself.</p>
+</div></dialog>
 <dialog id="settings-box" class="chats settings" aria-labelledby="settings-h"><div class="in">
   <div class="head"><h2 id="settings-h">Settings</h2><button id="settings-x" type="button">Close</button></div>
   <p class="note">Kept in this browser only.</p>
@@ -477,7 +505,7 @@
   <section>
     <h3>Abilities</h3>
     <label class="row"><span class="what"><b>Tools</b><small>Let the model use the time, a calculator, timers, dice and this device's details. Nothing is sent anywhere.</small></span><span class="ctl"><input id="tools" type="checkbox" checked></span></label>
-    <label id="web-l" class="row" hidden><span class="what"><b>Web</b><small>Let the model search the web and read other sites to answer "find me…" or a question that names a site. The pages it asks for are fetched through tiny-ai's relay: the one thing here that leaves your device.</small></span><span class="ctl"><input id="web" type="checkbox"></span></label>
+    <label id="web-l" class="row" hidden><span class="what"><b>Web</b><small>Let the model search the web and read other sites to answer "find me…" or a question that names a site. <span id="web-how"></span></small></span><span class="ctl"><input id="web" type="checkbox"></span></label>
     <label class="row"><span class="what"><b>Docs</b><small>Make a reply a file when the question asks for one: a letter, a CV, slides, a PDF, a picture.</small></span><span class="ctl"><input id="documents" type="checkbox" checked></span></label>
   </section>
   <section>

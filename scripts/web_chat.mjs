@@ -18,15 +18,17 @@ page.on('console', (m) => m.type() === 'error' && console.log('console:', m.text
 await page.addInitScript(([relay, m, w]) => { localStorage.setItem('chat-think', 'off'); localStorage.setItem('chat-relay', relay); localStorage.setItem('chat-web', 'on'); localStorage.setItem('chat-gpu', 'on'); if (w) localStorage.setItem('page-world', w); if (m) localStorage.setItem('chat-model-path', m); }, [relay, process.env.MODEL ?? '', process.env.WORLD ?? '']);
 await page.goto(url);
 const res = [];
-for (const q of tasks) {
-  await page.locator('#new').click().catch(() => {});
+for (const [q, fresh] of tasks.flatMap((t) => (Array.isArray(t) ? t.map((m, i) => [m, i === 0]) : [[t, true]]))) {
+  if (fresh) await page.locator('#new').click().catch(() => {});
   const started = Date.now(), lines = new Set();
   await page.locator('#input').fill(q);
   await page.locator('#input').press('Enter');
   const done = () => page.evaluate(() => { const last = [...document.querySelectorAll('.msg.bot')].at(-1), stop = document.querySelector('#stop'); return !!last?.querySelector('.meta') && (!stop || stop.hidden); });
   while (!(await done()) && Date.now() - started < 10 * 60e3) { lines.add(await page.locator('.route').last().textContent().catch(() => '')); await page.waitForTimeout(250); }
   const reply = page.locator('.msg.bot').last();
+  await page.waitForTimeout(4000);   // the card's pictures
   const r = { task: q, did: await page.locator('.route').last().getAttribute('title').catch(() => ''), steps: [...lines].filter(Boolean), route: await page.locator('.route').last().textContent().catch(() => ''), text: await reply.locator('.md').first().innerText().catch(() => ''),
+    card: await reply.locator('.web-card').evaluateAll((cs) => cs.map((c) => ({ page: c.querySelector('.web-card-head')?.href, items: c.querySelectorAll('.web-card-item').length, cited: c.querySelectorAll('.web-card-item.cited').length, pictures: [...c.querySelectorAll('.web-card-pic img, .web-card-picture')].filter((i) => i.naturalWidth > 1).length }))[0] ?? null).catch(() => null),
     links: await reply.locator('.md a').evaluateAll((as) => as.map((a) => a.href)), meta: await reply.locator('.meta').first().textContent().catch(() => ''), status: await page.locator('#model-text').textContent().catch(() => ''), seconds: Math.round((Date.now() - started) / 1000) };
   res.push(r);
   writeFileSync(out, JSON.stringify(res, null, 1));
