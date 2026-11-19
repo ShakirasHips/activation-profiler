@@ -1273,8 +1273,11 @@ export class ChatSession {
   async needsThinking(chat) {
     const m = this.model;
     if (!m.thinks) return false;
-    const q = String(chat.at(-1) ?? '').slice(0, 1500);
-    const before = chat.length >= 3 ? `\nIt follows this earlier question: ${String(chat.at(-3)).slice(0, 300)}` : '';
+    // (The questions alone, without the tool calls a turn carries after TOOL_MARK: with them the prompt took the
+    // tools' system text, 1,100 tokens, and the question after any tool turn failed with "more than 1024
+    // positions"; the user, 2026-11-19.)
+    const q = questionOf(String(chat.at(-1) ?? '')).slice(0, 1500);
+    const before = chat.length >= 3 ? `\nIt follows this earlier question: ${questionOf(String(chat.at(-3))).slice(0, 300)}` : '';
     const head = `${JUDGE}\n\nQuestion:`;
     const ids = m.prompt([`${head} ${q}${before} ->`]);
     const one = (words) => words.map((w) => m.encode(w)).filter((a) => a.length === 1).map((a) => a[0]);
@@ -1328,8 +1331,8 @@ export class ChatSession {
   // message (and the one before it, for a follow-up): each word's first-token logit, and the best but Chat.
   async #choose(chat, key, judge, words) {
     const m = this.model;
-    const q = String(chat.at(-1) ?? '').slice(0, 1500);
-    const before = chat.length >= 3 ? `\nIt follows this earlier message: ${String(chat.at(-3)).slice(0, 300)}` : '';
+    const q = questionOf(String(chat.at(-1) ?? '')).slice(0, 1500);
+    const before = chat.length >= 3 ? `\nIt follows this earlier message: ${questionOf(String(chat.at(-3))).slice(0, 300)}` : '';
     const head = `${judge}\n\nMessage:`;
     const ids = m.prompt([`${head} ${q}${before} ->`]);
     if (!this[key]) {

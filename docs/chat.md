@@ -2602,3 +2602,11 @@ Superman movie?"), and of 18 that don't ("why is the sky blue?", "how do I boil 
 it better to rent or buy a house?" goes). The first wording sent 7 of the first 10: it had no word for who holds a job
 now, a film's cast or a building's figures. Answered alone, those three were made up or stale. The question costs
 about a third of a second on the GPU.
+
+**The question after a tool turn failed** (2026-11-19, the user's conversation: an email, "can you put in the date"
+answered with `check_time`, then "can you fill in the details" got "Error: more than 1024 positions"). Think on Auto
+(`needsThinking`) and the choice of a file (`#choose`) read the last question and the one before it, and the one
+before carried its tool calls after `TOOL_MARK`: the prompt then took the tools' system text (about 1,100 tokens),
+more than the judge's 1,024 positions. Both read the questions alone now (`questionOf`). Live since the tools were
+released on 2026-11-09, for every question straight after a tool turn with Think on Auto. Replayed in the real chat
+(`THINK=auto node scripts/web_chat.mjs`): the fourth message is answered.

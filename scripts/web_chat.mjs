@@ -15,7 +15,7 @@ const ctx = await chromium.launchPersistentContext(profile, { viewport: { width:
 const page = ctx.pages()[0] ?? (await ctx.newPage());
 page.on('pageerror', (e) => console.log('page error:', e.message));
 page.on('console', (m) => m.type() === 'error' && console.log('console:', m.text().slice(0, 200)));
-await page.addInitScript(([relay, m, w]) => { localStorage.setItem('chat-think', 'off'); localStorage.setItem('chat-relay', relay); localStorage.setItem('chat-web', 'on'); localStorage.setItem('chat-gpu', 'on'); if (w) localStorage.setItem('page-world', w); if (m) localStorage.setItem('chat-model-path', m); }, [relay, process.env.MODEL ?? '', process.env.WORLD ?? '']);
+await page.addInitScript(([relay, m, w, t]) => { localStorage.setItem('chat-think', t || 'off'); localStorage.setItem('chat-relay', relay); localStorage.setItem('chat-web', 'on'); localStorage.setItem('chat-gpu', 'on'); if (w) localStorage.setItem('page-world', w); if (m) localStorage.setItem('chat-model-path', m); }, [relay, process.env.MODEL ?? '', process.env.WORLD ?? '', process.env.THINK ?? '']);
 await page.goto(url);
 const res = [];
 for (const [q, fresh] of tasks.flatMap((t) => (Array.isArray(t) ? t.map((m, i) => [m, i === 0]) : [[t, true]]))) {
