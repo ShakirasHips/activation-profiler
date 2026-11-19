@@ -380,7 +380,10 @@ file's "Current state" if that changes.
   settings shows only with a relay (`?relay=<address>`), off by default. With Req check on, the answer is judged against
   a list of what was asked and a record the page writes of what it gave and read, and sent back to look when
   something isn't met (*The request check on the web*): the first use of the two views outside code.
-  Tested and reworked on 2026-11-19 (not released; *Tested with the real 4B, and what that changed*): of 18 web
+  Tested and reworked on 2026-11-19 (released that day for Firefox, front end 8876f77, Release front-end 44490653404,
+  bundle `site-20261119-0859`, Release back-end 44492294907: base.json's `webExtension.firefox` names the extension
+  as Mozilla signed it, so Firefox shows the Web switch and its dialog installs it; Chrome and Edge wait for the
+  store; *Tested with the real 4B, and what that changed*): of 18 web
   messages asked in the real chat with the 4B, 6 were answered rightly from a site's own page before and 14 to 15
   after, and 12 of 17 on a second list written after the first fixes (what was done is told in plain words, not as
   the model's own lines, which it repeated; search results with their sites; a thing's colours; Shopify shops read
