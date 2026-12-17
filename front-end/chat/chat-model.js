@@ -247,6 +247,8 @@ async function instantiateCpu(helpers = helpersWanted(), relaxed = RELAXED_SIMD)
  */
 function matDesc(blobs, name, what) {
   const q = blobs[name], s = blobs[`${name}.scale`];
+  // Dictionary codes: `bits` 12, the matrix, and the file's shared dictionaries' strings and lengths.
+  if (q?.dtype === 'dq') return [12, q.byteOffset, blobs['dq.syms'].byteOffset, q.shape[0], q.shape[1], blobs['dq.lens'].byteOffset];
   if (!q || !s) throw new Error(`the ${what} file has no ${name}`);
   if (s instanceof Uint16Array) return [4, q.byteOffset, s.byteOffset, q.shape[0], q.shape[1], 0];
   if (s instanceof Uint8Array) {
@@ -255,6 +257,11 @@ function matDesc(blobs, name, what) {
     return [4, q.byteOffset, s.byteOffset, q.shape[0], q.shape[1], t.byteOffset];
   }
   return [8, q.byteOffset, s.byteOffset, s.length, q.length / s.length, 0];
+}
+
+/** Whether a file holds matrices as dictionary codes, which the CPU's module multiplies and unpacks for the GPU. */
+function codesOnly(blobs) {
+  return !!blobs['dq.syms'];
 }
 
 /** One Uint8Array of several. */
@@ -430,10 +437,13 @@ export class ChatModel {
     const maxCtx = Math.min(maxContext ?? meta.config.max_position_embeddings, MAX_CONTEXT);
     // Where the pieces go: the GPU, or the CPU module if the GPU won't have the model.
     let gpu = null, gpuError = null, wasm = null, fileAt = 0;
+    // (A file of dictionary codes goes to the CPU's module, which unpacks it for the GPU: useGpu.)
+    const codes = codesOnly(blobs);
     try {
+      if (codes) throw new Error('codes');
       gpu = await ChatGpu.create(null, 0, total, meta, blobs, maxCtx, mtpBytes);
     } catch (e) {
-      gpuError = e.message ?? String(e);
+      gpuError = codes ? null : e.message ?? String(e);
       wasm = await instantiateCpu(helpers);
       fileAt = wasm.alloc(total);
     }
@@ -557,7 +567,8 @@ export class ChatModel {
     this.hybrid = !!c.layer_types;
     // Whether the 4-bit products take their inputs at 8 bits: the CPU's relaxed-SIMD build, or a GPU with WGSL's dot
     // product for them (ChatGpu's q8Kernels).
-    this.inputs8 = this.gpu ? !!this.gpu.inputs8 : this.relaxedModule && this.hybrid;
+    this.codes = codesOnly(blobs);
+    this.inputs8 = this.gpu ? !!this.gpu.inputs8 : this.relaxedModule && this.hybrid && !this.codes;
     if (!this.hybrid) throw new Error("the chat runs Qwen3.5's hybrid model only (SmolLM2's path went on 2026-11-04)");
     // Keys and values a sequence keeps per position on the CPU: 12 KB for Qwen3.5-0.8B (halves; its 18 DeltaNet
     // layers keep none). They share the module's 4 GB with the model: a conversation may take
@@ -640,7 +651,7 @@ export class ChatModel {
       Object.assign(this, { wasm, file, fileBytes: b.byteLength, plain: null });
     }
     this.relaxedModule = !!wasm.relaxed?.();
-    this.inputs8 = this.relaxedModule && this.hybrid;
+    this.inputs8 = this.relaxedModule && this.hybrid && !this.codes;
     this.mtp = null;
     this.initCpu();
     if (this.mtpLoad) await this.useMtp(this.mtpLoad);
@@ -651,8 +662,17 @@ export class ChatModel {
   async useGpu() {
     if (this.gpu) return;
     const { meta, blobs } = this.read();
-    const [memory, file] = this.wasm ? [this.wasm.memory, this.file] : [{ buffer: this.plain.buffer }, this.plain.byteOffset];
-    this.gpu = await ChatGpu.create(memory, file, this.fileBytes, meta, blobs, this.maxContext, this.mtpReserve);
+    if (codesOnly(blobs)) {
+      // (The CPU's module unpacks the codes.)
+      if (!this.wasm) await this.useCpu();
+      const u = this.unpacked();
+      this.gpu = await ChatGpu.create({ buffer: u.buffer }, 0, u.buffer.byteLength, meta, u.blobs, this.maxContext, this.mtpReserve);
+      // (No 4-bit matrices: nothing for the 8-bit-input kernels.)
+      this.gpu.q8 = this.gpu.inputs8 = false;
+    } else {
+      const [memory, file] = this.wasm ? [this.wasm.memory, this.file] : [{ buffer: this.plain.buffer }, this.plain.byteOffset];
+      this.gpu = await ChatGpu.create(memory, file, this.fileBytes, meta, blobs, this.maxContext, this.mtpReserve);
+    }
     await this.gpu.tune();
     this.inputs8 = !!this.gpu.inputs8;
     this.mtp = null;
@@ -660,6 +680,65 @@ export class ChatModel {
     this.gpuContext = this.gpu.context;
     this.plain = null;
     this.setContext(this.context);
+  }
+
+  /**
+   * A file of dictionary codes as the GPU takes it: every blob but the codes and the tokenizer, then each coded
+   * matrix as int8 with its row steps as its scales (the GPU's int8 matrices), and the column steps where the
+   * kernels apply them: folded into the norm's weights for matrices that read a norm (`.cq`), into the up
+   * matrix's scales for the down matrix (whose input is up's output times the gate), and by themselves (`.col`)
+   * for the two whose input comes from attention or a DeltaNet's memory. Returns { buffer, blobs }.
+   */
+  unpacked() {
+    const w = this.wasm, c = this.config;
+    const all = Object.entries(this.read().blobs).map(([name, b]) => ({ name, at: b.byteOffset, bytes: b.byteLength, shape: b.shape, type: b.constructor, coded: b.dtype === 'dq' }));
+    const by = Object.fromEntries(all.map((b) => [b.name, b]));
+    const u32 = (at, i) => new Uint32Array(w.memory.buffer, at, 16)[i];
+    const steps = (m, i) => new Float32Array(w.memory.buffer, m.at + u32(m.at, i), i === 12 ? m.shape[0] : m.shape[1]).slice();
+    const times = (a, b) => a.map((v, i) => v * b[i]);
+    const f32 = (name) => new Float32Array(w.memory.buffer, by[name].at, by[name].bytes / 4).slice();
+    const made = [];
+    const add = (name, type, shape, fill, bytes) => made.push({ name, type, shape, fill, bytes });
+    for (let l = 0; l < this.layers; l++) {
+      const p = `model.layers.${l}.`, attn = c.layer_types[l] === 'full_attention';
+      const m = (name) => by[`${p}${name}.weight`];
+      const [first, out] = attn ? [m('self_attn.q_proj'), m('self_attn.o_proj')] : [m('linear_attn.qkv_proj'), m('linear_attn.out_proj')];
+      const vec = (name, v) => add(name, Float32Array, [v.length], (dst) => new Float32Array(dst.buffer, dst.byteOffset, v.length).set(v), 4 * v.length);
+      if (first.coded) vec(`${p}input_layernorm.weight.cq`, times(f32(`${p}input_layernorm.weight`), steps(first, 13)));
+      if (m('mlp.gate_proj').coded) vec(`${p}post_attention_layernorm.weight.cq`, times(f32(`${p}post_attention_layernorm.weight`), steps(m('mlp.gate_proj'), 13)));
+      if (out.coded) vec(`${out.name}.col`, steps(out, 13));
+      const down = m('mlp.down_proj');
+      for (const b of all.filter((b) => b.coded && b.name.startsWith(p))) {
+        const [n, d] = b.shape;
+        add(b.name, Int8Array, b.shape, (dst) => {
+          new Uint32Array(w.memory.buffer, w.input(6), 6).set([12, b.at, by['dq.syms'].at, n, d, by['dq.lens'].at]);
+          if (w.dq_unpack(scratch)) throw new Error(`${b.name} has integers beyond int8, which the GPU can't hold`);
+          dst.set(new Uint8Array(w.memory.buffer, scratch, n * d));
+        }, n * d);
+        const rows = b === m('mlp.up_proj') && down.coded ? times(steps(b, 12), steps(down, 13)) : steps(b, 12);
+        if (b === down && !m('mlp.up_proj').coded) throw new Error(`${b.name} is held as codes, but the matrix before it is not`);
+        vec(`${b.name}.scale`, rows);
+      }
+    }
+    const kept = all.filter((b) => !b.coded && !b.name.startsWith('dq.') && !b.name.startsWith('tok.')).sort((a, b) => a.at - b.at);
+    const scratch = w.alloc(Math.max(...all.filter((b) => b.coded).map((b) => b.shape[0] * b.shape[1])));
+    let size = 0;
+    const place = (b) => {
+      b.to = size;
+      size = Math.ceil((size + b.bytes) / 8) * 8;
+    };
+    kept.forEach(place);
+    made.forEach(place);
+    const buffer = new ArrayBuffer(size), blobs = {};
+    for (const b of kept) {
+      new Uint8Array(buffer, b.to, b.bytes).set(new Uint8Array(w.memory.buffer, b.at, b.bytes));
+      blobs[b.name] = Object.assign(new b.type(buffer, b.to, b.bytes / b.type.BYTES_PER_ELEMENT), { shape: b.shape });
+    }
+    for (const b of made) {
+      b.fill(new Uint8Array(buffer, b.to, b.bytes));
+      blobs[b.name] = Object.assign(new b.type(buffer, b.to, b.bytes / b.type.BYTES_PER_ELEMENT), { shape: b.shape });
+    }
+    return { buffer, blobs };
   }
 
   /** The positions each conversation holds from now on (up to `maxContext`): sequences made before keep theirs, so
@@ -677,7 +756,7 @@ export class ChatModel {
     this.gpu = null;
     this.gpuContext = null;
     await this.useCpu();
-    this.inputs8 = !!this.relaxedModule && this.hybrid;
+    this.inputs8 = !!this.relaxedModule && this.hybrid && !this.codes;
   }
 
   /** The most positions a conversation can hold on the device in use. */

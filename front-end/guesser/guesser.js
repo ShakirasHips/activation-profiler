@@ -19,7 +19,8 @@ export async function loadGuesser(url, { gpu = false } = {}) {
 import { GUESSER_WASM } from './guesser-wasm.js';
 
 // q4: two 4-bit weights per byte (see `jsMatvec4`); f16: their group scales.
-const TYPES = { i8: Int8Array, u8: Uint8Array, u16: Uint16Array, u32: Uint32Array, f32: Float32Array, q4: Uint8Array, f16: Uint16Array };
+// dq: a matrix of integers as 12-bit dictionary codes (guesser-wasm's `matvec_rows_d`), its bytes as they are.
+const TYPES = { i8: Int8Array, u8: Uint8Array, u16: Uint16Array, u32: Uint32Array, f32: Float32Array, q4: Uint8Array, f16: Uint16Array, dq: Uint8Array };
 const MISSING = 0xffff;
 
 /**
@@ -36,8 +37,9 @@ export function readFile(buffer, at = 0) {
   const blobs = {};
   for (const b of header.blobs) {
     const n = b.shape.reduce((a, x) => a * x, 1);
-    blobs[b.name] = new TYPES[b.dtype](buffer, base + b.offset, b.dtype === 'q4' ? n / 2 : n);
+    blobs[b.name] = new TYPES[b.dtype](buffer, base + b.offset, b.dtype === 'dq' ? b.bytes : b.dtype === 'q4' ? n / 2 : n);
     blobs[b.name].shape = b.shape;
+    if (b.dtype === 'dq') blobs[b.name].dtype = 'dq';
   }
   const entries = header.blobs.map((b) => ({ ...b, bytes: new Uint8Array(buffer, base + b.offset, b.bytes) }));
   return { meta: header.meta, blobs, entries };
@@ -64,7 +66,7 @@ export function describeFile(head) {
   const blobs = {};
   for (const b of header.blobs) {
     const n = b.shape.reduce((a, x) => a * x, 1);
-    blobs[b.name] = { byteOffset: base + b.offset, byteLength: b.bytes, length: b.dtype === 'q4' ? n / 2 : n, shape: b.shape, dtype: b.dtype, half: b.dtype === 'f16' };
+    blobs[b.name] = { byteOffset: base + b.offset, byteLength: b.bytes, length: b.dtype === 'dq' ? b.bytes : b.dtype === 'q4' ? n / 2 : n, shape: b.shape, dtype: b.dtype, half: b.dtype === 'f16' };
   }
   return { meta: header.meta, blobs };
 }
@@ -73,6 +75,7 @@ export function describeFile(head) {
 export function blobView(b, buffer, at) {
   const v = new TYPES[b.dtype](buffer, at, b.length);
   v.shape = b.shape;
+  if (b.dtype === 'dq') v.dtype = 'dq';
   return v;
 }
 

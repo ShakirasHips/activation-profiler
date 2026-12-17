@@ -21,7 +21,8 @@ use std::alloc::{Layout, alloc as heap_alloc};
 #[derive(Clone, Copy)]
 struct Mat {
     /// 8 (int8 weights [n, d], f32 scale per row) or 4 (packed weights [n, d / 2], a scale per 32 weights: f16, or
-    /// with `t` a byte each into the matrix's table of 256 f32 scales, 2026-11-06).
+    /// with `t` a byte each into the matrix's table of 256 f32 scales, 2026-11-06), or 12 (`q` a packed matrix of
+    /// dictionary codes, `matvec_rows_d`).
     bits: u32,
     q: *const u8,
     s: *const u8,
@@ -194,6 +195,75 @@ unsafe fn matvec_rows_q<const T: usize>(m: &Mat, xq: *const i16, xs: *const f32,
     }
 }
 
+/// A packed matrix's header word `i` (dictcode.rs in the profiler writes it: rows, columns, dictionaries, string
+/// length 8, then where its parts start).
+#[inline(always)]
+unsafe fn dq(m: &Mat, i: usize) -> usize {
+    unsafe { *(m.q as *const u32).add(i) as usize }
+}
+
+/// Row `o` of a packed matrix as int8 at `tmp` (room for d + 16): a code word copies its entry's 8 values and moves
+/// on by the entry's length. The integers beyond the dictionary's range are 0 here (`matvec_rows_d` and `dq_unpack`
+/// add them from their list). The dictionaries are the matrix's own, or the file's shared ones in `s` (the strings)
+/// and `t` (their lengths).
+#[inline(always)]
+unsafe fn dq_row(m: &Mat, o: usize, tmp: *mut i8) {
+    unsafe {
+        let b = m.q;
+        let (syms, lens) = if dq(m, 3) == 0 { (m.s, m.t as *const u8) } else { (b.add(dq(m, 5)), b.add(dq(m, 6))) };
+        let g = *b.add(dq(m, 7) + o) as usize;
+        let (sy, ln) = (syms.add(g * 4096 * 8), lens.add(g * 4096));
+        let mut p = b.add(dq(m, 9) + *(b.add(dq(m, 8)) as *const u32).add(o) as usize);
+        let (mut c, end) = (tmp, tmp.add(m.d));
+        while c < end {
+            let w = (p as *const u32).read_unaligned();
+            p = p.add(3);
+            let (v0, v1) = ((w & 0xfff) as usize, (w >> 12 & 0xfff) as usize);
+            (c as *mut u64).write_unaligned((sy.add(v0 * 8) as *const u64).read_unaligned());
+            c = c.add(*ln.add(v0) as usize);
+            (c as *mut u64).write_unaligned((sy.add(v1 * 8) as *const u64).read_unaligned());
+            c = c.add(*ln.add(v1) as usize);
+        }
+    }
+}
+
+/// `matvec_rows_q` for a matrix of integers held as 12-bit dictionary codes (`bits` 12): the stored weight is
+/// `k[o, c] · row[o] · col[c]`, so `x` comes already multiplied by `col` (`xf`, and as i16 in groups `xq`, `xs`).
+/// Each output row is decoded once into int8 and multiplied with every input row.
+unsafe fn matvec_rows_d(m: &Mat, xq: *const i16, xs: *const f32, xf: *const f32, rows: usize, out: *mut f32, o0: usize, o1: usize) {
+    let (n, d) = (m.n, m.d);
+    let groups = d / 32;
+    unsafe {
+        let b = m.q;
+        let (esc_off, esc) = (b.add(dq(m, 10)) as *const u32, b.add(dq(m, 11)) as *const u16);
+        let gain = b.add(dq(m, 12)) as *const f32;
+        let mut tmp = vec![0i8; d + 16];
+        for o in o0..o1 {
+            dq_row(m, o, tmp.as_mut_ptr());
+            let w = tmp.as_ptr() as *const v128;
+            let (e0, e1, sc) = (*esc_off.add(o) as usize, *esc_off.add(o + 1) as usize, *gain.add(o));
+            for r in 0..rows {
+                let (x, s) = (xq.add(r * d) as *const v128, xs.add(r * groups));
+                let mut acc = f32x4_splat(0.0);
+                for g in 0..groups {
+                    let (b0, b1) = (v128_load(w.add(2 * g)), v128_load(w.add(2 * g + 1)));
+                    let x = x.add(g * 4);
+                    let dot = i32x4_add(
+                        i32x4_add(i32x4_dot_i16x8(i16x8_extend_low_i8x16(b0), v128_load(x)), i32x4_dot_i16x8(i16x8_extend_high_i8x16(b0), v128_load(x.add(1)))),
+                        i32x4_add(i32x4_dot_i16x8(i16x8_extend_low_i8x16(b1), v128_load(x.add(2))), i32x4_dot_i16x8(i16x8_extend_high_i8x16(b1), v128_load(x.add(3)))),
+                    );
+                    acc = f32x4_add(acc, f32x4_mul(f32x4_convert_i32x4(dot), f32x4_splat(*s.add(g))));
+                }
+                let mut y = hsum(acc);
+                for e in e0..e1 {
+                    y += *(esc.add(2 * e + 1) as *const i16) as f32 * *xf.add(r * d + *esc.add(2 * e) as usize);
+                }
+                *out.add(r * n + o) = y * sc;
+            }
+        }
+    }
+}
+
 /// `matvec_rows_q` for 4-bit weights with `x` as i8 in groups of 32 (`xq`, `xs` its scales, `xc` each group's
 /// correction from `quantize8`; d a multiple of 128), with relaxed SIMD's i8 · i7 dot product: a weight's four bits as
 /// they are stored (0 to 15, so the i7 operand, and the result the same in every engine), sixteen products at once.
@@ -318,6 +388,7 @@ fn quantize(x: &[f32], rows: usize, d: usize, xq: &mut Vec<i16>, xs: &mut Vec<f3
 /// Scratch for `quantize`, shared by every matvec (on the calling thread; helpers only read it).
 static mut XQ: Vec<i16> = Vec::new();
 static mut XS: Vec<f32> = Vec::new();
+static mut XD: Vec<f32> = Vec::new();
 #[cfg(target_feature = "relaxed-simd")]
 static mut XQ8: Vec<i8> = Vec::new();
 #[cfg(target_feature = "relaxed-simd")]
@@ -375,6 +446,9 @@ unsafe fn run(job: &Job, i: usize, o0: usize, o1: usize) {
     let (rows, out) = (job.rows, job.outs[i]);
     let mut r = 0;
     unsafe {
+        if m.bits == 12 {
+            return matvec_rows_d(m, job.q, job.s, job.x, rows, out, o0, o1);
+        }
         #[cfg(target_feature = "relaxed-simd")]
         if !job.q8.is_null() && m.bits == 4 {
             let (q, s, c) = (job.q8, job.s8, job.c8 as *const i32);
@@ -427,6 +501,28 @@ fn matvec(m: &Mat, x: &[f32], rows: usize, out: &mut [f32]) {
 fn matvecs(x: &[f32], rows: usize, products: &mut [(&Mat, &mut [f32])]) {
     let d = products[0].0.d;
     assert!(products.len() <= 4 && x.len() >= rows * d);
+    // Packed matrices of one input share its column steps: the input takes them once. Others beside them (a
+    // DeltaNet's two small matrices) are a job of their own.
+    let packed = products.iter().filter(|(m, _)| m.bits == 12).count();
+    if packed > 0 && packed < products.len() {
+        products.sort_by_key(|(m, _)| m.bits != 12);
+        let (a, b) = products.split_at_mut(packed);
+        matvecs(x, rows, a);
+        return matvecs(x, rows, b);
+    }
+    let x = if products[0].0.bits == 12 {
+        let m = products[0].0;
+        assert!(d % 32 == 0);
+        let xd = unsafe { &mut *(&raw mut XD) };
+        xd.clear();
+        let col = unsafe { core::slice::from_raw_parts(m.q.add(dq(m, 13)) as *const f32, d) };
+        for r in x[..rows * d].chunks_exact(d) {
+            xd.extend(r.iter().zip(col).map(|(a, b)| a * b));
+        }
+        &xd[..]
+    } else {
+        x
+    };
     let mut job = Job { x: x.as_ptr(), rows, k: products.len(), ..Job::NONE };
     for (i, (m, out)) in products.iter_mut().enumerate() {
         assert!(m.d == d && out.len() >= rows * m.n && (m.bits != 4 || d % 32 == 0));
@@ -2075,6 +2171,39 @@ pub extern "C" fn input(words: usize) -> *mut u32 {
     let b = &mut state().input;
     b.resize(words, 0);
     b.as_mut_ptr()
+}
+
+/// A packed matrix (`input`: its six words) as int8 [n, d] at `out`, for the GPU, which multiplies int8 with a scale
+/// per row; returns how many of its integers are beyond int8 (kept as the nearest).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dq_unpack(out: *mut i8) -> u32 {
+    let w = &state().input;
+    let m = Mat { bits: w[0], q: w[1] as *const u8, s: w[2] as *const u8, n: w[3] as usize, d: w[4] as usize, t: w[5] as *const f32 };
+    let (mut tmp, mut over) = (vec![0i8; m.d + 16], 0);
+    unsafe {
+        let (esc_off, esc) = (m.q.add(dq(&m, 10)) as *const u32, m.q.add(dq(&m, 11)) as *const u16);
+        for o in 0..m.n {
+            dq_row(&m, o, tmp.as_mut_ptr());
+            let y = core::slice::from_raw_parts_mut(out.add(o * m.d), m.d);
+            y.copy_from_slice(&tmp[..m.d]);
+            for e in *esc_off.add(o) as usize..*esc_off.add(o + 1) as usize {
+                let v = *(esc.add(2 * e + 1) as *const i16);
+                over += (v > 127 || v < -127) as u32;
+                y[*esc.add(2 * e) as usize] = v.clamp(-127, 127) as i8;
+            }
+        }
+    }
+    over
+}
+
+/// One product by itself, for tests and timing: the `input` buffer holds a matrix's six words, then the addresses
+/// of `x` [rows, d] and of the output [rows, n].
+#[unsafe(no_mangle)]
+pub extern "C" fn product(rows: usize) {
+    let w = &state().input;
+    let m = Mat { bits: w[0], q: w[1] as *const u8, s: w[2] as *const u8, n: w[3] as usize, d: w[4] as usize, t: w[5] as *const f32 };
+    let (x, out) = unsafe { (core::slice::from_raw_parts(w[6] as *const f32, rows * m.d), core::slice::from_raw_parts_mut(w[7] as *mut f32, rows * m.n)) };
+    matvec(&m, x, rows, out);
 }
 
 /// Sets up the model from the `input` buffer: hidden size, heads, KV heads, head size, FFN size, vocabulary,

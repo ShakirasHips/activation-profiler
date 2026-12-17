@@ -233,6 +233,14 @@
       <p>Fine-tuning the 4-bit weights back towards the original recovered a tenth of what rounding cost. Not worth shipping.</p>
     </article>
     <article class="exp" data-s="no">
+      <h3>One bit a weight (LittleBit-2) <span class="chip s-no">Didn't help</span></h3>
+      <p>Every matrix as two pairs of sign matrices of low rank, which would take the file from 364 MB to about 161. After training, the 0.8B picked the original's likeliest word 38% of the time, where the 4-bit file does 88%. The method is shown on models ten times the size; this one has nothing to spare.</p>
+    </article>
+    <article class="exp" data-s="live">
+      <h3>Weights at any number of bits <span class="chip s-live">On the site</span></h3>
+      <p>Whole numbers of any size times a step for each row and column, counted by their entropy, with each matrix's share of the bits learnt. At 3.5 bits a weight it is as close to the original as the 4-bit file (distance 0.052 against 0.060) with 46 MB less; at the same size the distance is a third (0.019). Below 2.5 bits the 0.8B falls apart (at 2 bits it picks the original's likeliest word 64% of the time). A first way to keep such weights in memory, short codes that each stand for a run of weights, works in the page's WebAssembly: 13% less memory at today's quality for 2.7 times the work, so it isn't in the chat. Training the rounded weights back towards the original helps far more here than at 4 bits: at 3 bits a weight the model is nearly as close to the original as the 4-bit file (0.083 against 0.060) with 77 MB less. Weights kept to a fixed 3 bits, which would run fast, lost six times as much. The 3-bit model is in the chat's model menu: a 297 MB download against 364, a third of the speed on a processor, and on a graphics card, where it is unpacked first, nearly the same speed.</p>
+    </article>
+    <article class="exp" data-s="no">
       <h3>The small model drafting for a bigger one <span class="chip s-no">Didn't help</span></h3>
       <p>The 0.8B guessing ahead for the 2B: 1.35 times faster at best on the processor, and slower on the graphics card. Not built.</p>
     </article>

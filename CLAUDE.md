@@ -421,6 +421,15 @@ file's "Current state" if that changes.
   requests for games, canvas drawings and pasted code (`route-code.jsonl`), and pasted JavaScript, CSS or HTML goes to
   its web package whatever its names (`pastedCode`): 349 of the 376 right, and 69 of 83 on the web test
   (`route-test-web.jsonl`, 43 before). `docs/router.md`.
+- **The 0.8B at 3 bits** (2026-12-17; `docs/chat.md`, from *Continuous quantisation* to *The 3-bit file in the chat*):
+  continuous quantisation (whole numbers times a step a row and a column, counted by entropy, each matrix's bits
+  learnt; `qwen35_study.py cq`), healed through its rounding, held in the page as 12-bit dictionary codes
+  (`dict-pack`, `dictcode.rs`, `matvec_rows_d` in guesser-wasm). The 3-bit file (297 MB, KL 0.082 against the live
+  file's 0.060, top-1 86.8%) is in the model menu as one of base.json's `others`, without packages and not on phones:
+  33 tokens/s on the desktop CPU (the 4-bit file 78 to 100), and on the GPU, which gets each matrix unpacked to int8
+  by the CPU's module (`ChatModel.unpacked`, the `scale_rows` kernel), 160 on the RTX 4090. Measured and dropped on
+  the way: LittleBit-2 at 1 bit (KL 2.1 after training), anything under 2.5 bits, a fixed 3 bits a weight (KL 0.49
+  healed), four code streams a row.
 - **Open work** is on the Feature Tracker (GitHub Project 2): the package maker for everyone (#8), the chat's speed and
   memory (#13), facts through notes (#17), SmolLM2-1.7B in the chat (#18), narrower packages (#20–#34, with #21:
   recording what each package was trained on) and routing near-misses (#35; the classifier of 2026-11-03 fixed most).
@@ -503,6 +512,8 @@ $B chat-export --gpu --model Qwen/Qwen3.5-2B --out runs/site --as-other --contex
 Q35_DEVICE=cuda $P -I scripts/qwen35_reference.py eval Qwen/Qwen3.5-2B runs/site/models/qwen3.5-2b-<hash>.bin
 # What else the compression could give (docs/chat.md, Other sizes): scales at 8 bits, 3-bit matrices, healing
 Q35_DEVICE=cuda $P -I scripts/qwen35_study.py scales8 runs/models/qwen35-wsp-hf runs/site/models/qwen3.5-0.8b-<hash>.bin log256
+Q35_DEVICE=cuda $P -I scripts/qwen35_study.py cq runs/models/qwen35-wsp-hf runs/site/models/qwen3.5-0.8b-<hash>.bin 3.5,3.0 400   # continuous quantisation: entropy bits a weight, learnt per matrix (littlebit: 1-bit sign factors, dropped)
+$B dict-pack --codes runs/build/cq/cq-3.5.safetensors --out runs/build/cq/cq-3.5.dq && node front-end/chat/dict-selftest.mjs runs/build/cq/cq-3.5.dq   # (the 3-bit chat file: Q35_CQ_SAVE=runs/build/cq Q35_CQ_CLIP=127 ... cq ... 3.0 400 3000 2e-5, then dict-pack --codes runs/build/cq/cq-3-healed.safetensors --page runs/site/models/qwen3.5-0.8b-<hash>.bin --out runs/site/models, qwen35_study.py cq-ref for its self-test cases, scripts/model_checks.py, and its entry in base.json's others by hand) those integers (Q35_CQ_SAVE=runs/build/cq) as the page would hold them, 12-bit dictionary codes, and the WebAssembly kernel on them
 Q35_DEVICE=cuda $P -I scripts/qwen35_study.py heal runs/models/qwen35-wsp-hf runs/site/models/qwen3.5-0.8b-<hash>.bin runs/build/healed.safetensors 300 2e-5
 node front-end/chat/chat-selftest.mjs front-end/chat/chat-selftest-qwen3.5-0.8b.json runs/site --mtp runs/site/models/qwen3.5-0.8b-mtp-<hash>.bin
 node front-end/chat/chat-selftest.mjs front-end/chat/chat-selftest-qwen3.5-0.8b.json runs/site --gpu runs/build/dawn/node_modules --mtp runs/site/models/qwen3.5-0.8b-mtp-<hash>.bin   # the GPU (Dawn: npm install --prefix runs/build/dawn webgpu)

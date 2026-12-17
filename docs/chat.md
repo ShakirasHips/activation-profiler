@@ -1932,6 +1932,118 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       rank 2, as healing gave, and the wider ones worse: but every run is worse than the 4-bit model at step 1,000
       (rank 16: 0.1357) and still falling at the end, so this says the learning rate was too high for them, not
       that rank doesn't help. Trained and measured unrounded; a published package's own 4 bits are not in it.
+    - *LittleBit-2* (`littlebit`, 2026-12-17; arXiv 2603.00042, Samsung's sub-1-bit method, code CC BY-NC so
+      written again here): each of the 150 layer matrices as two paths of diag(h) sign(U) diag(l) sign(V)ᵀ diag(g)
+      at 1 bit a weight (264 -> 61 MB, the file 364 -> about 161), started from the original's SVD rotated to the
+      signs by Joint-ITQ (50 iterations; 3 minutes for all), then trained through the signs to the original's
+      next-token distributions and hidden states. Untrained, 64% of a matrix's norm is lost and KL is 11.3 to 12.1
+      (the likeliest token 0.1%); after 4,000 steps at lr 4e-5 (19 minutes on the 4090, 4,000 teacher
+      conversations) KL 2.12, 38.0%, perplexity 4.74 -> 36.65, its training KL 2.86, 2.24, 1.91, 1.67, 1.72 at
+      steps 800 to 4,000: flattening. The paper tests nothing under 7B, and its 1-bit Llama-3 8B goes 6.10 ->
+      11.53 after far longer training. Dropped: the 0.8B has nothing like that to spare, and at 1 bit the
+      arithmetic is no less than the 4-bit kernels' (2r(a+b) sign entries for a·b weights).
+    - *Continuous quantisation* (`cq`, 2026-12-17; the recipe of `~/continuous-quantisation`'s SPEC.md: integers
+      of any size times a step per row, from Fisher, and per column, from the inputs' Hessian, rounded with error
+      feedback and counted by their entropy, 8 bits a scale; 260 teacher conversations for the inputs, 96 for the
+      rows, 73 s). The same 30 conversations, the layer matrices only (the page's embedding in both):
+
+      | | bits a weight | layer matrices | KL | likeliest token | perplexity |
+      |---|---:|---:|---:|---:|---:|
+      | the live file (GPTQ, 15 levels in groups of 32) | 4.25 | 264 MB | 0.0597 | 87.9% | 4.93 |
+      | continuous, equal bits | 4.25 | 264 MB | 0.0192 | 93.4% | 4.84 |
+      | continuous, equal bits | 3.5 | 218 MB | 0.0630 | 88.4% | 4.96 |
+      | continuous, learnt bits | 3.5 | 218 MB | 0.0524 | 88.9% | 4.95 |
+      | continuous, equal bits | 3.0 | 187 MB | 0.1392 | 82.7% | 5.35 |
+      | continuous, learnt bits | 3.0 | 187 MB | 0.1082 | 84.8% | 5.10 |
+
+      Learnt bits: one noise level a matrix, 400 steps of noise training with the size penalty (2 minutes). At 3.5
+      on average: q_proj 2.91, qkv 3.01, z 3.20, gate 3.51, k 3.73, up 3.79, out 3.82, down 3.84, o 4.26, v 4.92
+      (the order `~/continuous-quantisation` found on Qwen2.5-7B). So the live file's quality at 46 MB less, or a
+      third of its rounding's cost at its size; where fixed 3-bit levels gave 0.2894, 3.0 entropy bits give
+      0.108. Measured as values: nothing stores or runs these integers yet. They are entropy bits, so the file
+      needs a coder, and the integers have no largest value, so the page's packed 4-bit kernels can't hold them
+      as they are (that project's open question: a dictionary format 2.6 to 3.9 times slower on a core, or
+      unpacking at load). Packages trained on the live rounding are untested on it.
+      *From 1 to 3 bits* (the same day), equal bits then learnt bits: 3.0 KL 0.139 and 0.108 (the likeliest token
+      82.7 and 84.8%); 2.5 (156 MB) 0.288 and 0.243 to 0.253 (75.6, 77.9%; perplexity 5.86, 5.77 to 5.86); 2.0
+      (125 MB) 0.814 and 0.610 (59.4, 64.2%; 9.32, 8.10); 1.5 (94 MB) 3.88 and 2.43 (19.8, 33.8%); 1.0 (64 MB)
+      9.65 and 9.34 (1.2, 2.2%). The 0.8B holds to about 2.5 bits and is gone under 2. Learnt 3.5 a second time:
+      0.0484 (0.0524 the first: the noise training's own spread).
+    - *Held in memory as dictionary codes* (2026-12-17, started; SPEC.md's appendix G): `activation-profiler
+      dict-pack --codes <cq file> --out <file>` (`back-end/profiler/src/dictcode.rs`) packs each matrix's integers
+      as 12-bit code words, each 1 to 8 consecutive integers of a row from a dictionary of the 4,096 likeliest
+      strings, 1, 2 or 4 dictionaries a matrix (rows grouped by entropy), integers beyond ±R (7 to 127, by size)
+      stored as 0 and listed by row, with a step per row and per column, and checks every matrix decodes to exactly
+      its integers. The WebAssembly model takes such a matrix as `bits` 12 (`matvec_rows_d` in guesser-wasm: a
+      row decoded once into int8, multiplied with the input as i16 already times the column steps, the listed
+      integers added, times the row's step; `product` runs one matrix alone) and `node
+      front-end/chat/dict-selftest.mjs <file>` checks it against the product worked out from the integers and
+      times it beside the 4-bit kernel. The 0.8B's 150 matrices with learnt bits (`Q35_CQ_SAVE=runs/build/cq`):
+
+      | entropy bits | held in memory | against the live 264 MB | weights a code word | one thread, one input row | the 4-bit kernel (16-bit inputs) |
+      |---:|---:|---:|---:|---:|---:|
+      | 3.50 (217 MB) | 3.90 (242 MB, +11.4%) | 22 MB less | 3.3 | 5.3 billion weights/s | 13.7 (2.6x) |
+      | 2.50 (155 MB) | 2.89 (179 MB, +15.4%) | 85 MB less | 4.5 | 6.8 | 13.8 (2.0x) |
+
+      Outputs within 8e-5 of the largest. The cost over the entropy is twice what Qwen2.5-7B's matrices gave (5 to
+      8%), since these are small: a 36 KB dictionary is 0.55 bit a weight on a 512 x 1024 k_proj (the worst, 28%
+      over). So at the live file's quality the codes save 8% of the memory for 2.6 times the layers' work on a
+      thread: not a trade to make as it stands. Not done: dictionaries shared between matrices, strings of 16,
+      the i8 dot product of relaxed SIMD, threads (where the 4-bit kernel meets the memory's speed first), the
+      GPU, the page's loader and `chat-export` (nothing but the self-test makes such a matrix yet). The chat's
+      own self-test passes on the modules built with the kernel in.
+      *Shared dictionaries* (the same day): `dict-pack --shared 16` (the default) builds 16 dictionaries for the
+      whole file, a row taking the one for its entropy (a matrix keeps its own where that is smaller), and the
+      kernel reads them from the matrix's `s` and `t` words: held 3.69 bits at 3.5 (229 MB, +5.5% over the entropy,
+      35 MB under the live file) and 2.70 at 2.5 (168 MB, +7.9%). 64 and 256 shared dictionaries code no better
+      and only cost their own size.
+    - *Making the codes faster* (2026-12-17). A row as four streams decoded side by side (the format has the
+      field: header words 16 and 17) was slower, 4.4 against 5.1 billion weights/s at 3.5 bits, and 1.8% bigger,
+      so rows stay one stream: the decoder waits on work, not on a code's length. A pass over all 150 matrices
+      (`dict-selftest.mjs <file> --pass`, 497M weights, more than the cache holds) on one thread: 104 to 109 ms at
+      3.5 bits and 81 ms at 2.5 against the 4-bit kernel's 36.5; with 16 copies running at once 120 and 94 against
+      40.7, so on this desktop neither is waiting for memory and the ratio stays 2.2 to 3. *Fixed widths
+      instead* (`Q35_CQ_LEVELS=3`: integers kept within ±3 on the same row and column steps, a fixed 3 bits for
+      the packed kernels' speed): KL 4.49 as rounded and 0.495 after healing (69.0%, perplexity 7.16), where 3.0
+      entropy bits healed give 0.083. The density is in the variable lengths. Not tried: the int8 kernel after
+      unpacking at load (27 billion weights/s in the cache, twice the 4-bit kernel, for 497 MB of memory), which
+      with the codes kept only where memory is short would make the download smaller for everyone.
+    - *Healing the continuous weights* (`cq <bits> 400 3000 2e-5`, 2026-12-17): the rounded weights train
+      through their rounding, steps fixed, to the original's next-token distributions and hidden states (4,000
+      teacher conversations, 3,000 steps, 7.5 minutes; the teacher in bf16 beside it or the 24 GB card runs out).
+      The integers' entropy doesn't move (2.510 -> 2.511, 3.008 -> 3.009):
+
+      | learnt bits | layer matrices | KL as rounded | healed | likeliest token | perplexity |
+      |---:|---:|---:|---:|---:|---:|
+      | 3.0 | 187 MB | 0.108 | 0.083 | 84.7 -> 86.7% | 5.18 -> 4.97 |
+      | 2.5 | 156 MB | 0.245 | 0.158 | 77.4 -> 82.1% | 5.74 -> 5.31 |
+
+      A quarter to a third of the rounding's cost, where healing the 4-bit file gave a tenth; the training KL was
+      still falling (2.5 bits: 0.142, 0.115, 0.107 at steps 1,000 to 3,000, the held-out 0.158), so it is short of
+      text and steps. 3.0 bits healed is near the live file (0.060, 87.9%, 4.93) at 77 MB less.
+    - *The 3-bit file in the chat, on the CPU and the GPU* (2026-12-17): the healed 3.0-bit integers, healed again
+      with every integer kept within int8 (`Q35_CQ_CLIP=127`: KL 0.0823, 86.8%, perplexity 4.98, as without the
+      limit), are a chat model file: `dict-pack --page <the live file> --out <folder>` writes the live file with its
+      156 layer matrices as codes (dtype `dq`; Hugging Face's `q_proj` split into the page's `q_proj` and
+      `gate_proj`, the 16 shared dictionaries as `dq.syms` and `dq.lens`; the embedding, the norms and DeltaNet's
+      small int8 matrices as they were): 297 MB where the live file is 364, `models/qwen3.5-0.8b-d3f987a4.bin`,
+      one of base.json's `others` (`packages: false`: the packages were trained on the 4-bit weights; `phones:
+      false` keeps it out of a phone's menu; `note` is said in the menu). `qwen35_study.py cq-ref` builds the same
+      model in PyTorch and writes the self-test's cases: the page's CPU model is within 2.9e-3 of its logits (the
+      inputs go in as int16), the GPU within 2.5e-5, the greedy tokens the same.
+      **The CPU** multiplies the codes as they are (`matvec_rows_d`; a job of four products with other kinds of
+      matrix is split, DeltaNet's `b` and `a` staying int8), no 8-bit inputs: 33 tokens/s in Chromium on the
+      desktop where the 4-bit file writes 78 to 100.
+      **The GPU** can't walk codes whose lengths vary, so the CPU's module unpacks each matrix to int8 once
+      (`dq_unpack`, `ChatModel.unpacked`) and the GPU multiplies it with its int8 kernels, the row steps as the
+      scales. The column steps go where each matrix's input is made: into the norm's weights for the matrices
+      that read a norm (`input_layernorm.weight.cq` for q, gate, k, v or qkv, z; DeltaNet's `b` and `a` read the
+      plain norm in a second step; `post_attention_layernorm.weight.cq` for gate and up), into up's row scales for
+      down (whose input is up's output times the gate), and in one new kernel, `scale_rows`, before `o_proj` and
+      `out_proj`. So a model is first loaded on the CPU, then moved (`useGpu`): about 2 s. The GPU holds 497 MB of
+      int8 where the file's codes are 197; 160 tokens/s on the RTX 4090 in headless Chromium without drafting
+      (this file has no MTP head; the 4-bit file 182 to 190 so). Packages would need the plain norm's output
+      (`A.xn`), which a layer with `.cq` doesn't make.
 - **The first visit** (2026-11-02, `chat/intro.js`): with nothing of the chat's in localStorage and motion not
   reduced (or `?intro` in the address; `?intro=1.5` plays it at 1.5 times the length), the head sets `data-intro`, and
   the heading decodes out of noise: a band of flickering characters sweeps along the duck, the heading line, the

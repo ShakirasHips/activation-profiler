@@ -620,6 +620,16 @@ fn silu_mul(@builtin(global_invocation_id) id: vec3<u32>) {
   let g = work[prm(0u) + i];
   work[prm(0u) + i] = g / (1.0 + exp(-g)) * work[prm(1u) + i];
 }
+
+// x[r, c] times the file's vector at w: the column steps of a matrix unpacked from dictionary codes, before its
+// product. Params: x, w, d.
+@compute @workgroup_size(64)
+fn scale_rows(@builtin(global_invocation_id) id: vec3<u32>) {
+  let d = prm(2u);
+  if (id.x >= d) { return; }
+  let i = prm(0u) + id.y * d + id.x;
+  work[i] = work[i] * bitcast<f32>(file[prm(1u) + id.x]);
+}
 `;
 
 // 4-bit products with their inputs at 8 bits (where WGSL has packed_4x8_integer_dot_product: `inputs8`), as the CPU's
@@ -1580,7 +1590,7 @@ fn norm_rope_store(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocati
 }
 `;
 
-const KERNELS = ['head_in', 'embed', 'matvec', 'matvec4', 'gate_up', 'gate_up_norm', 'rms_norm', 'rms_norm2', 'rope_store', 'lora_a', 'lora_b', 'silu_mul', 'fact_gate', 'fact_add', 'copy', 'zero', 'sigmoid_mul', 'delta_conv', 'delta_conv_keep', 'delta_rule', 'delta_layer', 'norm_rope_store', 'attn_part', 'attn_join', 'logit_max', 'logit_pick', 'delta_commit', 'norm_rows', 'draft_pick'];
+const KERNELS = ['head_in', 'embed', 'matvec', 'matvec4', 'gate_up', 'gate_up_norm', 'rms_norm', 'rms_norm2', 'rope_store', 'lora_a', 'lora_b', 'silu_mul', 'scale_rows', 'fact_gate', 'fact_add', 'copy', 'zero', 'sigmoid_mul', 'delta_conv', 'delta_conv_keep', 'delta_rule', 'delta_layer', 'norm_rope_store', 'attn_part', 'attn_join', 'logit_max', 'logit_pick', 'delta_commit', 'norm_rows', 'draft_pick'];
 // The 4-bit products with 8-bit inputs (q8Kernels), where the GPU has them.
 const Q8_KERNELS = ['qmatvec', 'qmatvec4', 'qgate_up_norm'];
 // Positions per attn_part workgroup.
@@ -1795,18 +1805,22 @@ export class ChatGpu {
     this.norm = vec('model.norm.weight');
     this.mats = Array.from({ length: this.layers }, (_, l) => {
       const p = `model.layers.${l}.`;
+      // A model unpacked from dictionary codes (ChatModel.unpacked): each norm's weights times the column steps of
+      // the matrices that read it (`.cq`), and the column steps of those whose input isn't a norm's (`.col`).
+      const opt = (name, or = NONE) => (blobs[name] ? vec(name) : or);
       const L = {
-        ln1: vec(`${p}input_layernorm.weight`), ln2: vec(`${p}post_attention_layernorm.weight`),
+        ln1: vec(`${p}input_layernorm.weight`), ln2: opt(`${p}post_attention_layernorm.weight.cq`, vec(`${p}post_attention_layernorm.weight`)),
+        ln1c: opt(`${p}input_layernorm.weight.cq`),
         gate: mat(`${p}mlp.gate_proj.weight`), up: mat(`${p}mlp.up_proj.weight`), down: mat(`${p}mlp.down_proj.weight`),
       };
       if (this.hybrid && c.layer_types[l] !== 'full_attention') {
         const a = `${p}linear_attn.`;
         return Object.assign(L, {
           delta: true, qkv: mat(`${a}qkv_proj.weight`), z: mat(`${a}z_proj.weight`), b: mat(`${a}in_b.weight`), a: mat(`${a}in_a.weight`),
-          out: mat(`${a}out_proj.weight`), conv: vec(`${a}conv1d.weight`), dt: vec(`${a}dt_bias`), na: vec(`${a}neg_a`), norm: vec(`${a}norm.weight`),
+          out: mat(`${a}out_proj.weight`), oc: opt(`${a}out_proj.weight.col`), conv: vec(`${a}conv1d.weight`), dt: vec(`${a}dt_bias`), na: vec(`${a}neg_a`), norm: vec(`${a}norm.weight`),
         });
       }
-      Object.assign(L, { q: mat(`${p}self_attn.q_proj.weight`), k: mat(`${p}self_attn.k_proj.weight`), v: mat(`${p}self_attn.v_proj.weight`), o: mat(`${p}self_attn.o_proj.weight`) });
+      Object.assign(L, { q: mat(`${p}self_attn.q_proj.weight`), k: mat(`${p}self_attn.k_proj.weight`), v: mat(`${p}self_attn.v_proj.weight`), o: mat(`${p}self_attn.o_proj.weight`), oc: opt(`${p}self_attn.o_proj.weight.col`) });
       if (this.hybrid) Object.assign(L, { g: mat(`${p}self_attn.gate_proj.weight`), qn: vec(`${p}self_attn.q_norm.weight`), kn: vec(`${p}self_attn.k_norm.weight`) });
       return L;
     });
@@ -2423,16 +2437,18 @@ export class ChatGpu {
     // down 6 and output gate 7; a DeltaNet layer's qkv 0, z 1, out 2, and gate, up and down as any layer's.
     this.mats.forEach((L, l) => {
       if (L.delta) {
-        steps.push(four(L.ln1, [[L.qkv, A.qkv], [L.z, A.z], [L.b, A.b], [L.a, A.a]]));
+        if (L.ln1c === NONE) steps.push(four(L.ln1, [[L.qkv, A.qkv], [L.z, A.z], [L.b, A.b], [L.a, A.a]]));
+        else steps.push(four(L.ln1c, [[L.qkv, A.qkv], [L.z, A.z]]), four(L.ln1, [[L.b, A.b], [L.a, A.a]]));
         addLora(l, 0, A.xn, h, A.qkv, cd);
         addLora(l, 1, A.xn, h, A.z, dh * 128);
         const past = s.state + nDelta * memLen + di * (kernel - 1) * cd;
         steps.push(['delta_layer', [A.cv, A.z, A.b, A.a, A.core, s.state + di * memLen, L.dt, L.na, L.norm, dh, R, eps, kernel, L.conv, past, A.qkv, pend === NONE ? NONE : pend + di * this.pendLen, this.kh], dh, 1]);
+        if (L.oc !== NONE) steps.push(['scale_rows', [A.core, L.oc, dh * 128], wg(dh * 128), R]);
         steps.push(this.mv(L.out, A.core, A.x, 1, R));
         addLora(l, 2, A.core, dh * 128, A.x, h);
         di++;
       } else {
-        steps.push(four(L.ln1, [[L.q, A.q], [L.g, A.gate], [L.k, A.k], [L.v, A.v]]));
+        steps.push(four(L.ln1c === NONE ? L.ln1 : L.ln1c, [[L.q, A.q], [L.g, A.gate], [L.k, A.k], [L.v, A.v]]));
         addLora(l, 0, A.xn, h, A.q, nh * hd);
         addLora(l, 7, A.xn, h, A.gate, nh * hd);
         addLora(l, 1, A.xn, h, A.k, kvDim);
@@ -2441,6 +2457,7 @@ export class ChatGpu {
         steps.push(['norm_rope_store', [A.q, A.k, A.v, nh, nkv, hd, ai, runs, A.cos, A.sin, rot, L.qn, L.kn, eps], nh + nkv, R]);
         steps.push(['attn_part', [A.q, A.part, nh, nh / nkv, hd, kvDim, ai, runs, f32(1 / Math.sqrt(hd)), NONE, chunks], nkv, R, chunks]);
         steps.push(['attn_join', [A.part, A.att, nh, hd, chunks, A.gate], nh, R]);
+        if (L.oc !== NONE) steps.push(['scale_rows', [A.att, L.oc, nh * hd], wg(nh * hd), R]);
         steps.push(this.mv(L.o, A.att, A.x, 1, R));
         addLora(l, 3, A.att, nh * hd, A.x, h);
         ai++;

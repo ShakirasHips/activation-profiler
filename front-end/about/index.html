@@ -242,7 +242,7 @@
     chat.replaceChildren(Object.assign(document.createElement('span'), { className: 'label', textContent: 'Chat' }),
       Object.assign(document.createElement('a'), { href: '/', textContent: name }),
       `, stored at 4 bits: ${Math.round(b.bytes / 1e6)} MB, downloaded once.`,
-      ...(others.length ? [` In the settings also ${others.join(', ')}: bigger, slower, no packages.`] : []));
+      ...(others.length ? [` In the settings also ${others.join(', ')}: no packages.`] : []));
   }).catch(() => {});
 </script>
 <script type="module" src="/site.js"></script>

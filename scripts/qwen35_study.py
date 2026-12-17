@@ -22,8 +22,27 @@ venv's PyTorch; Q35_DEVICE=cuda runs the models on the GPU):
         frozen 4-bit model, trained to the original's next-token distributions; says the KL from the original on
         held-out conversations without it and with it
 
+    ... qwen35_study.py cq-ref <original> <page file> <cq file> <selftest in> <selftest out>
+        the page's model with a cq file's matrices in place of its own: what it costs, and chat-selftest's cases as
+        it answers them, for the file `activation-profiler dict-pack --page` makes of the same integers
+
 <original> is the Hugging Face id or the checkpoint folder the page was made from (the edited model's folder for
-the live 0.8B)."""
+the live 0.8B).
+
+    ... qwen35_study.py littlebit <original> <page file> <bits> [itq: 1|0] [steps] [lr] [conversations a domain]
+        LittleBit-2 (arXiv 2603.00042) in place of the page's 4-bit matrices: each as two paths of sign matrices of
+        low rank with three scale vectors, `bits` a weight, started from the original's SVD (rotated to the signs by
+        Joint-ITQ unless itq is 0), then trained through the signs to the original's next-token distributions and
+        hidden states; says the cost before and after the training
+
+    ... qwen35_study.py cq <original> <page file> <bits,bits,...> [steps] [heal steps] [heal lr]
+        continuous quantisation (~/continuous-quantisation, SPEC.md) in place of the page's 4-bit matrices: integers
+        times a step per row (Fisher) and per column (the inputs' Hessian), rounded with error feedback, their
+        entropy `bits` a weight with the scales counted; with `steps`, each matrix's share of the bits is learnt
+        first by noise training (and with Q35_CQ_SAVE=<folder>, the integers, row steps and column steps are kept
+        there as cq-<bits>.safetensors, which `activation-profiler dict-pack` packs as the page holds them). With
+        `heal steps` (one `bits` only), the rounded weights then train through their rounding, steps fixed, to the
+        original's next-token distributions and hidden states, and the integers' entropy is counted again. Says what each costs beside the page's own rounding"""
 import json
 import os
 import struct
@@ -60,7 +79,7 @@ def read_page_raw(path):
     return meta, page, q4
 
 
-def evaluate_state(model_id, meta, page, label, domains=None):
+def evaluate_state(model_id, meta, page, label, domains=None, pm=None):
     """`ref.evaluate`'s measure for a page state already in memory (its tensors replaced by a study)."""
     from transformers import AutoTokenizer
 
@@ -78,7 +97,9 @@ def evaluate_state(model_id, meta, page, label, domains=None):
     del om
     if DEV.type == "cuda":
         torch.cuda.empty_cache()
-    pm = ref.build(model_id, vocab, ref.page_state(meta, page))
+    given = pm is not None
+    if not given:
+        pm = ref.build(model_id, vocab, ref.page_state(meta, page))
     kl, same, n, nll_o, nll_p = 0.0, 0, 0, 0.0, 0.0
     with torch.no_grad():
         for (ids, s), lo in zip(test, los):
@@ -93,6 +114,8 @@ def evaluate_state(model_id, meta, page, label, domains=None):
     r = {"label": label, "tokens": n, "conversations": len(test), "kl": kl / n, "top1": same / n, "ppl_original": float(np.exp(nll_o / n)), "ppl": float(np.exp(nll_p / n))}
     print(f"{label}: on {n} assistant tokens of {len(test)} held-out teacher conversations, KL from the original {r['kl']:.4f}, "
           f"the same likeliest token {r['top1']:.1%}, perplexity of the answers {r['ppl_original']:.2f} -> {r['ppl']:.2f}", flush=True)
+    if given:
+        return r
     del pm
     if DEV.type == "cuda":
         torch.cuda.empty_cache()
@@ -377,6 +400,485 @@ def recover(model_id, page_path, out_path, rank=2, steps=3000, lr=1e-4, per=400,
     return {"rank": rank, "steps": steps, "weights": count, "kl_before": before[0], "kl": after[0], "top1_before": before[1], "top1": after[1], "curve": curve, "seconds": time.time() - t0}
 
 
+class SmoothSign(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, x):
+        ctx.save_for_backward(x)
+        return torch.where(x < 0, -1.0, 1.0).to(x.dtype)
+
+    @staticmethod
+    def backward(ctx, g):
+        (x,) = ctx.saved_tensors
+        return g * 100 * (1 - torch.tanh(100 * x) ** 2)
+
+
+def rank_one(m):
+    u, s, vt = torch.svd_lowrank(m, q=1)
+    return (u[:, 0] * s[0].sqrt()).abs(), (vt[:, 0] * s[0].sqrt()).abs()
+
+
+def littlebit_path(w, r, itq, iters=50):
+    """One LittleBit path for w [out, in]: latents U [out, r] and V [in, r], scales h [out], l [r], g [in]."""
+    u, s, vt = torch.linalg.svd(w, full_matrices=False)
+    U, V = u[:, :r] * s[:r].sqrt(), vt[:r].T * s[:r].sqrt()
+    if itq:
+        z = torch.cat([U, V])
+        rot = torch.linalg.qr(torch.randn(r, r, device=w.device))[0]
+        for _ in range(iters):
+            p, _, qt = torch.linalg.svd(torch.sign(z @ rot).T @ z)
+            rot = qt.T @ p.T
+        U, V = U @ rot, V @ rot
+    h, lu = rank_one(U.abs())
+    g, lv = rank_one(V.abs())
+    return U, V, h, lu * lv, g
+
+
+class LittleBit(torch.nn.Module):
+    """A linear layer as LittleBit stores it: two paths of diag(h) sign(U) diag(l) sign(V)ᵀ diag(g), the second
+    started from what the first leaves of the weight."""
+
+    def __init__(self, lin, bits, itq):
+        super().__init__()
+        w = lin.weight.detach().float()
+        a, b = w.shape
+        r = int((bits * a * b - 32 * (a + b)) // (2 * (a + b + 16)))
+        self.rank = max(8, min(r // 8 * 8, a, b))
+        self.bits = (2 * self.rank * (a + b + 16) + 32 * (a + b)) / (a * b)
+        self.paths = torch.nn.ParameterList()
+        rest = w
+        for _ in range(2):
+            path = littlebit_path(rest, self.rank, itq)
+            self.paths.extend(torch.nn.Parameter(t.contiguous()) for t in path)
+            rest = w - self.weight().detach()
+        self.error = (rest.norm() / w.norm()).item()
+
+    def weight(self):
+        out = 0
+        for i in range(0, len(self.paths), 5):
+            U, V, h, l, g = self.paths[i : i + 5]
+            out = out + (h[:, None] * SmoothSign.apply(U) * l) @ (SmoothSign.apply(V).T * g)
+        return out
+
+    def forward(self, x):
+        return torch.nn.functional.linear(x, self.weight().to(x.dtype))
+
+
+def littlebit(model_id, page_path, bits, itq=1, steps=0, lr=4e-5, per=400, limit=512):
+    from transformers import AutoTokenizer
+
+    bits, itq, steps, lr, per = float(bits), int(itq), int(steps), float(lr), int(per)
+    tok = AutoTokenizer.from_pretrained(model_id)
+    meta, page, q4 = read_page_raw(page_path)
+    vocab, keep = meta["config"]["vocab_size"], meta["original_ids"]
+    to_page = {int(o): i for i, o in enumerate(keep)}
+    keep_t = torch.from_numpy(keep).to(DEV)
+    # The original's weights everywhere but the embedding, which stays the page's (its own rounding isn't in question).
+    sd = ref.original(model_id)
+    sd["model.embed_tokens.weight"] = torch.from_numpy(page["model.embed_tokens.weight"])
+    sd["lm_head.weight"] = sd["model.embed_tokens.weight"]
+    pm = ref.build(model_id, vocab, sd)
+    del page, sd
+    for p in pm.parameters():
+        p.requires_grad_(False)
+    mods, was, now, t0 = {}, 0, 0, time.time()
+    for name, mod in list(pm.named_modules()):
+        if not (isinstance(mod, torch.nn.Linear) and name.startswith("model.layers.")):
+            continue
+        prefix, last = name.rsplit(".", 1)
+        page_name = {"in_proj_qkv": "qkv_proj", "in_proj_z": "z_proj"}.get(last, last)
+        if f"{prefix}.{page_name}.weight" not in q4:
+            continue
+        lb = LittleBit(mod, bits, itq)
+        setattr(pm.get_submodule(prefix), last, lb)
+        mods[name] = lb
+        n = mod.weight.numel()
+        was, now = was + n * 4.25, now + n * lb.bits
+    err = float(np.mean([m.error for m in mods.values()]))
+    label = f"LittleBit{'-2' if itq else ''} at {bits:g} bits"
+    print(f"{len(mods)} matrices in {time.time() - t0:.0f} s: {was / 8e6:.0f} MB at 4 bits with scales -> {now / 8e6:.0f} MB "
+          f"({now / (was / 4.25):.2f} bits a weight), {err:.3f} of a matrix's norm lost on average", flush=True)
+    pm.eval()
+    r = {"start": evaluate_state(model_id, meta, None, f"{label}, untrained", pm=pm), "error": err, "mb": now / 8e6}
+    if not steps:
+        return r
+    om = ref.original_model(model_id, len(tok))
+    for p in om.parameters():
+        p.requires_grad_(False)
+    convs = [(ids, s) for ids, s in ref.conversations(tok, "train", per, limit) if all(i in to_page for i in ids)]
+    params = [p for m in mods.values() for p in m.parameters()]
+    for p in params:
+        p.requires_grad_(True)
+    opt = torch.optim.AdamW(params, lr=lr, weight_decay=0.0)
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda i: min(1.0, (i + 1) / (0.02 * steps)) * 0.5 * (1 + np.cos(np.pi * i / steps)))
+    rng = np.random.default_rng(0)
+    t0, smooth = time.time(), None
+    for step in range(steps):
+        ids, s = convs[rng.integers(len(convs))]
+        with torch.no_grad():
+            o = om(input_ids=ref.ids_t(ids), output_hidden_states=True)
+            lo = torch.log_softmax(o.logits[0].float()[:, keep_t], -1)
+        with torch.autocast(DEV.type, dtype=torch.bfloat16, enabled=DEV.type == "cuda"):
+            q = pm(input_ids=ref.ids_t([to_page[i] for i in ids]), output_hidden_states=True)
+        lp = torch.log_softmax(q.logits[0].float(), -1)
+        kl = (lo.exp() * (lo - lp)).sum(-1).mean()
+        hid = sum(torch.nn.functional.mse_loss(x.float(), y.float()) for x, y in zip(q.hidden_states[1:], o.hidden_states[1:]))
+        (kl + 10 * hid).backward()
+        torch.nn.utils.clip_grad_norm_(params, 1.0)
+        opt.step()
+        sched.step()
+        opt.zero_grad(set_to_none=True)
+        smooth = kl.item() if smooth is None else 0.98 * smooth + 0.02 * kl.item()
+        if (step + 1) % 100 == 0:
+            print(f"step {step + 1}: KL {smooth:.4f}, hidden {hid.item():.4f} ({time.time() - t0:.0f} s)", flush=True)
+    del om
+    pm.eval()
+    r["trained"] = evaluate_state(model_id, meta, None, f"{label}, {steps} steps at lr {lr:g}", pm=pm)
+    return r
+
+
+def entropy(k):
+    _, c = torch.unique(k, return_counts=True)
+    p = c.double() / c.sum()
+    return float(-(p * p.log2()).sum())
+
+
+def cq_round(w, u, col, row, c, feedback=True, block=128, clip=None):
+    """w [out, in] as integers times c · rms(w) · row · col, each column's error passed on to the columns after it
+    through u = cholesky(H⁻¹). Returns the stored values and the integers' entropy."""
+    w = w.clone()
+    base = c * float(w.pow(2).mean().sqrt())
+    if not feedback:
+        st = base * row[:, None] * col[None, :]
+        k = torch.round(w / st)
+        if clip:
+            k.clamp_(-clip, clip)
+        return k * st, entropy(k.long()), k
+    n = w.shape[1]
+    K, Q = torch.empty_like(w), torch.empty_like(w)
+    for i1 in range(0, n, block):
+        i2 = min(i1 + block, n)
+        wb, E = w[:, i1:i2].clone(), torch.empty_like(w[:, i1:i2])
+        for j in range(i2 - i1):
+            st = (base * col[i1 + j]) * row
+            kk = torch.round(wb[:, j] / st)
+            if clip:
+                kk.clamp_(-clip, clip)
+            K[:, i1 + j], Q[:, i1 + j] = kk, kk * st
+            e = (wb[:, j] - kk * st) / u[i1 + j, i1 + j]
+            E[:, j] = e
+            wb[:, j + 1 :] -= e[:, None] * u[i1 + j, i1 + j + 1 : i2][None, :]
+        w[:, i2:] -= E @ u[i1:i2, i2:]
+    return Q, entropy(K.long()), K
+
+
+class Stepped(torch.nn.Module):
+    """A linear layer whose weight is rounded to whole numbers of its steps (row x col) on the way, training
+    straight through the rounding."""
+
+    def __init__(self, q, row, col, clip=None):
+        super().__init__()
+        self.weight = torch.nn.Parameter(q)
+        self.row, self.col, self.clip = row, col, clip
+
+    def integers(self):
+        k = torch.round(self.weight / self.row[:, None] / self.col[None, :])
+        return k.clamp(-self.clip, self.clip) if self.clip else k
+
+    def forward(self, x):
+        w = self.weight
+        q = self.integers() * self.row[:, None] * self.col[None, :]
+        return torch.nn.functional.linear(x, w + (q - w).detach())
+
+
+class Noisy(torch.nn.Module):
+    """A linear layer with fresh uniform noise on its weight at the level exp(a) of its rms, shaped by row and column."""
+
+    def __init__(self, lin, row, col, a):
+        super().__init__()
+        self.lin, self.row, self.col = lin, row, col
+        self.rms = float(lin.weight.pow(2).mean().sqrt())
+        self.a = torch.nn.Parameter(torch.tensor(a, device=lin.weight.device))
+        self.m = (lin.weight.pow(2).mean(1).sqrt() / self.rms).log()[:, None] - row.log()[:, None] - col.log()[None, :]
+
+    def forward(self, x):
+        w = self.lin.weight
+        n = (self.a.exp() * self.rms * 12**0.5) * self.row[:, None] * self.col[None, :] * (torch.rand_like(w) - 0.5)
+        return torch.nn.functional.linear(x, w + n)
+
+
+def cq(model_id, page_path, targets="3.0", steps=0, heal_steps=0, heal_lr=2e-5):
+    from transformers import AutoTokenizer
+
+    targets, steps, heal_steps, heal_lr = [float(t) for t in targets.split(",")], int(steps), int(heal_steps), float(heal_lr)
+    assert not heal_steps or (steps and len(targets) == 1)
+    keep_t = torch.from_numpy(read_page_raw(page_path)[0]["original_ids"]).to(DEV) if heal_steps else None
+    tok = AutoTokenizer.from_pretrained(model_id)
+    meta, page, q4 = read_page_raw(page_path)
+    vocab, keep = meta["config"]["vocab_size"], meta["original_ids"]
+    to_page = {int(o): i for i, o in enumerate(keep)}
+    sd = ref.original(model_id)
+    sd["model.embed_tokens.weight"] = torch.from_numpy(page["model.embed_tokens.weight"])
+    sd["lm_head.weight"] = sd["model.embed_tokens.weight"]
+    pm = ref.build(model_id, vocab, sd)
+    del page, sd
+    for p in pm.parameters():
+        p.requires_grad_(False)
+    mods = {}
+    for name, mod in pm.named_modules():
+        prefix, last = name.rsplit(".", 1) if "." in name else ("", name)
+        page_name = {"in_proj_qkv": "qkv_proj", "in_proj_z": "z_proj"}.get(last, last)
+        if isinstance(mod, torch.nn.Linear) and name.startswith("model.layers.") and f"{prefix}.{page_name}.weight" in q4:
+            mods[name] = mod
+    W0 = {n: m.weight.detach().clone() for n, m in mods.items()}
+    NW = sum(w.numel() for w in W0.values())
+    convs = [[to_page[i] for i in ids] for ids, _ in ref.conversations(tok, "train", 26, 512) if all(i in to_page for i in ids)]
+    t0 = time.time()
+    H = {}
+    hooks = [m.register_forward_hook(lambda mod, inp, out, n=n: H.__setitem__(n, H.get(n, 0) + (lambda x: x.T @ x)(inp[0].detach().reshape(-1, inp[0].shape[-1]).double()))) for n, m in mods.items()]
+    with torch.no_grad():
+        for ids in convs:
+            pm(input_ids=ref.ids_t(ids))
+    for h in hooks:
+        h.remove()
+    U, COL = {}, {}
+    for n in list(H):
+        h = H.pop(n)
+        h = h + 0.01 * h.diag().mean() * torch.eye(len(h), dtype=torch.float64, device=DEV)
+        U[n] = torch.linalg.cholesky(torch.linalg.inv(h), upper=True).float()
+        d = U[n].diag()
+        COL[n] = d / d.log().mean().exp()
+    for m in mods.values():
+        m.weight.requires_grad_(True)
+    F2 = {n: torch.zeros_like(w) for n, w in W0.items()}
+    for ids in convs[:96]:
+        x = ref.ids_t(ids)
+        lg = pm(input_ids=x).logits[0].float()
+        torch.nn.functional.cross_entropy(lg[:-1], x[0, 1:], reduction="sum").backward()
+        for n, m in mods.items():
+            F2[n] += m.weight.grad**2
+            m.weight.grad = None
+    ROW = {}
+    for n, m in mods.items():
+        m.weight.requires_grad_(False)
+        lf = (F2.pop(n) + 1e-30).log()
+        ROW[n] = torch.exp(-(lf.mean(1) - lf.mean()) / 2).clamp(0.25, 4.0)
+    print(f"{len(mods)} matrices, {NW / 1e6:.0f}M weights: input and row statistics from {len(convs)} and 96 conversations in {time.time() - t0:.0f} s", flush=True)
+
+    def side(n):
+        return 8 * sum(W0[n].shape) / W0[n].numel()
+
+    # Q35_CQ_LEVELS=3: every integer kept within ±3 (a fixed 3 bits; 7: 4 bits, 1: 2 bits), each matrix's step the one
+    # that loses least, and the bits counted as stored, not by entropy.
+    LEVELS = int(os.environ.get("Q35_CQ_LEVELS", 0))
+    # Q35_CQ_CLIP=127: integers kept within int8 (the GPU holds them unpacked as int8), still counted by entropy.
+    CLIP = int(os.environ.get("Q35_CQ_CLIP", 0))
+    fixed_bits = float(np.ceil(np.log2(2 * LEVELS + 1))) if LEVELS else 0
+
+    def rounded(target, label, save=None, stepped=None):
+        t1, tot, kept = time.time(), 0.0, {}
+        for n, m in mods.items():
+            tg = (target[n] if isinstance(target, dict) else target) - side(n)
+            c = 4.13 * 2.0**-tg
+            if LEVELS:
+                shape = ROW[n][:, None] * COL[n][None, :]
+                cands = [4.13 * 2.0**-t for t in np.linspace(1.0, 5.0, 17)]
+                errs = [float((((cq_round(W0[n], None, COL[n], ROW[n], cc, feedback=False, clip=LEVELS)[0] - W0[n]) / shape) ** 2).sum()) for cc in cands]
+                c = cands[int(np.argmin(errs))]
+                q, _, k = cq_round(W0[n], U[n], COL[n], ROW[n], c, clip=LEVELS)
+                bits = fixed_bits
+            for it in range(0 if LEVELS else 3):
+                q, bits, k = cq_round(W0[n], U[n], COL[n], ROW[n], c, clip=CLIP)
+                if abs(bits - tg) < 0.03 or it == 2:
+                    break
+                c *= 2.0 ** (bits - tg)
+            m.weight.copy_(q)
+            if stepped is not None:
+                stepped[n] = (q.clone(), c * float(W0[n].pow(2).mean().sqrt()) * ROW[n])
+            if save:
+                assert float(k.abs().max()) < 32768
+                kept[n + ".k"] = k.to(torch.int16).cpu()
+                kept[n + ".row"] = (c * float(W0[n].pow(2).mean().sqrt()) * ROW[n]).float().cpu()
+                kept[n + ".col"] = COL[n].float().cpu()
+            tot += (bits + side(n)) * W0[n].numel()
+        label = f"{label}: {tot / NW:.3f} bits a weight ({tot / 8e6:.0f} MB)"
+        print(f"rounded in {time.time() - t1:.0f} s", flush=True)
+        if save:
+            from safetensors.torch import save_file
+
+            save_file(kept, save)
+            print(f"wrote the integers and steps to {save}", flush=True)
+            del kept
+        r = evaluate_state(model_id, meta, None, label, pm=pm)
+        r["bits"] = tot / NW
+        for n, m in mods.items():
+            m.weight.copy_(W0[n])
+        return r
+
+    out = {"equal": [rounded(t, f"continuous, equal bits, target {t:g}") for t in targets]}
+    if not steps:
+        return out
+    out["learned"] = []
+    train = convs[96:]
+    for target in targets:
+        noisy = {}
+        for n, m in mods.items():
+            prefix, last = n.rsplit(".", 1)
+            noisy[n] = Noisy(m, ROW[n], COL[n], -(target - 0.254) * np.log(2))
+            setattr(pm.get_submodule(prefix), last, noisy[n])
+        A = [z.a for z in noisy.values()]
+        opt = torch.optim.Adam(A, lr=0.05, betas=(0.9, 0.99))
+        rng, beta, t1 = np.random.default_rng(0), None, time.time()
+        for step in range(steps):
+            for g in opt.param_groups:
+                g["lr"] = 0.05 * (0.5 + 0.5 * np.cos(np.pi * step / steps)) + 0.002
+            kls = 0.0
+            for _ in range(2):
+                x = ref.ids_t(train[rng.integers(len(train))])
+                with torch.no_grad():
+                    saved = {n: z.a.data.clone() for n, z in noisy.items()}
+                    for z in noisy.values():
+                        z.a.data.fill_(-30.0)
+                    lo = torch.log_softmax(pm(input_ids=x).logits[0].float(), -1)
+                    for n, z in noisy.items():
+                        z.a.data.copy_(saved[n])
+                lp = torch.log_softmax(pm(input_ids=x).logits[0].float(), -1)
+                kl = (lo.exp() * (lo - lp)).sum(-1).mean() / 2
+                kl.backward()
+                kls += kl.item()
+            with torch.no_grad():
+                rate, cnt, gsum, na = 0.0, 0.0, 0.0, {}
+                for n, z in noisy.items():
+                    M = z.m - z.a
+                    act = M > 0
+                    rate += float(M[act].sum())
+                    na[n] = float(act.sum())
+                    cnt += na[n]
+                    gsum += float(z.a.grad)
+                bits = rate / NW / np.log(2) + 0.254
+                beta = max(gsum / cnt, 1e-12) if beta is None else beta * float(np.exp(0.03 * (bits - target)))
+                for n, z in noisy.items():
+                    z.a.grad -= beta * na[n]
+            opt.step()
+            opt.zero_grad(set_to_none=True)
+            with torch.no_grad():
+                for a in A:
+                    a.clamp_(-8, 2)
+            if step % 50 == 0 or step == steps - 1:
+                print(f"step {step}: KL {kls:.4f}, the noise's rate {bits:.3f} bits a weight, beta {beta:.3g} ({time.time() - t1:.0f} s)", flush=True)
+        level = {n: float(z.a) for n, z in noisy.items()}
+        for n, m in mods.items():
+            prefix, last = n.rsplit(".", 1)
+            setattr(pm.get_submodule(prefix), last, m)
+        delta = 0.0
+        for _ in range(8):
+            per = {n: cq_round(W0[n], None, COL[n], ROW[n], 12**0.5 * np.exp(level[n]) * 2.0**delta, feedback=False)[1] + side(n) for n in mods}
+            mean = sum(per[n] * W0[n].numel() for n in mods) / NW
+            if abs(mean - target) < 0.005:
+                break
+            delta += mean - target
+        kinds = {}
+        for n, b in per.items():
+            kinds.setdefault(n.rsplit(".", 1)[1], []).append(b)
+        print("bits by kind: " + ", ".join(f"{k} {np.mean(v):.2f}" for k, v in sorted(kinds.items(), key=lambda kv: np.mean(kv[1]))), flush=True)
+        keep = os.environ.get("Q35_CQ_SAVE")
+        r = rounded(per, f"continuous, learnt bits, target {target:g}", keep and f"{keep}/cq-{target:g}.safetensors")
+        r["by_kind"] = {k: float(np.mean(v)) for k, v in kinds.items()}
+        out["learned"].append(r)
+        if not heal_steps:
+            continue
+        held = {}
+        rounded(per, f"continuous, learnt bits, target {target:g}, again", stepped=held)
+        sides, numel = {n: side(n) for n in mods}, {n: W0[n].numel() for n in mods}
+        del U
+        W0.clear()
+        mods2 = {}
+        for n, m in mods.items():
+            prefix, last = n.rsplit(".", 1)
+            q, rowstep = held.pop(n)
+            mods2[n] = Stepped(q, rowstep, COL[n], LEVELS or CLIP)
+            setattr(pm.get_submodule(prefix), last, mods2[n])
+            m.weight = None
+        torch.cuda.empty_cache()
+        om = ref.original_model(model_id, len(tok)).to(torch.bfloat16)
+        for p in om.parameters():
+            p.requires_grad_(False)
+        text = [(ids, s) for ids, s in ref.conversations(tok, "train", 400, 512) if all(i in to_page for i in ids)]
+        params = [m.weight for m in mods2.values()]
+        opt = torch.optim.AdamW(params, lr=heal_lr, weight_decay=0.0, betas=(0.9, 0.99), foreach=False)
+        sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda i: min(1.0, (i + 1) / 50) * 0.5 * (1 + np.cos(np.pi * i / heal_steps)))
+        rng, t1, smooth = np.random.default_rng(0), time.time(), None
+
+        def bits_now():
+            with torch.no_grad():
+                return sum(((fixed_bits if LEVELS else entropy(m.integers().long())) + sides[n]) * numel[n] for n, m in mods2.items()) / NW
+
+        for step in range(heal_steps):
+            ids, s0 = text[rng.integers(len(text))]
+            with torch.no_grad():
+                o = om(input_ids=ref.ids_t(ids), output_hidden_states=True)
+                lo = torch.log_softmax(o.logits[0].float()[:, keep_t], -1)
+            q = pm(input_ids=ref.ids_t([to_page[i] for i in ids]), output_hidden_states=True)
+            lp = torch.log_softmax(q.logits[0].float(), -1)
+            kl = (lo.exp() * (lo - lp)).sum(-1).mean()
+            hid = sum(torch.nn.functional.mse_loss(x.float(), y.float()) for x, y in zip(q.hidden_states[1:], o.hidden_states[1:]))
+            (kl + hid).backward()
+            torch.nn.utils.clip_grad_norm_(params, 1.0)
+            opt.step()
+            sched.step()
+            opt.zero_grad(set_to_none=True)
+            smooth = kl.item() if smooth is None else 0.98 * smooth + 0.02 * kl.item()
+            if (step + 1) % 250 == 0:
+                print(f"heal step {step + 1}: KL {smooth:.4f}, hidden {hid.item():.4f}, {bits_now():.3f} bits a weight ({time.time() - t1:.0f} s)", flush=True)
+        del om
+        torch.cuda.empty_cache()
+        bits = bits_now()
+        pm.eval()
+        r = evaluate_state(model_id, meta, None, f"continuous, learnt bits, target {target:g}, healed {heal_steps} steps at lr {heal_lr:g}: {bits:.3f} bits a weight ({bits * NW / 8e6:.0f} MB)", pm=pm)
+        r["bits"] = bits
+        out["healed"] = r
+        if keep:
+            from safetensors.torch import save_file
+
+            kept = {}
+            with torch.no_grad():
+                for n, m in mods2.items():
+                    kept[n + ".k"], kept[n + ".row"], kept[n + ".col"] = m.integers().to(torch.int16).cpu(), m.row.float().cpu(), m.col.float().cpu()
+            save_file(kept, f"{keep}/cq-{target:g}-healed.safetensors")
+            print(f"wrote the healed integers and steps to {keep}/cq-{target:g}-healed.safetensors", flush=True)
+    return out
+
+
+def cq_ref(model_id, page_path, cq_path, test_in, test_out, model_file=None):
+    """The page's model with the matrices of a `cq` file (integers times row and column steps) in place of its own:
+    what it costs, and chat-selftest's cases answered by it (`test_in` -> `test_out`, as qwen35_reference.py writes
+    them) for the page's file made from the same integers (`dict-pack --page`)."""
+    from safetensors import safe_open
+
+    meta, page = ref.read_page(page_path)
+    vocab = meta["config"]["vocab_size"]
+    sd = ref.page_state(meta, page)
+    with safe_open(cq_path, "pt") as f:
+        for key in f.keys():
+            if key.endswith(".k"):
+                n = key[:-2]
+                assert n + ".weight" in sd, n
+                sd[n + ".weight"] = f.get_tensor(key).float() * f.get_tensor(n + ".row")[:, None] * f.get_tensor(n + ".col")[None, :]
+    pm = ref.build(model_id, vocab, sd)
+    del sd
+    r = evaluate_state(model_id, meta, None, f"the page's model with {os.path.basename(cq_path)}", pm=pm)
+    test = json.load(open(test_in))
+    for c in test["cases"]:
+        c["logits"] = [round(float(x), 5) for x in ref.last_logits(pm, c["ids"])]
+        c["greedy"] = ref.greedy(pm, c["ids"], ref.GREEDY)
+        c.pop("logits8", None)
+        c.pop("greedy8", None)
+    if model_file:
+        test["model"] = model_file
+    json.dump(test, open(test_out, "w"))
+    print(f"wrote {test_out}")
+    return r
+
+
 def main():
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "scales8":
@@ -387,6 +889,12 @@ def main():
         r = eval_rounded(*args[:3])
     elif cmd == "heal":
         r = heal(*args[:5])
+    elif cmd == "littlebit":
+        r = littlebit(*args[:7])
+    elif cmd == "cq-ref":
+        r = cq_ref(*args[:6])
+    elif cmd == "cq":
+        r = cq(*args[:6])
     elif cmd == "recover":
         r = recover(*args[:8])
     else:

@@ -2331,7 +2331,8 @@ function offerModels(b) {
   // An entry made for phones (`phones: true`: a smaller file of the same model, the 2B on its English-and-code
   // vocabulary, 2026-11-05) is listed on a phone in place of the model's full one, and left out on a desktop.
   const all = b.others ?? [];
-  const others = all.filter((o) => (PHONE ? o.phones || !all.some((p) => p.phones && p.model === o.model) : !o.phones));
+  // (`phones: false`: not for phones at all, as the 0.8B at 3 bits, which a GPU holds unpacked: 600 MB.)
+  const others = all.filter((o) => (PHONE ? o.phones !== false && (o.phones || !all.some((p) => p.phones && p.model === o.model)) : !o.phones));
   $('model').hidden = others.length === 0;
   if (others.length === 0) return;
   const own = { model: b.chosen ? b.site : b.model, path: b.chosen ? b.sitePath : b.path, bytes: b.chosen ? b.siteBytes : b.bytes };

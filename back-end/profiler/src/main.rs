@@ -2,6 +2,7 @@ mod attn;
 mod bench;
 mod chat_web;
 mod depth;
+mod dictcode;
 mod distill_chat;
 mod export;
 mod factmem;
@@ -172,6 +173,9 @@ enum Cmd {
     PackJudge(PackJudgeArgs),
     /// The chance a model answers each prompt of a JSONL file Yes rather than No (one forward pass, no sampling).
     YesNo(YesNoArgs),
+    /// Pack a `qwen35_study.py cq` file's integer matrices as the page holds them in memory (12-bit dictionary
+    /// codes), check each decodes exactly, and say the size.
+    DictPack(DictPackArgs),
     /// Write the browser chat's base model (front-end/chat/chat.html) into the published site: every layer at 4 bits, the
     /// embedding at int8, the whole tokenizer, and cases front-end/chat/chat-selftest.mjs checks the page against.
     ChatExport(ChatExportArgs),
@@ -1349,6 +1353,24 @@ struct PackJudgeArgs {
 }
 
 #[derive(Args)]
+struct DictPackArgs {
+    /// The integers and steps (`Q35_CQ_SAVE` of `qwen35_study.py cq`).
+    #[arg(long)]
+    codes: PathBuf,
+    #[arg(long)]
+    out: PathBuf,
+    /// Only the matrices whose name contains this.
+    #[arg(long)]
+    only: Option<String>,
+    /// Dictionaries shared by the whole file, a row taking the one for its entropy (0: each matrix its own only).
+    #[arg(long, default_value_t = 16)]
+    shared: usize,
+    /// A chat model file: `--out` is then a folder, and gets that file with these matrices in place of its own.
+    #[arg(long)]
+    page: Option<PathBuf>,
+}
+
+#[derive(Args)]
 struct YesNoArgs {
     #[command(flatten)]
     common: Common,
@@ -1966,6 +1988,7 @@ fn main() -> Result<()> {
             dir: a.dir,
             batch: a.batch,
         }),
+        Cmd::DictPack(a) => dictcode::pack_file(&a.codes, &a.out, a.only.as_deref(), a.shared, a.page.as_deref()),
         Cmd::YesNo(a) => packtest::yes_no(&packtest::YesNoSettings { common: a.common, prompts: a.prompts, out: a.out, system: a.system, batch: a.batch }),
         Cmd::MakePackage(a) => maker::run(&maker::Settings {
             common: Common { model: a.base, seq_len: 512, max_windows: None, gpu: a.gpu },
