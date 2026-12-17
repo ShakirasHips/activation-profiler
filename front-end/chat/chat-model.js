@@ -260,6 +260,11 @@ function matDesc(blobs, name, what) {
 }
 
 /** Whether a file holds matrices as dictionary codes, which the CPU's module multiplies and unpacks for the GPU. */
+/** Whether a file of codes has what the GPU needs to multiply them as they are: the norms' weights times the
+ *  column steps (`.cq`, written by dict-pack --page with the lanes; a file without is unpacked to int8). */
+function codesForGpu(blobs) {
+  return Object.keys(blobs).some((n) => n.endsWith('.weight.cq'));
+}
 function codesOnly(blobs) {
   return !!blobs['dq.syms'];
 }
@@ -438,7 +443,7 @@ export class ChatModel {
     // Where the pieces go: the GPU, or the CPU module if the GPU won't have the model.
     let gpu = null, gpuError = null, wasm = null, fileAt = 0;
     // (A file of dictionary codes goes to the CPU's module, which unpacks it for the GPU: useGpu.)
-    const codes = codesOnly(blobs);
+    const codes = codesOnly(blobs) && !codesForGpu(blobs);
     try {
       if (codes) throw new Error('codes');
       gpu = await ChatGpu.create(null, 0, total, meta, blobs, maxCtx, mtpBytes);
@@ -662,7 +667,7 @@ export class ChatModel {
   async useGpu() {
     if (this.gpu) return;
     const { meta, blobs } = this.read();
-    if (codesOnly(blobs)) {
+    if (codesOnly(blobs) && !codesForGpu(blobs)) {
       // (The CPU's module unpacks the codes.)
       if (!this.wasm) await this.useCpu();
       const u = this.unpacked();

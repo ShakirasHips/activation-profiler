@@ -2062,6 +2062,27 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       So a layout read in place costs about 0.9 bits over the entropy, which is what the varying lengths buy:
       the 3-bit model in one is no smaller on the GPU than the 4-bit file's 4.25 bits, which is closer to the
       original (0.060). Left: the codes decoded on the GPU, a row an invocation (3.2 bits, speed not measured).
+- **The 3-bit model's codes multiplied on the GPU** (2026-12-17; the user: "it should be 3 bits in memory too"): the
+  GPU held the 3-bit 0.8B unpacked to int8 (982 MB of buffers, and the CPU's copy of the file, 335 MB, in the tab).
+  It now multiplies the codes as they are (`dot_codes_w`, `dot_codes_s` in `chat-gpu.js`; a matrix's kind word is 2,
+  the strings' lengths' word above it): nothing is unpacked, a 12-bit word names a string of 1 to 8 integers, which
+  is multiplied with the input where the row stands, and the row moves on by the string's length; the second half
+  of a string is read only where it has one. The one thing walked in order is where each string starts, so
+  `dict-pack` breaks every row into 16 equal runs of columns (no string crosses from one to the next) and lists the
+  code word each starts at (header words 18 and 19): the kernels' 16 lanes an output each walk their own run. The
+  CPU's kernel reads the same file as before. That costs 0.26 bits a weight (held 3.178 -> 3.436; the file 297 ->
+  314 MB, `models/qwen3.5-0.8b-d466475d.bin`). The column steps are in the file for the GPU (`dict-pack --page`
+  writes each norm's weights times them, `.cq`, and `.col` for o_proj, out_proj and down_proj, which `scale_rows`
+  applies), so the file goes to the GPU as it arrives, with no CPU module: **700 MB on the GPU and nothing in the
+  tab**. Checked against PyTorch as before (logits within 2.7e-5). The price is speed: 53 to 58 tokens/s in headless
+  Chromium on the RTX 4090 where the unpacked matrices wrote 160 (319 on the live site), and prompts are read at
+  about 100 tokens/s where they were at 1,100 (each input row walks the codes again). In Dawn 25 ms a token
+  against 6: a code costs about 60 operations for its 3.9 weights. Tried and no faster: the staged input as a
+  plain array. Not built: reading a prompt's rows together (the codes walked once for all of them). A file without
+  the runs (the first 3-bit file, d3f987a4) is still unpacked (`ChatModel.unpacked`).
+  Half a bit a weight on the 0.8B, the same day: rounded, KL 11.9 (0% the same likeliest token); healed 3,000 steps
+  3.55 (23.1%, perplexity 154); LittleBit-2 at 0.5 bits trained 4,000 steps 2.89 (29.5%, perplexity 82). Not a
+  model.
 - **The Memory row** (2026-12-17): under the Model row, what the model holds now: the page's bytes
   (`ChatModel.memory`: the module's memory, which only grows, or the file held for the GPU) and the GPU's (`ChatGpu.held`:
   its buffers for the model, the working floats and the conversations' keys and values), sent with the worker's `ready`,

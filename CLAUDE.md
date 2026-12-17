@@ -428,7 +428,11 @@ file's "Current state" if that changes.
   file's 0.060, top-1 86.8%) is in the model menu as one of base.json's `others`, without packages and not on phones:
   33 tokens/s on the desktop CPU (the 4-bit file 78 to 100), and on the GPU, which gets each matrix unpacked to int8
   by the CPU's module (`ChatModel.unpacked`, the `scale_rows` kernel), 319 on the RTX 4090 on the live site (released
-  2026-12-17, b293925, bundle `site-20261217-0413`). Layouts the GPU could read in place without unpacking to 8 bits
+  2026-12-17, b293925, bundle `site-20261217-0413`). Since the same evening the GPU multiplies the codes as they are
+  (`dot_codes_w`/`dot_codes_s`; `dict-pack` breaks a row into 16 runs for the kernels' lanes, the file 314 MB,
+  `qwen3.5-0.8b-d466475d.bin`): 700 MB on the GPU and nothing in the tab where it was 982 and 335, at 53 to 58
+  tokens/s where the unpacked matrices wrote 160 to 319 (*The 3-bit model's codes multiplied on the GPU*). A Memory
+  row under the Model row says what the model holds. Half a bit a weight is not a model (KL 2.9 at best). Layouts the GPU could read in place without unpacking to 8 bits
   (a width a row, fixed-size codes with or without a list: `dict-pack --fixed`, `Q35_CQ_ROWS`, `Q35_CQ_VQ`) cost
   about 0.9 bits over the entropy or break the model, so none is built (*Fewer bits on the GPU*). Measured and dropped on
   the way: LittleBit-2 at 1 bit (KL 2.1 after training), anything under 2.5 bits, a fixed 3 bits a weight (KL 0.49

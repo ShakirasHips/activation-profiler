@@ -60,7 +60,59 @@ fn word8_w(w: i32, xc: u32) -> f32 {
   return f32(extractBits(w, 0u, 8u)) * work[xc] + f32(extractBits(w, 8u, 8u)) * work[xc + 1u]
        + f32(extractBits(w, 16u, 8u)) * work[xc + 2u] + f32(extractBits(w, 24u, 8u)) * work[xc + 3u];
 }
+fn dq_byte(q: u32, at: u32) -> u32 { return (file[q + at / 4u] >> (8u * (at % 4u))) & 255u; }
+// A lane's share of row o of a matrix held as dictionary codes (dictcode.rs; bits 2, the lengths' word above it,
+// s the strings), multiplied as coded: each 12-bit word names a string of 1 to 8 integers (zeros after them),
+// which is multiplied with the input where the row stands, and the row moves on by the string's length. A row is
+// LANES runs of columns, each starting at a code word the file lists, so a lane walks its own. Lane 0 adds the
+// integers listed apart; the result is times the row's step (the columns' are in the input).
+fn dot_codes_w(bits: u32, q: u32, s: u32, d: u32, o: u32, x: u32, lane: u32) -> f32 {
+  let g = dq_byte(q, file[q + 7u] + o);
+  let sy = s + g * 8192u;
+  let ln = 4u * (bits >> 3u) + g * 4096u;
+  let b0 = file[q + 9u] + file[q + file[q + 8u] / 4u + o];
+  let la = file[q + 18u] + 2u * (o * LANES + lane);
+  var j = (file[q + la / 4u] >> (8u * (la % 4u))) & 65535u;
+  let seg = d / LANES;
+  var c = lane * seg;
+  let end = c + seg;
+  var acc = 0.0;
+  while (c < end) {
+    let b = b0 + (3u * j) / 2u;
+    let sh = 8u * (b % 4u) + 4u * (j % 2u);
+    let w = q + b / 4u;
+    var v = file[w] >> sh;
+    if (sh > 20u) { v |= file[w + 1u] << (32u - sh); }
+    v &= 4095u;
+    j++;
+    let lo = bitcast<i32>(file[sy + 2u * v]);
+    let len = (file[(ln + v) / 4u] >> (8u * ((ln + v) % 4u))) & 255u;
+    if (c + 8u <= d) {
+      acc += f32(extractBits(lo, 0u, 8u)) * work[x + c] + f32(extractBits(lo, 8u, 8u)) * work[x + c + 1u]
+           + f32(extractBits(lo, 16u, 8u)) * work[x + c + 2u] + f32(extractBits(lo, 24u, 8u)) * work[x + c + 3u];
+      if (len > 4u) {
+        let hi = bitcast<i32>(file[sy + 2u * v + 1u]);
+        acc += f32(extractBits(hi, 0u, 8u)) * work[x + c + 4u] + f32(extractBits(hi, 8u, 8u)) * work[x + c + 5u]
+             + f32(extractBits(hi, 16u, 8u)) * work[x + c + 6u] + f32(extractBits(hi, 24u, 8u)) * work[x + c + 7u];
+      }
+    } else {
+      let hi = bitcast<i32>(file[sy + 2u * v + 1u]);
+      for (var i = 0u; c + i < d; i++) { acc += f32(extractBits(select(lo, hi, i >= 4u), 8u * (i % 4u), 8u)) * work[x + c + i]; }
+    }
+    c += len;
+  }
+  if (lane == 0u) {
+    let eo = q + file[q + 10u] / 4u + o;
+    let es = q + file[q + 11u] / 4u;
+    for (var e = file[eo]; e < file[eo + 1u]; e++) {
+      let p = file[es + e];
+      acc += f32(bitcast<i32>(p) >> 16u) * work[x + (p & 65535u)];
+    }
+  }
+  return acc * bitcast<f32>(file[q + file[q + 12u] / 4u + o]);
+}
 fn dot_part(bits: u32, q: u32, s: u32, d: u32, o: u32, x: u32, lane: u32) -> f32 {
+  if ((bits & 7u) == 2u) { return dot_codes_w(bits, q, s, d, o, x, lane); }
   var acc = 0.0;
   if ((bits & 7u) == 4u) {
     let groups = d / 32u;
@@ -149,11 +201,13 @@ fn matvec(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index)
   for (var lo = 0u; lo < d; lo += TILE) {
     let m = min(TILE, d - lo);
     stage_tile(t, x + lo, m);
-    if (o < n) { part = dot_tile(prm(0u), prm(1u), prm(2u), d, o, t % LANES, lo, m, part); }
+    if (o < n && (prm(0u) & 7u) != 2u) { part = dot_tile(prm(0u), prm(1u), prm(2u), d, o, t % LANES, lo, m, part); }
     workgroupBarrier();
   }
+  // (Codes aren't read a tile at a time: a lane takes its run of the row from the work buffer.)
+  if (o < n && (prm(0u) & 7u) == 2u) { part = dot_codes_w(prm(0u), prm(1u), prm(2u), d, o, x, t % LANES); }
   // An int8 row's scale, on each lane's sum (as dot_part has it).
-  if (o < n && (prm(0u) & 7u) != 4u) { part *= bitcast<f32>(file[prm(2u) + o]); }
+  if (o < n && (prm(0u) & 7u) == 0u) { part *= bitcast<f32>(file[prm(2u) + o]); }
   var y = reduce_lanes256(t, part);
   if (o >= n || t % LANES != 0u) { return; }
   let at = prm(6u) + r * n + o;
@@ -419,8 +473,59 @@ fn word8_s(w: i32, xc: u32) -> f32 {
        + f32(extractBits(w, 16u, 8u)) * x.z + f32(extractBits(w, 24u, 8u)) * x.w;
 }
 
+// A lane's share of row o of a matrix held as dictionary codes (dictcode.rs; bits 2, the lengths' word above it,
+// s the strings), multiplied as coded: each 12-bit word names a string of 1 to 8 integers (zeros after them),
+// which is multiplied with the input where the row stands, and the row moves on by the string's length. A row is
+// LANES runs of columns, each starting at a code word the file lists, so a lane walks its own. Lane 0 adds the
+// integers listed apart; the result is times the row's step (the columns' are in the input).
+fn dot_codes_s(bits: u32, q: u32, s: u32, d: u32, o: u32, lane: u32) -> f32 {
+  let g = dq_byte(q, file[q + 7u] + o);
+  let sy = s + g * 8192u;
+  let ln = 4u * (bits >> 3u) + g * 4096u;
+  let b0 = file[q + 9u] + file[q + file[q + 8u] / 4u + o];
+  let la = file[q + 18u] + 2u * (o * LANES + lane);
+  var j = (file[q + la / 4u] >> (8u * (la % 4u))) & 65535u;
+  let seg = d / LANES;
+  var c = lane * seg;
+  let end = c + seg;
+  var acc = 0.0;
+  while (c < end) {
+    let b = b0 + (3u * j) / 2u;
+    let sh = 8u * (b % 4u) + 4u * (j % 2u);
+    let w = q + b / 4u;
+    var v = file[w] >> sh;
+    if (sh > 20u) { v |= file[w + 1u] << (32u - sh); }
+    v &= 4095u;
+    j++;
+    let lo = bitcast<i32>(file[sy + 2u * v]);
+    let len = (file[(ln + v) / 4u] >> (8u * ((ln + v) % 4u))) & 255u;
+    if (c + 8u <= d) {
+      acc += f32(extractBits(lo, 0u, 8u)) * xs_at(c) + f32(extractBits(lo, 8u, 8u)) * xs_at(c + 1u)
+           + f32(extractBits(lo, 16u, 8u)) * xs_at(c + 2u) + f32(extractBits(lo, 24u, 8u)) * xs_at(c + 3u);
+      if (len > 4u) {
+        let hi = bitcast<i32>(file[sy + 2u * v + 1u]);
+        acc += f32(extractBits(hi, 0u, 8u)) * xs_at(c + 4u) + f32(extractBits(hi, 8u, 8u)) * xs_at(c + 5u)
+             + f32(extractBits(hi, 16u, 8u)) * xs_at(c + 6u) + f32(extractBits(hi, 24u, 8u)) * xs_at(c + 7u);
+      }
+    } else {
+      let hi = bitcast<i32>(file[sy + 2u * v + 1u]);
+      for (var i = 0u; c + i < d; i++) { acc += f32(extractBits(select(lo, hi, i >= 4u), 8u * (i % 4u), 8u)) * xs_at(c + i); }
+    }
+    c += len;
+  }
+  if (lane == 0u) {
+    let eo = q + file[q + 10u] / 4u + o;
+    let es = q + file[q + 11u] / 4u;
+    for (var e = file[eo]; e < file[eo + 1u]; e++) {
+      let p = file[es + e];
+      acc += f32(bitcast<i32>(p) >> 16u) * xs_at((p & 65535u));
+    }
+  }
+  return acc * bitcast<f32>(file[q + file[q + 12u] / 4u + o]);
+}
 // dot_part with the input from workgroup memory (stage_x).
 fn dot_xs(bits: u32, q: u32, s: u32, d: u32, o: u32, lane: u32) -> f32 {
+  if ((bits & 7u) == 2u) { return dot_codes_s(bits, q, s, d, o, lane); }
   var acc = 0.0;
   if ((bits & 7u) == 4u) {
     let groups = d / 32u;
@@ -1790,6 +1895,12 @@ export class ChatGpu {
     const vec = (name) => word(blobs[name]);
     const mat = (name) => {
       const q = blobs[name], s = blobs[`${name}.scale`];
+      // Dictionary codes, multiplied as they are (dot_codes): the lengths' word above the kind, the strings as s.
+      if (q?.dtype === 'dq') {
+        const [n, d] = q.shape;
+        if (d % 16) throw new Error(`${name} has ${d} columns, which the GPU's code kernels can't read`);
+        return [2 + word(blobs['dq.lens']) * 8, word(q), word(blobs['dq.syms']), n, d];
+      }
       if (!q || !s) throw new Error(`the model file has no ${name}`);
       // 4-bit with f16 scales, or with byte scales into a table of 256 f32 (`name.table`, 2026-11-06), which the
       // bits word carries (1 + its word, shifted by 3; scale4), or int8. (`half`, `dtype`: a blob described
@@ -1816,7 +1927,7 @@ export class ChatGpu {
       const L = {
         ln1: vec(`${p}input_layernorm.weight`), ln2: opt(`${p}post_attention_layernorm.weight.cq`, vec(`${p}post_attention_layernorm.weight`)),
         ln1c: opt(`${p}input_layernorm.weight.cq`),
-        gate: mat(`${p}mlp.gate_proj.weight`), up: mat(`${p}mlp.up_proj.weight`), down: mat(`${p}mlp.down_proj.weight`),
+        gate: mat(`${p}mlp.gate_proj.weight`), up: mat(`${p}mlp.up_proj.weight`), down: mat(`${p}mlp.down_proj.weight`), dc: opt(`${p}mlp.down_proj.weight.col`),
       };
       if (this.hybrid && c.layer_types[l] !== 'full_attention') {
         const a = `${p}linear_attn.`;
@@ -1907,7 +2018,8 @@ export class ChatGpu {
     if (4 * Math.max(2048, this.h) + 256 > device.limits.maxComputeWorkgroupStorageSize) throw new Error(`the GPU kernels can't stage a row of ${this.h} floats`);
     // 4-bit products with their inputs at 8 bits where WGSL has the dot product for them (q8Kernels), used unless
     // `tune` finds them slower here; ChatGpu.inputs8 true or false decides instead (false: the float kernels alone).
-    this.q8 = ChatGpu.inputs8 !== false && !!globalThis.navigator?.gpu?.wgslLanguageFeatures?.has('packed_4x8_integer_dot_product');
+    // (A model held as codes has no 4-bit layer matrices for the 8-bit-input kernels.)
+    this.q8 = ChatGpu.inputs8 !== false && !blobs['dq.syms'] && !!globalThis.navigator?.gpu?.wgslLanguageFeatures?.has('packed_4x8_integer_dot_product');
     this.inputs8 = this.q8;
     const module = device.createShaderModule({ code: commonSrc(Math.max(2048, this.h)) + loraKernels + hybridKernels(this.hd, this.nh / this.nkv) + (this.q8 ? q8Kernels : '') });
     this.layout = device.createBindGroupLayout({
@@ -2477,6 +2589,7 @@ export class ChatGpu {
       } else {
         steps.push(this.gateUp(L.gate, L.up, h, A.x, A.g, L.ln2, eps, A.xn, R));
       }
+      if (L.dc !== NONE) steps.push(['scale_rows', [A.g, L.dc, L.down[4]], wg(L.down[4]), R]);
       steps.push(this.mv(L.down, A.g, A.x, 1, R));
       addLora(l, 6, A.g, inter, A.x, h);
     });

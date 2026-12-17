@@ -12,6 +12,7 @@ pub const MAGIC: u32 = 0x3251_4344;
 const D: usize = 4096;
 const S: usize = 8;
 const HEADER: usize = 20;
+const LANES: usize = 16;
 
 /// A row's columns are coded as this many streams the decoder runs side by side (1 where the columns don't divide).
 fn streams(d: usize) -> usize {
@@ -135,6 +136,10 @@ fn encode(k: &[i16], n: usize, d: usize, row: &[f32], col: &[f32], dicts: &[Dict
     let (mut words, mut n_codes) = (Vec::<u16>::new(), 0);
     let st = streams(d);
     let mut seg = Vec::<u8>::new();
+    // A row in LANES equal runs of columns, no string crossing from one to the next, and the code word each starts
+    // at: the GPU decodes a row with a thread a run (the CPU walks it whole, as before).
+    let lanes = if d % LANES == 0 && st == 1 { LANES } else { 1 };
+    let mut lane_at = Vec::<u8>::new();
     for o in 0..n {
         let (w, x) = (&k[o * d..(o + 1) * d], &dicts[gid[o] as usize]);
         let r = x.r;
@@ -143,8 +148,12 @@ fn encode(k: &[i16], n: usize, d: usize, row: &[f32], col: &[f32], dicts: &[Dict
             words.clear();
             let (mut c, end) = (part * d / st, (part + 1) * d / st);
             while c < end {
+                let lane_end = (c / (d / lanes) + 1) * (d / lanes);
+                if lanes > 1 && c % (d / lanes) == 0 {
+                    lane_at.extend_from_slice(&u16::try_from(words.len()).expect("a row under 65,536 code words").to_le_bytes());
+                }
                 let (mut node, mut l) = ((clip(w[c]) + r) as usize, 1);
-                while c + l < end && l < S {
+                while c + l < end.min(lane_end) && l < S {
                     let nx = x.child[node * x.ns + (clip(w[c + l]) + r) as usize];
                     if nx < 0 {
                         break;
@@ -201,7 +210,8 @@ fn encode(k: &[i16], n: usize, d: usize, row: &[f32], col: &[f32], dicts: &[Dict
     put(12, &fl(row), &mut out);
     put(13, &fl(col), &mut out);
     put(17, &seg, &mut out);
-    head[16] = st as u32;
+    put(18, &lane_at, &mut out);
+    (head[16], head[19]) = (st as u32, if lanes > 1 { lanes as u32 } else { 0 });
     while out.len() % 8 != 0 {
         out.push(0);
     }
@@ -659,7 +669,33 @@ pub fn pack_file(codes: &Path, out: &Path, only: Option<&str>, shared: usize, pa
     );
     if let Some((header, bytes, base)) = page {
         ensure!(shared > 0 || fixed > 0, "a page file takes shared dictionaries");
-        let extra: Vec<(&str, &[u8])> = if fixed > 0 { vec![("fq.books", &pool_syms)] } else { vec![("dq.syms", &pool_syms), ("dq.lens", &pool_lens)] };
+        let mut extra: Vec<(String, &str, Vec<u8>)> = if fixed > 0 {
+            vec![("fq.books".into(), "u8", pool_syms.clone())]
+        } else {
+            vec![("dq.syms".into(), "u8", pool_syms.clone()), ("dq.lens".into(), "u8", pool_lens.clone())]
+        };
+        // For the GPU, which multiplies the codes as they are: the column steps where a matrix's input is made, in
+        // the weights of the norm it reads (`.cq`) or by themselves (`.col`).
+        let floats_of = |name: &str| -> Result<Vec<f32>> {
+            let b = header["blobs"].as_array().and_then(|l| l.iter().find(|b| b["name"] == name)).with_context(|| format!("the page file has no {name}"))?;
+            let at = base + b["offset"].as_u64().context("offset")? as usize;
+            Ok(bytes[at..at + b["bytes"].as_u64().context("bytes")? as usize].chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect())
+        };
+        let fl = |v: Vec<f32>| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+        for m in mats.iter().filter(|_| fixed == 0) {
+            let (layer, kind) = m.name.split_at(m.name.match_indices('.').nth(2).map_or(0, |x| x.0 + 1));
+            let norm = match kind {
+                "self_attn.q_proj.weight" | "linear_attn.qkv_proj.weight" => Some("input_layernorm.weight"),
+                "mlp.gate_proj.weight" => Some("post_attention_layernorm.weight"),
+                _ => None,
+            };
+            if let Some(norm) = norm {
+                let w = floats_of(&format!("{layer}{norm}"))?;
+                extra.push((format!("{layer}{norm}.cq"), "f32", fl(w.iter().zip(&m.col).map(|(a, b)| a * b).collect())));
+            } else if matches!(kind, "self_attn.o_proj.weight" | "linear_attn.out_proj.weight" | "mlp.down_proj.weight") {
+                extra.push((format!("{}.col", m.name), "f32", fl(m.col.clone())));
+            }
+        }
         let file = write_page(&header, &bytes, base, packed, &extra)?;
         let slug = page_slug;
         std::fs::create_dir_all(out)?;
@@ -729,7 +765,7 @@ fn page_names(mats: Vec<Loaded>, header: &serde_json::Value) -> Result<Vec<Loade
 
 /// The page file with `packed` matrices in place of its own (their scales and tables dropped), the shared
 /// dictionaries before the tokenizer's blobs, which stay last.
-fn write_page(header: &serde_json::Value, bytes: &[u8], base: usize, mut packed: std::collections::HashMap<String, (Vec<u8>, usize, usize)>, extra: &[(&str, &[u8])]) -> Result<Vec<u8>> {
+fn write_page(header: &serde_json::Value, bytes: &[u8], base: usize, mut packed: std::collections::HashMap<String, (Vec<u8>, usize, usize)>, extra: &[(String, &str, Vec<u8>)]) -> Result<Vec<u8>> {
     let old = header["blobs"].as_array().context("the page file's blobs")?;
     let gone: std::collections::HashSet<String> = packed.keys().flat_map(|n| [format!("{n}.scale"), format!("{n}.table")]).collect();
     let (mut list, mut body) = (Vec::new(), Vec::<u8>::new());
@@ -743,8 +779,8 @@ fn write_page(header: &serde_json::Value, bytes: &[u8], base: usize, mut packed:
     let is_tok = |b: &serde_json::Value| b["name"].as_str().is_some_and(|n| n.starts_with("tok."));
     for pass in [false, true] {
         if pass {
-            for (name, b) in extra {
-                put(name, "u8", serde_json::json!([b.len()]), b, &mut body);
+            for (name, dtype, b) in extra {
+                put(name, dtype, serde_json::json!([b.len() / if *dtype == "f32" { 4 } else { 1 }]), b, &mut body);
             }
         }
         for b in old.iter().filter(|b| is_tok(b) == pass) {
