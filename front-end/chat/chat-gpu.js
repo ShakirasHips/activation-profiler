@@ -68,35 +68,58 @@ fn dq_byte(q: u32, at: u32) -> u32 { return (file[q + at / 4u] >> (8u * (at % 4u
 // integers listed apart; the result is times the row's step (the columns' are in the input).
 fn dot_codes_w(bits: u32, q: u32, s: u32, d: u32, o: u32, x: u32, lane: u32) -> f32 {
   let g = dq_byte(q, file[q + 7u] + o);
-  let sy = s + g * 8192u;
+  let sy = s + g * 4096u * DQW;
   let ln = 4u * (bits >> 3u) + g * 4096u;
   let b0 = file[q + 9u] + file[q + file[q + 8u] / 4u + o];
-  let la = file[q + 18u] + 2u * (o * LANES + lane);
-  var j = (file[q + la / 4u] >> (8u * (la % 4u))) & 65535u;
-  let seg = d / LANES;
-  var c = lane * seg;
-  let end = c + seg;
+  // A row's table of LANES: each run's first code word (runs of d / LANES columns; header word 19 is 16), or the
+  // code words a run and each later run's first column (17: every lane the same number of steps, where runs of
+  // equal columns had the lanes of a workgroup wait for its longest).
+  let la = file[q + 18u] + 2u * o * LANES;
+  let t0 = (file[q + la / 4u] >> (8u * (la % 4u))) & 65535u;
+  let lb = la + 2u * lane;
+  let tl = (file[q + lb / 4u] >> (8u * (lb % 4u))) & 65535u;
+  var per = 65535u;
+  var j0 = tl;
+  var c = lane * (d / LANES);
+  var end = c + d / LANES;
+  if (file[q + 19u] == 17u) {
+    per = t0;
+    j0 = lane * per;
+    c = select(tl, 0u, lane == 0u);
+    end = d;
+  }
+  // The code words are a stream of 12 bits each from bit p0: a word of the file is read once for the 2.7 it holds.
+  let p0 = 8u * b0 + 12u * j0;
+  var wi = q + p0 / 32u;
+  var have = 32u - p0 % 32u;
+  var buf = file[wi] >> (p0 % 32u);
   var acc = 0.0;
-  while (c < end) {
-    let b = b0 + (3u * j) / 2u;
-    let sh = 8u * (b % 4u) + 4u * (j % 2u);
-    let w = q + b / 4u;
-    var v = file[w] >> sh;
-    if (sh > 20u) { v |= file[w + 1u] << (32u - sh); }
+  for (var k = 0u; k < per && c < end; k++) {
+    var v = buf;
+    if (have < 12u) {
+      wi++;
+      let nx = file[wi];
+      v |= nx << have;
+      buf = nx >> (12u - have);
+      have += 20u;
+    } else {
+      buf >>= 12u;
+      have -= 12u;
+    }
     v &= 4095u;
-    j++;
-    let lo = bitcast<i32>(file[sy + 2u * v]);
-    let len = (file[(ln + v) / 4u] >> (8u * ((ln + v) % 4u))) & 255u;
+    let lo = bitcast<i32>(file[sy + DQW * v]);
+    var len = 0u;
+    if (DQW == 4u) { len = file[sy + 4u * v + 2u]; } else { len = (file[(ln + v) / 4u] >> (8u * ((ln + v) % 4u))) & 255u; }
     if (c + 8u <= d) {
       acc += f32(extractBits(lo, 0u, 8u)) * work[x + c] + f32(extractBits(lo, 8u, 8u)) * work[x + c + 1u]
            + f32(extractBits(lo, 16u, 8u)) * work[x + c + 2u] + f32(extractBits(lo, 24u, 8u)) * work[x + c + 3u];
       if (len > 4u) {
-        let hi = bitcast<i32>(file[sy + 2u * v + 1u]);
+        let hi = bitcast<i32>(file[sy + DQW * v + 1u]);
         acc += f32(extractBits(hi, 0u, 8u)) * work[x + c + 4u] + f32(extractBits(hi, 8u, 8u)) * work[x + c + 5u]
              + f32(extractBits(hi, 16u, 8u)) * work[x + c + 6u] + f32(extractBits(hi, 24u, 8u)) * work[x + c + 7u];
       }
     } else {
-      let hi = bitcast<i32>(file[sy + 2u * v + 1u]);
+      let hi = bitcast<i32>(file[sy + DQW * v + 1u]);
       for (var i = 0u; c + i < d; i++) { acc += f32(extractBits(select(lo, hi, i >= 4u), 8u * (i % 4u), 8u)) * work[x + c + i]; }
     }
     c += len;
@@ -110,6 +133,85 @@ fn dot_codes_w(bits: u32, q: u32, s: u32, d: u32, o: u32, x: u32, lane: u32) -> 
     }
   }
   return acc * bitcast<f32>(file[q + file[q + 12u] / 4u + o]);
+}
+// dot_codes_w for nr rows (d apart from x) at once, into acc: the codes are walked once for all of them.
+const CR = 8u;
+fn dot_codes_rows(bits: u32, q: u32, s: u32, d: u32, o: u32, x: u32, lane: u32, nr: u32, acc: ptr<function, array<f32, 8>>) {
+  let g = dq_byte(q, file[q + 7u] + o);
+  let sy = s + g * 4096u * DQW;
+  let ln = 4u * (bits >> 3u) + g * 4096u;
+  let b0 = file[q + 9u] + file[q + file[q + 8u] / 4u + o];
+  // A row's table of LANES: each run's first code word (runs of d / LANES columns; header word 19 is 16), or the
+  // code words a run and each later run's first column (17: every lane the same number of steps, where runs of
+  // equal columns had the lanes of a workgroup wait for its longest).
+  let la = file[q + 18u] + 2u * o * LANES;
+  let t0 = (file[q + la / 4u] >> (8u * (la % 4u))) & 65535u;
+  let lb = la + 2u * lane;
+  let tl = (file[q + lb / 4u] >> (8u * (lb % 4u))) & 65535u;
+  var per = 65535u;
+  var j0 = tl;
+  var c = lane * (d / LANES);
+  var end = c + d / LANES;
+  if (file[q + 19u] == 17u) {
+    per = t0;
+    j0 = lane * per;
+    c = select(tl, 0u, lane == 0u);
+    end = d;
+  }
+  // The code words are a stream of 12 bits each from bit p0: a word of the file is read once for the 2.7 it holds.
+  let p0 = 8u * b0 + 12u * j0;
+  var wi = q + p0 / 32u;
+  var have = 32u - p0 % 32u;
+  var buf = file[wi] >> (p0 % 32u);
+  for (var k = 0u; k < per && c < end; k++) {
+    var v = buf;
+    if (have < 12u) {
+      wi++;
+      let nx = file[wi];
+      v |= nx << have;
+      buf = nx >> (12u - have);
+      have += 20u;
+    } else {
+      buf >>= 12u;
+      have -= 12u;
+    }
+    v &= 4095u;
+    let lo = bitcast<i32>(file[sy + DQW * v]);
+    var len = 0u;
+    if (DQW == 4u) { len = file[sy + 4u * v + 2u]; } else { len = (file[(ln + v) / 4u] >> (8u * ((ln + v) % 4u))) & 255u; }
+    let full = c + 8u <= d;
+    var hi = 0;
+    if (len > 4u || !full) { hi = bitcast<i32>(file[sy + DQW * v + 1u]); }
+    let l0 = f32(extractBits(lo, 0u, 8u));
+    let l1 = f32(extractBits(lo, 8u, 8u));
+    let l2 = f32(extractBits(lo, 16u, 8u));
+    let l3 = f32(extractBits(lo, 24u, 8u));
+    let h0 = f32(extractBits(hi, 0u, 8u));
+    let h1 = f32(extractBits(hi, 8u, 8u));
+    let h2 = f32(extractBits(hi, 16u, 8u));
+    let h3 = f32(extractBits(hi, 24u, 8u));
+    for (var r = 0u; r < nr; r++) {
+      let xc = x + r * d + c;
+      if (full) {
+        var a = l0 * work[xc] + l1 * work[xc + 1u] + l2 * work[xc + 2u] + l3 * work[xc + 3u];
+        if (len > 4u) { a += h0 * work[xc + 4u] + h1 * work[xc + 5u] + h2 * work[xc + 6u] + h3 * work[xc + 7u]; }
+        (*acc)[r] += a;
+      } else {
+        for (var i = 0u; c + i < d; i++) { (*acc)[r] += f32(extractBits(select(lo, hi, i >= 4u), 8u * (i % 4u), 8u)) * work[xc + i]; }
+      }
+    }
+    c += len;
+  }
+  if (lane == 0u) {
+    let eo = q + file[q + 10u] / 4u + o;
+    let es = q + file[q + 11u] / 4u;
+    for (var e = file[eo]; e < file[eo + 1u]; e++) {
+      let p = file[es + e];
+      for (var r = 0u; r < nr; r++) { (*acc)[r] += f32(bitcast<i32>(p) >> 16u) * work[x + r * d + (p & 65535u)]; }
+    }
+  }
+  let gain = bitcast<f32>(file[q + file[q + 12u] / 4u + o]);
+  for (var r = 0u; r < nr; r++) { (*acc)[r] *= gain; }
 }
 fn dot_part(bits: u32, q: u32, s: u32, d: u32, o: u32, x: u32, lane: u32) -> f32 {
   if ((bits & 7u) == 2u) { return dot_codes_w(bits, q, s, d, o, x, lane); }
@@ -214,6 +316,29 @@ fn matvec(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index)
   if (prm(7u) == 1u) { y += work[at]; }
   work[at] = y;
   if (r == prm(8u)) { work[prm(9u) + o] = y; }
+}
+
+// matvec for a matrix held as codes, up to CR rows a workgroup (a prompt's: each row alone walked the codes again,
+// 100 tokens/s read where the unpacked matrices read 1,100). Params: matvec's, then the step's rows.
+@compute @workgroup_size(256)
+fn cmatvec(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
+  let n = prm(3u);
+  let d = prm(4u);
+  let o = wg.x * OUTS + t / LANES;
+  let r0 = wg.y * CR;
+  let nr = min(CR, prm(10u) - r0);
+  var acc = array<f32, 8>();
+  if (o < n) { dot_codes_rows(prm(0u), prm(1u), prm(2u), d, o, prm(5u) + r0 * d, t % LANES, nr, &acc); }
+  for (var i = 0u; i < CR; i++) {
+    var y = reduce_lanes256(t, acc[i]);
+    if (o < n && t % LANES == 0u && i < nr) {
+      let r = r0 + i;
+      let at = prm(6u) + r * n + o;
+      if (prm(7u) == 1u) { y += work[at]; }
+      work[at] = y;
+      if (r == prm(8u)) { work[prm(9u) + o] = y; }
+    }
+  }
 }
 
 // out[r, o] = SiLU(gate[o] · x[r]) · (up[o] · x[r]), laid out as matvec. Params: gate bits, gate q, gate s, up q,
@@ -480,35 +605,58 @@ fn word8_s(w: i32, xc: u32) -> f32 {
 // integers listed apart; the result is times the row's step (the columns' are in the input).
 fn dot_codes_s(bits: u32, q: u32, s: u32, d: u32, o: u32, lane: u32) -> f32 {
   let g = dq_byte(q, file[q + 7u] + o);
-  let sy = s + g * 8192u;
+  let sy = s + g * 4096u * DQW;
   let ln = 4u * (bits >> 3u) + g * 4096u;
   let b0 = file[q + 9u] + file[q + file[q + 8u] / 4u + o];
-  let la = file[q + 18u] + 2u * (o * LANES + lane);
-  var j = (file[q + la / 4u] >> (8u * (la % 4u))) & 65535u;
-  let seg = d / LANES;
-  var c = lane * seg;
-  let end = c + seg;
+  // A row's table of LANES: each run's first code word (runs of d / LANES columns; header word 19 is 16), or the
+  // code words a run and each later run's first column (17: every lane the same number of steps, where runs of
+  // equal columns had the lanes of a workgroup wait for its longest).
+  let la = file[q + 18u] + 2u * o * LANES;
+  let t0 = (file[q + la / 4u] >> (8u * (la % 4u))) & 65535u;
+  let lb = la + 2u * lane;
+  let tl = (file[q + lb / 4u] >> (8u * (lb % 4u))) & 65535u;
+  var per = 65535u;
+  var j0 = tl;
+  var c = lane * (d / LANES);
+  var end = c + d / LANES;
+  if (file[q + 19u] == 17u) {
+    per = t0;
+    j0 = lane * per;
+    c = select(tl, 0u, lane == 0u);
+    end = d;
+  }
+  // The code words are a stream of 12 bits each from bit p0: a word of the file is read once for the 2.7 it holds.
+  let p0 = 8u * b0 + 12u * j0;
+  var wi = q + p0 / 32u;
+  var have = 32u - p0 % 32u;
+  var buf = file[wi] >> (p0 % 32u);
   var acc = 0.0;
-  while (c < end) {
-    let b = b0 + (3u * j) / 2u;
-    let sh = 8u * (b % 4u) + 4u * (j % 2u);
-    let w = q + b / 4u;
-    var v = file[w] >> sh;
-    if (sh > 20u) { v |= file[w + 1u] << (32u - sh); }
+  for (var k = 0u; k < per && c < end; k++) {
+    var v = buf;
+    if (have < 12u) {
+      wi++;
+      let nx = file[wi];
+      v |= nx << have;
+      buf = nx >> (12u - have);
+      have += 20u;
+    } else {
+      buf >>= 12u;
+      have -= 12u;
+    }
     v &= 4095u;
-    j++;
-    let lo = bitcast<i32>(file[sy + 2u * v]);
-    let len = (file[(ln + v) / 4u] >> (8u * ((ln + v) % 4u))) & 255u;
+    let lo = bitcast<i32>(file[sy + DQW * v]);
+    var len = 0u;
+    if (DQW == 4u) { len = file[sy + 4u * v + 2u]; } else { len = (file[(ln + v) / 4u] >> (8u * ((ln + v) % 4u))) & 255u; }
     if (c + 8u <= d) {
       acc += f32(extractBits(lo, 0u, 8u)) * xs_at(c) + f32(extractBits(lo, 8u, 8u)) * xs_at(c + 1u)
            + f32(extractBits(lo, 16u, 8u)) * xs_at(c + 2u) + f32(extractBits(lo, 24u, 8u)) * xs_at(c + 3u);
       if (len > 4u) {
-        let hi = bitcast<i32>(file[sy + 2u * v + 1u]);
+        let hi = bitcast<i32>(file[sy + DQW * v + 1u]);
         acc += f32(extractBits(hi, 0u, 8u)) * xs_at(c + 4u) + f32(extractBits(hi, 8u, 8u)) * xs_at(c + 5u)
              + f32(extractBits(hi, 16u, 8u)) * xs_at(c + 6u) + f32(extractBits(hi, 24u, 8u)) * xs_at(c + 7u);
       }
     } else {
-      let hi = bitcast<i32>(file[sy + 2u * v + 1u]);
+      let hi = bitcast<i32>(file[sy + DQW * v + 1u]);
       for (var i = 0u; c + i < d; i++) { acc += f32(extractBits(select(lo, hi, i >= 4u), 8u * (i % 4u), 8u)) * xs_at(c + i); }
     }
     c += len;
@@ -1695,7 +1843,7 @@ fn norm_rope_store(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocati
 }
 `;
 
-const KERNELS = ['head_in', 'embed', 'matvec', 'matvec4', 'gate_up', 'gate_up_norm', 'rms_norm', 'rms_norm2', 'rope_store', 'lora_a', 'lora_b', 'silu_mul', 'scale_rows', 'fact_gate', 'fact_add', 'copy', 'zero', 'sigmoid_mul', 'delta_conv', 'delta_conv_keep', 'delta_rule', 'delta_layer', 'norm_rope_store', 'attn_part', 'attn_join', 'logit_max', 'logit_pick', 'delta_commit', 'norm_rows', 'draft_pick'];
+const KERNELS = ['head_in', 'embed', 'matvec', 'cmatvec', 'matvec4', 'gate_up', 'gate_up_norm', 'rms_norm', 'rms_norm2', 'rope_store', 'lora_a', 'lora_b', 'silu_mul', 'scale_rows', 'fact_gate', 'fact_add', 'copy', 'zero', 'sigmoid_mul', 'delta_conv', 'delta_conv_keep', 'delta_rule', 'delta_layer', 'norm_rope_store', 'attn_part', 'attn_join', 'logit_max', 'logit_pick', 'delta_commit', 'norm_rows', 'draft_pick'];
 // The 4-bit products with 8-bit inputs (q8Kernels), where the GPU has them.
 const Q8_KERNELS = ['qmatvec', 'qmatvec4', 'qgate_up_norm'];
 // Positions per attn_part workgroup.
@@ -1899,7 +2047,7 @@ export class ChatGpu {
       if (q?.dtype === 'dq') {
         const [n, d] = q.shape;
         if (d % 16) throw new Error(`${name} has ${d} columns, which the GPU's code kernels can't read`);
-        return [2 + word(blobs['dq.lens']) * 8, word(q), word(blobs['dq.syms']), n, d];
+        return [2 + word(blobs['dq.lens']) * 8, word(q), word(blobs['dq.gpu'] ?? blobs['dq.syms']), n, d];
       }
       if (!q || !s) throw new Error(`the model file has no ${name}`);
       // 4-bit with f16 scales, or with byte scales into a table of 256 f32 (`name.table`, 2026-11-06), which the
@@ -2021,7 +2169,8 @@ export class ChatGpu {
     // (A model held as codes has no 4-bit layer matrices for the 8-bit-input kernels.)
     this.q8 = ChatGpu.inputs8 !== false && !blobs['dq.syms'] && !!globalThis.navigator?.gpu?.wgslLanguageFeatures?.has('packed_4x8_integer_dot_product');
     this.inputs8 = this.q8;
-    const module = device.createShaderModule({ code: commonSrc(Math.max(2048, this.h)) + loraKernels + hybridKernels(this.hd, this.nh / this.nkv) + (this.q8 ? q8Kernels : '') });
+    // (DQW: words an entry of the code kernels' dictionary, 4 with each string's length beside it, `dq.gpu`.)
+    const module = device.createShaderModule({ code: `const DQW = ${blobs['dq.gpu'] ? 4 : 2}u;\n` + commonSrc(Math.max(2048, this.h)) + loraKernels + hybridKernels(this.hd, this.nh / this.nkv) + (this.q8 ? q8Kernels : '') });
     this.layout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
@@ -2476,6 +2625,7 @@ export class ChatGpu {
    *  4-bit matrix where the GPU has the dot product (`inputs8`). */
   mv(W, x, out, acc, R, win = 1) {
     const p = [...W, x, out, acc, NONE, 0], blocks = Math.ceil(W[3] / OUTS);
+    if ((W[0] & 7) === 2 && R > 1) return ['cmatvec', [...p, R], blocks, Math.ceil(R / 8), 1, win];
     if (!this.inputs8 || (W[0] & 7) !== 4) return ['matvec', p, blocks, R, 1, win];
     const rb = this.q8Rows(W[4]);
     return ['qmatvec', [...p, R, rb], blocks, Math.ceil(R / rb), 1, win];
@@ -2484,6 +2634,14 @@ export class ChatGpu {
   /** matvec4's step: the matrices [[W, out], ...] of the normed rows at x (d values, the norm `ln`, its result also to
    *  xn), on qmatvec4 where any is 4-bit and the GPU has the dot product. */
   mv4(d, x, ln, eps, xn, list, R, win = 1) {
+    // Codes for several rows: the rows normed once, then each matrix's codes walked once for eight of them.
+    if (R > 1 && list.every(([W]) => (W[0] & 7) === 2)) {
+      return [['rms_norm', [x, xn, d, ln, eps, NONE], R, 1, 1, win], ...list.map(([W, out]) => this.mv(W, xn, out, 0, R, win))];
+    }
+    return [this.mv41(d, x, ln, eps, xn, list, R, win)];
+  }
+
+  mv41(d, x, ln, eps, xn, list, R, win = 1) {
     const p = [d, x, list.length, ln, eps, xn, ...list.flatMap(([W, out]) => [W[0], W[1], W[2], W[3], out])];
     const blocks = list.reduce((n, [W]) => n + Math.ceil(W[3] / OUTS), 0);
     if (!this.inputs8 || !list.some(([W]) => (W[0] & 7) === 4)) return ['matvec4', p, blocks, R, 1, win];
@@ -2495,6 +2653,15 @@ export class ChatGpu {
   /** gate_up_norm's step (the FFN's gate and up of the normed rows at x), on qgate_up_norm where both are 4-bit and
    *  the GPU has the dot product. */
   gateUp(G, U, d, x, out, ln, eps, xn, R, win = 1) {
+    if (R > 1 && (G[0] & 7) === 2 && (U[0] & 7) === 2) {
+      const u = this.at.u;
+      return [['rms_norm', [x, xn, d, ln, eps, NONE], R, 1, 1, win], this.mv(G, xn, out, 0, R, win), this.mv(U, xn, u, 0, R, win),
+        ['silu_mul', [out, u, G[3]], Math.ceil(G[3] / 64), R, 1, win]];
+    }
+    return [this.gateUp1(G, U, d, x, out, ln, eps, xn, R, win)];
+  }
+
+  gateUp1(G, U, d, x, out, ln, eps, xn, R, win = 1) {
     const p = [G[0], G[1], G[2], U[1], U[2], G[3], d, x, out, ln, eps, xn, U[0]], blocks = Math.ceil(G[3] / OUTS);
     if (!this.inputs8 || (G[0] & 7) !== 4 || (U[0] & 7) !== 4) return ['gate_up_norm', p, blocks, R, 1, win];
     const rb = this.q8Rows(d);
@@ -2512,15 +2679,15 @@ export class ChatGpu {
     steps.push(['head_in', [...this.embed, A.hid, A.cat, A.mnorm, eps, HEAD_ROWS], n, 1, 1, 0]);
     steps.push(this.mv(M.fc, A.cat, A.mx, 0, n, 2));
     const four = [[M.q, A.q], [M.g, A.gate], [M.k, A.k], [M.v, A.v]];
-    steps.push(this.mv4(h, A.mx, M.ln1, eps, A.xn, four, n, 2));
+    steps.push(...this.mv4(h, A.mx, M.ln1, eps, A.xn, four, n, 2));
     steps.push(['norm_rope_store', [A.q, A.k, A.v, nh, nkv, hd, 0, 1, A.cos, A.sin, rot, M.qn, M.kn, eps, HEAD_ROWS], nh + nkv, n, 1, 2]);
     steps.push(['attn_part', [A.q, A.part, nh, nh / nkv, hd, kvDim, 0, 1, f32(1 / Math.sqrt(hd)), NONE, chunks, HEAD_ROWS], nkv, n, chunks]);
     steps.push(['attn_join', [A.part, A.att, nh, hd, chunks, A.gate], nh, n]);
     steps.push(this.mv(M.o, A.att, A.mx, 1, n, 2));
-    steps.push(this.gateUp(M.gate, M.up, h, A.mx, A.g, M.ln2, eps, A.xn, n, 2));
+    steps.push(...this.gateUp(M.gate, M.up, h, A.mx, A.g, M.ln2, eps, A.xn, n, 2));
     steps.push(this.mv(M.down, A.g, A.mx, 1, n, 2));
     // Its last row's final norm folded into the draft head's product.
-    steps.push(this.mv4(h, A.mx + (n - 1) * h, M.nf, eps, A.rows, [[M.head, A.dl]], 1, 2));
+    steps.push(...this.mv4(h, A.mx + (n - 1) * h, M.nf, eps, A.rows, [[M.head, A.dl]], 1, 2));
     steps.push(['draft_pick', [A.dl, M.head[3], M.ids, A.guess], 1, 1, 1, 2]);
   }
 
@@ -2554,8 +2721,8 @@ export class ChatGpu {
     // down 6 and output gate 7; a DeltaNet layer's qkv 0, z 1, out 2, and gate, up and down as any layer's.
     this.mats.forEach((L, l) => {
       if (L.delta) {
-        if (L.ln1c === NONE) steps.push(four(L.ln1, [[L.qkv, A.qkv], [L.z, A.z], [L.b, A.b], [L.a, A.a]]));
-        else steps.push(four(L.ln1c, [[L.qkv, A.qkv], [L.z, A.z]]), four(L.ln1, [[L.b, A.b], [L.a, A.a]]));
+        if (L.ln1c === NONE) steps.push(...four(L.ln1, [[L.qkv, A.qkv], [L.z, A.z], [L.b, A.b], [L.a, A.a]]));
+        else steps.push(...four(L.ln1c, [[L.qkv, A.qkv], [L.z, A.z]]), ...four(L.ln1, [[L.b, A.b], [L.a, A.a]]));
         addLora(l, 0, A.xn, h, A.qkv, cd);
         addLora(l, 1, A.xn, h, A.z, dh * 128);
         const past = s.state + nDelta * memLen + di * (kernel - 1) * cd;
@@ -2565,7 +2732,7 @@ export class ChatGpu {
         addLora(l, 2, A.core, dh * 128, A.x, h);
         di++;
       } else {
-        steps.push(four(L.ln1c === NONE ? L.ln1 : L.ln1c, [[L.q, A.q], [L.g, A.gate], [L.k, A.k], [L.v, A.v]]));
+        steps.push(...four(L.ln1c === NONE ? L.ln1 : L.ln1c, [[L.q, A.q], [L.g, A.gate], [L.k, A.k], [L.v, A.v]]));
         addLora(l, 0, A.xn, h, A.q, nh * hd);
         addLora(l, 7, A.xn, h, A.gate, nh * hd);
         addLora(l, 1, A.xn, h, A.k, kvDim);
@@ -2587,7 +2754,7 @@ export class ChatGpu {
         addLora(l, 5, A.xn, h, A.u, inter);
         steps.push(['silu_mul', [A.g, A.u, inter], wg(inter), R]);
       } else {
-        steps.push(this.gateUp(L.gate, L.up, h, A.x, A.g, L.ln2, eps, A.xn, R));
+        steps.push(...this.gateUp(L.gate, L.up, h, A.x, A.g, L.ln2, eps, A.xn, R));
       }
       if (L.dc !== NONE) steps.push(['scale_rows', [A.g, L.dc, L.down[4]], wg(L.down[4]), R]);
       steps.push(this.mv(L.down, A.g, A.x, 1, R));

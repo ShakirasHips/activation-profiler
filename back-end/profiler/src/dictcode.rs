@@ -136,24 +136,24 @@ fn encode(k: &[i16], n: usize, d: usize, row: &[f32], col: &[f32], dicts: &[Dict
     let (mut words, mut n_codes) = (Vec::<u16>::new(), 0);
     let st = streams(d);
     let mut seg = Vec::<u8>::new();
-    // A row in LANES equal runs of columns, no string crossing from one to the next, and the code word each starts
-    // at: the GPU decodes a row with a thread a run (the CPU walks it whole, as before).
+    // A row in LANES runs of equal numbers of code words (the last short): a row's table is that number, then each
+    // later run's first column. The GPU decodes a row with a thread a run, every thread the same number of steps
+    // (runs of equal columns, header word 19 = 16, had a workgroup wait for its longest); the CPU walks it whole.
     let lanes = if d % LANES == 0 && st == 1 { LANES } else { 1 };
     let mut lane_at = Vec::<u8>::new();
+    let mut starts = Vec::<u16>::new();
     for o in 0..n {
         let (w, x) = (&k[o * d..(o + 1) * d], &dicts[gid[o] as usize]);
         let r = x.r;
         let clip = |v: i16| if (v as i32) > r || (v as i32) < -r { 0 } else { v as i32 };
         for part in 0..st {
             words.clear();
+            starts.clear();
             let (mut c, end) = (part * d / st, (part + 1) * d / st);
             while c < end {
-                let lane_end = (c / (d / lanes) + 1) * (d / lanes);
-                if lanes > 1 && c % (d / lanes) == 0 {
-                    lane_at.extend_from_slice(&u16::try_from(words.len()).expect("a row under 65,536 code words").to_le_bytes());
-                }
+                starts.push(c as u16);
                 let (mut node, mut l) = ((clip(w[c]) + r) as usize, 1);
-                while c + l < end.min(lane_end) && l < S {
+                while c + l < end && l < S {
                     let nx = x.child[node * x.ns + (clip(w[c + l]) + r) as usize];
                     if nx < 0 {
                         break;
@@ -165,6 +165,13 @@ fn encode(k: &[i16], n: usize, d: usize, row: &[f32], col: &[f32], dicts: &[Dict
                 c += l;
             }
             n_codes += words.len();
+            if lanes > 1 {
+                let per = words.len().div_ceil(lanes).max(1);
+                lane_at.extend_from_slice(&u16::try_from(per).expect("a run under 65,536 code words").to_le_bytes());
+                for l in 1..lanes {
+                    lane_at.extend_from_slice(&starts.get(l * per).copied().unwrap_or(u16::try_from(d).expect("a row under 65,536 columns")).to_le_bytes());
+                }
+            }
             if words.len() % 2 == 1 {
                 words.push(r as u16);
             }
@@ -211,7 +218,7 @@ fn encode(k: &[i16], n: usize, d: usize, row: &[f32], col: &[f32], dicts: &[Dict
     put(13, &fl(col), &mut out);
     put(17, &seg, &mut out);
     put(18, &lane_at, &mut out);
-    (head[16], head[19]) = (st as u32, if lanes > 1 { lanes as u32 } else { 0 });
+    (head[16], head[19]) = (st as u32, if lanes > 1 { 17 } else { 0 });
     while out.len() % 8 != 0 {
         out.push(0);
     }
@@ -672,7 +679,9 @@ pub fn pack_file(codes: &Path, out: &Path, only: Option<&str>, shared: usize, pa
         let mut extra: Vec<(String, &str, Vec<u8>)> = if fixed > 0 {
             vec![("fq.books".into(), "u8", pool_syms.clone())]
         } else {
-            vec![("dq.syms".into(), "u8", pool_syms.clone()), ("dq.lens".into(), "u8", pool_lens.clone())]
+            // (`dq.gpu`: each string with its length beside it, four words, so the GPU reads both in one place.)
+            let joint: Vec<u8> = pool_syms.chunks_exact(S).zip(&pool_lens).flat_map(|(s, &l)| s.iter().copied().chain((l as u32).to_le_bytes()).chain([0; 4])).collect();
+            vec![("dq.syms".into(), "u8", pool_syms.clone()), ("dq.lens".into(), "u8", pool_lens.clone()), ("dq.gpu".into(), "u8", joint)]
         };
         // For the GPU, which multiplies the codes as they are: the column steps where a matrix's input is made, in
         // the weights of the norm it reads (`.cq`) or by themselves (`.col`).

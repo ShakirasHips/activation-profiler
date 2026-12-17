@@ -2092,6 +2092,21 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   strings weigh more at 2 bits), the file 258 MB, `qwen3.5-0.8b-fe8027ec.bin`; PyTorch on the page's weights the
   same (`cq-ref`), the CPU's self-test passes, and in headless Chromium the CPU writes 42 tokens/s holding 310 MB
   (the 3-bit file 31 to 33, 367 MB). On the GPU (the code kernels) 644 MB held, 153 tokens/s in headless Chromium on the RTX 4090. Released the same evening in the 3-bit file's place in the model menu (the user: "put the 2bit model on the webpage, replace the 3 bit"; base.json's `others`, "2 bits a weight", no packages; on phones too, since nothing is unpacked now, untested on one).
+- **The code kernels faster** (2026-12-17, the user: the 2-bit model "is about a 1/3" of the speed; file
+  `qwen3.5-0.8b-ef8a41f5.bin`, 256 MB, in fe8027ec's place). Timed in Dawn on the RTX 4090 with parts of the kernel
+  switched off: of 6.0 ms a token, 2.4 is everything but the products (the 4-bit file's whole token is 2.35), the
+  inputs' multiplies 0.4, and the walk through the codes the rest. Three changes, logits as before (within 1.5e-5 of
+  PyTorch): **a prompt's rows together** (`cmatvec`, `dot_codes_rows`: a workgroup walks a matrix's codes once for
+  up to 8 rows; the norm first by `rms_norm`, gate and up apart then `silu_mul`; `mv4` and `gateUp` return lists of
+  steps): prompts read at 660 to 900 tokens/s where they were at 270 to 300. **The code words as a stream of
+  bits** (a word of the file read once for the 2.7 codes it holds). **Runs of equal numbers of code words** (header
+  word 19 = 17: a row's table is the code words a run, then each later run's first column; no string is broken at
+  a run's end any more, held 2.53 -> 2.48 bits a weight) and **each string's length beside it** (`dq.gpu`, four
+  words an entry, 1 MB; the kernels' `DQW`): a token 6.0 -> 4.95 ms, a 20-token second turn 133 -> 110 ms. The
+  kernels still read the files before (16 in word 19, no `dq.gpu`). In headless Chromium 160 tokens/s on the GPU
+  (642 MB), 54 on the CPU (308 MB). What is left is the walk itself: about twice the 4-bit file's time a token.
+  **1.5 bits a weight**, healed the same 20,000 steps: KL 2.44 as rounded (32.7%), 0.436 healed (70.8%, perplexity
+  6.64), 95 MB of weights; not exported.
 - **Fixed-size codes from fitted books** (2026-12-17, the user: "a mathematical way so we don't have to decode";
   `Q35_CQ_VQ=12 Q35_CQ_KMEANS=1`, not in the page): codes vary in length because small integers are common; a book
   fitted to the weights by k-means (in units of their row and column steps, no rounding first) has its entries
