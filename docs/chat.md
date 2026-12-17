@@ -2106,7 +2106,9 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   kernels still read the files before (16 in word 19, no `dq.gpu`). In headless Chromium 160 tokens/s on the GPU
   (642 MB), 54 on the CPU (308 MB). What is left is the walk itself: about twice the 4-bit file's time a token.
   **1.5 bits a weight**, healed the same 20,000 steps: KL 2.44 as rounded (32.7%), 0.436 healed (70.8%, perplexity
-  6.64), 95 MB of weights; not exported.
+  6.64), 95 MB of weights. In the menu beside the 2-bit file since 2026-12-18 (`qwen3.5-0.8b-21165108.bin`, 234 MB: the
+  12-bit code words hold it at 2.13 bits a weight, 40% over its entropy, 6.6 weights a word): in headless Chromium
+  206 tokens/s on the GPU (620 MB), 61 to 64 on the CPU (286 MB).
 - **Fixed-size codes from fitted books** (2026-12-17, the user: "a mathematical way so we don't have to decode";
   `Q35_CQ_VQ=12 Q35_CQ_KMEANS=1`, not in the page): codes vary in length because small integers are common; a book
   fitted to the weights by k-means (in units of their row and column steps, no rounding first) has its entries
