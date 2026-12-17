@@ -432,7 +432,7 @@ file's "Current state" if that changes.
   (`dot_codes_w`/`dot_codes_s`; `dict-pack` breaks a row into 16 runs for the kernels' lanes, the file 314 MB,
   `qwen3.5-0.8b-d466475d.bin`): 700 MB on the GPU and nothing in the tab where it was 982 and 335, at 53 to 58
   tokens/s where the unpacked matrices wrote 160 to 319 (*The 3-bit model's codes multiplied on the GPU*). A Memory
-  row under the Model row says what the model holds. Half a bit a weight is not a model (KL 2.9 at best). Layouts the GPU could read in place without unpacking to 8 bits
+  row under the Model row says what the model holds. Half a bit a weight is not a model (KL 2.9 at best). Since later that evening the menu offers the 0.8B at 2 bits in the 3-bit file's place (`qwen3.5-0.8b-fe8027ec.bin`, 258 MB): healed for 20,000 steps on 29,519 conversations, KL 0.616 -> 0.209, top-1 78.6%, perplexity 5.35; the CPU writes 42 tokens/s holding 310 MB, the GPU holds 644 MB (*2 bits a weight, healed for longer*). Layouts the GPU could read in place without unpacking to 8 bits
   (a width a row, fixed-size codes with or without a list: `dict-pack --fixed`, `Q35_CQ_ROWS`, `Q35_CQ_VQ`) cost
   about 0.9 bits over the entropy or break the model, so none is built (*Fewer bits on the GPU*). Measured and dropped on
   the way: LittleBit-2 at 1 bit (KL 2.1 after training), anything under 2.5 bits, a fixed 3 bits a weight (KL 0.49

@@ -2091,7 +2091,7 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   the runs for the GPU): held 2.53 bits a weight (157 MB, 26% over the entropy: the runs' starts and shorter
   strings weigh more at 2 bits), the file 258 MB, `qwen3.5-0.8b-fe8027ec.bin`; PyTorch on the page's weights the
   same (`cq-ref`), the CPU's self-test passes, and in headless Chromium the CPU writes 42 tokens/s holding 310 MB
-  (the 3-bit file 31 to 33, 367 MB). In `runs/site` as one of base.json's `others` locally; not released.
+  (the 3-bit file 31 to 33, 367 MB). On the GPU (the code kernels) 644 MB held, 153 tokens/s in headless Chromium on the RTX 4090. Released the same evening in the 3-bit file's place in the model menu (the user: "put the 2bit model on the webpage, replace the 3 bit"; base.json's `others`, "2 bits a weight", no packages, not on phones).
 - **Fixed-size codes from fitted books** (2026-12-17, the user: "a mathematical way so we don't have to decode";
   `Q35_CQ_VQ=12 Q35_CQ_KMEANS=1`, not in the page): codes vary in length because small integers are common; a book
   fitted to the weights by k-means (in units of their row and column steps, no rounding first) has its entries
