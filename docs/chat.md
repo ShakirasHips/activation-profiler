@@ -2043,7 +2043,25 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       `out_proj`. So a model is first loaded on the CPU, then moved (`useGpu`): about 2 s. The GPU holds 497 MB of
       int8 where the file's codes are 197; 160 tokens/s on the RTX 4090 in headless Chromium without drafting
       (this file has no MTP head; the 4-bit file 182 to 190 so). Packages would need the plain norm's output
-      (`A.xn`), which a layer with `.cq` doesn't make.
+      (`A.xn`), which a layer with `.cq` doesn't make. Released 2026-12-17 (b293925; bundle `site-20261217-0413`,
+      Release back-end 49974260730, Release front-end 49974821498): on the live site, in headless Chromium, 40
+      tokens/s on the CPU and 319 on the RTX 4090.
+    - *Fewer bits on the GPU, without decoding* (2026-12-17; none built into the page): the GPU holds the 3-bit
+      model at 8 bits a weight, and codes of varying length can't be read at a known place. Layouts that can,
+      counted or measured on the healed 3-bit integers: 4 bits everywhere with the rest listed (32 bits each)
+      4.37 bits a weight (1.16% listed); a width a row of 2, 3, 4 or 5 bits with the rest listed 3.89, exact;
+      rows of 2 or 4 bits with the rest cut (`Q35_CQ_ROWS=2,4`, 1.41% of the integers, healed through the cut)
+      3.77 bits and KL 0.304 (74.5%, perplexity 5.91) where the model is 0.082: cutting the large integers is
+      what costs. Codes of a fixed size for a fixed number of integers, every group forced to one of a book's
+      4,096 (`Q35_CQ_VQ=12`: 12 bits for 3, 4 or 6 weights by the matrix's learnt bits, the group chosen whole
+      inside the error feedback, steps 0.4 to 0.6 bits coarser so 89 to 97% of groups are in the book as
+      rounded): KL 3.96 before healing (17.4%), the groups that don't fit being the ones with a large integer.
+      The same exactly, what a book lacks listed (`dict-pack --fixed 4`: 16 bits for 4, 5, 6 or 8 integers,
+      books of 65,536 shared by rows of like entropy, an entry differing in one place or the zero one and the
+      difference listed): 4.375 bits a weight held (1.18% listed, 4.2 weights a code), 4.76 with 16 books a size.
+      So a layout read in place costs about 0.9 bits over the entropy, which is what the varying lengths buy:
+      the 3-bit model in one is no smaller on the GPU than the 4-bit file's 4.25 bits, which is closer to the
+      original (0.060). Left: the codes decoded on the GPU, a row an invocation (3.2 bits, speed not measured).
 - **The first visit** (2026-11-02, `chat/intro.js`): with nothing of the chat's in localStorage and motion not
   reduced (or `?intro` in the address; `?intro=1.5` plays it at 1.5 times the length), the head sets `data-intro`, and
   the heading decodes out of noise: a band of flickering characters sweeps along the duck, the heading line, the

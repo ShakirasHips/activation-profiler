@@ -1368,6 +1368,10 @@ struct DictPackArgs {
     /// A chat model file: `--out` is then a folder, and gets that file with these matrices in place of its own.
     #[arg(long)]
     page: Option<PathBuf>,
+    /// Codes of a fixed size at fixed places instead (16 bits for 4, 5, 6 or 8 integers, what a book lacks listed
+    /// by row): this many books for each size, a row taking the one for its entropy (0: dictionary codes).
+    #[arg(long, default_value_t = 0)]
+    fixed: usize,
 }
 
 #[derive(Args)]
@@ -1988,7 +1992,7 @@ fn main() -> Result<()> {
             dir: a.dir,
             batch: a.batch,
         }),
-        Cmd::DictPack(a) => dictcode::pack_file(&a.codes, &a.out, a.only.as_deref(), a.shared, a.page.as_deref()),
+        Cmd::DictPack(a) => dictcode::pack_file(&a.codes, &a.out, a.only.as_deref(), a.shared, a.page.as_deref(), a.fixed),
         Cmd::YesNo(a) => packtest::yes_no(&packtest::YesNoSettings { common: a.common, prompts: a.prompts, out: a.out, system: a.system, batch: a.batch }),
         Cmd::MakePackage(a) => maker::run(&maker::Settings {
             common: Common { model: a.base, seq_len: 512, max_windows: None, gpu: a.gpu },

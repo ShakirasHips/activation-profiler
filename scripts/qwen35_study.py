@@ -571,6 +571,84 @@ def cq_round(w, u, col, row, c, feedback=True, block=128, clip=None):
     return Q, entropy(K.long()), K
 
 
+def vq_book(k, g, size):
+    """The `size` commonest groups of `g` integers along k's rows, as [size, g] (zeros where k has fewer)."""
+    n, d = k.shape
+    t = (k[:, : d // g * g].clamp(-127, 127).long() + 128).view(n, -1, g)
+    key = torch.zeros(t.shape[:2], dtype=torch.long, device=k.device)
+    for i in range(g):
+        key = key * 256 + t[:, :, i]
+    u, c = torch.unique(key, return_counts=True)
+    u = u[c.argsort(descending=True)[:size]]
+    book = torch.zeros(size, g, device=k.device)
+    for i in reversed(range(g)):
+        book[: len(u), i] = (u % 256 - 128).float()
+        u = u // 256
+    return book
+
+
+def vq_nearest(t, book, chunk=16384):
+    """Each row of t [m, r] as the nearest of the book's entries (their first r values)."""
+    b = book[:, : t.shape[1]]
+    out = torch.empty_like(t)
+    for i in range(0, len(t), chunk):
+        out[i : i + chunk] = b[torch.cdist(t[i : i + chunk], b).argmin(1)]
+    return out
+
+
+def vq_round(w, u, col, row, c, g, book, block=120):
+    """cq_round with every `g` integers along a row one of the book's groups (a code of fixed size for a fixed
+    number of weights): a group is chosen whole, the nearest to what the errors so far ask of it."""
+    w = w.clone()
+    base = c * float(w.pow(2).mean().sqrt())
+    n = w.shape[1]
+    K, Q = torch.empty_like(w), torch.empty_like(w)
+    for i1 in range(0, n, block):
+        i2 = min(i1 + block, n)
+        wb, E = w[:, i1:i2].clone(), torch.empty_like(w[:, i1:i2])
+        for j in range(0, i2 - i1, g):
+            r = min(g, i2 - i1 - j)
+            st = base * row[:, None] * col[i1 + j : i1 + j + r][None, :]
+            kk = vq_nearest(wb[:, j : j + r] / st, book)
+            K[:, i1 + j : i1 + j + r], Q[:, i1 + j : i1 + j + r] = kk, kk * st
+            for t in range(r):
+                e = (wb[:, j + t] - kk[:, t] * st[:, t]) / u[i1 + j + t, i1 + j + t]
+                E[:, j + t] = e
+                wb[:, j + t + 1 :] -= e[:, None] * u[i1 + j + t, i1 + j + t + 1 : i2][None, :]
+        w[:, i2:] -= E @ u[i1:i2, i2:]
+    return Q, K
+
+
+class Coded(torch.nn.Module):
+    """Stepped, with every `g` integers along a row one of the book's groups: a group whose rounding moved is given
+    the nearest of the book's again."""
+
+    def __init__(self, q, row, col, g, book, k):
+        super().__init__()
+        self.weight = torch.nn.Parameter(q)
+        self.row, self.col, self.g, self.book = row, col, g, book
+        self.raw, self.k = k.to(torch.int8), k.to(torch.int8)
+
+    def integers(self):
+        g, (n, d) = self.g, self.weight.shape
+        full = d // g * g
+        with torch.no_grad():
+            raw = torch.round(self.weight / self.row[:, None] / self.col[None, :]).clamp(-127, 127).to(torch.int8)
+            moved = (raw[:, :full] != self.raw[:, :full]).view(n, -1, g).any(2).nonzero()
+            if len(moved):
+                k = self.k[:, :full].view(n, -1, g)
+                k[moved[:, 0], moved[:, 1]] = vq_nearest(raw[:, :full].view(n, -1, g)[moved[:, 0], moved[:, 1]].float(), self.book).to(torch.int8)
+            if full < d:
+                self.k[:, full:] = vq_nearest(raw[:, full:].float(), self.book).to(torch.int8)
+            self.raw = raw
+        return self.k.float()
+
+    def forward(self, x):
+        w = self.weight
+        q = self.integers() * self.row[:, None] * self.col[None, :]
+        return torch.nn.functional.linear(x, w + (q - w).detach())
+
+
 class Stepped(torch.nn.Module):
     """A linear layer whose weight is rounded to whole numbers of its steps (row x col) on the way, training
     straight through the rounding."""
@@ -582,7 +660,7 @@ class Stepped(torch.nn.Module):
 
     def integers(self):
         k = torch.round(self.weight / self.row[:, None] / self.col[None, :])
-        return k.clamp(-self.clip, self.clip) if self.clip else k
+        return k if self.clip is None or (not torch.is_tensor(self.clip) and not self.clip) else torch.clamp(k, -self.clip, self.clip) if torch.is_tensor(self.clip) else k.clamp(-self.clip, self.clip)
 
     def forward(self, x):
         w = self.weight
@@ -674,11 +752,46 @@ def cq(model_id, page_path, targets="3.0", steps=0, heal_steps=0, heal_lr=2e-5):
     CLIP = int(os.environ.get("Q35_CQ_CLIP", 0))
     fixed_bits = float(np.ceil(np.log2(2 * LEVELS + 1))) if LEVELS else 0
 
+    # Q35_CQ_VQ=12: for healing, every matrix as codes of 12 bits, each for a fixed 2, 3, 4 or 6 of its integers
+    # (6, 4, 3 or 2 bits a weight, the nearest to the matrix's learnt bits) out of a book of its 4,096 commonest
+    # groups; its step the one of a few coarser ones that loses least.
+    VQ = int(os.environ.get("Q35_CQ_VQ", 0))
+    VQG = [int(x) for x in os.environ.get("Q35_CQ_VQG", "2,3,4,6").split(",")]
+    books = {}
+
     def rounded(target, label, save=None, stepped=None):
         t1, tot, kept = time.time(), 0.0, {}
         for n, m in mods.items():
             tg = (target[n] if isinstance(target, dict) else target) - side(n)
             c = 4.13 * 2.0**-tg
+            if VQ and stepped is not None:
+                g = min(VQG, key=lambda g: abs(VQ / g - tg))
+                rows = torch.randperm(W0[n].shape[0], device=DEV)[:256]
+                best = None
+                for under in (0.0, 0.2, 0.4, 0.6):
+                    cc = 4.13 * 2.0 ** -(VQ / g - under)
+                    for it in range(3):
+                        _, bits, k = cq_round(W0[n], None, COL[n], ROW[n], cc, feedback=False)
+                        cc *= 2.0 ** (bits - (VQ / g - under))
+                    _, _, k = cq_round(W0[n], None, COL[n], ROW[n], cc, feedback=False)
+                    book = vq_book(k, g, 2**VQ)
+                    t = (W0[n][rows] / (cc * float(W0[n].pow(2).mean().sqrt()) * ROW[n][rows, None] * COL[n][None, :]))
+                    t = t[:, : t.shape[1] // g * g].reshape(-1, g)
+                    err = cc * cc * float((t - vq_nearest(t, book)).pow(2).mean())
+                    if best is None or err < best[0]:
+                        best = (err, cc, under)
+                c = best[1]
+                _, _, k = cq_round(W0[n], U[n], COL[n], ROW[n], c)
+                book = vq_book(k, g, 2**VQ)
+                fits = float((vq_nearest(k[:, : k.shape[1] // g * g].reshape(-1, g), book) == k[:, : k.shape[1] // g * g].reshape(-1, g)).all(1).float().mean())
+                q, k = vq_round(W0[n], U[n], COL[n], ROW[n], c, g, book)
+                bits = VQ / g + 8 * book.numel() / W0[n].numel()
+                books[n] = (g, book, k)
+                m.weight.copy_(q)
+                stepped[n] = (q.clone(), c * float(W0[n].pow(2).mean().sqrt()) * ROW[n])
+                tot += (bits + side(n)) * W0[n].numel()
+                vq_said.append((n, g, best[2], fits))
+                continue
             if LEVELS:
                 shape = ROW[n][:, None] * COL[n][None, :]
                 cands = [4.13 * 2.0**-t for t in np.linspace(1.0, 5.0, 17)]
@@ -714,7 +827,8 @@ def cq(model_id, page_path, targets="3.0", steps=0, heal_steps=0, heal_lr=2e-5):
             m.weight.copy_(W0[n])
         return r
 
-    out = {"equal": [rounded(t, f"continuous, equal bits, target {t:g}") for t in targets]}
+    vq_said = []
+    out = {"equal": [rounded(t, f"continuous, equal bits, target {t:g}") for t in targets if not VQ]}
     if not steps:
         return out
     out["learned"] = []
@@ -791,14 +905,28 @@ def cq(model_id, page_path, targets="3.0", steps=0, heal_steps=0, heal_lr=2e-5):
         sides, numel = {n: side(n) for n in mods}, {n: W0[n].numel() for n in mods}
         del U
         W0.clear()
-        mods2 = {}
+        mods2, row_bits, cut = {}, {}, [0.0]
+        ROWS = [int(x) for x in os.environ.get("Q35_CQ_ROWS", "").split(",") if x]
+        ROWPEN = float(os.environ.get("Q35_CQ_ROWPEN", 32))
         for n, m in mods.items():
             prefix, last = n.rsplit(".", 1)
             q, rowstep = held.pop(n)
-            mods2[n] = Stepped(q, rowstep, COL[n], LEVELS or CLIP)
+            lim = LEVELS or CLIP
+            if ROWS:
+                # A fixed width a row, the cheapest of ROWS counting ROWPEN bits for each integer it would cut.
+                ka = torch.round(q / rowstep[:, None] / COL[n][None, :]).abs()
+                cost = torch.stack([w * ka.shape[1] + ROWPEN * (ka > 2 ** (w - 1) - 1).sum(1) for w in ROWS])
+                wide = torch.tensor(ROWS, device=q.device)[cost.argmin(0)]
+                lim = (2.0 ** (wide - 1) - 1)[:, None]
+                row_bits[n] = float(wide.float().mean())
+                cut[0] += float((ka > lim).sum())
+                del ka, cost
+            mods2[n] = Coded(q, rowstep, COL[n], *books.pop(n)) if VQ else Stepped(q, rowstep, COL[n], lim)
             setattr(pm.get_submodule(prefix), last, mods2[n])
             m.weight = None
         torch.cuda.empty_cache()
+        if ROWS:
+            print(f"rows of {ROWS} bits: {sum(row_bits[n] * numel[n] for n in mods2) / NW:.3f} bits a weight held, {100 * cut[0] / NW:.2f}% of the integers cut", flush=True)
         om = ref.original_model(model_id, len(tok)).to(torch.bfloat16)
         for p in om.parameters():
             p.requires_grad_(False)
@@ -808,7 +936,18 @@ def cq(model_id, page_path, targets="3.0", steps=0, heal_steps=0, heal_lr=2e-5):
         sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda i: min(1.0, (i + 1) / 50) * 0.5 * (1 + np.cos(np.pi * i / heal_steps)))
         rng, t1, smooth = np.random.default_rng(0), time.time(), None
 
+        vq_bits = {n: VQ / m.g + 8 * m.book.numel() / numel[n] for n, m in mods2.items()} if VQ else {}
+        if VQ:
+            by = {}
+            for n, g, under, fits in vq_said:
+                by.setdefault(g, []).append((numel[n], under, fits))
+            for g, v in sorted(by.items()):
+                w = sum(x[0] for x in v)
+                print(f"codes of {VQ} bits for {g} weights: {len(v)} matrices, {w / 1e6:.0f}M weights, steps {sum(x[0] * x[1] for x in v) / w:.2f} bits coarser, {100 * sum(x[0] * x[2] for x in v) / w:.1f}% of groups in the book as rounded", flush=True)
+
         def bits_now():
+            if VQ:
+                return sum((vq_bits[n] + sides[n]) * numel[n] for n in mods2) / NW
             with torch.no_grad():
                 return sum(((fixed_bits if LEVELS else entropy(m.integers().long())) + sides[n]) * numel[n] for n, m in mods2.items()) / NW
 
@@ -843,8 +982,11 @@ def cq(model_id, page_path, targets="3.0", steps=0, heal_steps=0, heal_lr=2e-5):
             with torch.no_grad():
                 for n, m in mods2.items():
                     kept[n + ".k"], kept[n + ".row"], kept[n + ".col"] = m.integers().to(torch.int16).cpu(), m.row.float().cpu(), m.col.float().cpu()
-            save_file(kept, f"{keep}/cq-{target:g}-healed.safetensors")
-            print(f"wrote the healed integers and steps to {keep}/cq-{target:g}-healed.safetensors", flush=True)
+                    if VQ:
+                        kept[n + ".book"] = m.book.to(torch.int8).cpu()
+            name = f"{keep}/cq-{target:g}-healed{'-rows' + '-'.join(map(str, ROWS)) if ROWS else ''}{f'-vq{VQ}' if VQ else ''}.safetensors"
+            save_file(kept, name)
+            print(f"wrote the healed integers and steps to {name}", flush=True)
     return out
 
 

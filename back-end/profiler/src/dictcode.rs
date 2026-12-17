@@ -5,6 +5,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::BinaryHeap;
+use std::collections::HashMap;
 use std::path::Path;
 
 pub const MAGIC: u32 = 0x3251_4344;
@@ -329,6 +330,194 @@ fn entropy(k: &[i16]) -> f64 {
     hist.iter().filter(|&&c| c > 0).map(|&c| -(c as f64 / n) * (c as f64 / n).log2()).sum()
 }
 
+/// Codes of a fixed size for a fixed number of integers ("FQ16"): each u16 names one of a book's 65,536 groups of
+/// `g` integers (4, 5, 6 or 8 to a code), so every code sits at a known place and nothing is walked in order. A
+/// group the book lacks takes the entry that differs in one place, or the all-zero one, and what is missing is
+/// listed by row (column, the difference to add), as the dictionary codes list their outliers. The header is the
+/// dictionary codes' with [3] = 0, [4] = g, [7] the book of each row, [9] the codes (u16, [16] to a row).
+pub const MAGIC_FIXED: u32 = 0x3631_5146;
+const BOOK: usize = 65536;
+const WIDTHS: [usize; 4] = [4, 5, 6, 8];
+
+pub struct Book {
+    g: usize,
+    pub entries: Vec<[i8; 8]>,
+    whole: HashMap<u64, u16>,
+    but_one: Vec<HashMap<u64, u16>>,
+    zero: u16,
+}
+
+fn key_of(w: &[i16]) -> Option<u64> {
+    let mut k = 0u64;
+    for &v in w {
+        if !(-127..=127).contains(&v) {
+            return None;
+        }
+        k = k << 8 | v as i8 as u8 as u64;
+    }
+    Some(k)
+}
+
+fn without(key: u64, g: usize, p: usize) -> u64 {
+    key & !(0xffu64 << (8 * (g - 1 - p)))
+}
+
+impl Book {
+    fn new(g: usize, counts: HashMap<u64, u32>) -> Book {
+        let mut top: Vec<(u64, u32)> = counts.into_iter().collect();
+        top.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        top.truncate(BOOK - 1);
+        if !top.iter().any(|x| x.0 == 0) {
+            top.push((0, 0));
+        }
+        let mut b = Book { g, entries: vec![[0; 8]; BOOK], whole: HashMap::new(), but_one: vec![HashMap::new(); g], zero: 0 };
+        for (i, &(key, _)) in top.iter().enumerate() {
+            for p in 0..g {
+                b.entries[i][p] = (key >> (8 * (g - 1 - p))) as u8 as i8;
+                b.but_one[p].entry(without(key, g, p)).or_insert(i as u16);
+            }
+            b.whole.insert(key, i as u16);
+            if key == 0 {
+                b.zero = i as u16;
+            }
+        }
+        b
+    }
+
+    /// The code for `w` (g integers from column `at`), and what must be added to its entry to make them.
+    fn code(&self, w: &[i16], at: usize, fix: &mut Vec<(u16, i16)>) -> u16 {
+        let key = key_of(w);
+        if let Some(&c) = key.and_then(|k| self.whole.get(&k)) {
+            return c;
+        }
+        for p in 0..self.g {
+            let mut rest = [0i16; 8];
+            rest[..w.len()].copy_from_slice(w);
+            rest[p] = 0;
+            if let Some(&c) = key_of(&rest[..self.g]).and_then(|k| self.but_one[p].get(&k)) {
+                if p < w.len() {
+                    fix.push(((at + p) as u16, w[p] - self.entries[c as usize][p] as i16));
+                }
+                return c;
+            }
+        }
+        for (p, &v) in w.iter().enumerate() {
+            if v != 0 {
+                fix.push(((at + p) as u16, v));
+            }
+        }
+        self.zero
+    }
+}
+
+/// `k` [n, d] as fixed codes of `g` integers, each row with the book `ids` names.
+fn encode_fixed(k: &[i16], n: usize, d: usize, row: &[f32], col: &[f32], books: &[Book], ids: &[u8], g: usize) -> Packed {
+    let per = d.div_ceil(g);
+    let stride = per.div_ceil(2) * 2;
+    let (mut codes, mut esc, mut esc_off) = (Vec::with_capacity(n * stride * 2 + 8), Vec::new(), vec![0u32; n + 1]);
+    let mut fix = Vec::new();
+    for o in 0..n {
+        let (w, b) = (&k[o * d..(o + 1) * d], &books[ids[o] as usize]);
+        fix.clear();
+        for i in 0..stride {
+            let c = if i < per {
+                let mut grp = [0i16; 8];
+                let end = (i * g + g).min(d);
+                grp[..end - i * g].copy_from_slice(&w[i * g..end]);
+                let before = fix.len();
+                let c = b.code(&grp[..g], i * g, &mut fix);
+                fix.retain(|x| (x.0 as usize) < d);
+                let _ = before;
+                c
+            } else {
+                b.zero
+            };
+            codes.extend_from_slice(&c.to_le_bytes());
+        }
+        for &(c, v) in &fix {
+            esc.extend_from_slice(&c.to_le_bytes());
+            esc.extend_from_slice(&v.to_le_bytes());
+        }
+        esc_off[o + 1] = (esc.len() / 4) as u32;
+    }
+    codes.extend_from_slice(&[0; 8]);
+    let mut out = vec![0u8; HEADER * 4];
+    let mut head = [0u32; HEADER];
+    (head[0], head[1], head[2], head[4], head[16]) = (MAGIC_FIXED, n as u32, d as u32, g as u32, stride as u32);
+    let mut put = |slot: usize, bytes: &[u8], out: &mut Vec<u8>| {
+        while out.len() % 8 != 0 {
+            out.push(0);
+        }
+        head[slot] = out.len() as u32;
+        out.extend_from_slice(bytes);
+    };
+    let le = |v: &[u32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let fl = |v: &[f32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    put(7, ids, &mut out);
+    put(9, &codes, &mut out);
+    put(10, &le(&esc_off), &mut out);
+    put(11, &esc, &mut out);
+    put(12, &fl(row), &mut out);
+    put(13, &fl(col), &mut out);
+    while out.len() % 8 != 0 {
+        out.push(0);
+    }
+    head[14] = out.len() as u32;
+    for (i, h) in head.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&h.to_le_bytes());
+    }
+    Packed { bytes: out, groups: g, limit: 127, codes: n * per, escapes: esc.len() / 4 }
+}
+
+fn unpack_fixed(b: &[u8], books: &[Book]) -> Result<Vec<i16>> {
+    ensure!(u32_at(b, 0) == MAGIC_FIXED as usize, "not fixed codes");
+    let (n, d, g, stride) = (u32_at(b, 1), u32_at(b, 2), u32_at(b, 4), u32_at(b, 16));
+    let (ids, codes, esc_off, esc) = (u32_at(b, 7), u32_at(b, 9), u32_at(b, 10), u32_at(b, 11));
+    let mut k = vec![0i16; n * d];
+    for o in 0..n {
+        let book = &books[b[ids + o] as usize];
+        ensure!(book.g == g, "a row's book is for another size of group");
+        for c in 0..d {
+            let code = u16::from_le_bytes([b[codes + 2 * (o * stride + c / g)], b[codes + 2 * (o * stride + c / g) + 1]]);
+            k[o * d + c] = book.entries[code as usize][c % g] as i16;
+        }
+        for e in u32_at(b, esc_off / 4 + o)..u32_at(b, esc_off / 4 + o + 1) {
+            let at = esc + 4 * e;
+            k[o * d + u16::from_le_bytes([b[at], b[at + 1]]) as usize] += i16::from_le_bytes([b[at + 2], b[at + 3]]);
+        }
+    }
+    Ok(k)
+}
+
+/// Books for every size of group and every class of row (by its integers' entropy, `tops`), from the groups of
+/// about `sample` weights of `mats`.
+fn books_of(mats: &[Loaded], ents: &[Vec<f64>], tops: &[f64], sample: usize) -> Vec<Book> {
+    let total: usize = mats.iter().map(|m| m.n * m.d).sum();
+    let every = (total / sample).max(1);
+    let jobs: Vec<(usize, usize)> = WIDTHS.iter().flat_map(|&g| (0..tops.len()).map(move |c| (g, c))).collect();
+    std::thread::scope(|s| {
+        let hs: Vec<_> = jobs
+            .iter()
+            .map(|&(g, class)| {
+                s.spawn(move || {
+                    let mut counts: HashMap<u64, u32> = HashMap::new();
+                    for (m, e) in mats.iter().zip(ents) {
+                        for o in (0..m.n).step_by(every).filter(|&o| group_of(tops, e[o]) == class) {
+                            for w in m.k[o * m.d..(o + 1) * m.d].chunks_exact(g) {
+                                if let Some(key) = key_of(w) {
+                                    *counts.entry(key).or_insert(0) += 1;
+                                }
+                            }
+                        }
+                    }
+                    Book::new(g, counts)
+                })
+            })
+            .collect();
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    })
+}
+
 struct Loaded {
     name: String,
     k: Vec<i16>,
@@ -342,7 +531,7 @@ struct Loaded {
 /// to decode to exactly its integers, and written to `out` (a JSON index, then the matrices); says the size. With
 /// `page`, a chat model file (`chat-export`'s): `out` is then that file with these matrices in place of its 4-bit
 /// ones (dtype `dq`, the shared dictionaries as `dq.syms` and `dq.lens`), named by its hash in the folder `out`.
-pub fn pack_file(codes: &Path, out: &Path, only: Option<&str>, shared: usize, page: Option<&Path>) -> Result<()> {
+pub fn pack_file(codes: &Path, out: &Path, only: Option<&str>, shared: usize, page: Option<&Path>, fixed: usize) -> Result<()> {
     let map = std::fs::read(codes).with_context(|| format!("reading {}", codes.display()))?;
     let hn = u64::from_le_bytes(map[..8].try_into()?) as usize;
     let head: serde_json::Value = serde_json::from_slice(&map[8..8 + hn])?;
@@ -377,17 +566,30 @@ pub fn pack_file(codes: &Path, out: &Path, only: Option<&str>, shared: usize, pa
     if let Some(pg) = &page {
         mats = page_names(mats, &pg.0)?;
     }
-    let (dicts, tops) = if shared > 0 {
-        let refs: Vec<(&[i16], usize, usize)> = mats.iter().map(|m| (&m.k[..], m.n, m.d)).collect();
-        let ents: Vec<Vec<f64>> = std::thread::scope(|s| {
+    let refs: Vec<(&[i16], usize, usize)> = mats.iter().map(|m| (&m.k[..], m.n, m.d)).collect();
+    let ents: Vec<Vec<f64>> = if shared > 0 || fixed > 0 {
+        std::thread::scope(|s| {
             let hs: Vec<_> = refs.iter().map(|&(k, n, d)| s.spawn(move || (0..n).map(|o| row_entropy(&k[o * d..(o + 1) * d])).collect::<Vec<f64>>())).collect();
             hs.into_iter().map(|h| h.join().unwrap()).collect()
-        });
+        })
+    } else {
+        Vec::new()
+    };
+    let (dicts, tops) = if fixed > 0 {
+        let mut all: Vec<f64> = ents.iter().flatten().copied().collect();
+        all.sort_by(f64::total_cmp);
+        (Vec::new(), (1..=fixed).map(|i| all[(i * all.len() / fixed).max(1) - 1]).collect())
+    } else if shared > 0 {
         pool(&refs, &ents, shared)
     } else {
         (Vec::new(), Vec::new())
     };
-    let pool_syms: Vec<u8> = dicts.iter().flat_map(|x| x.syms.iter().flat_map(|s| s.map(|b| b as u8))).collect();
+    let books = if fixed > 0 { books_of(&mats, &ents, &tops, 400_000_000) } else { Vec::new() };
+    let pool_syms: Vec<u8> = if fixed > 0 {
+        books.iter().flat_map(|b| b.entries.iter().flat_map(|e| e.map(|v| v as u8))).collect()
+    } else {
+        dicts.iter().flat_map(|x| x.syms.iter().flat_map(|s| s.map(|b| b as u8))).collect()
+    };
     let pool_lens: Vec<u8> = dicts.iter().flat_map(|x| x.len.iter().copied()).collect();
     let work = std::sync::Mutex::new(mats.iter().enumerate().collect::<Vec<_>>());
     let done = std::sync::Mutex::new(Vec::new());
@@ -398,6 +600,21 @@ pub fn pack_file(codes: &Path, out: &Path, only: Option<&str>, shared: usize, pa
                     let Some((i, m)) = work.lock().unwrap().pop() else { break };
                     let r = (|| -> Result<_> {
                         let (k, n, d) = (&m.k, m.n, m.d);
+                        if fixed > 0 {
+                            let p = WIDTHS
+                                .iter()
+                                .enumerate()
+                                .map(|(gi, &g)| {
+                                    let ids: Vec<u8> = (0..n).map(|o| (gi * fixed + group_of(&tops, ents[i][o])) as u8).collect();
+                                    encode_fixed(k, n, d, &m.row, &m.col, &books, &ids, g)
+                                })
+                                .min_by_key(|p| p.bytes.len())
+                                .unwrap();
+                            if &unpack_fixed(&p.bytes, &books)? != k {
+                                bail!("{} does not decode to its integers", m.name);
+                            }
+                            return Ok((entropy(k), p));
+                        }
                         let mut p = pack(k, n, d, &m.row, &m.col);
                         if !dicts.is_empty() {
                             let gid: Vec<u8> = (0..n).map(|o| group_of(&tops, row_entropy(&k[o * d..(o + 1) * d])) as u8).collect();
@@ -437,12 +654,13 @@ pub fn pack_file(codes: &Path, out: &Path, only: Option<&str>, shared: usize, pa
     blobs.extend_from_slice(&pool_lens);
     let (w, held) = (weights as f64, blobs.len() as f64 * 8.0);
     let said = format!(
-        "{} matrices, {:.0}M weights, {shared} shared dictionaries: entropy {:.3} bits a weight ({:.0} MB), held in memory {:.3} ({:.0} MB, {:+.1}%), {:.1} weights a code word, {:.4}% listed apart; every matrix decodes to exactly its integers",
-        mats.len(), w / 1e6, ent_bits / w, ent_bits / 8e6, held / w, held / 8e6, 100.0 * (held / ent_bits - 1.0), w / codes_n as f64, 100.0 * escapes as f64 / w
+        "{} matrices, {:.0}M weights, {}: entropy {:.3} bits a weight ({:.0} MB), held in memory {:.3} ({:.0} MB, {:+.1}%), {:.1} weights a code word, {:.4}% listed apart; every matrix decodes to exactly its integers",
+        mats.len(), w / 1e6, if fixed > 0 { format!("fixed codes, {} books", books.len()) } else { format!("{shared} shared dictionaries") }, ent_bits / w, ent_bits / 8e6, held / w, held / 8e6, 100.0 * (held / ent_bits - 1.0), w / codes_n as f64, 100.0 * escapes as f64 / w
     );
     if let Some((header, bytes, base)) = page {
-        ensure!(shared > 0, "a page file takes shared dictionaries");
-        let file = write_page(&header, &bytes, base, packed, &pool_syms, &pool_lens)?;
+        ensure!(shared > 0 || fixed > 0, "a page file takes shared dictionaries");
+        let extra: Vec<(&str, &[u8])> = if fixed > 0 { vec![("fq.books", &pool_syms)] } else { vec![("dq.syms", &pool_syms), ("dq.lens", &pool_lens)] };
+        let file = write_page(&header, &bytes, base, packed, &extra)?;
         let slug = page_slug;
         std::fs::create_dir_all(out)?;
         let path = out.join(format!("{slug}-{:08x}.bin", fnv64(&file) as u32));
@@ -511,7 +729,7 @@ fn page_names(mats: Vec<Loaded>, header: &serde_json::Value) -> Result<Vec<Loade
 
 /// The page file with `packed` matrices in place of its own (their scales and tables dropped), the shared
 /// dictionaries before the tokenizer's blobs, which stay last.
-fn write_page(header: &serde_json::Value, bytes: &[u8], base: usize, mut packed: std::collections::HashMap<String, (Vec<u8>, usize, usize)>, syms: &[u8], lens: &[u8]) -> Result<Vec<u8>> {
+fn write_page(header: &serde_json::Value, bytes: &[u8], base: usize, mut packed: std::collections::HashMap<String, (Vec<u8>, usize, usize)>, extra: &[(&str, &[u8])]) -> Result<Vec<u8>> {
     let old = header["blobs"].as_array().context("the page file's blobs")?;
     let gone: std::collections::HashSet<String> = packed.keys().flat_map(|n| [format!("{n}.scale"), format!("{n}.table")]).collect();
     let (mut list, mut body) = (Vec::new(), Vec::<u8>::new());
@@ -525,8 +743,9 @@ fn write_page(header: &serde_json::Value, bytes: &[u8], base: usize, mut packed:
     let is_tok = |b: &serde_json::Value| b["name"].as_str().is_some_and(|n| n.starts_with("tok."));
     for pass in [false, true] {
         if pass {
-            put("dq.syms", "u8", serde_json::json!([syms.len()]), syms, &mut body);
-            put("dq.lens", "u8", serde_json::json!([lens.len()]), lens, &mut body);
+            for (name, b) in extra {
+                put(name, "u8", serde_json::json!([b.len()]), b, &mut body);
+            }
         }
         for b in old.iter().filter(|b| is_tok(b) == pass) {
             let name = b["name"].as_str().context("a blob's name")?;

@@ -427,7 +427,10 @@ file's "Current state" if that changes.
   (`dict-pack`, `dictcode.rs`, `matvec_rows_d` in guesser-wasm). The 3-bit file (297 MB, KL 0.082 against the live
   file's 0.060, top-1 86.8%) is in the model menu as one of base.json's `others`, without packages and not on phones:
   33 tokens/s on the desktop CPU (the 4-bit file 78 to 100), and on the GPU, which gets each matrix unpacked to int8
-  by the CPU's module (`ChatModel.unpacked`, the `scale_rows` kernel), 160 on the RTX 4090. Measured and dropped on
+  by the CPU's module (`ChatModel.unpacked`, the `scale_rows` kernel), 319 on the RTX 4090 on the live site (released
+  2026-12-17, b293925, bundle `site-20261217-0413`). Layouts the GPU could read in place without unpacking to 8 bits
+  (a width a row, fixed-size codes with or without a list: `dict-pack --fixed`, `Q35_CQ_ROWS`, `Q35_CQ_VQ`) cost
+  about 0.9 bits over the entropy or break the model, so none is built (*Fewer bits on the GPU*). Measured and dropped on
   the way: LittleBit-2 at 1 bit (KL 2.1 after training), anything under 2.5 bits, a fixed 3 bits a weight (KL 0.49
   healed), four code streams a row.
 - **Open work** is on the Feature Tracker (GitHub Project 2): the package maker for everyone (#8), the chat's speed and
