@@ -619,6 +619,47 @@ def vq_round(w, u, col, row, c, g, book, block=120):
     return Q, K
 
 
+def vq_index(t, book, chunk=16384):
+    out = torch.empty(len(t), dtype=torch.int32, device=t.device)
+    b = book[:, : t.shape[1]]
+    for i in range(0, len(t), chunk):
+        out[i : i + chunk] = torch.cdist(t[i : i + chunk], b).argmin(1)
+    return out
+
+
+def vq_kmeans(v, size, iters=12, sample=1 << 20):
+    """A book of `size` groups fitted to the rows of v [m, g] (Lloyd's k-means on a sample): where the groups are
+    dense the entries are close together and where they are rare far apart, so every code is used about as often
+    as any other and codes of one size waste nothing."""
+    if len(v) > sample:
+        v = v[torch.randperm(len(v), device=v.device)[:sample]]
+    book = v[torch.randperm(len(v), device=v.device)[:size]].clone()
+    for _ in range(iters):
+        idx = vq_index(v, book).long()
+        s = torch.zeros_like(book).index_add_(0, idx, v)
+        c = torch.zeros(size, device=v.device).index_add_(0, idx, torch.ones(len(v), device=v.device))
+        book = torch.where(c[:, None] > 0, s / c[:, None].clamp(min=1), v[torch.randint(len(v), (size,), device=v.device)])
+    return book
+
+
+class Booked(torch.nn.Module):
+    """A linear layer whose weight is book[code] x row x col, a code of fixed size for every `g` weights along a
+    row: the codes stay, the book and the row steps train."""
+
+    def __init__(self, idx, book, row, col, g, d):
+        super().__init__()
+        self.book = torch.nn.Parameter(book.clone())
+        self.gain = torch.nn.Parameter(torch.ones_like(row))
+        self.idx, self.row, self.col, self.g, self.d = idx, row, col, g, d
+
+    def weight_now(self):
+        w = self.book[self.idx.long().view(-1)].view(len(self.row), -1)[:, : self.d]
+        return w * (self.row * self.gain)[:, None] * self.col[None, :]
+
+    def forward(self, x):
+        return torch.nn.functional.linear(x, self.weight_now())
+
+
 class Coded(torch.nn.Module):
     """Stepped, with every `g` integers along a row one of the book's groups: a group whose rounding moved is given
     the nearest of the book's again."""
@@ -757,6 +798,9 @@ def cq(model_id, page_path, targets="3.0", steps=0, heal_steps=0, heal_lr=2e-5):
     # groups; its step the one of a few coarser ones that loses least.
     VQ = int(os.environ.get("Q35_CQ_VQ", 0))
     VQG = [int(x) for x in os.environ.get("Q35_CQ_VQG", "2,3,4,6").split(",")]
+    # Q35_CQ_KMEANS=1: the books fitted by k-means to the weights (every code about as likely as another), and
+    # healing trains the books and the row steps with the codes fixed.
+    KMEANS = os.environ.get("Q35_CQ_KMEANS") == "1"
     books = {}
 
     def rounded(target, label, save=None, stepped=None):
@@ -766,6 +810,21 @@ def cq(model_id, page_path, targets="3.0", steps=0, heal_steps=0, heal_lr=2e-5):
             c = 4.13 * 2.0**-tg
             if VQ and stepped is not None:
                 g = min(VQG, key=lambda g: abs(VQ / g - tg))
+                if KMEANS:
+                    # Books fitted to the weights themselves (in units of their steps), no rounding first.
+                    rs = c * float(W0[n].pow(2).mean().sqrt()) * ROW[n]
+                    t = W0[n] / rs[:, None] / COL[n][None, :]
+                    full = t.shape[1] // g * g
+                    book = vq_kmeans(t[:, :full].reshape(-1, g), 2**VQ)
+                    q, k = vq_round(W0[n], U[n], COL[n], ROW[n], c, g, book)
+                    pad = torch.nn.functional.pad(k, (0, (-k.shape[1]) % g))
+                    idx = vq_index(pad.view(-1, g), book).view(k.shape[0], -1)
+                    books[n] = (idx, book, rs, COL[n], g, k.shape[1])
+                    m.weight.copy_(q)
+                    stepped[n] = (q.clone(), rs)
+                    tot += (VQ / g + 16 * book.numel() / W0[n].numel() + side(n)) * W0[n].numel()
+                    vq_said.append((n, g, 0.0, 1.0))
+                    continue
                 rows = torch.randperm(W0[n].shape[0], device=DEV)[:256]
                 best = None
                 for under in (0.0, 0.2, 0.4, 0.6):
@@ -921,7 +980,7 @@ def cq(model_id, page_path, targets="3.0", steps=0, heal_steps=0, heal_lr=2e-5):
                 row_bits[n] = float(wide.float().mean())
                 cut[0] += float((ka > lim).sum())
                 del ka, cost
-            mods2[n] = Coded(q, rowstep, COL[n], *books.pop(n)) if VQ else Stepped(q, rowstep, COL[n], lim)
+            mods2[n] = Booked(*books.pop(n)) if KMEANS else Coded(q, rowstep, COL[n], *books.pop(n)) if VQ else Stepped(q, rowstep, COL[n], lim)
             setattr(pm.get_submodule(prefix), last, mods2[n])
             m.weight = None
         torch.cuda.empty_cache()
@@ -931,12 +990,12 @@ def cq(model_id, page_path, targets="3.0", steps=0, heal_steps=0, heal_lr=2e-5):
         for p in om.parameters():
             p.requires_grad_(False)
         text = [(ids, s) for ids, s in ref.conversations(tok, "train", 400, 512) if all(i in to_page for i in ids)]
-        params = [m.weight for m in mods2.values()]
+        params = [p for m in mods2.values() for p in m.parameters()]
         opt = torch.optim.AdamW(params, lr=heal_lr, weight_decay=0.0, betas=(0.9, 0.99), foreach=False)
         sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda i: min(1.0, (i + 1) / 50) * 0.5 * (1 + np.cos(np.pi * i / heal_steps)))
         rng, t1, smooth = np.random.default_rng(0), time.time(), None
 
-        vq_bits = {n: VQ / m.g + 8 * m.book.numel() / numel[n] for n, m in mods2.items()} if VQ else {}
+        vq_bits = {n: VQ / m.g + (16 if KMEANS else 8) * m.book.numel() / numel[n] for n, m in mods2.items()} if VQ else {}
         if VQ:
             by = {}
             for n, g, under, fits in vq_said:
@@ -980,7 +1039,7 @@ def cq(model_id, page_path, targets="3.0", steps=0, heal_steps=0, heal_lr=2e-5):
 
             kept = {}
             with torch.no_grad():
-                for n, m in mods2.items():
+                for n, m in mods2.items() if not KMEANS else []:
                     kept[n + ".k"], kept[n + ".row"], kept[n + ".col"] = m.integers().to(torch.int16).cpu(), m.row.float().cpu(), m.col.float().cpu()
                     if VQ:
                         kept[n + ".book"] = m.book.to(torch.int8).cpu()

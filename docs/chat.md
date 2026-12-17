@@ -2083,6 +2083,20 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   Half a bit a weight on the 0.8B, the same day: rounded, KL 11.9 (0% the same likeliest token); healed 3,000 steps
   3.55 (23.1%, perplexity 154); LittleBit-2 at 0.5 bits trained 4,000 steps 2.89 (29.5%, perplexity 82). Not a
   model.
+- **Fixed-size codes from fitted books** (2026-12-17, the user: "a mathematical way so we don't have to decode";
+  `Q35_CQ_VQ=12 Q35_CQ_KMEANS=1`, not in the page): codes vary in length because small integers are common; a book
+  fitted to the weights by k-means (in units of their row and column steps, no rounding first) has its entries
+  close where the weights are dense and far apart where they are rare, so every code is about as likely as any
+  other, one size wastes little, and a code sits at a known place: a lookup, nothing walked. A book of 4,096 a
+  matrix for groups of 3, 4 or 6 weights (4, 3 or 2 bits, by the matrix's learnt bits), each group chosen whole
+  inside the error feedback (`vq_round`), then the books and row steps trained with the codes fixed (`Booked`,
+  3,000 steps at lr 1e-3, 9 minutes; few enough parameters that a 4B's would fit the GPU). At 2.98 bits a weight:
+  KL 0.259 as rounded, 0.182 trained (80.8%, perplexity 5.37), where the books of the commonest groups gave 3.96
+  and the varying codes 0.082: about half a bit behind them, as theory has it for codes of one size (the
+  2.5-bit model is 0.158). With groups of 3 or 4 only (`Q35_CQ_VQG=3,4`), 3.64 bits: 0.128 as rounded, 0.095
+  trained (85.5%, perplexity 5.06). So read in place and fast it sits between the varying codes on the GPU (3.44
+  bits, 0.082, a third of the speed) and the 4-bit file (4.25 bits, 0.060). Not tried: books of 65,536 for groups
+  of 5, the weights themselves trained under the books.
 - **The Memory row** (2026-12-17): under the Model row, what the model holds now: the page's bytes
   (`ChatModel.memory`: the module's memory, which only grows, or the file held for the GPU) and the GPU's (`ChatGpu.held`:
   its buffers for the model, the working floats and the conversations' keys and values), sent with the worker's `ready`,
