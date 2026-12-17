@@ -759,6 +759,11 @@ export class ChatModel {
     this.inputs8 = !!this.relaxedModule && this.hybrid && !this.codes;
   }
 
+  /** The bytes held now: `cpu` in the page (the module's memory, which only grows), `gpu` in the GPU's buffers. */
+  memory() {
+    return { cpu: (this.wasm?.memory.buffer.byteLength ?? 0) + (this.plain?.byteLength ?? 0), gpu: this.gpu?.held ?? 0 };
+  }
+
   /** The most positions a conversation can hold on the device in use. */
   get limit() {
     return Math.min(this.maxContext, this.gpu ? this.gpuContext : this.cpuContext);

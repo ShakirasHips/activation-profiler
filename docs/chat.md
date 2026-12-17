@@ -2062,6 +2062,10 @@ node front-end/chat/chat-selftest.mjs                                     # the 
       So a layout read in place costs about 0.9 bits over the entropy, which is what the varying lengths buy:
       the 3-bit model in one is no smaller on the GPU than the 4-bit file's 4.25 bits, which is closer to the
       original (0.060). Left: the codes decoded on the GPU, a row an invocation (3.2 bits, speed not measured).
+- **The Memory row** (2026-12-17): under the Model row, what the model holds now: the page's bytes
+  (`ChatModel.memory`: the module's memory, which only grows, or the file held for the GPU) and the GPU's (`ChatGpu.held`:
+  its buffers for the model, the working floats and the conversations' keys and values), sent with the worker's `ready`,
+  `device`, `context` and `done` messages, so it follows a conversation as it grows.
 - **The first visit** (2026-11-02, `chat/intro.js`): with nothing of the chat's in localStorage and motion not
   reduced (or `?intro` in the address; `?intro=1.5` plays it at 1.5 times the length), the head sets `data-intro`, and
   the heading decodes out of noise: a band of flickering characters sweeps along the duck, the heading line, the

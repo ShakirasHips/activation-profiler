@@ -1722,6 +1722,11 @@ export class ChatGpu {
     this.device.destroy();
   }
 
+  /** The bytes of the buffers held on the GPU: the model, its working floats, the conversations' keys and values. */
+  get held() {
+    return [...this.files, this.work, this.rowsBuf, this.staging, this.kv, this.params].reduce((n, b) => n + (b?.size ?? 0), 0);
+  }
+
   constructor(device, memory, file, bytes, meta, blobs, context, reserve = 0) {
     const c = meta.config;
     this.device = device;

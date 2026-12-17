@@ -362,7 +362,7 @@ function load(gpu = false, context = null) {
       model.useMtp(async () => new Uint8Array(await (await cached(base.mtp)).res.arrayBuffer())).catch((e) => console.warn(`no drafting: ${e.message ?? e}`));
     }
     session = new ChatSession(model);
-    post({ type: 'ready', ms: performance.now() - t, context: model.context, maxContext: model.limit, gpu: !!model.gpu, gpuError, warning, thinks: model.thinks, fresh });
+    post({ type: 'ready', memory: model.memory(), ms: performance.now() - t, context: model.context, maxContext: model.limit, gpu: !!model.gpu, gpuError, warning, thinks: model.thinks, fresh });
     // A model the site's packages aren't for, with packages of its own (router.json's `models`): the page then
     // shows its Packages switch, so they can be turned off.
     if (base.packages === false && base.chosen) {
@@ -442,7 +442,7 @@ async function setDevice(gpu) {
     warning = await checkCpu();
     session = new ChatSession(model);
   }
-  post({ type: 'device', gpu: !!model.gpu, gpuError, warning, ms: performance.now() - t, context: model.context, maxContext: model.limit });
+  post({ type: 'device', memory: model.memory(), gpu: !!model.gpu, gpuError, warning, ms: performance.now() - t, context: model.context, maxContext: model.limit });
 }
 
 // A new context size: every sequence is made again at it, so the next reply reads the conversation again (the
@@ -454,7 +454,7 @@ async function setContext(n) {
     model.setContext(n);
     session = new ChatSession(model);
   }
-  post({ type: 'context', context: model.context, maxContext: model.limit });
+  post({ type: 'context', memory: model.memory(), context: model.context, maxContext: model.limit });
 }
 
 // A fetch that failed for want of a network (each browser says it its own way).
@@ -1062,7 +1062,7 @@ async function ask({ id, chat, memo = null, temperature, again = false, tried = 
   // `thought`: thinking tokens; `writeMs`: from the first token written (thought or answer) to the end; `drafts`: the
   // MTP head's guesses this reply ran and how many were kept (none where it doesn't draft).
   const end = performance.now();
-  post({ type: 'done', id, text, tokens: n, thought, writeMs: firstAt ? end - firstAt : 0, ms: end - start, judgeMs, used: model.prompt([...turns, text]).length, context: model.context, drafts: [session.drafted - drafted, session.accepted - accepted] });
+  post({ type: 'done', memory: model.memory(), id, text, tokens: n, thought, writeMs: firstAt ? end - firstAt : 0, ms: end - start, judgeMs, used: model.prompt([...turns, text]).length, context: model.context, drafts: [session.drafted - drafted, session.accepted - accepted] });
   if (followUps && !stop && text) {
     suggesting = suggest(id, [...turns, text], unique)
       .catch(() => {})

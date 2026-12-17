@@ -204,6 +204,19 @@ function mb(b) {
 
 /** The model's status row: `text` (null leaves it), its meter (a fraction, 'busy', or null for none) and a button. */
 let modelName = null; // the model the menu shows, which the row's text then needn't repeat
+// What the model holds now (the worker's `memory`: bytes in the page and on the GPU), in a row of its own under the
+// Model row, said again after each reply, since a conversation's memory grows with it.
+function showMemory(m) {
+  if (!m?.memory) return;
+  const { cpu, gpu } = m.memory;
+  $('memory').textContent = gpu ? `${mb(gpu)} on the graphics card, ${mb(cpu)} in this tab` : `${mb(cpu)} in this tab`;
+  $('memory-row').hidden = false;
+}
+function setReady(text, m) {
+  showMemory(m);
+  setModel(text);
+}
+
 function setModel(text, { meter = null, button = null } = {}) {
   if (text !== null) {
     if (modelName && !$('model').hidden && text.startsWith(modelName)) text = text.slice(modelName.length).replace(/^[,:]?\s*/, '');
@@ -1879,6 +1892,7 @@ function holdAhead(m) {
     a.enough = true;
     send({ type: 'stop', id: a.id });
   } else if (m.type === 'done') {
+    showMemory(m);
     a.done = true;
     if (a.enough) m = { ...m, text: m.text.slice(0, voice.stopAt ?? m.text.length).trimEnd() };
     voice.end(m.text);
@@ -1988,7 +2002,7 @@ function onWorker({ data: m }) {
     endLoad();
     say('The model is ready.');
     speed.device(m);
-    setModel(`${base.model.split('/').pop()} ready ${where(m)} (${(m.ms / 1000).toFixed(1)} s). Context ${m.context} tokens.${m.warning ? ` ${m.warning}` : ''}`);
+    setReady(`${base.model.split('/').pop()} ready ${where(m)} (${(m.ms / 1000).toFixed(1)} s). Context ${m.context} tokens.${m.warning ? ` ${m.warning}` : ''}`, m);
     if (m.warning) say(m.warning);
     device = where(m);
     showContext(m);
@@ -2011,7 +2025,7 @@ function onWorker({ data: m }) {
   } else if (m.type === 'device') {
     speed.device(m);
     showContext(m);
-    setModel(`${base.model.split('/').pop()}, ready ${(device = where(m))} (moved in ${(m.ms / 1000).toFixed(1)} s). Context ${context} tokens.${m.warning ? ` ${m.warning}` : ''}`);
+    setReady(`${base.model.split('/').pop()}, ready ${(device = where(m))} (moved in ${(m.ms / 1000).toFixed(1)} s). Context ${context} tokens.${m.warning ? ` ${m.warning}` : ''}`, m);
     $('gpu').checked = m.gpu;
     $('gpu').disabled = busy;
     // The worker let go of the packages it had on the other device.
@@ -2021,7 +2035,7 @@ function onWorker({ data: m }) {
   } else if (m.type === 'context') {
     showContext(m);
     $('context').disabled = busy;
-    setModel(`${base.model.split('/').pop()}, ready ${device}. Context ${context} tokens.`);
+    setReady(`${base.model.split('/').pop()}, ready ${device}. Context ${context} tokens.`, m);
   } else if (m.type === 'route' && current?.id === m.id && m.off) {
     current.route.textContent = alone ? '' : current.doc?.kind === 'svg' ? 'A picture: the base model draws it.' : 'Packages off: the base model alone.';
   } else if (m.type === 'format' && current?.id === m.id) {
