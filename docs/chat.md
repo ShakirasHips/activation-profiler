@@ -2083,6 +2083,15 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   Half a bit a weight on the 0.8B, the same day: rounded, KL 11.9 (0% the same likeliest token); healed 3,000 steps
   3.55 (23.1%, perplexity 154); LittleBit-2 at 0.5 bits trained 4,000 steps 2.89 (29.5%, perplexity 82). Not a
   model.
+- **2 bits a weight, healed for longer** (2026-12-17, the user: "lower and denser, more intelligence per weight";
+  `Q35_CQ_HEAL_PER=4000 ... cq ... 2.0 400 20000 2e-5`, 56 minutes): the healing had stopped at 3,000 steps on 4,000
+  conversations with its loss still falling, so 20,000 steps on 29,519. At 2.025 bits a weight (126 MB of weights):
+  KL 0.616 as rounded (64.3% the same likeliest token), **0.209 healed (78.6%, perplexity 4.74 -> 5.35)**; the
+  3-bit model is 0.082 (86.8%, 4.98), the 4-bit file 0.060 (87.9%, 4.93). As a chat file (`dict-pack --page`, with
+  the runs for the GPU): held 2.53 bits a weight (157 MB, 26% over the entropy: the runs' starts and shorter
+  strings weigh more at 2 bits), the file 258 MB, `qwen3.5-0.8b-fe8027ec.bin`; PyTorch on the page's weights the
+  same (`cq-ref`), the CPU's self-test passes, and in headless Chromium the CPU writes 42 tokens/s holding 310 MB
+  (the 3-bit file 31 to 33, 367 MB). In `runs/site` as one of base.json's `others` locally; not released.
 - **Fixed-size codes from fitted books** (2026-12-17, the user: "a mathematical way so we don't have to decode";
   `Q35_CQ_VQ=12 Q35_CQ_KMEANS=1`, not in the page): codes vary in length because small integers are common; a book
   fitted to the weights by k-means (in units of their row and column steps, no rounding first) has its entries

@@ -989,7 +989,9 @@ def cq(model_id, page_path, targets="3.0", steps=0, heal_steps=0, heal_lr=2e-5):
         om = ref.original_model(model_id, len(tok)).to(torch.bfloat16)
         for p in om.parameters():
             p.requires_grad_(False)
-        text = [(ids, s) for ids, s in ref.conversations(tok, "train", 400, 512) if all(i in to_page for i in ids)]
+        # (Q35_CQ_HEAL_PER: conversations a domain to heal on; 400 was short of text at 3,000 steps.)
+        text = [(ids, s) for ids, s in ref.conversations(tok, "train", int(os.environ.get("Q35_CQ_HEAL_PER", 400)), 512) if all(i in to_page for i in ids)]
+        print(f"healing on {len(text)} conversations", flush=True)
         params = [p for m in mods2.values() for p in m.parameters()]
         opt = torch.optim.AdamW(params, lr=heal_lr, weight_decay=0.0, betas=(0.9, 0.99), foreach=False)
         sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda i: min(1.0, (i + 1) / 50) * 0.5 * (1 + np.cos(np.pi * i / heal_steps)))
