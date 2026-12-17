@@ -46,6 +46,7 @@
   .status { padding: 0 0 14px; display: grid; grid-template-columns: max-content minmax(0, 1fr) auto; align-items: center;
     grid-auto-rows: minmax(1.75rem, auto); gap: 6px 12px; margin-bottom: 24px; font-size: 0.82rem; border-bottom: 1px solid var(--line-soft); }
   .status .row { display: contents; }
+  .status .row[hidden] { display: none; }
   .status .label { grid-column: 1; }
   #model-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
     line-height: 1.45; min-height: 2.9em; align-self: center; }

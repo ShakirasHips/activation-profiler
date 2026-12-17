@@ -20,13 +20,14 @@ test('a map the browser answers only when it polls is answered on an empty submi
     submits.push(buffers.length);
     if (answer && performance.now() >= ready) answer();
   } } };
-  const timer = setTimeout(() => answer?.(), 100);
+  // (The timer stands a second off here: a loaded CI machine took 70 to 78 ms to the answer, 2026-12-17.)
+  const timer = setTimeout(() => answer?.(), 1000);
   const t = performance.now();
   const got = await ChatGpu.prototype.read.call({ device, nudge: true, staging: staging((r) => (answer = r)) }, 16);
   clearTimeout(timer);
   const ms = performance.now() - t;
   assert.deepEqual([...got], [1, 2, 3, 4]);
-  assert.ok(ms < 50, `took ${ms.toFixed(1)} ms`);
+  assert.ok(ms < 500, `took ${ms.toFixed(1)} ms`);
   assert.ok(submits.length >= 1 && submits.every((n) => n === 0), `submits: ${submits}`);
 });
 
