@@ -82,7 +82,7 @@ fn dot_codes_w(bits: u32, q: u32, s: u32, d: u32, o: u32, x: u32, lane: u32) -> 
   var j0 = tl;
   var c = lane * (d / LANES);
   var end = c + d / LANES;
-  if (file[q + 19u] == 17u) {
+  if (file[q + 19u] >= 17u) {
     per = t0;
     j0 = lane * per;
     c = select(tl, 0u, lane == 0u);
@@ -109,7 +109,7 @@ fn dot_codes_w(bits: u32, q: u32, s: u32, d: u32, o: u32, x: u32, lane: u32) -> 
     v &= 4095u;
     let lo = bitcast<i32>(file[sy + DQW * v]);
     var len = 0u;
-    if (DQW == 4u) { len = file[sy + 4u * v + 2u]; } else { len = (file[(ln + v) / 4u] >> (8u * ((ln + v) % 4u))) & 255u; }
+    if (DQW == 4u) { len = file[sy + 4u * v + 2u]; c += file[sy + 4u * v + 3u]; } else { len = (file[(ln + v) / 4u] >> (8u * ((ln + v) % 4u))) & 255u; }
     if (c + 8u <= d) {
       acc += f32(extractBits(lo, 0u, 8u)) * work[x + c] + f32(extractBits(lo, 8u, 8u)) * work[x + c + 1u]
            + f32(extractBits(lo, 16u, 8u)) * work[x + c + 2u] + f32(extractBits(lo, 24u, 8u)) * work[x + c + 3u];
@@ -152,7 +152,7 @@ fn dot_codes_rows(bits: u32, q: u32, s: u32, d: u32, o: u32, x: u32, lane: u32, 
   var j0 = tl;
   var c = lane * (d / LANES);
   var end = c + d / LANES;
-  if (file[q + 19u] == 17u) {
+  if (file[q + 19u] >= 17u) {
     per = t0;
     j0 = lane * per;
     c = select(tl, 0u, lane == 0u);
@@ -178,7 +178,7 @@ fn dot_codes_rows(bits: u32, q: u32, s: u32, d: u32, o: u32, x: u32, lane: u32, 
     v &= 4095u;
     let lo = bitcast<i32>(file[sy + DQW * v]);
     var len = 0u;
-    if (DQW == 4u) { len = file[sy + 4u * v + 2u]; } else { len = (file[(ln + v) / 4u] >> (8u * ((ln + v) % 4u))) & 255u; }
+    if (DQW == 4u) { len = file[sy + 4u * v + 2u]; c += file[sy + 4u * v + 3u]; } else { len = (file[(ln + v) / 4u] >> (8u * ((ln + v) % 4u))) & 255u; }
     let full = c + 8u <= d;
     var hi = 0;
     if (len > 4u || !full) { hi = bitcast<i32>(file[sy + DQW * v + 1u]); }
@@ -619,7 +619,7 @@ fn dot_codes_s(bits: u32, q: u32, s: u32, d: u32, o: u32, lane: u32) -> f32 {
   var j0 = tl;
   var c = lane * (d / LANES);
   var end = c + d / LANES;
-  if (file[q + 19u] == 17u) {
+  if (file[q + 19u] >= 17u) {
     per = t0;
     j0 = lane * per;
     c = select(tl, 0u, lane == 0u);
@@ -646,7 +646,7 @@ fn dot_codes_s(bits: u32, q: u32, s: u32, d: u32, o: u32, lane: u32) -> f32 {
     v &= 4095u;
     let lo = bitcast<i32>(file[sy + DQW * v]);
     var len = 0u;
-    if (DQW == 4u) { len = file[sy + 4u * v + 2u]; } else { len = (file[(ln + v) / 4u] >> (8u * ((ln + v) % 4u))) & 255u; }
+    if (DQW == 4u) { len = file[sy + 4u * v + 2u]; c += file[sy + 4u * v + 3u]; } else { len = (file[(ln + v) / 4u] >> (8u * ((ln + v) % 4u))) & 255u; }
     if (c + 8u <= d) {
       acc += f32(extractBits(lo, 0u, 8u)) * xs_at(c) + f32(extractBits(lo, 8u, 8u)) * xs_at(c + 1u)
            + f32(extractBits(lo, 16u, 8u)) * xs_at(c + 2u) + f32(extractBits(lo, 24u, 8u)) * xs_at(c + 3u);

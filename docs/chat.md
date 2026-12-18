@@ -2109,6 +2109,53 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   6.64), 95 MB of weights. In the menu beside the 2-bit file since 2026-12-18 (`qwen3.5-0.8b-21165108.bin`, 234 MB: the
   12-bit code words hold it at 2.13 bits a weight, 40% over its entropy, 6.6 weights a word): in headless Chromium
   206 tokens/s on the GPU (620 MB), 61 to 64 on the CPU (286 MB).
+  **Strings that start with a run of zeros** (2026-12-18, header word 18 = 1; `ZEROS` in `dictcode.rs`,
+  `matvec_rows_d` and the code kernels read both layouts): under a bit a weight most integers are zero, and a
+  dictionary string may now be up to 240 zeros and then its values, so a code word stands for 16.3 weights on the
+  4B below where it stood for 6.6 on the 1.5-bit file.
+  **About half a bit a weight** (2026-12-18, `cq` at target 0.5 on the 0.8B, healed 20,000 steps on the advice
+  conversations): 0.605 bits, KL 1.695, the same likeliest token 44.5%, perplexity 23.5. Not a model, not on the
+  site. LittleBit-2 at 0.49 bits trailed it at every step of training (KL 2.60, 2.16, 1.94, 1.76, 1.65 at steps
+  2,000 to 10,000 against 2.38, 1.93, 1.74, 1.58, 1.49) and was stopped at 10,700.
+  **A broad test** (`broad_eval`, `cq-broad`): KL and the same likeliest token at every position of advice, other
+  topics, general requests, chit-chat, thinking, plain text and web code (52,885 tokens). The live files against
+  the original 0.8B: 4 bits 88.4% (KL 0.057), 2 bits 76.7% (0.310; web code 58.1%, which its healing never saw),
+  1.5 bits 68.0% (0.608; web code 44.8%). **Healing on broad text** (`Q35_CQ_HEAL_BROAD=1`; with the model's own
+  writing, `Q35_CQ_HEAL_OWN`): 2 bits healed 20,000 steps on it, 78.9% on the broad test (KL 0.232; web code
+  92.5%) and 76.3% on the advice test where the live file has 78.6%. Half its pieces were web code (pieces were
+  drawn evenly, and web code has the most), and whether the model's own writing helped wasn't measured. Not on the
+  site.
+  **Firing more evenly** (the user's theory: intelligence leans on too few neurons, and a smaller model should
+  have more of them firing a token; `Q35_CQ_EVEN`, a penalty on the participation ratio of the FFN neurons'
+  contributions, a token or a conversation): at 2 bits and 3,000 steps the penalty raised the ratio (36.5% ->
+  40.5% a token) and changed nothing (KL 0.333 without, 0.332 and 0.337 with). Not tried at 0.5 bits or without
+  the hidden-state loss.
+  **The vocabulary table at fewer bits** (`cq-embed`, on the 2-bit 0.8B, not healed, not in the page): 8 bits as
+  now KL 0.209, 4 bits 0.212, 3 bits 0.219 (78.3%), 2 bits 0.268. At 3 bits the 0.8B's table is 36 MB for 94 and
+  the 4B's would be about 135 for 360.
+  **The 4B at about half a bit** (`cq-big`, 2026-12-18 and 19; in the menu since 2026-12-19 as
+  `qwen3.5-4b-9ca6a658.bin`, 761 MB, "0.6 bits a weight, experimental", without the 4B's package, `own: false`):
+  the 4B and its optimiser don't fit 24 GB as `cq` runs them, so everything is at 16 bits; the row and input
+  statistics and the rounding go four layers a pass; the bits are learnt with noise made again from its seed on
+  the way back (`SeededNoise`); and healing keeps each matrix as its latent weight in steps at 16 bits and applies
+  its update inside its own backward step (`Held`, `HealLin`: Adafactor's row and column second moments, no
+  momentum, each matrix's gradient at unit norm, the 16-bit store rounded at random), each layer's graph made again
+  on the way back (`torch.utils.checkpoint`; from one saved start the readings are the same to four decimals,
+  5.6 -> 3.3 GB on the 0.8B, 1.45 times the time). On the 0.8B it heals as `cq` does for the first 1,000 steps
+  (KL 6.49, 3.80, 3.17 at 250, 500, 1,000 against 6.34, 4.05, 3.05). Two layers at a time and a random quarter of
+  the layers each 16 steps healed far slower and were dropped; bits a matrix borrowed from the 0.8B were replaced
+  by bits learnt on the model itself (the user's objection). On the 4B: 800 steps of learning the bits (31
+  minutes, 15.6 GB), 0.630 bits a weight where 0.5 was asked (q_proj 0.16, k_proj 0.83), KL 10.4 as rounded
+  (0.6%); 16,000 healing steps on the broad text with every kind as likely as another (1.75 s a step, 17.7 GB,
+  about 8 hours; the training KL level near 1.4 from step 11,000): 0.635 bits, 283 MB of weights, on the advice
+  test KL 2.19, 42.1%, perplexity 3.44 -> 22.1, and on the broad test KL 1.75, 51.9% (web code 75.0%, chit-chat
+  64.4%, thinking 55.8%, other topics 54.4%, advice 46.5%, general requests 43.6%, plain text 34.6%). About where
+  the 0.8B is at the same bits a weight, and far behind the 2-bit 0.8B at less than half the size: put on the site
+  at the user's request, as an experiment. The page holds its matrices at 0.862 bits a weight (384 MB, 37% over
+  their entropy); the page's model matches PyTorch's on the CPU (logits within 1.2e-3) and the GPU (4.4e-5), which
+  writes about 60 tokens/s in Dawn on the RTX 4090. `Q35_BIG_START=<rounded file>` heals again from a saved
+  rounding (the run writes `cq-big-<target>-rounded.safetensors` before healing); `Q35_REF_ALONE=1` lets `cq-ref`
+  make a 4B's self-test cases without the original beside it.
 - **Fixed-size codes from fitted books** (2026-12-17, the user: "a mathematical way so we don't have to decode";
   `Q35_CQ_VQ=12 Q35_CQ_KMEANS=1`, not in the page): codes vary in length because small integers are common; a book
   fitted to the weights by k-means (in units of their row and column steps, no rounding first) has its entries

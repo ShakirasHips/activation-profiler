@@ -990,12 +990,40 @@ def cq(model_id, page_path, targets="3.0", steps=0, heal_steps=0, heal_lr=2e-5):
         for p in om.parameters():
             p.requires_grad_(False)
         # (Q35_CQ_HEAL_PER: conversations a domain to heal on; 400 was short of text at 3,000 steps.)
-        text = [(ids, s) for ids, s in ref.conversations(tok, "train", int(os.environ.get("Q35_CQ_HEAL_PER", 400)), 512) if all(i in to_page for i in ids)]
+        # (Q35_CQ_HEAL_BROAD=1: `broad`'s text, a random 512 tokens of a piece a step.)
+        BROAD_ON = os.environ.get("Q35_CQ_HEAL_BROAD") == "1"
+        if BROAD_ON:
+            kinds = broad(tok, "train", to_page)
+            page_of = torch.from_numpy(np.asarray(meta["original_ids"]))
+            own_text = [(ids, 0) for ids in kinds.pop("own", [])]
+            text = [(ids, 0) for v in kinds.values() for ids in v]
+            if own_text:
+                print(f"and on {len(own_text)} pieces of the model's own replies, a third of the steps", flush=True)
+            print("healing on " + ", ".join(f"{len(v)} of {k}" for k, v in kinds.items()), flush=True)
+        else:
+            text = [(ids, s) for ids, s in ref.conversations(tok, "train", int(os.environ.get("Q35_CQ_HEAL_PER", 400)), 512) if all(i in to_page for i in ids)]
         print(f"healing on {len(text)} conversations", flush=True)
         params = [p for m in mods2.values() for p in m.parameters()]
         opt = torch.optim.AdamW(params, lr=heal_lr, weight_decay=0.0, betas=(0.9, 0.99), foreach=False)
         sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda i: min(1.0, (i + 1) / 50) * 0.5 * (1 + np.cos(np.pi * i / heal_steps)))
         rng, t1, smooth = np.random.default_rng(0), time.time(), None
+        # Q35_CQ_EVEN=token|data: a penalty on how unevenly an FFN's neurons contribute (|activation| x the norm of
+        # the neuron's output column), within a token or over a conversation's tokens; its weight Q35_CQ_EVEN_W of
+        # the first step's KL. Printed either way: the share of neurons taking part (participation ratio / n).
+        EVEN, EVEN_W = os.environ.get("Q35_CQ_EVEN", ""), float(os.environ.get("Q35_CQ_EVEN_W", 0.2))
+        seen, seen_o, even_l, part = [], [], [None], np.zeros(4)
+
+        def uneven(x, w, grad=False):
+            # (Every fourth token: the penalty's graph over all of them ran the card out of memory.)
+            with torch.set_grad_enabled(grad):
+                c = x[0, ::4].float().abs() * w.detach().float().norm(dim=0)
+                u = c.mean(0)
+                return c.shape[1] * (torch.linalg.vector_norm(c, dim=1) ** 2 / c.sum(1) ** 2).mean(), c.shape[1] * (u * u).sum() / u.sum() ** 2
+
+        for n, m in mods2.items():
+            if n.endswith("mlp.down_proj"):
+                m.register_forward_pre_hook(lambda mod, inp: seen.append(uneven(inp[0], mod.weight, bool(EVEN))))
+                om.get_submodule(n).register_forward_pre_hook(lambda mod, inp: seen_o.append(uneven(inp[0], mod.weight)))
 
         vq_bits = {n: VQ / m.g + (16 if KMEANS else 8) * m.book.numel() / numel[n] for n, m in mods2.items()} if VQ else {}
         if VQ:
@@ -1013,28 +1041,48 @@ def cq(model_id, page_path, targets="3.0", steps=0, heal_steps=0, heal_lr=2e-5):
                 return sum(((fixed_bits if LEVELS else entropy(m.integers().long())) + sides[n]) * numel[n] for n, m in mods2.items()) / NW
 
         for step in range(heal_steps):
-            ids, s0 = text[rng.integers(len(text))]
+            pool = own_text if BROAD_ON and own_text and rng.random() < 1 / 3 else text
+            ids, s0 = pool[rng.integers(len(pool))]
+            if BROAD_ON:
+                at = int(rng.integers(max(1, len(ids) - 511)))
+                pg = ids[at : at + 512]
+                ids = page_of[pg].tolist()
+            else:
+                pg = [to_page[i] for i in ids]
+            seen.clear(), seen_o.clear()
             with torch.no_grad():
                 o = om(input_ids=ref.ids_t(ids), output_hidden_states=True)
                 lo = torch.log_softmax(o.logits[0].float()[:, keep_t], -1)
-            q = pm(input_ids=ref.ids_t([to_page[i] for i in ids]), output_hidden_states=True)
+            q = pm(input_ids=ref.ids_t(pg), output_hidden_states=True)
             lp = torch.log_softmax(q.logits[0].float(), -1)
             kl = (lo.exp() * (lo - lp)).sum(-1).mean()
             hid = sum(torch.nn.functional.mse_loss(x.float(), y.float()) for x, y in zip(q.hidden_states[1:], o.hidden_states[1:]))
-            (kl + hid).backward()
+            loss = kl + hid
+            if seen:
+                tk, dt = torch.stack([a for a, _ in seen]), torch.stack([b for _, b in seen])
+                part += [float((1 / tk).mean()), float((1 / dt).mean()), float(np.mean([1 / float(a) for a, _ in seen_o])), float(np.mean([1 / float(b) for _, b in seen_o]))]
+                if EVEN:
+                    pen = (tk if EVEN == "token" else dt).mean()
+                    if even_l[0] is None:
+                        even_l[0] = EVEN_W * kl.item() / pen.item()
+                    loss = loss + even_l[0] * pen
+            loss.backward()
             torch.nn.utils.clip_grad_norm_(params, 1.0)
             opt.step()
             sched.step()
             opt.zero_grad(set_to_none=True)
             smooth = kl.item() if smooth is None else 0.98 * smooth + 0.02 * kl.item()
             if (step + 1) % 250 == 0:
-                print(f"heal step {step + 1}: KL {smooth:.4f}, hidden {hid.item():.4f}, {bits_now():.3f} bits a weight ({time.time() - t1:.0f} s)", flush=True)
+                print(f"heal step {step + 1}: KL {smooth:.4f}, hidden {hid.item():.4f}, {bits_now():.3f} bits a weight ({time.time() - t1:.0f} s)" + (f"; neurons taking part in a token {100 * part[0] / 250:.1f}% (the original {100 * part[2] / 250:.1f}%), over a conversation {100 * part[1] / 250:.1f}% ({100 * part[3] / 250:.1f}%)" if part[0] else ""), flush=True)
+                part[:] = 0
         del om
         torch.cuda.empty_cache()
         bits = bits_now()
         pm.eval()
         r = evaluate_state(model_id, meta, None, f"continuous, learnt bits, target {target:g}, healed {heal_steps} steps at lr {heal_lr:g}: {bits:.3f} bits a weight ({bits * NW / 8e6:.0f} MB)", pm=pm)
         r["bits"] = bits
+        if BROAD_ON:
+            r["broad"] = broad_eval(model_id, meta, pm, "healed on broad text")
         out["healed"] = r
         if keep:
             from safetensors.torch import save_file
@@ -1048,6 +1096,415 @@ def cq(model_id, page_path, targets="3.0", steps=0, heal_steps=0, heal_lr=2e-5):
             name = f"{keep}/cq-{target:g}-healed{'-rows' + '-'.join(map(str, ROWS)) if ROWS else ''}{f'-vq{VQ}' if VQ else ''}.safetensors"
             save_file(kept, name)
             print(f"wrote the healed integers and steps to {name}", flush=True)
+    return out
+
+
+def page_light(path):
+    """A page file's metadata, its vocabulary table and the names of its 4-bit matrices, nothing else dequantized."""
+    with open(path, "rb") as f:
+        data = f.read()
+    n = struct.unpack_from("<I", data, 4)[0]
+    header = json.loads(data[8 : 8 + n])
+    base = (8 + n + 7) // 8 * 8
+    blob = {b["name"]: b for b in header["blobs"]}
+    get = lambda name: data[base + blob[name]["offset"] : base + blob[name]["offset"] + blob[name]["bytes"]]
+    meta = header["meta"]
+    meta["original_ids"] = np.frombuffer(get("tok.original_ids"), "<u4").astype(np.int64) if "tok.original_ids" in blob else np.arange(meta["config"]["vocab_size"])
+    e = blob["model.embed_tokens.weight"]
+    assert e["dtype"] == "i8", e["dtype"]
+    emb = np.frombuffer(get(e["name"]), "i1").reshape(e["shape"]).astype(np.float32) * np.frombuffer(get(e["name"] + ".scale"), "<f4")[:, None]
+    return meta, torch.from_numpy(emb), {k for k, b in blob.items() if b["dtype"] == "q4"}
+
+
+def build16(model_id, vocab, sd):
+    cfg = ref.AutoConfig.from_pretrained(model_id).text_config
+    cfg.vocab_size = vocab
+    cfg._attn_implementation = "eager"
+    # (Made at 16 bits from the start: a 4B made at 32 first is 16 GB of the card.)
+    torch.set_default_dtype(torch.bfloat16)
+    try:
+        with torch.device(DEV):
+            m = ref.Qwen3_5ForCausalLM(cfg).eval()
+    finally:
+        torch.set_default_dtype(torch.float32)
+    own = m.state_dict()
+    assert all(v.dtype == torch.bfloat16 for v in own.values() if v.is_floating_point())
+    with torch.no_grad():
+        for k, v in sd.items():
+            own[k].copy_(v)
+    m.tie_weights()
+    for p in m.parameters():
+        p.requires_grad_(False)
+    return m
+
+
+class HealLin(torch.autograd.Function):
+    """Held's product, whose way back makes the weight again and hands the weight's gradient straight to the
+    layer's own optimiser step, so no weight, gradient or optimiser copy outlives one matrix."""
+
+    @staticmethod
+    def forward(ctx, x, anchor, mod):
+        ctx.save_for_backward(x)
+        ctx.mod = mod
+        return torch.nn.functional.linear(x, mod.weight(x.dtype))
+
+    @staticmethod
+    def backward(ctx, gy):
+        (x,) = ctx.saved_tensors
+        mod = ctx.mod
+        gx = gy @ mod.weight(gy.dtype) if ctx.needs_input_grad[0] else None
+        mod.step(gy.reshape(-1, gy.shape[-1]).float().T @ x.reshape(-1, x.shape[-1]).float())
+        return gx, None, None
+
+
+class Held(torch.nn.Module):
+    """A linear layer kept as its latent weight in steps at 16 bits (rounded to whole steps each time it runs).
+    With `lr` set it trains straight through the rounding as it goes back: Adafactor's second moment (a row and a
+    column of squared gradients), no momentum, and the 16-bit store rounded at random so small moves survive."""
+
+    def __init__(self, k, row, col):
+        super().__init__()
+        self.lat, self.row, self.col = k.half(), row, col
+        self.lr, self.vr, self.vc, self.seen = None, None, None, 0
+        self.anchor = torch.zeros((), device=k.device, requires_grad=True)
+
+    def integers(self):
+        return torch.round(self.lat.float()).clamp_(-127, 127)
+
+    def weight(self, dtype):
+        return (self.integers() * self.row[:, None] * self.col[None, :]).to(dtype)
+
+    def step(self, g):
+        # (Each gradient at unit norm: a step with a large gradient would otherwise own the second moment.)
+        g /= g.norm() + 1e-30
+        g2 = g * g
+        r, c = g2.mean(1), g2.mean(0)
+        del g2
+        self.seen += 1
+        self.vr = 0.01 * r if self.vr is None else 0.99 * self.vr + 0.01 * r
+        self.vc = 0.01 * c if self.vc is None else 0.99 * self.vc + 0.01 * c
+        g /= (torch.outer(self.vr, self.vc) / (self.vr.mean() * (1 - 0.99**self.seen))).sqrt_().add_(1e-12)
+        g *= self.lr / self.row[:, None] / self.col[None, :]
+        v = self.lat.float() - g
+        del g
+        h = v.half()
+        up = torch.nextafter(h, torch.where(v > h.float(), 1.0, -1.0).to(h.dtype) * float("inf"))
+        gap = (up.float() - h.float()).abs_().clamp_(min=1e-30)
+        self.lat = torch.where(torch.rand_like(v) * gap < (v - h.float()).abs_(), up, h)
+
+    def forward(self, x):
+        if self.lr is None:
+            return torch.nn.functional.linear(x, self.weight(x.dtype))
+        return HealLin.apply(x, self.anchor, self)
+
+
+class SeededNoise(torch.autograd.Function):
+    """Noisy's product with the noise made again from its seed on the way back, so none of it is kept."""
+
+    @staticmethod
+    def noise(w, row, col, rms, seed):
+        g = torch.Generator(device=w.device).manual_seed(seed)
+        return (torch.rand(w.shape, generator=g, device=w.device, dtype=torch.float32) - 0.5) * (rms * 12**0.5) * row[:, None] * col[None, :]
+
+    @staticmethod
+    def forward(ctx, x, a, w, row, col, rms, seed):
+        ctx.save_for_backward(x, a, w, row, col)
+        ctx.rms, ctx.seed = rms, seed
+        return torch.nn.functional.linear(x, (w.float() + a.exp() * SeededNoise.noise(w, row, col, rms, seed)).to(x.dtype))
+
+    @staticmethod
+    def backward(ctx, gy):
+        x, a, w, row, col = ctx.saved_tensors
+        n = SeededNoise.noise(w, row, col, ctx.rms, ctx.seed)
+        gx = gy @ (w.float() + a.exp() * n).to(gy.dtype)
+        ga = a.exp() * (gy.float() * torch.nn.functional.linear(x, n.to(x.dtype)).float()).sum()
+        return gx, ga, None, None, None, None, None
+
+
+class NoisyBig(torch.nn.Module):
+    def __init__(self, lin, row, col, a, tag):
+        super().__init__()
+        self.lin, self.row, self.col = lin, row, col
+        w = lin.weight.float()
+        self.rms = float(w.pow(2).mean().sqrt())
+        self.a = torch.nn.Parameter(torch.tensor(a, device=w.device))
+        self.mr = (w.pow(2).mean(1).sqrt() / self.rms).log() - row.log()
+        self.mc = -col.log()
+        self.seed, self.tag = 0, tag
+
+    def active(self):
+        """How many weights stand above the noise, and the sum of how far (in nats)."""
+        m = self.mr[:, None] + self.mc[None, :] - self.a.detach()
+        act = m > 0
+        return float(act.sum()), float(m[act].sum())
+
+    def forward(self, x):
+        self.seed += 1
+        return SeededNoise.apply(x, self.a, self.lin.weight, self.row, self.col, self.rms, (self.tag * 100003 + self.seed) % 2**31)
+
+
+def cq_big(model_id, page_path, target, steps=400, heal_steps=0, heal_lr=2e-5):
+    """`cq` for a model whose weights and optimiser do not fit the card together: everything at 16 bits, the
+    statistics and the rounding a few layers a pass, the bits learnt with noise made again from its seed, and
+    healing through `Held`, on `broad`'s text with every kind as likely as another."""
+    from transformers import AutoTokenizer
+
+    target, steps, heal_steps, heal_lr = float(target), int(steps), int(heal_steps), float(heal_lr)
+    tok = AutoTokenizer.from_pretrained(model_id)
+    meta, emb, q4 = page_light(page_path)
+    vocab, keep = meta["config"]["vocab_size"], torch.from_numpy(meta["original_ids"])
+    to_page = {int(o): i for i, o in enumerate(meta["original_ids"])}
+    sd = ref.original(model_id)
+    emb_o = sd["model.embed_tokens.weight"][keep].contiguous()
+    sd["model.embed_tokens.weight"] = emb
+    sd["lm_head.weight"] = emb
+    pm = build16(model_id, vocab, sd)
+    del sd
+    mods = {}
+    for name, mod in pm.named_modules():
+        prefix, last = name.rsplit(".", 1) if "." in name else ("", name)
+        page_name = {"in_proj_qkv": "qkv_proj", "in_proj_z": "z_proj"}.get(last, last)
+        if isinstance(mod, torch.nn.Linear) and name.startswith("model.layers.") and f"{prefix}.{page_name}.weight" in q4:
+            mods[name] = mod
+    numel = {n: m.weight.numel() for n, m in mods.items()}
+    NW = sum(numel.values())
+    layer_of = lambda n: int(n.split(".")[2])
+    layers = sorted({layer_of(n) for n in mods})
+    rng = np.random.default_rng(0)
+    # (Q35_BIG_NARROW=1: `cq`'s advice conversations, to hold this against it.)
+    kinds = {"teacher/advice": [[to_page[i] for i in ids] for ids, _ in ref.conversations(tok, "train", 4000, 512) if all(i in to_page for i in ids)]} if os.environ.get("Q35_BIG_NARROW") == "1" else broad(tok, "train", to_page)
+    kinds.pop("own", None)
+    pools = {}
+    for k, v in kinds.items():
+        pools.setdefault("advice" if k.startswith("teacher/") else "web code" if k.startswith("teacher-web4") else k, []).extend(v)
+    names = sorted(pools)
+    print(f"{len(mods)} matrices, {NW / 1e6:.0f}M weights; text: " + ", ".join(f"{len(pools[k])} of {k}" for k in names), flush=True)
+
+    def piece():
+        ids = pools[names[rng.integers(len(names))]]
+        ids = ids[rng.integers(len(ids))]
+        at = int(rng.integers(max(1, len(ids) - 511)))
+        return ids[at : at + 512]
+
+    calib = [piece() for _ in range(160)]
+    start = os.environ.get("Q35_BIG_START")
+    K, STEP, COL = {}, {}, {}
+    if start:
+        from safetensors import safe_open
+
+        with safe_open(start, "pt", device=str(DEV)) as f:
+            for n in mods:
+                K[n], STEP[n], COL[n] = f.get_tensor(n + ".k").to(torch.int8), f.get_tensor(n + ".row"), f.get_tensor(n + ".col")
+    else:
+        t0, ROW = time.time(), {}
+        for g0 in range(0, len(layers), 4):
+            part = [n for n in mods if layer_of(n) in layers[g0 : g0 + 4]]
+            for n in part:
+                mods[n].weight.requires_grad_(True)
+            F2 = {n: torch.zeros(mods[n].weight.shape, device=DEV) for n in part}
+            for ids in calib[:96]:
+                x = ref.ids_t(ids)
+                lg = pm(input_ids=x).logits[0].float()
+                torch.nn.functional.cross_entropy(lg[:-1], x[0, 1:], reduction="sum").backward()
+                for n in part:
+                    F2[n] += mods[n].weight.grad.float() ** 2
+                    mods[n].weight.grad = None
+            for n in part:
+                mods[n].weight.requires_grad_(False)
+                lf = (F2.pop(n) + 1e-30).log()
+                ROW[n] = torch.exp(-(lf.mean(1) - lf.mean()) / 2).clamp(0.25, 4.0)
+            torch.cuda.empty_cache()
+        print(f"row statistics from 96 pieces in {time.time() - t0:.0f} s", flush=True)
+
+        side = lambda n: 8 * sum(mods[n].weight.shape) / numel[n]
+        K, STEP, COL, t0 = {}, {}, {}, time.time()
+
+        def moments(g0):
+            """cholesky(H⁻¹) of the inputs of four layers' matrices from `g0` on."""
+            part = [n for n in mods if layer_of(n) in layers[g0 : g0 + 4]]
+            H = {}
+            hooks = [mods[n].register_forward_hook(lambda mod, inp, out, n=n: H.__setitem__(n, H.get(n, 0) + (lambda x: x.T @ x)(inp[0].detach().reshape(-1, inp[0].shape[-1]).double()))) for n in part]
+            with torch.no_grad():
+                for ids in calib:
+                    pm(input_ids=ref.ids_t(ids))
+            for h in hooks:
+                h.remove()
+            for n in part:
+                h = H.pop(n)
+                h = h + 0.01 * h.diag().mean() * torch.eye(len(h), dtype=torch.float64, device=DEV)
+                yield n, torch.linalg.cholesky(torch.linalg.inv(h), upper=True).float()
+
+        for g0 in range(0, len(layers), 4):
+            for n, u in moments(g0):
+                d = u.diag()
+                COL[n] = d / d.log().mean().exp()
+            torch.cuda.empty_cache()
+        print(f"input statistics from {len(calib)} pieces in {time.time() - t0:.0f} s", flush=True)
+        noisy = {}
+        for n, m in mods.items():
+            prefix, last = n.rsplit(".", 1)
+            noisy[n] = NoisyBig(m, ROW[n], COL[n], -(target - 0.254) * np.log(2), len(noisy))
+            setattr(pm.get_submodule(prefix), last, noisy[n])
+        A = [z.a for z in noisy.values()]
+        opt = torch.optim.Adam(A, lr=0.05, betas=(0.9, 0.99))
+        beta, t1 = None, time.time()
+        for step in range(steps):
+            for g in opt.param_groups:
+                g["lr"] = 0.05 * (0.5 + 0.5 * np.cos(np.pi * step / steps)) + 0.002
+            kls = 0.0
+            for _ in range(2):
+                x = ref.ids_t(piece())
+                with torch.no_grad():
+                    saved = {n: z.a.data.clone() for n, z in noisy.items()}
+                    for z in noisy.values():
+                        z.a.data.fill_(-30.0)
+                    lo = torch.log_softmax(pm(input_ids=x).logits[0].float(), -1)
+                    for n, z in noisy.items():
+                        z.a.data.copy_(saved[n])
+                lp = torch.log_softmax(pm(input_ids=x).logits[0].float(), -1)
+                kl = (lo.exp() * (lo - lp)).sum(-1).mean() / 2
+                kl.backward()
+                kls += kl.item()
+            with torch.no_grad():
+                rate, cnt, gsum, na = 0.0, 0.0, 0.0, {}
+                for n, z in noisy.items():
+                    na[n], r = z.active()
+                    rate += r
+                    cnt += na[n]
+                    gsum += float(z.a.grad)
+                bits = rate / NW / np.log(2) + 0.254
+                beta = max(gsum / cnt, 1e-12) if beta is None else beta * float(np.exp(0.03 * (bits - target)))
+                for n, z in noisy.items():
+                    z.a.grad -= beta * na[n]
+            opt.step()
+            opt.zero_grad(set_to_none=True)
+            with torch.no_grad():
+                for a in A:
+                    a.clamp_(-8, 2)
+            if step % 50 == 0 or step == steps - 1:
+                print(f"step {step}: KL {kls:.4f}, the noise's rate {bits:.3f} bits a weight, beta {beta:.3g} ({time.time() - t1:.0f} s, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB)", flush=True)
+        level = {n: float(z.a) for n, z in noisy.items()}
+        for n, m in mods.items():
+            prefix, last = n.rsplit(".", 1)
+            setattr(pm.get_submodule(prefix), last, m)
+        del noisy, opt, A
+        delta = 0.0
+        for _ in range(8):
+            per = {n: cq_round(mods[n].weight.float(), None, COL[n], ROW[n], 12**0.5 * np.exp(level[n]) * 2.0**delta, feedback=False, clip=127)[1] + side(n) for n in mods}
+            mean = sum(per[n] * numel[n] for n in mods) / NW
+            if abs(mean - target) < 0.005:
+                break
+            delta += mean - target
+        by = {}
+        for n, b in per.items():
+            by.setdefault(n.rsplit(".", 1)[1], []).append(b)
+        print("bits by kind: " + ", ".join(f"{k} {np.mean(v):.2f} ({min(v):.2f} to {max(v):.2f})" for k, v in sorted(by.items(), key=lambda kv: np.mean(kv[1]))), flush=True)
+        bits_of, t0 = {}, time.time()
+        for g0 in range(0, len(layers), 4):
+            for n, u in moments(g0):
+                w = mods[n].weight.float()
+                c = 12**0.5 * np.exp(level[n]) * 2.0**delta
+                _, bits, k = cq_round(w, u, COL[n], ROW[n], c, clip=127)
+                K[n], STEP[n], bits_of[n] = k.to(torch.int8), c * float(w.pow(2).mean().sqrt()) * ROW[n], bits
+                del u, w, k
+            torch.cuda.empty_cache()
+        torch.cuda.empty_cache()
+        print(f"rounded in {time.time() - t0:.0f} s", flush=True)
+    cur = {}
+    for n, m in mods.items():
+        prefix, last = n.rsplit(".", 1)
+        cur[n] = Held(K.pop(n), STEP[n], COL[n])
+        setattr(pm.get_submodule(prefix), last, cur[n])
+        m.weight = None
+    del mods
+    torch.cuda.empty_cache()
+    sd = ref.original(model_id)
+    sd["model.embed_tokens.weight"] = emb_o
+    sd["lm_head.weight"] = emb_o
+    om = build16(model_id, vocab, sd)
+    del sd
+    test = [([to_page[i] for i in ids], s) for ids, s in ref.conversations(tok, "eval", 3, 400) if all(i in to_page for i in ids)]
+
+    def bits_now():
+        return sum((entropy(m.integers().long()) + side_of[n]) * numel[n] for n, m in cur.items()) / NW
+
+    def measure(label):
+        kl, same, n, nll_o, nll_p = 0.0, 0, 0, 0.0, 0.0
+        pm.eval()
+        with torch.no_grad():
+            for ids, s in test:
+                x = ref.ids_t(ids)
+                lo = torch.log_softmax(om(input_ids=x).logits[0, s - 1 : -1].float(), -1)
+                lp = torch.log_softmax(pm(input_ids=x).logits[0, s - 1 : -1].float(), -1)
+                kl += (lo.exp() * (lo - lp)).sum().item()
+                same += (lo.argmax(-1) == lp.argmax(-1)).sum().item()
+                y = x[0, s:]
+                nll_o -= lo.gather(1, y[:, None]).sum().item()
+                nll_p -= lp.gather(1, y[:, None]).sum().item()
+                n += lo.shape[0]
+        bits = bits_now()
+        label = f"{label}: {bits:.3f} bits a weight ({bits * NW / 8e6:.0f} MB)"
+        r = {"label": label, "bits": bits, "tokens": n, "kl": kl / n, "top1": same / n, "ppl_original": float(np.exp(nll_o / n)), "ppl": float(np.exp(nll_p / n))}
+        print(f"{label}: on {n} assistant tokens of {len(test)} held-out teacher conversations, KL from the original {r['kl']:.4f}, "
+              f"the same likeliest token {r['top1']:.1%}, perplexity of the answers {r['ppl_original']:.2f} -> {r['ppl']:.2f}", flush=True)
+        r["broad"] = broad_eval(model_id, meta, pm, label, teacher=om)
+        return r
+
+    side_of = {n: 8 * sum(m.lat.shape) / numel[n] for n, m in cur.items()}
+    out = {"rounded": measure(f"continuous, learnt bits, target {target:g}")}
+    keep_dir = os.environ.get("Q35_CQ_SAVE")
+
+    def save(name, dtype=torch.int16):
+        from safetensors.torch import save_file
+
+        kept = {}
+        with torch.no_grad():
+            for n, m in cur.items():
+                kept[n + ".k"] = m.integers().to(dtype).cpu()
+                kept[n + ".row"], kept[n + ".col"] = m.row.float().cpu(), m.col.float().cpu()
+        save_file(kept, name)
+        print(f"wrote the integers and steps to {name}", flush=True)
+
+    if keep_dir and not heal_steps:
+        save(f"{keep_dir}/cq-big-{target:g}.safetensors")
+    if not heal_steps:
+        return out
+    if keep_dir and not start:
+        save(f"{keep_dir}/cq-big-{target:g}-rounded.safetensors", torch.int8)
+    torch.manual_seed(0)
+    from torch.utils.checkpoint import checkpoint
+
+    # (A layer's graph is made again on the way back: the 4B's whole graph beside both models overran 24 GB.)
+    for layer in [] if os.environ.get("Q35_BIG_WHOLE") == "1" else pm.model.layers:
+        layer.forward = lambda *a, _f=layer.forward, **kw: checkpoint(_f, *a, use_reentrant=False, **kw) if torch.is_grad_enabled() else _f(*a, **kw)
+    t1, smooth = time.time(), None
+    for step in range(heal_steps):
+        lr = heal_lr * min(1.0, (step + 1) / 50) * 0.5 * (1 + np.cos(np.pi * step / heal_steps))
+        for m in cur.values():
+            m.lr = lr
+        x = ref.ids_t(piece())
+        with torch.no_grad():
+            o = om(input_ids=x, output_hidden_states=True)
+            lo = torch.log_softmax(o.logits[0].float(), -1)
+        q = pm(input_ids=x, output_hidden_states=True, use_cache=False)  # a cache would be filled twice by the layers run again
+        lp = torch.log_softmax(q.logits[0].float(), -1)
+        kl = (lo.exp() * (lo - lp)).sum(-1).mean()
+        hid = sum(torch.nn.functional.mse_loss(a.float(), b.float()) for a, b in zip(q.hidden_states[1:], o.hidden_states[1:]))
+        (kl + hid).backward()
+        kl, hid = kl.item(), hid.item()
+        del o, q, lo, lp
+        smooth = kl if smooth is None else 0.98 * smooth + 0.02 * kl
+        if (step + 1) % 250 == 0:
+            print(f"heal step {step + 1}: KL {smooth:.4f}, hidden {hid:.4f} ({time.time() - t1:.0f} s, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB)", flush=True)
+        if keep_dir and (step + 1) % 5000 == 0 and step + 1 < heal_steps:
+            for m in cur.values():
+                m.lr = None
+            save(f"{keep_dir}/cq-big-{target:g}-healed.safetensors")
+    for m in cur.values():
+        m.lr = None
+    out["healed"] = measure(f"continuous, learnt bits, target {target:g}, healed {heal_steps} steps at lr {heal_lr:g}")
+    if keep_dir:
+        save(f"{keep_dir}/cq-big-{target:g}-healed.safetensors")
     return out
 
 
@@ -1068,7 +1525,8 @@ def cq_ref(model_id, page_path, cq_path, test_in, test_out, model_file=None):
                 sd[n + ".weight"] = f.get_tensor(key).float() * f.get_tensor(n + ".row")[:, None] * f.get_tensor(n + ".col")[None, :]
     pm = ref.build(model_id, vocab, sd)
     del sd
-    r = evaluate_state(model_id, meta, None, f"the page's model with {os.path.basename(cq_path)}", pm=pm)
+    # (Q35_REF_ALONE=1: a 4B at 32 bits leaves the card no room for the original beside it.)
+    r = {} if os.environ.get("Q35_REF_ALONE") == "1" else evaluate_state(model_id, meta, None, f"the page's model with {os.path.basename(cq_path)}", pm=pm)
     test = json.load(open(test_in))
     for c in test["cases"]:
         c["logits"] = [round(float(x), 5) for x in ref.last_logits(pm, c["ids"])]
@@ -1080,6 +1538,164 @@ def cq_ref(model_id, page_path, cq_path, test_in, test_out, model_file=None):
     json.dump(test, open(test_out, "w"))
     print(f"wrote {test_out}")
     return r
+
+
+BROAD = [("data/teacher/" + d, 1500) for d in ref.DOMAINS + ["smalltalk", "tech", "writing", "ww2"]] + [("data/teacher-web4/" + d, 3000) for d in ["html", "css", "js"]] + [("data/domains/general", 6000), ("data/domains/chitchat", 3000)]
+
+
+def broad(tok, split, to_page, per=None):
+    """Text of many kinds for healing and for measuring, as {kind: [page ids]}: the teacher's answers on every
+    domain, web code with its follow-ups, general requests, multi-turn chit-chat, the model's own thinking, and plain
+    text. Where the page's vocabulary lacks a token the text is cut there, and pieces of 24 tokens or more kept."""
+    def pieces(ids):
+        out, run = [], []
+        for i in ids[:4096] + [-1]:
+            if i in to_page:
+                run.append(to_page[i])
+            else:
+                if len(run) >= 24:
+                    out.append(run)
+                run = []
+        return out
+
+    def chat(m, think=""):
+        t = ""
+        for x in m:
+            t += f"<|im_start|>{x['role']}\n" + (f"<think>\n{think}\n</think>\n\n" if x["role"] == "assistant" else "") + x["content"] + "<|im_end|>\n"
+        return t[:-1]
+
+    texts = {}
+    for folder, n in BROAD:
+        with open(f"{folder}/{split}.jsonl") as f:
+            texts[folder.split("/", 1)[1]] = [chat(json.loads(l)["messages"]) for l in f.readlines()[: per or n]]
+    th = []
+    for name in sorted(os.listdir("runs/answers/wsp")):
+        if "think" in name:
+            for l in open(f"runs/answers/wsp/{name}"):
+                r = json.loads(l)
+                if r.get("think_closed") and r.get("thinking"):
+                    th.append(chat([{"role": "user", "content": r["question"]}, {"role": "assistant", "content": r["answer"]}], r["thinking"].strip()))
+    cut = len(th) * 9 // 10
+    texts["thinking"] = (th[:cut] if split == "train" else th[cut:])[: per or len(th)]
+    # (Q35_CQ_HEAL_OWN=<folder>: the model's own replies, pack-answer's files, sampled at temperature 1.)
+    own = os.environ.get("Q35_CQ_HEAL_OWN") if split == "train" else None
+    if own:
+        texts["own"] = [chat([{"role": "user", "content": r["question"]}, {"role": "assistant", "content": r["answer"]}], (r.get("thinking") or "").strip())
+                        for name in sorted(os.listdir(own)) for r in map(json.loads, open(f"{own}/{name}"))]
+    if split == "train":
+        with open("data/real_train.txt", errors="ignore") as f:
+            raw = f.read(24_000_000)
+        texts["plain text"] = [raw[i : i + 3000] for i in range(0, len(raw) - 3000, 3000)][: per or 6000]
+    else:
+        raw = "".join(open(f"data/{n}_eval.txt", errors="ignore").read() for n in ["general", "prose", "code"])
+        texts["plain text"] = [raw[i : i + 3000] for i in range(0, len(raw) - 3000, len(raw) // (per or 30))][: per or 30]
+    out = {}
+    for kind, tt in texts.items():
+        out[kind] = [p for ids in tok(tt, add_special_tokens=False)["input_ids"] for p in pieces(ids)]
+    return out
+
+
+def broad_eval(model_id, meta, pm, label, per=12, limit=400, teacher=None):
+    """KL from the original at every position of held-out text of each of `broad`'s kinds (`teacher`: the original
+    already built on the page's vocabulary)."""
+    from transformers import AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(model_id)
+    keep = meta["original_ids"]
+    to_page = {int(o): i for i, o in enumerate(keep)}
+    keep_t = torch.from_numpy(keep).to(DEV)
+    sets = broad(tok, "eval", to_page, per)
+    om = teacher or ref.original_model(model_id, len(tok))
+    res, tot = {}, np.zeros(3)
+    with torch.no_grad():
+        for kind, convs in sets.items():
+            a = np.zeros(3)
+            for ids in convs[:per]:
+                ids = ids[:limit]
+                lo = torch.log_softmax(om(input_ids=ref.ids_t(ids)).logits[0].float() if teacher else om(input_ids=keep_t[torch.tensor(ids, device=DEV)][None]).logits[0].float()[:, keep_t], -1)
+                lp = torch.log_softmax(pm(input_ids=ref.ids_t(ids)).logits[0].float(), -1)
+                a += [(lo.exp() * (lo - lp)).sum().item(), (lo.argmax(-1) == lp.argmax(-1)).sum().item(), len(ids)]
+            res[kind] = {"kl": a[0] / a[2], "top1": a[1] / a[2], "tokens": int(a[2])}
+            tot += a
+    del om
+    if DEV.type == "cuda":
+        torch.cuda.empty_cache()
+    group = lambda pre: [v for k, v in res.items() if k.startswith(pre)]
+    said = {"advice domains": [res["teacher/" + d] for d in ref.DOMAINS], "other topics": [res["teacher/" + d] for d in ["smalltalk", "tech", "writing", "ww2"]], "web code": group("teacher-web4"), "general requests": [res["domains/general"]], "chit-chat": [res["domains/chitchat"]], "thinking": [res["thinking"]], "plain text": [res["plain text"]]}
+    line = "; ".join(f"{k} {np.mean([v['kl'] for v in vs]):.3f} ({100 * np.mean([v['top1'] for v in vs]):.1f}%)" for k, vs in said.items())
+    print(f"{label}, broad text ({int(tot[2])} tokens): KL {tot[0] / tot[2]:.4f}, the same likeliest token {100 * tot[1] / tot[2]:.1f}%; by kind, KL (same token): {line}", flush=True)
+    return {"kl": tot[0] / tot[2], "top1": tot[1] / tot[2], "kinds": res}
+
+
+def cq_broad(model_id, page_path, cq_path):
+    """A `cq` file's model (or, with `-`, the page's own) measured on the broad held-out text."""
+    from safetensors import safe_open
+
+    meta, page = ref.read_page(page_path)
+    sd = ref.page_state(meta, page)
+    if cq_path != "-":
+        with safe_open(cq_path, "pt") as f:
+            for key in f.keys():
+                if key.endswith(".k"):
+                    sd[key[:-2] + ".weight"] = f.get_tensor(key).float() * f.get_tensor(key[:-2] + ".row")[:, None] * f.get_tensor(key[:-2] + ".col")[None, :]
+    pm = ref.build(model_id, meta["config"]["vocab_size"], sd)
+    return broad_eval(model_id, meta, pm, os.path.basename(cq_path) if cq_path != "-" else "the page's 4-bit model")
+
+
+def cq_embed(model_id, page_path, cq_path, targets="4,3,2"):
+    """The vocabulary table (the embedding, which is also the output layer) as `cq` integers at each of `targets`
+    bits a weight, in the page's model with a `cq` file's matrices: its columns' steps from the output layer's
+    inputs, its rows' from the loss's sensitivity to each token's row. Not healed."""
+    from safetensors import safe_open
+    from transformers import AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(model_id)
+    meta, page = ref.read_page(page_path)
+    vocab, keep = meta["config"]["vocab_size"], meta["original_ids"]
+    to_page = {int(o): i for i, o in enumerate(keep)}
+    sd = ref.page_state(meta, page)
+    with safe_open(cq_path, "pt") as f:
+        for key in f.keys():
+            if key.endswith(".k"):
+                n = key[:-2]
+                sd[n + ".weight"] = f.get_tensor(key).float() * f.get_tensor(n + ".row")[:, None] * f.get_tensor(n + ".col")[None, :]
+    pm = ref.build(model_id, vocab, sd)
+    del sd
+    for p in pm.parameters():
+        p.requires_grad_(False)
+    emb = pm.model.embed_tokens
+    W = emb.weight.detach().clone()
+    convs = [[to_page[i] for i in ids] for ids, _ in ref.conversations(tok, "train", 26, 512) if all(i in to_page for i in ids)][:96]
+    H = [0]
+    hook = pm.lm_head.register_forward_pre_hook(lambda mod, inp: H.__setitem__(0, H[0] + (lambda x: x.T @ x)(inp[0].detach().reshape(-1, inp[0].shape[-1]).double())))
+    emb.weight.requires_grad_(True)
+    F2 = torch.zeros_like(W)
+    for ids in convs:
+        x = ref.ids_t(ids)
+        lg = pm(input_ids=x).logits[0].float()
+        torch.nn.functional.cross_entropy(lg[:-1], x[0, 1:], reduction="sum").backward()
+        F2 += emb.weight.grad**2
+        emb.weight.grad = None
+    hook.remove()
+    emb.weight.requires_grad_(False)
+    h = H[0] + 0.01 * H[0].diag().mean() * torch.eye(len(H[0]), dtype=torch.float64, device=DEV)
+    U = torch.linalg.cholesky(torch.linalg.inv(h), upper=True).float()
+    col = U.diag() / U.diag().log().mean().exp()
+    lf = (F2 + 1e-30).log()
+    row = torch.exp(-(lf.mean(1) - lf.mean()) / 2).clamp(0.25, 4.0)
+    out = [evaluate_state(model_id, meta, None, f"{os.path.basename(cq_path)}, the vocabulary table as the page has it ({W.numel() / 1e6:.0f}M weights)", pm=pm)]
+    for t in [float(t) for t in targets.split(",")]:
+        lo, hi = 0.01, 64.0
+        for _ in range(12):
+            c = (lo * hi) ** 0.5
+            lo, hi = (c, hi) if cq_round(W, U, col, row, c, feedback=False, clip=127)[1] > t else (lo, c)
+        q, e, _ = cq_round(W, U, col, row, c, clip=127)
+        emb.weight.copy_(q)
+        pm.lm_head.weight.copy_(q)
+        r = evaluate_state(model_id, meta, None, f"the vocabulary table at {e:.2f} bits a weight ({(e + 16 / W.shape[1]) * W.numel() / 8e6:.0f} MB)", pm=pm)
+        r["bits"] = e
+        out.append(r)
+    return out
 
 
 def main():
@@ -1094,10 +1710,16 @@ def main():
         r = heal(*args[:5])
     elif cmd == "littlebit":
         r = littlebit(*args[:7])
+    elif cmd == "cq-broad":
+        r = cq_broad(*args[:3])
+    elif cmd == "cq-embed":
+        r = cq_embed(*args[:4])
     elif cmd == "cq-ref":
         r = cq_ref(*args[:6])
     elif cmd == "cq":
         r = cq(*args[:6])
+    elif cmd == "cq-big":
+        r = cq_big(*args[:6])
     elif cmd == "recover":
         r = recover(*args[:8])
     else:

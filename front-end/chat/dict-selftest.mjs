@@ -22,7 +22,7 @@ const put = (bytes) => {
   return at;
 };
 
-const pool = data.subarray(base + shared.offset, base + shared.offset + shared.dictionaries * 4096 * 9);
+const pool = data.subarray(base + shared.offset, base + shared.offset + shared.dictionaries * 4096 * 10);
 const [poolSyms, poolLens] = [put(pool.subarray(0, shared.dictionaries * 4096 * 8)), put(pool.subarray(shared.dictionaries * 4096 * 8))];
 
 function integers(b) {
@@ -32,7 +32,8 @@ function integers(b) {
   const st = u(16);
   const [from, syms, lens] = own ? [b, u(5), u(6)] : [pool, 0, shared.dictionaries * 4096 * 8];
   const k = new Int16Array(n * d);
-  const tmp = new Int8Array(d + 16);
+  const zeros = lens + 4096 * (own ? u(3) : shared.dictionaries);
+  const tmp = new Int8Array(d + 512);
   for (let o = 0; o < n; o++) {
     const g = b[gid + o];
     let p = codes + b.readUInt32LE(rows + 4 * o);
@@ -40,6 +41,9 @@ function integers(b) {
       for (let c = 0; c < d / st; p += 3) {
         const w = b.readUInt32LE(p);
         for (const v of [w & 0xfff, (w >>> 12) & 0xfff]) {
+          const z = from[zeros + g * 4096 + v];
+          tmp.fill(0, c, c + z);
+          c += z;
           for (let j = 0; j < 8; j++) tmp[c + j] = from.readInt8(syms + (g * 4096 + v) * 8 + j);
           c += from[lens + g * 4096 + v];
         }

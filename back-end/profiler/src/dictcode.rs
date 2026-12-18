@@ -11,6 +11,7 @@ use std::path::Path;
 pub const MAGIC: u32 = 0x3251_4344;
 const D: usize = 4096;
 const S: usize = 8;
+const ZEROS: usize = 240;
 const HEADER: usize = 20;
 const LANES: usize = 16;
 
@@ -23,6 +24,7 @@ fn streams(d: usize) -> usize {
 struct Dict {
     syms: Vec<[i8; S]>,
     len: Vec<u8>,
+    skip: Vec<u8>,
     child: Vec<i32>,
     ns: usize,
     r: i32,
@@ -43,17 +45,18 @@ impl Ord for Cand {
 }
 
 /// Every single value, then the likeliest string (the product of its values' chances `p`) whose prefix is in,
-/// until the dictionary is full.
+/// until the dictionary is full. A string is a run of zeros (`skip`, up to ZEROS) and then up to S values.
 fn build(p: &[f64], r: i32) -> Dict {
     let ns = p.len();
     let mut ord: Vec<usize> = (0..ns).filter(|&s| p[s] > 0.0).collect();
     ord.sort_by(|&a, &b| p[b].total_cmp(&p[a]));
-    let (mut syms, mut len, mut prob) = (vec![[0i8; S]; D], vec![0u8; D], vec![0f64; D]);
+    let (mut syms, mut len, mut skip, mut prob) = (vec![[0i8; S]; D], vec![0u8; D], vec![0u8; D], vec![0f64; D]);
     let mut child = vec![-1i32; D * ns];
     let mut heap = BinaryHeap::new();
     for s in 0..ns {
         syms[s][0] = (s as i32 - r) as i8;
         len[s] = 1;
+        skip[s] = (s as i32 == r) as u8;
         prob[s] = p[s];
         if p[s] > 0.0 && !ord.is_empty() {
             heap.push(Cand(p[s] * p[ord[0]], s as u32, 0));
@@ -66,21 +69,30 @@ fn build(p: &[f64], r: i32) -> Dict {
         dn += 1;
         let s = ord[rank];
         syms[e] = syms[parent];
-        syms[e][len[parent] as usize] = (s as i32 - r) as i8;
-        len[e] = len[parent] + 1;
+        (skip[e], len[e]) = (skip[parent], len[parent] + 1);
+        if s as i32 == r && skip[parent] == len[parent] {
+            skip[e] += 1;
+        } else {
+            syms[e][(len[parent] - skip[parent]) as usize] = (s as i32 - r) as i8;
+        }
         prob[e] = pr;
         child[parent * ns + s] = e as i32;
         if rank + 1 < ord.len() {
             heap.push(Cand(prob[parent] * p[ord[rank + 1]], parent as u32, rank as u32 + 1));
         }
-        if (len[e] as usize) < S {
+        if if skip[e] == len[e] { (len[e] as usize) < ZEROS } else { ((len[e] - skip[e]) as usize) < S } {
             heap.push(Cand(prob[e] * p[ord[0]], e as u32, 0));
         }
     }
     for e in dn..D {
         len[e] = 1;
     }
-    Dict { syms, len, child, ns, r }
+    Dict { syms, len, skip, child, ns, r }
+}
+
+/// Each entry's values after its zeros, then (a second table) each entry's zeros.
+fn lens_of(dicts: &[Dict]) -> Vec<u8> {
+    dicts.iter().flat_map(|x| x.len.iter().zip(&x.skip).map(|(l, z)| l - z)).chain(dicts.iter().flat_map(|x| x.skip.iter().copied())).collect()
 }
 
 fn row_entropy(w: &[i16]) -> f64 {
@@ -153,7 +165,7 @@ fn encode(k: &[i16], n: usize, d: usize, row: &[f32], col: &[f32], dicts: &[Dict
             while c < end {
                 starts.push(c as u16);
                 let (mut node, mut l) = ((clip(w[c]) + r) as usize, 1);
-                while c + l < end && l < S {
+                while c + l < end {
                     let nx = x.child[node * x.ns + (clip(w[c + l]) + r) as usize];
                     if nx < 0 {
                         break;
@@ -207,7 +219,7 @@ fn encode(k: &[i16], n: usize, d: usize, row: &[f32], col: &[f32], dicts: &[Dict
     let fl = |v: &[f32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
     if own {
         put(5, &dicts.iter().flat_map(|x| x.syms.iter().flat_map(|s| s.map(|b| b as u8))).collect::<Vec<u8>>(), &mut out);
-        put(6, &dicts.iter().flat_map(|x| x.len.iter().copied()).collect::<Vec<u8>>(), &mut out);
+        put(6, &lens_of(dicts), &mut out);
     }
     put(7, &gid, &mut out);
     put(8, &le(&row_off), &mut out);
@@ -218,7 +230,7 @@ fn encode(k: &[i16], n: usize, d: usize, row: &[f32], col: &[f32], dicts: &[Dict
     put(13, &fl(col), &mut out);
     put(17, &seg, &mut out);
     put(18, &lane_at, &mut out);
-    (head[16], head[19]) = (st as u32, if lanes > 1 { 17 } else { 0 });
+    (head[16], head[19]) = (st as u32, if lanes > 1 { 18 } else { 1 });
     while out.len() % 8 != 0 {
         out.push(0);
     }
@@ -301,12 +313,12 @@ pub fn unpack(b: &[u8], pool: Option<(&[u8], &[u8])>) -> Result<(Vec<i16>, usize
     let (syms, len, gid, rows, codes, eoff, esc) = (u32_at(b, 5), u32_at(b, 6), u32_at(b, 7), u32_at(b, 8), u32_at(b, 9), u32_at(b, 10), u32_at(b, 11));
     let mut out = vec![0i16; n * d];
     let (st, seg) = (u32_at(b, 16), u32_at(b, 17));
-    let mut tmp = vec![0i8; d + 2 * S];
+    let mut tmp = vec![0i8; d + 2 * (S + ZEROS)];
     for o in 0..n {
         let g = b[gid + o] as usize;
-        let (sy, ln) = match pool {
-            Some((sy, ln)) if u32_at(b, 3) == 0 => (&sy[g * D * S..], &ln[g * D..]),
-            _ => (&b[syms + g * D * S..], &b[len + g * D..]),
+        let (sy, ln, zs) = match pool {
+            Some((sy, ln)) if u32_at(b, 3) == 0 => (&sy[g * D * S..], &ln[g * D..], &ln[ln.len() / 2 + g * D..]),
+            _ => (&b[syms + g * D * S..], &b[len + g * D..], &b[len + (u32_at(b, 3) + g) * D..]),
         };
         let mut p = codes + u32_at(&b[rows..], o);
         let y = &mut out[o * d..(o + 1) * d];
@@ -316,6 +328,9 @@ pub fn unpack(b: &[u8], pool: Option<(&[u8], &[u8])>) -> Result<(Vec<i16>, usize
                 let w = u32::from_le_bytes(b[p..p + 4].try_into().unwrap());
                 p += 3;
                 for v in [(w & 0xfff) as usize, (w >> 12 & 0xfff) as usize] {
+                    let z = zs[v] as usize;
+                    tmp[c..c + z].fill(0);
+                    c += z;
                     for j in 0..S {
                         tmp[c + j] = sy[v * S + j] as i8;
                     }
@@ -607,7 +622,7 @@ pub fn pack_file(codes: &Path, out: &Path, only: Option<&str>, shared: usize, pa
     } else {
         dicts.iter().flat_map(|x| x.syms.iter().flat_map(|s| s.map(|b| b as u8))).collect()
     };
-    let pool_lens: Vec<u8> = dicts.iter().flat_map(|x| x.len.iter().copied()).collect();
+    let pool_lens: Vec<u8> = lens_of(&dicts);
     let work = std::sync::Mutex::new(mats.iter().enumerate().collect::<Vec<_>>());
     let done = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|s| {
@@ -680,7 +695,7 @@ pub fn pack_file(codes: &Path, out: &Path, only: Option<&str>, shared: usize, pa
             vec![("fq.books".into(), "u8", pool_syms.clone())]
         } else {
             // (`dq.gpu`: each string with its length beside it, four words, so the GPU reads both in one place.)
-            let joint: Vec<u8> = pool_syms.chunks_exact(S).zip(&pool_lens).flat_map(|(s, &l)| s.iter().copied().chain((l as u32).to_le_bytes()).chain([0; 4])).collect();
+            let joint: Vec<u8> = pool_syms.chunks_exact(S).zip(pool_lens.iter().zip(&pool_lens[pool_lens.len() / 2..])).flat_map(|(s, (&l, &z))| s.iter().copied().chain((l as u32).to_le_bytes()).chain((z as u32).to_le_bytes())).collect();
             vec![("dq.syms".into(), "u8", pool_syms.clone()), ("dq.lens".into(), "u8", pool_lens.clone()), ("dq.gpu".into(), "u8", joint)]
         };
         // For the GPU, which multiplies the codes as they are: the column steps where a matrix's input is made, in

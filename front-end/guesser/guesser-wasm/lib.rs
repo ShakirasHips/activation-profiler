@@ -202,7 +202,7 @@ unsafe fn dq(m: &Mat, i: usize) -> usize {
     unsafe { *(m.q as *const u32).add(i) as usize }
 }
 
-/// Row `o` of a packed matrix as int8 at `tmp` (room for d + 16): a code word copies its entry's 8 values and moves
+/// Row `o` of a packed matrix as int8 at `tmp` (room for d + 528): a code word copies its entry's 8 values and moves
 /// on by the entry's length. The integers beyond the dictionary's range are 0 here (`matvec_rows_d` and `dq_unpack`
 /// add them from their list). The dictionaries are the matrix's own, or the file's shared ones in `s` (the strings)
 /// and `t` (their lengths).
@@ -215,6 +215,22 @@ unsafe fn dq_row(m: &Mat, o: usize, tmp: *mut i8) {
         let (sy, ln) = (syms.add(g * 4096 * 8), lens.add(g * 4096));
         let mut p = b.add(dq(m, 9) + *(b.add(dq(m, 8)) as *const u32).add(o) as usize);
         let (mut c, end) = (tmp, tmp.add(m.d));
+        // Layouts 1 and 18: an entry is a run of zeros (a second table after the lengths) and then its 8 values.
+        if dq(m, 19) % 17 == 1 {
+            let zs = ln.add(4096 * if dq(m, 3) == 0 { 16 } else { dq(m, 3) });
+            core::ptr::write_bytes(tmp, 0, m.d);
+            while c < end {
+                let w = (p as *const u32).read_unaligned();
+                p = p.add(3);
+                let (v0, v1) = ((w & 0xfff) as usize, (w >> 12 & 0xfff) as usize);
+                c = c.add(*zs.add(v0) as usize);
+                (c as *mut u64).write_unaligned((sy.add(v0 * 8) as *const u64).read_unaligned());
+                c = c.add(*ln.add(v0) as usize + *zs.add(v1) as usize);
+                (c as *mut u64).write_unaligned((sy.add(v1 * 8) as *const u64).read_unaligned());
+                c = c.add(*ln.add(v1) as usize);
+            }
+            return;
+        }
         while c < end {
             let w = (p as *const u32).read_unaligned();
             p = p.add(3);
@@ -237,7 +253,7 @@ unsafe fn matvec_rows_d(m: &Mat, xq: *const i16, xs: *const f32, xf: *const f32,
         let b = m.q;
         let (esc_off, esc) = (b.add(dq(m, 10)) as *const u32, b.add(dq(m, 11)) as *const u16);
         let gain = b.add(dq(m, 12)) as *const f32;
-        let mut tmp = vec![0i8; d + 16];
+        let mut tmp = vec![0i8; d + 528];
         for o in o0..o1 {
             dq_row(m, o, tmp.as_mut_ptr());
             let w = tmp.as_ptr() as *const v128;
@@ -2179,7 +2195,7 @@ pub extern "C" fn input(words: usize) -> *mut u32 {
 pub unsafe extern "C" fn dq_unpack(out: *mut i8) -> u32 {
     let w = &state().input;
     let m = Mat { bits: w[0], q: w[1] as *const u8, s: w[2] as *const u8, n: w[3] as usize, d: w[4] as usize, t: w[5] as *const f32 };
-    let (mut tmp, mut over) = (vec![0i8; m.d + 16], 0);
+    let (mut tmp, mut over) = (vec![0i8; m.d + 528], 0);
     unsafe {
         let (esc_off, esc) = (m.q.add(dq(&m, 10)) as *const u32, m.q.add(dq(&m, 11)) as *const u16);
         for o in 0..m.n {

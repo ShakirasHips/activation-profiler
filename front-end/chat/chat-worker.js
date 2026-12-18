@@ -500,6 +500,8 @@ const ASKED_BY_NAME = new Set([DOCS, 'svg']);
 // models (base.json's `others`) has its own (router.json's `models`, from pack-publish --model-packs; none, none).
 function ownPackages() {
   if (!base?.chosen) return null;
+  // (`own: false`: another file of a model with packages, which were trained on the 4-bit one.)
+  if (base.own === false) return {};
   return routerInfo?.models?.[base.model] ?? {};
 }
 
