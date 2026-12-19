@@ -2190,6 +2190,11 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   44.6% on the broad test (KL 1.84; web code 26.4%, advice 49.8%) and 44.5% on the advice test. So a whole run ends
   about where the old one did, each better on the text it saw: the larger step is worth a lot early and little at
   the end, and half a bit a weight stays under half the original's words by this method.
+  *On its own writing, at a step that moves* (2026-12-20; from that 0.8B file, 3,000 steps at lr 1e-4, bits held,
+  free numbers learning, which a start file now hands on): of 119 replies 40 end in a loop from the start file, 42
+  after 3,000 steps on the text alone (48.9% on the broad test), and 98 after 3,000 with half the pieces its own
+  continuations (48.4%; the repeated share 28% -> 60%). The original, shown the student's repeating text, predicts
+  more of the same, and matching it teaches the student to repeat. Dropped.
   *Rotating the residual stream* (2026-12-20, the user: "a way you can alter the weights of the program to get a
   better density"; `cq-rot`, `Q35_BIG_ROT`): an orthogonal Q on the stream (readers `W diag(1+g) Q`, writers `Q^T W`,
   the table `E Q` going in and `E diag(1+g) Q` coming out, so the head is untied) leaves the model's outputs as they

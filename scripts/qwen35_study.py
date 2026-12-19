@@ -1570,8 +1570,14 @@ def cq_big(model_id, page_path, target, steps=400, heal_steps=0, heal_lr=2e-5):
     free = {}
     if os.environ.get("Q35_BIG_FREE") == "1":
         assert pm.lm_head.weight is pm.model.embed_tokens.weight
+        kept = {}
+        if start:
+            with safe_open(start, "pt", device=str(DEV)) as f:
+                kept = {n: f.get_tensor(n) for n in f.keys() if not n.endswith((".k", ".row", ".col"))}
         for n, p in pm.named_parameters():
             if n == "model.embed_tokens.weight" or (p.ndim == 1 and "norm" in n):
+                if n in kept:
+                    p.data.copy_(kept[n])
                 p.requires_grad_(True)
                 free[n] = [p, p.detach().float().clone(), None, 2e-5 if p.ndim == 2 else 1e-4]
         print(f"learning too: {len(free)} tensors, {sum(f[0].numel() for f in free.values()) / 1e6:.0f}M numbers, and the steps", flush=True)
