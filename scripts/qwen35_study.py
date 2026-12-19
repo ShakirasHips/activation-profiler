@@ -1698,6 +1698,156 @@ def cq_embed(model_id, page_path, cq_path, targets="4,3,2"):
     return out
 
 
+def cq_loop(model_id, page_path, cq_path, out_dir, n_prompts=120, max_new=400, temp=0.3):
+    """The loop edit (direction_edit.py) on a `cq` file's model: its own replies without thinking, where they start
+    repeating against the tokens before, the direction and the MLP neurons writing it at each layer, and whether the
+    edit stops held-out prompts' replies repeating (the same seeds) and what it costs on the broad text."""
+    import direction_edit as de
+    from safetensors import safe_open
+    from safetensors.torch import load_file, save_file
+    from transformers import AutoTokenizer
+
+    n_prompts, max_new, temp, W = int(n_prompts), int(max_new), float(temp), 64
+    os.makedirs(out_dir, exist_ok=True)
+    tok = AutoTokenizer.from_pretrained(model_id)
+    meta, emb, _ = page_light(page_path)
+    vocab, keep = meta["config"]["vocab_size"], torch.from_numpy(meta["original_ids"])
+    to_page = {int(o): i for i, o in enumerate(meta["original_ids"])}
+    sd = ref.original(model_id)
+    emb_o = sd["model.embed_tokens.weight"][keep].contiguous()
+    sd["model.embed_tokens.weight"] = emb
+    sd["lm_head.weight"] = emb
+    with safe_open(cq_path, "pt") as f:
+        for key in f.keys():
+            if key.endswith(".k"):
+                n = key[:-2]
+                assert n + ".weight" in sd, n
+                sd[n + ".weight"] = (f.get_tensor(key).float() * f.get_tensor(n + ".row").float()[:, None] * f.get_tensor(n + ".col").float()[None, :]).to(torch.bfloat16)
+    pm = build16(model_id, vocab, sd)
+    del sd
+    end = to_page[tok.convert_tokens_to_ids("<|im_end|>")]
+    folders = ["teacher-web4/html", "teacher-web4/css", "teacher-web4/js", "domains/general", "teacher/tech", "teacher/cooking", "teacher/finance", "teacher/writing"]
+    qs = []
+    for i in range(n_prompts):
+        fo = folders[i % len(folders)]
+        m = json.loads(open(f"data/{fo}/eval.jsonl").readlines()[i // len(folders)])["messages"]
+        q = next(x["content"] for x in m if x["role"] == "user")
+        ids = tok(f"<|im_start|>user\n{q}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n", add_special_tokens=False)["input_ids"]
+        if len(ids) <= 300 and all(t in to_page for t in ids):
+            qs.append({"kind": fo, "question": q, "prompt": [to_page[t] for t in ids], "test": len(qs) % 4 == 0})
+
+    @torch.no_grad()
+    def write(prompt, seed):
+        g = torch.Generator(device=DEV).manual_seed(seed)
+        out, past, x = [], None, ref.ids_t(prompt)
+        for _ in range(max_new):
+            r = pm(input_ids=x, past_key_values=past, use_cache=True)
+            past = r.past_key_values
+            pr = torch.softmax(r.logits[0, -1].float() / temp, -1)
+            top = torch.topk(pr, 20)
+            t = int(top.indices[torch.multinomial(top.values, 1, generator=g)])
+            if t == end:
+                break
+            out.append(t)
+            x = ref.ids_t([t])
+        return out
+
+    def windows(ids):
+        rep = de.repeats(ids)
+        pref = np.concatenate([[0], np.cumsum(rep)])
+        share = lambda a, b: (pref[b] - pref[a]) / max(1, b - a)
+        for p in range(W, len(ids) - W):
+            if share(p, p + W) >= 0.9:
+                return (p - W, p) if share(p - W, p) <= 0.3 else None
+        return None
+
+    def told(replies):
+        rs = [de.repeats(r) for r in replies]
+        loop = sum(len(r) >= 2 * W and np.mean(r[-W - 8 : -8]) >= 0.5 for r in rs)
+        ended = sum(len(r) < max_new for r in replies)
+        return {"replies": len(replies), "end in a loop": int(loop), "end by themselves": int(ended), "repeated share": float(np.mean([np.mean(r) if r else 0 for r in rs])),
+                "distinct": float(np.mean([len(set(r)) / max(1, len(r)) for r in replies]))}
+
+    def generate(which, name):
+        path = f"{out_dir}/{name}.jsonl"
+        if not os.path.exists(path):
+            with open(path, "w") as f:
+                for k, q in enumerate(which):
+                    ids = write(q["prompt"], k)
+                    f.write(json.dumps({"kind": q["kind"], "question": q["question"], "test": q["test"], "ids": ids, "text": tok.decode(keep[ids])}) + "\n")
+                    f.flush()
+        return [json.loads(l)["ids"] for l in open(path)]
+
+    t0 = time.time()
+    base = generate(qs, "replies")
+    out = {"prompts": len(qs), "all": told(base), "test before": told([r for r, q in zip(base, qs) if q["test"]])}
+    print(f"{len(qs)} prompts, {time.time() - t0:.0f} s: {out['all']}; the held-out quarter {out['test before']}", flush=True)
+    pairs = []
+    for q, r in zip(qs, base):
+        w = windows(r)
+        if w:
+            n0 = len(q["prompt"])
+            pairs.append({"ids": q["prompt"] + r[: w[1] + W], "good": n0 + w[0], "bad": n0 + w[1], "test": q["test"]})
+    fit, held = [p for p in pairs if not p["test"]], [p for p in pairs if p["test"]]
+    print(f"{len(pairs)} replies start repeating after {W} tokens that don't: {len(fit)} to fit, {len(held)} held out", flush=True)
+    rec = de.Recorder(pm)
+    with torch.no_grad():
+        for p in fit:
+            rec.spans = {"good": (p["good"], p["good"] + W), "bad": (p["bad"], p["bad"] + W)}
+            pm.model(input_ids=ref.ids_t(p["ids"]))
+    rec.remove()
+    tot, L, dirs, rows = W * len(fit), len(pm.model.layers), {}, []
+    down = lambda i: pm.model.layers[i].mlp.down_proj
+    for i in range(L):
+        diff = (rec.res[(i, "bad")] - rec.res[(i, "good")]) / tot
+        u = (diff / diff.norm()).float()
+        dact = ((rec.act[(i, "bad")] - rec.act[(i, "good")]) / tot).float()
+        contrib = (dact * (u @ down(i).weight.detach().float())).cpu()
+        dirs[f"u.{i}"], dirs[f"contrib.{i}"] = u.cpu().contiguous(), contrib.contiguous()
+        rows.append({"layer": i, "contrast": diff.norm().item(), "mlp_along": contrib.sum().item(), "top64_along": torch.topk(contrib, 64).values.sum().item()})
+        print(f"layer {i:2d}: contrast {rows[-1]['contrast']:.3f}, MLP along u {rows[-1]['mlp_along']:.4f}, top 64 {rows[-1]['top64_along']:.4f}", flush=True)
+    save_file(dirs, f"{out_dir}/directions.safetensors")
+    out["layers"] = rows
+    order = [r["layer"] for r in sorted(rows, key=lambda r: -r["top64_along"])]
+    orig = {i: down(i).weight.detach().clone() for i in range(L)}
+
+    def put(layers, k, alpha, seed=None):
+        for i in range(L):
+            down(i).weight.copy_(orig[i])
+        if layers:
+            for i, w in de.edits(dirs, layers, k, alpha, lambda i: orig[i].float().cpu(), random_seed=seed).items():
+                down(i).weight.copy_(w.to(DEV, torch.bfloat16))
+
+    def logp():
+        g, b = [], []
+        for p in held:
+            lp = de.window_logp(pm, p["ids"], {"good": (p["good"], p["good"] + W), "bad": (p["bad"], p["bad"] + W)}, DEV)
+            g.append(lp["good"])
+            b.append(lp["bad"])
+        return float(np.mean(g)), float(np.mean(b))
+
+    sd = ref.original(model_id)
+    sd["model.embed_tokens.weight"] = emb_o
+    sd["lm_head.weight"] = emb_o
+    om = build16(model_id, vocab, sd)
+    del sd
+    testq = [q for q in qs if q["test"]]
+    g0, b0 = logp()
+    out["broad"] = broad_eval(model_id, meta, pm, "unedited", teacher=om)
+    out["edits"] = []
+    with torch.no_grad():
+        for name, layers, k, alpha, seed in [("top2-a4", order[:2], 64, 4, None), ("top2-a6", order[:2], 64, 6, None), ("top4-a4", order[:4], 64, 4, None), ("top2-all-a4", order[:2], 0, 4, None), ("random-a6", order[:2], 64, 6, 1)]:
+            put(layers, k, alpha, seed)
+            g, b = logp()
+            r = {"name": name, "layers": layers, "k": k, "alpha": alpha, "productive": g - g0, "repetitive": b - b0, **told(generate(testq, f"replies-{name}"))}
+            r["broad"] = broad_eval(model_id, meta, pm, name, teacher=om)
+            print(json.dumps({k: v for k, v in r.items() if k != "broad"}), flush=True)
+            out["edits"].append(r)
+        put([], 0, 0)
+    json.dump(out, open(f"{out_dir}/report.json", "w"), indent=1)
+    return out
+
+
 def main():
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "scales8":
@@ -1718,6 +1868,8 @@ def main():
         r = cq_ref(*args[:6])
     elif cmd == "cq":
         r = cq(*args[:6])
+    elif cmd == "cq-loop":
+        r = cq_loop(*args[:7])
     elif cmd == "cq-big":
         r = cq_big(*args[:6])
     elif cmd == "recover":

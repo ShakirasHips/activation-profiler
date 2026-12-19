@@ -249,6 +249,10 @@
       <p>How far down can the bits go? The 0.8B at about 0.6 bits a weight picks the original&#x27;s likeliest word 44% of the time, and no amount of healing made it a model. The hope was that a bigger model has more to spare, so the 4B went through the same steps, which first had to be rebuilt to fit the graphics card: 0.6 bits a weight, a 761 MB file where the 4-bit one is 2,267. It agrees with the original 4B on 52% of words across advice, small talk, thinking, plain text and web code (75% on code, 35% on plain text), about where the 0.8B was. It answers a greeting sensibly and loses the thread soon after. It is in the model menu as an experiment; the 2-bit 0.8B, a third of its size, is far closer to its original.</p>
     </article>
     <article class="exp" data-s="no">
+      <h3>The loop edit on the half-bit model <span class="chip s-no">Didn't help</span></h3>
+      <p>The 4B at half a bit repeats itself: asked for a page with a button that counts, it writes the same broken page again and again, and 77 of 120 replies end in a loop. The edit that ended the smaller models&#x27; circling thoughts was tried on it. A few fewer replies loop (15 of 30 where 21 did), but those left repeat as much or more, and it agrees with the original two points less. In the smaller models one direction carried the looping; here the edit takes as much from the good text as from the repeats.</p>
+    </article>
+    <article class="exp" data-s="no">
       <h3>Making more neurons fire <span class="chip s-no">Didn't help</span></h3>
       <p>A theory: a model leans on too few of its neurons for each word, and one that spread the work more evenly would survive being made smaller. A penalty during healing pushed the 2-bit model to use more of them, and it did, 40% taking part in a word where 36% had. Its answers were no closer to the original&#x27;s. Not tried where it might matter most, under a bit a weight.</p>
     </article>

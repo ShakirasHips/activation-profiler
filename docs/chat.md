@@ -2156,6 +2156,18 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   writes about 60 tokens/s in Dawn on the RTX 4090. `Q35_BIG_START=<rounded file>` heals again from a saved
   rounding (the run writes `cq-big-<target>-rounded.safetensors` before healing); `Q35_REF_ALONE=1` lets `cq-ref`
   make a 4B's self-test cases without the original beside it.
+  *The loop edit on it* (2026-12-19, the user: asked for a page with an increment button, it wrote pages whose button
+  only alerts, over and over; `qwen35_study.py cq-loop`, `runs/build/cq-4b/loop`). Its own replies to 120 held-out
+  requests (no thinking, temperature 0.3, 400 tokens, no guard): 77 end in a loop, 25 end by themselves, 43% of
+  positions start an 8-token run already written. Only 14 have 64 tokens that don't repeat before 64 that do (most
+  repeat from the first lines), 11 to find the direction, 3 held out. The MLPs writing most along it are layers 27,
+  31, 29 and 23 of 32. `W = W0 - alpha u (mask * u W0)` on down_proj, 64 neurons a layer, and the 30 held-out
+  requests answered again with the same seeds (21 loop and 7 end unedited): layers 27 and 31 at alpha 4, 15 loop and
+  12 end, the repeated share 44% -> 48%, the broad test 51.9% -> 50.1% (KL 1.75 -> 1.84); alpha 6, 16 and 12, the
+  repeated share 76%, 48.5%; four layers at alpha 4, 18 and 9, 44%, 50.1%; every neuron of the two layers, 23 loop,
+  80%, 48.0%; a random direction at alpha 6, 24 and 4, 42%, 51.0%. The edit takes as much from the text before a
+  loop as from the loop (-0.058 and -0.076 nats a token at alpha 4, -0.166 and -0.164 at alpha 6; the 2B's -0.060 and
+  -0.109): there is no one direction to remove. Not built into the file.
 - **Fixed-size codes from fitted books** (2026-12-17, the user: "a mathematical way so we don't have to decode";
   `Q35_CQ_VQ=12 Q35_CQ_KMEANS=1`, not in the page): codes vary in length because small integers are common; a book
   fitted to the weights by k-means (in units of their row and column steps, no rounding first) has its entries
