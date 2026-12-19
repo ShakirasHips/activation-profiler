@@ -1116,7 +1116,47 @@ def page_light(path):
     return meta, torch.from_numpy(emb), {k for k, b in blob.items() if b["dtype"] == "q4"}
 
 
-def build16(model_id, vocab, sd):
+def rotated(sd, q, table):
+    """The model's weights with the residual stream turned by `q` (its columns the new axes) and every norm's gain
+    folded into what reads it, so the norms are plain and the model computes what it did: readers W g Q, writers
+    Q' W, the table's rows turned for the input and, with the last norm's gain, for the output (no longer one)."""
+    q = q.to(DEV, torch.float32)
+    turn = lambda w, g=None: ((w.to(DEV, torch.float32) * g if g is not None else w.to(DEV, torch.float32)) @ q).to(w.dtype).cpu()
+    gain = lambda k: 1 + sd[k].to(DEV, torch.float32)
+    readers = {"linear_attn.in_proj_a": "input", "linear_attn.in_proj_b": "input", "linear_attn.in_proj_qkv": "input", "linear_attn.in_proj_z": "input",
+               "self_attn.q_proj": "input", "self_attn.k_proj": "input", "self_attn.v_proj": "input", "mlp.gate_proj": "post_attention", "mlp.up_proj": "post_attention"}
+    writers = ("linear_attn.out_proj.weight", "self_attn.o_proj.weight", "mlp.down_proj.weight")
+    for k in list(sd):
+        if not k.startswith("model.layers."):
+            continue
+        layer, rest = k.rsplit(".", k.count(".") - 2)[0], k.split(".", 3)[3]
+        if rest[:-7] in readers:
+            sd[k] = turn(sd[k], gain(f"{layer}.{readers[rest[:-7]]}_layernorm.weight")[None, :])
+        elif rest in writers:
+            sd[k] = (q.T @ sd[k].to(DEV, torch.float32)).to(sd[k].dtype).cpu()
+    sd["lm_head.weight"] = turn(table, gain("model.norm.weight")[None, :])
+    sd["model.embed_tokens.weight"] = turn(table)
+    for k in sd:
+        if k.endswith("_layernorm.weight") or k == "model.norm.weight":
+            sd[k] = torch.zeros_like(sd[k])
+    return sd
+
+
+def rotation(d):
+    """Q35_BIG_ROT: a `cq-rot` file, `random`, or `fold` (the gains folded, nothing turned); None without it."""
+    how = os.environ.get("Q35_BIG_ROT")
+    if not how:
+        return None
+    if how == "fold":
+        return torch.eye(d)
+    if how == "random":
+        return torch.linalg.qr(torch.randn(d, d, generator=torch.Generator().manual_seed(0)))[0]
+    from safetensors.torch import load_file
+
+    return load_file(how)["q"]
+
+
+def build16(model_id, vocab, sd, tie=True):
     cfg = ref.AutoConfig.from_pretrained(model_id).text_config
     cfg.vocab_size = vocab
     cfg._attn_implementation = "eager"
@@ -1127,12 +1167,15 @@ def build16(model_id, vocab, sd):
             m = ref.Qwen3_5ForCausalLM(cfg).eval()
     finally:
         torch.set_default_dtype(torch.float32)
+    if not tie:
+        m.lm_head.weight = torch.nn.Parameter(m.lm_head.weight.detach().clone())
     own = m.state_dict()
     assert all(v.dtype == torch.bfloat16 for v in own.values() if v.is_floating_point())
     with torch.no_grad():
         for k, v in sd.items():
             own[k].copy_(v)
-    m.tie_weights()
+    if tie:
+        m.tie_weights()
     for p in m.parameters():
         p.requires_grad_(False)
     return m
@@ -1166,6 +1209,7 @@ class Held(torch.nn.Module):
         super().__init__()
         self.lat, self.row, self.col = k.half(), row, col
         self.lr, self.vr, self.vc, self.seen = None, None, None, 0
+        self.slr, self.sv, self.shrink = 0.0, None, 0.0
         self.anchor = torch.zeros((), device=k.device, requires_grad=True)
 
     def integers(self):
@@ -1175,6 +1219,15 @@ class Held(torch.nn.Module):
         return (self.integers() * self.row[:, None] * self.col[None, :]).to(dtype)
 
     def step(self, g):
+        if self.slr:
+            # (The row and column steps learn too, each by its own share of the weight's gradient, as a ratio.)
+            gk = g * self.integers()
+            d = [(gk @ self.col.float()) * self.row.float(), (self.row.float() @ gk) * self.col.float()]
+            del gk
+            self.sv = [x * x for x in d] if self.sv is None else [0.99 * v + 0.01 * x * x for v, x in zip(self.sv, d)]
+            fix = 1 - 0.99 ** (self.seen + 1)
+            self.row = (self.row.float() * torch.exp(-self.slr * d[0] / ((self.sv[0] / fix).sqrt() + 1e-30))).to(self.row.dtype)
+            self.col = (self.col.float() * torch.exp(-self.slr * d[1] / ((self.sv[1] / fix).sqrt() + 1e-30))).to(self.col.dtype)
         # (Each gradient at unit norm: a step with a large gradient would otherwise own the second moment.)
         g /= g.norm() + 1e-30
         g2 = g * g
@@ -1184,6 +1237,8 @@ class Held(torch.nn.Module):
         self.vr = 0.01 * r if self.vr is None else 0.99 * self.vr + 0.01 * r
         self.vc = 0.01 * c if self.vc is None else 0.99 * self.vc + 0.01 * c
         g /= (torch.outer(self.vr, self.vc) / (self.vr.mean() * (1 - 0.99**self.seen))).sqrt_().add_(1e-12)
+        if self.shrink:
+            g += self.shrink * torch.sign(self.lat.float())
         g *= self.lr / self.row[:, None] / self.col[None, :]
         v = self.lat.float() - g
         del g
@@ -1258,7 +1313,10 @@ def cq_big(model_id, page_path, target, steps=400, heal_steps=0, heal_lr=2e-5):
     emb_o = sd["model.embed_tokens.weight"][keep].contiguous()
     sd["model.embed_tokens.weight"] = emb
     sd["lm_head.weight"] = emb
-    pm = build16(model_id, vocab, sd)
+    rot = rotation(emb.shape[1])
+    if rot is not None:
+        rotated(sd, rot, emb)
+    pm = build16(model_id, vocab, sd, tie=rot is None)
     del sd
     mods = {}
     for name, mod in pm.named_modules():
@@ -1421,7 +1479,9 @@ def cq_big(model_id, page_path, target, steps=400, heal_steps=0, heal_lr=2e-5):
     sd = ref.original(model_id)
     sd["model.embed_tokens.weight"] = emb_o
     sd["lm_head.weight"] = emb_o
-    om = build16(model_id, vocab, sd)
+    if rot is not None:
+        rotated(sd, rot, emb_o)
+    om = build16(model_id, vocab, sd, tie=rot is None)
     del sd
     test = [([to_page[i] for i in ids], s) for ids, s in ref.conversations(tok, "eval", 3, 400) if all(i in to_page for i in ids)]
 
@@ -1454,6 +1514,8 @@ def cq_big(model_id, page_path, target, steps=400, heal_steps=0, heal_lr=2e-5):
     out = {"rounded": measure(f"continuous, learnt bits, target {target:g}")}
     keep_dir = os.environ.get("Q35_CQ_SAVE")
 
+    free = {}
+
     def save(name, dtype=torch.int16):
         from safetensors.torch import save_file
 
@@ -1462,6 +1524,8 @@ def cq_big(model_id, page_path, target, steps=400, heal_steps=0, heal_lr=2e-5):
             for n, m in cur.items():
                 kept[n + ".k"] = m.integers().to(dtype).cpu()
                 kept[n + ".row"], kept[n + ".col"] = m.row.float().cpu(), m.col.float().cpu()
+            for n, f in (free if heal_steps else {}).items():
+                kept[n] = f[0].detach().float().cpu()
         save_file(kept, name)
         print(f"wrote the integers and steps to {name}", flush=True)
 
@@ -1477,12 +1541,79 @@ def cq_big(model_id, page_path, target, steps=400, heal_steps=0, heal_lr=2e-5):
     # (A layer's graph is made again on the way back: the 4B's whole graph beside both models overran 24 GB.)
     for layer in [] if os.environ.get("Q35_BIG_WHOLE") == "1" else pm.model.layers:
         layer.forward = lambda *a, _f=layer.forward, **kw: checkpoint(_f, *a, use_reentrant=False, **kw) if torch.is_grad_enabled() else _f(*a, **kw)
+    # (Q35_BIG_OWN=<share>: that share of the pieces are the model's own writing after a real start, 8 written at a
+    # time as they are needed, so the original says what should follow what the model itself wrote.)
+    own, written, smooth_own = float(os.environ.get("Q35_BIG_OWN", 0)), [], None
+
+    @torch.no_grad()
+    def rollouts(n=8, more=192):
+        for m in cur.values():
+            m.lr = None
+        p, temp = int(rng.integers(16, 257)), [0.1, 0.5, 1.0][rng.integers(3)]
+        starts = []
+        while len(starts) < n:
+            ids = piece()
+            if len(ids) >= p:
+                starts.append(ids[:p])
+        x, past, out = torch.tensor(starts, device=DEV), None, [list(s) for s in starts]
+        for _ in range(more):
+            r = pm(input_ids=x, past_key_values=past, use_cache=True)
+            past = r.past_key_values
+            top = torch.topk(torch.softmax(r.logits[:, -1].float() / temp, -1), 20)
+            x = top.indices.gather(1, torch.multinomial(top.values, 1))
+            for o, t in zip(out, x[:, 0].tolist()):
+                o.append(t)
+        return out
+
+    # (Q35_BIG_FREE=1: what the file holds beside the matrices learns too, at no cost in size: the vocabulary table,
+    # the norms' gains and each matrix's row and column steps.)
+    free = {}
+    if os.environ.get("Q35_BIG_FREE") == "1":
+        assert pm.lm_head.weight is pm.model.embed_tokens.weight
+        for n, p in pm.named_parameters():
+            if n == "model.embed_tokens.weight" or (p.ndim == 1 and "norm" in n):
+                p.requires_grad_(True)
+                free[n] = [p, p.detach().float().clone(), None, 2e-5 if p.ndim == 2 else 1e-4]
+        print(f"learning too: {len(free)} tensors, {sum(f[0].numel() for f in free.values()) / 1e6:.0f}M numbers, and the steps", flush=True)
+
+    def free_step(scale, seen):
+        for f in free.values():
+            p, master, v, flr = f
+            if v is None:
+                f[2] = v = torch.zeros_like(master)
+            # (A piece of the table at a time: its gradient and moment at 32 bits whole are 3 GB more.)
+            for a in range(0, len(master), 16384):
+                g = p.grad[a : a + 16384].float()
+                v[a : a + 16384].mul_(0.999).addcmul_(g, g, value=0.001)
+                master[a : a + 16384].addcdiv_(g, (v[a : a + 16384] / (1 - 0.999 ** (seen + 1))).sqrt_().add_(1e-12), value=-flr * scale)
+            p.grad = None
+            p.data.copy_(master)
+
+    def page_table():
+        # The table as the page holds it: a byte a number and a scale a row.
+        if free:
+            w = free["model.embed_tokens.weight"][1]
+            sc = w.abs().amax(1, keepdim=True).clamp_(min=1e-30) / 127
+            pm.model.embed_tokens.weight.data.copy_(torch.round(w / sc) * sc)
+
+    # (Q35_BIG_HOLD=1: a pull toward zero, turned up or down every 100 steps, keeps the bits where they started;
+    # larger steps otherwise add to them.)
+    hold, pull = bits_now() if os.environ.get("Q35_BIG_HOLD") == "1" else None, 0.02
     t1, smooth = time.time(), None
     for step in range(heal_steps):
+        if hold and step % 100 == 0:
+            now = bits_now()
+            pull = min(4.0, pull * 1.4) if now > hold else max(1e-4, pull / 1.4)
+            for m in cur.values():
+                m.shrink = pull if now > hold - 0.01 else 0.0
+        mine = own > 0 and rng.random() < own
+        if mine and not written:
+            written = rollouts()
         lr = heal_lr * min(1.0, (step + 1) / 50) * 0.5 * (1 + np.cos(np.pi * step / heal_steps))
         for m in cur.values():
             m.lr = lr
-        x = ref.ids_t(piece())
+            m.slr = 3e-4 * lr / heal_lr if free else 0.0
+        x = ref.ids_t(written.pop() if mine else piece())
         with torch.no_grad():
             o = om(input_ids=x, output_hidden_states=True)
             lo = torch.log_softmax(o.logits[0].float(), -1)
@@ -1493,15 +1624,20 @@ def cq_big(model_id, page_path, target, steps=400, heal_steps=0, heal_lr=2e-5):
         (kl + hid).backward()
         kl, hid = kl.item(), hid.item()
         del o, q, lo, lp
-        smooth = kl if smooth is None else 0.98 * smooth + 0.02 * kl
+        free_step(lr / heal_lr, step)
+        if mine:
+            smooth_own = kl if smooth_own is None else 0.98 * smooth_own + 0.02 * kl
+        else:
+            smooth = kl if smooth is None else 0.98 * smooth + 0.02 * kl
         if (step + 1) % 250 == 0:
-            print(f"heal step {step + 1}: KL {smooth:.4f}, hidden {hid:.4f} ({time.time() - t1:.0f} s, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB)", flush=True)
+            print(f"heal step {step + 1}: KL {smooth:.4f}" + (f", {now:.3f} bits, pull {pull:.3g}" if hold else "") + (f", on its own writing {smooth_own:.4f}" if smooth_own is not None else "") + f", hidden {hid:.4f} ({time.time() - t1:.0f} s, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB)", flush=True)
         if keep_dir and (step + 1) % 5000 == 0 and step + 1 < heal_steps:
             for m in cur.values():
                 m.lr = None
             save(f"{keep_dir}/cq-big-{target:g}-healed.safetensors")
     for m in cur.values():
         m.lr = None
+    page_table()
     out["healed"] = measure(f"continuous, learnt bits, target {target:g}, healed {heal_steps} steps at lr {heal_lr:g}")
     if keep_dir:
         save(f"{keep_dir}/cq-big-{target:g}-healed.safetensors")
@@ -1698,6 +1834,51 @@ def cq_embed(model_id, page_path, cq_path, targets="4,3,2"):
     return out
 
 
+def cq_rot(model_id, page_path, out_path, pieces=96):
+    """A rotation of the residual stream to the principal axes of what the layers read (each layer's input and the
+    last one's output, normed, second moments pooled), and how much more the variance gathers there than in the
+    model's own axes: half the log of the mean over the geometric mean, the bits a weight a transform code saves."""
+    from safetensors.torch import save_file
+    from transformers import AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(model_id)
+    meta, _, _ = page_light(page_path)
+    keep = torch.from_numpy(meta["original_ids"])
+    to_page = {int(o): i for i, o in enumerate(meta["original_ids"])}
+    sd = ref.original(model_id)
+    sd["model.embed_tokens.weight"] = sd["model.embed_tokens.weight"][keep].contiguous()
+    sd["lm_head.weight"] = sd["model.embed_tokens.weight"]
+    om = build16(model_id, len(keep), sd)
+    del sd
+    kinds = broad(tok, "train", to_page, 40)
+    rng = np.random.default_rng(1)
+    names = sorted(kinds)
+    d = om.config.hidden_size
+    c, n = torch.zeros(d, d, dtype=torch.float64, device=DEV), 0
+    per = [torch.zeros(d, dtype=torch.float64, device=DEV) for _ in range(len(om.model.layers) + 1)]
+    with torch.no_grad():
+        for _ in range(int(pieces)):
+            ids = kinds[names[rng.integers(len(names))]]
+            ids = ids[rng.integers(len(ids))][:512]
+            hs = om(input_ids=ref.ids_t(ids), output_hidden_states=True).hidden_states
+            for i, h in enumerate(hs):
+                x = h[0].double()
+                x = x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + 1e-6)
+                c += x.T @ x
+                per[i] += x.pow(2).sum(0)
+                n += len(x)
+    c /= n
+    ev, q = torch.linalg.eigh(c)
+    ev, q = ev.flip(0).clamp_(min=1e-12), q.flip(1)
+    gain = lambda v: 0.5 * float(torch.log2(v.mean() / v.log().mean().exp()))
+    own, rot = gain(c.diagonal().clamp(min=1e-12)), gain(ev)
+    top = [float(ev[:k].sum() / ev.sum()) for k in (1, 8, 64, d // 4)]
+    print(f"{n} positions of {len(hs)} depths, width {d}: transform gain {own:.3f} bits a weight in the model's own axes, {rot:.3f} in the principal ones; "
+          f"the variance in the top 1, 8, 64 and a quarter of the axes {top[0]:.1%}, {top[1]:.1%}, {top[2]:.1%}, {top[3]:.1%}", flush=True)
+    save_file({"q": q.float().cpu().contiguous(), "ev": ev.float().cpu()}, out_path)
+    return {"gain_own": own, "gain_rotated": rot, "top": top}
+
+
 def cq_loop(model_id, page_path, cq_path, out_dir, n_prompts=120, max_new=400, temp=0.3):
     """The loop edit (direction_edit.py) on a `cq` file's model: its own replies without thinking, where they start
     repeating against the tokens before, the direction and the MLP neurons writing it at each layer, and whether the
@@ -1723,6 +1904,9 @@ def cq_loop(model_id, page_path, cq_path, out_dir, n_prompts=120, max_new=400, t
                 n = key[:-2]
                 assert n + ".weight" in sd, n
                 sd[n + ".weight"] = (f.get_tensor(key).float() * f.get_tensor(n + ".row").float()[:, None] * f.get_tensor(n + ".col").float()[None, :]).to(torch.bfloat16)
+            elif not key.endswith((".row", ".col")):
+                sd[key] = f.get_tensor(key)
+        sd["lm_head.weight"] = sd["model.embed_tokens.weight"]
     pm = build16(model_id, vocab, sd)
     del sd
     end = to_page[tok.convert_tokens_to_ids("<|im_end|>")]
@@ -1782,6 +1966,8 @@ def cq_loop(model_id, page_path, cq_path, out_dir, n_prompts=120, max_new=400, t
     base = generate(qs, "replies")
     out = {"prompts": len(qs), "all": told(base), "test before": told([r for r, q in zip(base, qs) if q["test"]])}
     print(f"{len(qs)} prompts, {time.time() - t0:.0f} s: {out['all']}; the held-out quarter {out['test before']}", flush=True)
+    if os.environ.get("Q35_LOOP_ONLY") == "1":
+        return out
     pairs = []
     for q, r in zip(qs, base):
         w = windows(r)
@@ -1868,6 +2054,8 @@ def main():
         r = cq_ref(*args[:6])
     elif cmd == "cq":
         r = cq(*args[:6])
+    elif cmd == "cq-rot":
+        r = cq_rot(*args[:4])
     elif cmd == "cq-loop":
         r = cq_loop(*args[:7])
     elif cmd == "cq-big":

@@ -2168,6 +2168,36 @@ node front-end/chat/chat-selftest.mjs                                     # the 
   80%, 48.0%; a random direction at alpha 6, 24 and 4, 42%, 51.0%. The edit takes as much from the text before a
   loop as from the loop (-0.058 and -0.076 nats a token at alpha 4, -0.166 and -0.164 at alpha 6; the 2B's -0.060 and
   -0.109): there is no one direction to remove. Not built into the file.
+  *Healing it better at the same size* (2026-12-19 and 20, the user: "we are not doing more bits"; all in `cq-big`).
+  Counting the whole numbers a healing run changed (the `.k` tensors of its start and end files) showed how little
+  `cq-big`'s healing moves at lr 2e-5: 0.43% of them over the 4B's 16,000 steps, 0.0015% over 3,000 more at 1e-5.
+  So a run on the model's own writing (`Q35_BIG_OWN=0.5`: half the pieces its own continuation of a real start,
+  which the loss then corrects) tested nothing: 51.8% on the broad test, 90 of 120 replies ending in a loop.
+  On the 0.8B from a fresh rounding, 1,000 steps: lr 2e-5 KL 4.87 (12.4% the same likeliest token), 1e-4 3.00
+  (27.7%, 0.644 bits), 4e-4 2.54 (33.7%, but 0.695 bits: larger steps add bits), 4e-4 with the bits held
+  (`Q35_BIG_HOLD=1`: a pull toward zero on every latent, turned up or down every 100 steps to keep the starting
+  bits) 2.50 (34.4%, 0.631 bits), 1.5e-3 4.91. The numbers the file holds at full size anyway can learn too
+  (`Q35_BIG_FREE=1`: the vocabulary table, the norms' gains, each matrix's row and column steps): the 0.8B's trial
+  KL 4.87 -> 4.48, the 4B from its healed file 51.9% -> 52.9% on the broad test (KL 1.746 -> 1.696) with
+  0.00012% of its whole numbers changed. The 4B continued from its healed file for 6,000 steps at lr 2e-4 with
+  both: 0.633 bits, 53.7% on the broad test (KL 1.625; web code 77.1%, plain text 36.6%), 43.6% on the advice
+  test, perplexity 19.3; its KL first rose from 1.36 to 2.33. 94 of its 120 replies still end in a loop (77
+  before, noise about 13): closer to the original and no less repetitive. `runs/build/cq-4b-lr`, not packed
+  (`dict-pack` doesn't take a learnt table, norms or steps yet), not on the site.
+  The same from a fresh rounding for a whole run, on the 0.8B (20,000 steps at 4e-4 on broad text, bits held, free
+  numbers learning): 0.629 bits, 48.3% on the broad test (KL 1.56; web code 74.1%, advice 45.5%) and 39.2% on the
+  advice test (KL 1.99, perplexity 31.8). The run of 2026-12-18 (`cq`, advice text only, lr 2e-5, 0.605 bits) has
+  44.6% on the broad test (KL 1.84; web code 26.4%, advice 49.8%) and 44.5% on the advice test. So a whole run ends
+  about where the old one did, each better on the text it saw: the larger step is worth a lot early and little at
+  the end, and half a bit a weight stays under half the original's words by this method.
+  *Rotating the residual stream* (2026-12-20, the user: "a way you can alter the weights of the program to get a
+  better density"; `cq-rot`, `Q35_BIG_ROT`): an orthogonal Q on the stream (readers `W diag(1+g) Q`, writers `Q^T W`,
+  the table `E Q` going in and `E diag(1+g) Q` coming out, so the head is untied) leaves the model's outputs as they
+  were (perplexity 4.74 either way) and puts the stream's variance on few axes: by the transform-coding count 0.47
+  bits a weight to gain where the model's own axes give 0.27 (the top 64 of 1,024 axes hold half the variance).
+  Rounded and healed 1,000 steps as above: 0.645 bits, KL 2.46, 36.0%, against 0.631 bits, 2.50, 34.4% unrotated.
+  Nothing gained: the rounding already weighs each input by how much it varies. In the page it would have cost a
+  d by d matrix at the output.
 - **Fixed-size codes from fitted books** (2026-12-17, the user: "a mathematical way so we don't have to decode";
   `Q35_CQ_VQ=12 Q35_CQ_KMEANS=1`, not in the page): codes vary in length because small integers are common; a book
   fitted to the weights by k-means (in units of their row and column steps, no rounding first) has its entries
